@@ -27,6 +27,9 @@ from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_leas
     EnumRepoWriteFenceStatus,
     ModelRepoWriteLease,
 )
+from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_ready_right import (
+    ModelRepoWriteReadyRight,
+)
 from omnimarket.nodes.node_github_repo_write_effect.models.model_source_control_github import (
     ModelSourceControlHealthStatus,
     SourceControlOperationNotSupportedError,
@@ -48,6 +51,7 @@ __all__ = [
     "ModelRepoWriteFailed",
     "ModelRepoWriteLabParity",
     "ModelRepoWriteLease",
+    "ModelRepoWriteReadyRight",
     "ModelRepoWriteRequest",
     "ModelRepoWriteRunner",
     "ModelRepoWriteRunnerGroup",

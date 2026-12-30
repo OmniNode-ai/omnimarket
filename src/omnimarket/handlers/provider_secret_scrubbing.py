@@ -13,6 +13,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from omnimarket.handlers.prompt_screening.key_shapes import KEY_SHAPES
+from omnimarket.models.delegation.model_sent_key_removal import MASK_JOIN
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
+)
 
 #: Shapes of a credential that must never survive into a message, even though a
 #: provider's own error text is not expected to echo one.
@@ -35,23 +39,11 @@ _SECRET_SHAPES: re.Pattern[str] = re.compile(
 
 #: OMN-26620 Amendment 23 item 3: a provider's own masked copy of a key ("sk-proj-...WxYz",
 #: "fw_Q7a****9Zk2") is still part of the key. A known key prefix, then a mask.
-_MASK_JOIN = r"(?:\.{2,}|\u2026|\*+)"
 _MASKED_SHAPES: re.Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])(?:sk-|fw_|hf_|AQ\.|AIza|nvapi-|ub_live_)[A-Za-z0-9_\-]{0,48}"
-    + _MASK_JOIN
+    + MASK_JOIN
     + r"[A-Za-z0-9_\-]{0,12}"
 )
-_MASK_TAIL = r"[A-Za-z0-9_\-]{0,48}"
-
-
-def _masked_forms_of(secret: str) -> re.Pattern[str]:
-    """The stored key's own first four or last four characters, joined by a mask."""
-    head, tail = re.escape(secret[:4]), re.escape(secret[-4:])
-    return re.compile(
-        rf"(?<![A-Za-z0-9]){head}{_MASK_TAIL}{_MASK_JOIN}[A-Za-z0-9_\-]{{0,12}}"
-        rf"|[A-Za-z0-9_\-]{{0,12}}{_MASK_JOIN}{_MASK_TAIL}{tail}(?![A-Za-z0-9])"
-    )
-
 
 #: A stored key shorter than this is not cut out of text: a 3-letter "key" would
 #: eat ordinary words. No real provider key is this short.
@@ -87,11 +79,8 @@ def scrub_secrets(text: str, secrets: tuple[str, ...] = ()) -> str:
     echoes the key back is scrubbed whatever shape the key has (OMN-26620
     Amendment 23, item 10).
     """
-    for secret in sorted({s.strip() for s in secrets if s}, key=len, reverse=True):
-        if len(secret) >= _MIN_EXACT_SECRET_CHARS:
-            text = text.replace(secret, "[redacted]")
-            text = _masked_forms_of(secret).sub("[redacted]", text)
-    text = _MASKED_SHAPES.sub("[redacted]", text)
+    long_enough = tuple(s for s in secrets if len(s.strip()) >= _MIN_EXACT_SECRET_CHARS)
+    text = _MASKED_SHAPES.sub("[redacted]", SENT_KEY_REMOVAL.cut(text, long_enough))
     # The shapes the prompt check knows come last: they would take a name glued to a key along.
     return KEY_SHAPES.sub("[redacted]", _SECRET_SHAPES.sub("[redacted]", text))
 

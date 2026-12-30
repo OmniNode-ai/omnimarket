@@ -15,7 +15,8 @@ description: >
   never recorded in schema_migrations — the silent application-gap failure mode.
   Supports per-table staleness thresholds with fallback to a global default.
   Also answers table, index and overflow table sizes of each declared database,
-  on demand and on the runtime tick (OMN-28618). It also answers, on demand,
+  on demand and on the runtime tick (OMN-28618). It also answers, for one
+  correlation id, the claim rows and ledger records of that run, and, on demand,
   whether the declared record keys of the ledgers are present and valid and how
   many rows have an empty second key.
 
@@ -86,6 +87,10 @@ inputs:
     type: str
     required: false
     description: "Delivery id (UUID); when set the run answers only the number of claim rows for it and scans nothing else"
+  claim_correlation_id:
+    type: str
+    required: false
+    description: "Correlation id (UUID); when set the run answers only the claim rows and ledger records for it and scans nothing else"
 
   table_sizes:
     type: bool
@@ -120,6 +125,15 @@ outputs:
   claim_read_error:
     type: str
     description: "Error reading the claim row count, when claim_delivery_id is set and the read fails"
+  claim_rows:
+    type: list[ModelClaimRow]
+    description: "Claim rows for claim_correlation_id, when set; null when that read failed"
+  ledger_records:
+    type: list[ModelLedgerRecord]
+    description: "Ledger records for claim_correlation_id, when set; null when that read failed"
+  ledger_read_error:
+    type: str
+    description: "Error reading the ledger records, when claim_correlation_id is set and the read fails"
 
 # Declared read-only claim count; the schema comes from the owning node's db_io declaration.
 claim_count_read:
@@ -127,6 +141,20 @@ claim_count_read:
   table: delegate_skill_command_claims
   key_column: delivery_id
   database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
+
+# Declared read-only claim and ledger records for one correlation id.
+run_record_read:
+  claims:
+    table_owner: node_delegate_skill_orchestrator
+    table: delegate_skill_command_claims
+    correlation_column: correlation_id
+    database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
+    answer_row_kinds: [claim, slot]
+  ledger:
+    schema: public
+    table: event_ledger
+    correlation_column: correlation_id
+    database_url_secret_ref: env:OMNIBASE_INFRA_DB_URL
 
 # Declared read-only catalog read of table sizes. It reads on a read-only
 # session and removes nothing.
