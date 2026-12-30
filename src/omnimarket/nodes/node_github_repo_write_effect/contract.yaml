@@ -288,9 +288,11 @@ lab_parity:
 # OMN-28340: who may mark a pull request ready, and which automations keep the draft state they ask.
 ready_right:
   # lanes that may mark a pull request ready (pr_ready, pr_edit --no-draft): the orchestrator session, after a
-  # second reader accepted the change, and the ready limit, which brings back the drafts it holds.
+  # second reader accepted the change, a takeover session doing the same, and the ready limit, which brings back the
+  # drafts it holds.
   lanes:
     - orchestrator-*
+    - rsd-takeover-*
     - landing-ready-limit
   # requesters that are automations opening a release or version change: pr_create keeps the draft state they ask.
   automations:

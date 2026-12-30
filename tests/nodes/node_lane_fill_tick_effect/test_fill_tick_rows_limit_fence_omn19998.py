@@ -240,4 +240,6 @@ def test_no_line_is_sent_beside_a_running_lane_of_its_ticket(tmp_path: Path) -> 
     assert lab.sent == ["q-other"]
     held = lab.queue.row("q-second") or {}
     assert (held["state"], held["attempts"]) == ("released", 0)
-    assert held["reason"] == "not taken: another lane or line holds its ticket"
+    assert held["reason"] == (
+        "not taken: another lane or line holds its ticket: held by q-first"
+    )

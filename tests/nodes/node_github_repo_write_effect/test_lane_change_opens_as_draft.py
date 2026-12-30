@@ -39,7 +39,7 @@ _HEAD = "a" * 40
 _NOW = 1_791_000_000.0
 _LANE = "q-writer-0001"
 _AUTOMATION = "receipt-gate-pin-advance"
-_HOLDERS = ("orchestrator-0001-swarm", "landing-ready-limit")
+_HOLDERS = ("orchestrator-0001-swarm", "rsd-takeover-0001", "landing-ready-limit")
 
 
 def _response(body: object, status: int = 200) -> ModelGithubHttpResponse:
@@ -156,7 +156,14 @@ async def test_an_automations_version_change_opens_as_it_asked(
 
 @pytest.mark.parametrize(
     "lane",
-    [_LANE, _AUTOMATION, "q-orchestrator-helper", "landing-ready-limit-2"],
+    [
+        _LANE,
+        _AUTOMATION,
+        "q-orchestrator-helper",
+        "q-rsd-takeover-helper",
+        "rsd-takeover",
+        "landing-ready-limit-2",
+    ],
 )
 @pytest.mark.parametrize(
     ("operation", "more"),
