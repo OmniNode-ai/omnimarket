@@ -3,10 +3,11 @@ schema_version: "1.0.0"
 title: "The delegation record is keyed on tenant and run number"
 ticket_id: OMN-28615
 summary: >
-  delegation_events is unique on (tenant_id, correlation_id), the writers upsert and fold on that pair, and the
-  per-row snapshot keys carry it. Schema step 0074 adds the pair's unique index. Step 0075 takes the key on
-  correlation_id alone away and runs only after every writer upserts on the pair. The running-lane readback (AC2)
-  is not delivered here.
+  The writers upsert and fold on (tenant_id, correlation_id), and the per-row snapshot keys carry the pair. The
+  schema step in this change adds the unique index on that pair and keeps the present unique key, so a writer on
+  either key stores its rows. A later schema step, in its own change, takes the present key away. The criterion
+  test takes that key away itself before the two-tenant cases; AC1 holds on a database once the later step has run.
+  The running-lane readback (AC2) is not delivered here.
 delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: true
@@ -17,8 +18,6 @@ context:
       - label: AC1
         criterion_hash: "sha256:f8889b0a3af9aaa2bdd53aa2e9ea9b9743e913dec409b0df252fa7ec11209486"
         proposed_by: lane=q-tenantkey28615-1001
-        accepted_by: lane=q-rd9383-2145
-        accepted_at: '2026-12-28T22:15:30Z'
 requirements:
   - id: req-delegation-row-key
     statement: "The delegation row and its conflict key are the pair of tenant and run number."
