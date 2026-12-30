@@ -269,12 +269,15 @@ async def test_handler_defb_dispatch_returns_the_decision_directly() -> None:
     assert decision.allowed is True
 
 
-class TestContractTopics:
-    """The contract's declared topics are the node's wire surface.
+class TestContractSurface:
+    """The contract declares a pure in-process gate with no bus surface.
 
-    A rename here silently orphans every subscriber, and the handler holds no
-    topic string of its own (the repo forbids that), so the contract is the
-    only place the wire names live and the only place a test can pin them.
+    An earlier draft gave this node a command topic and an event topic. Nothing
+    published the one and nothing consumed the other, so the topic graph gate
+    refused both as dangling, and the invented topics dragged in broker grants
+    for traffic that never flows. The gate is called in process; OMN-28792 adds
+    topics when it adds the publisher and subscriber that make them real. This
+    pins that, so a topic cannot reappear without a consumer.
     """
 
     @staticmethod
@@ -293,25 +296,33 @@ class TestContractTopics:
         assert isinstance(loaded, dict)
         return loaded
 
-    def test_the_evaluated_event_is_the_terminal_event_and_is_published(self) -> None:
+    def test_the_gate_declares_no_bus_surface(self) -> None:
         contract = self._contract()
-        evaluated = "onex.evt.omnimarket.prod-rollback-gate-evaluated.v1"
 
-        assert contract["terminal_event"] == evaluated
-        event_bus = contract["event_bus"]
-        assert isinstance(event_bus, dict)
-        assert evaluated in event_bus["publish_topics"]
-        # The gate must not subscribe to what it emits: that is a feedback loop.
-        assert evaluated not in event_bus["subscribe_topics"]
+        assert "event_bus" not in contract
+        assert "terminal_event" not in contract
+        assert "publish_topics" not in contract
+        assert "subscribe_topics" not in contract
 
-    def test_the_gate_is_started_only_by_its_own_command_topic(self) -> None:
+    def test_the_contract_says_how_the_gate_is_run(self) -> None:
         contract = self._contract()
-        event_bus = contract["event_bus"]
-        assert isinstance(event_bus, dict)
+        dispatch = contract["runtime_dispatch"]
+        assert isinstance(dispatch, dict)
 
-        assert event_bus["subscribe_topics"] == [
-            "onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1"
-        ]
+        # TRIGGER-CHECK is satisfied by on_demand, not by a topic subscription.
+        on_demand = dispatch["on_demand"]
+        assert isinstance(on_demand, dict)
+        assert "node_prod_rollback_gate_compute" in on_demand["command"]
+        assert on_demand["owner"].strip()
+
+    def test_the_declared_models_are_the_gate_s_own(self) -> None:
+        contract = self._contract()
+        own = "omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate"
+
+        assert contract["input_model"]["module"] == own
+        assert contract["input_model"]["name"] == "ModelProdRollbackGateCommand"
+        assert contract["output_model"]["module"] == own
+        assert contract["output_model"]["name"] == "ModelProdRollbackGateDecision"
 
 
 def test_the_node_is_registered_as_an_onex_node_entry_point() -> None:
