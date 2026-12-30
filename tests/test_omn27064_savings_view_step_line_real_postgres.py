@@ -10,6 +10,7 @@ migration set is applied in order, this checks the rule each step adds:
   views;
 - 107: a run on a model the manifest does not name is priced by the stored
   (backend, model) pair, else by a metered cost on the tenant overlay.
+- every replaced view still reads as its invoker.
 """
 
 from __future__ import annotations
@@ -178,3 +179,40 @@ async def test_a_pair_of_another_backend_or_model_prices_nothing(
     [row] = await _served(line, SAVINGS)
 
     assert (row["unpriced_call_count"], row["session_count"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        None,
+        "106_savings_views_exclude_experiment.sql",
+        "105_savings_views_read_one_tenant.sql",
+    ],
+    ids=("whole-line", "up-to-106", "up-to-105"),
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "view",
+    [
+        SAVINGS,
+        OVERVIEW,
+        SERIES,
+        "projection_delegation_quality_gate",
+        "projection_delegation_model_routing",
+        "projection_delegation_token_usage",
+        "projection_delegation_daily",
+    ],
+)
+async def test_every_replaced_view_still_reads_as_its_invoker(
+    line: asyncpg.Connection, view: str
+) -> None:
+    """CREATE OR REPLACE VIEW drops the option, and without it the view reads
+    with its owner's row-level-security policies."""
+    options = await line.fetchval(
+        "SELECT c.reloptions FROM pg_class c JOIN pg_namespace n "
+        "ON n.oid = c.relnamespace "
+        "WHERE c.relname = $1 AND n.nspname = current_schema()",
+        view,
+    )
+    assert options is not None, f"{view} declares no reloptions at all"
+    assert "security_invoker=true" in options, f"{view}: {options}"

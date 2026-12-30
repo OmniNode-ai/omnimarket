@@ -101,7 +101,9 @@ def test_first_of_the_three_passes_and_names_the_other_open_changes(
 ) -> None:
     _git(repo, "checkout", "-q", "one-tenant")
 
-    assert main(["--repo-root", str(repo)]) == 0
+    exit_code = main(["--repo-root", str(repo)])
+
+    assert exit_code == 0
 
     out = capsys.readouterr().out
     assert "open change #2" in out
@@ -130,7 +132,9 @@ def test_replacement_not_above_dev_is_refused(
     _land(repo, landed, "landed")
     _git(repo, "checkout", "-q", branch)
 
-    assert main(["--repo-root", str(repo)]) == 1
+    exit_code = main(["--repo-root", str(repo)])
+
+    assert exit_code == 1
 
     captured = capsys.readouterr()
     assert new_file in captured.err
@@ -144,7 +148,9 @@ def test_replacement_above_dev_passes(repo: Path) -> None:
     _land(repo, _ONE_TENANT, "landed")
     _git(repo, "checkout", "-q", "byok")
 
-    assert main(["--repo-root", str(repo)]) == 0
+    exit_code = main(["--repo-root", str(repo)])
+
+    assert exit_code == 0
 
 
 @pytest.mark.unit
@@ -155,7 +161,9 @@ def test_unreadable_listing_is_said_and_the_refusal_stands(
     _land(repo, _BYOK, "landed")
     _git(repo, "checkout", "-q", "one-tenant")
 
-    assert main(["--repo-root", str(repo)]) == 1
+    exit_code = main(["--repo-root", str(repo)])
+
+    assert exit_code == 1
     assert "open changes not read: gh pr: no-token" in capsys.readouterr().out
 
 
