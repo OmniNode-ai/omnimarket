@@ -27,6 +27,7 @@ from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_e
 from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
     HandlerDockerEngine,
 )
+from omnimarket.nodes.node_entry_point_registration_compute import reviewed_list
 
 _DECLARED: dict[str, object] = {"memory": "8g", "memory_swap": "8g", "pids_limit": 512}
 
@@ -190,3 +191,5 @@ def test_the_node_has_an_entry_point_so_a_replay_can_be_run_through_it() -> None
     assert project["project"]["entry-points"]["onex.nodes"][
         "node_docker_engine_effect"
     ] == ("omnimarket.nodes.node_docker_engine_effect")
+    reviewed = reviewed_list.load_registration_config().reviewed_unregistered_nodes
+    assert "node_docker_engine_effect" not in {entry.node for entry in reviewed}
