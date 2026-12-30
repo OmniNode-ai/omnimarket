@@ -18,7 +18,9 @@ description: >
   Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
   whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
   image, and runs one removed-after-exit container, bounded by run_container_limits below, for the install canary
-  or a lab replay. It returns the exit code and the program's own text, which onex writes to its log and never shows.
+  or a lab replay. That container is named, and a run that does not end with code 0 (the time limit included) or
+  raises removes it by name. It returns the exit code and the program's own text, which onex writes to its log and
+  never shows.
 
 # The limits every container of run_container starts with (OMN-28167). memory_swap equal to memory allows no swap
 # beyond it. A missing or unlimited value starts no container.

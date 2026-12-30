@@ -505,8 +505,8 @@ dod_evidence:
   - id: "dod-omn28167-container-run-is-bounded"
     description: >-
       The argv the node hands the operating system carries the declared limits; other declared values are followed; a
-      missing or unlimited value and an image reference that is a docker option start nothing. The file fails at the
-      merge base.
+      missing or unlimited value and an image reference that is a docker option start nothing; a run that hits its
+      time limit, ends non-zero or raises removes its named container. The file fails at the merge base.
     source: "manual"
     binds_ac: ["AC147"]
     checks:

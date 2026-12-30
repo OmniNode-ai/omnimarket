@@ -7,6 +7,7 @@ Failure modes this catches:
 2. The limits are written into the handler instead of read from the contract.
 3. A declaration with a missing, unreadable or unlimited value still starts a container.
 4. An image reference that is really a docker option lifts a limit again (the last --memory wins).
+5. The time limit or an exception ends the docker client and the container keeps running.
 """
 
 from __future__ import annotations
@@ -65,6 +66,39 @@ class _Package:
         return self._text
 
 
+def _name_of(argv: list[str]) -> str:
+    return argv[argv.index("--name") + 1]
+
+
+def _engine(
+    monkeypatch: pytest.MonkeyPatch,
+    run_ends: int | tuple[int, str] | BaseException,
+    removal_ends: tuple[int, str] | BaseException = (0, ""),
+) -> list[list[str]]:
+    """A docker whose run and rm end as told; every argv it was handed."""
+    seen: list[list[str]] = []
+
+    def fake(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        end: tuple[int, str] | BaseException
+        if cmd[1] == "rm":
+            end = removal_ends
+        elif isinstance(run_ends, (tuple, BaseException)):
+            end = run_ends
+        else:
+            end = (run_ends, "from the run")
+        if isinstance(end, BaseException):
+            raise end
+        return subprocess.CompletedProcess(cmd, end[0], stdout="", stderr=end[1])
+
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake)
+    return seen
+
+
+def _removal_of(argv: list[str]) -> list[str]:
+    return ["docker", "rm", "--force", _name_of(argv)]
+
+
 def _run_request(**changes: Any) -> ModelDockerEngineRequest:
     fields: dict[str, Any] = {
         "operation": EnumDockerEngineOperation.RUN_CONTAINER,
@@ -85,6 +119,8 @@ def test_the_contract_declares_the_three_limits_on_the_started_container(
             "docker",
             "run",
             "--rm",
+            "--name",
+            _name_of(started[0]),
             "--memory",
             "8g",
             "--memory-swap",
@@ -107,7 +143,7 @@ def test_the_limits_follow_the_declaration(
 ) -> None:
     _declare(monkeypatch, {"memory": "1g", "memory_swap": "2g", "pids_limit": 64})
     HandlerDockerEngine().handle(_run_request())
-    assert started[0][3:9] == [
+    assert started[0][5:11] == [
         "--memory",
         "1g",
         "--memory-swap",
@@ -193,3 +229,112 @@ def test_the_node_has_an_entry_point_so_a_replay_can_be_run_through_it() -> None
     ] == ("omnimarket.nodes.node_docker_engine_effect")
     reviewed = reviewed_list.load_registration_config().reviewed_unregistered_nodes
     assert "node_docker_engine_effect" not in {entry.node for entry in reviewed}
+
+
+def test_each_run_names_its_own_container(started: list[list[str]]) -> None:
+    HandlerDockerEngine().handle(_run_request())
+    HandlerDockerEngine().handle(_run_request())
+    first, second = (_name_of(argv) for argv in started)
+    assert first.startswith("onex-run-")
+    assert first != second
+
+
+def test_a_container_whose_command_ended_0_is_not_removed_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _engine(monkeypatch, 0)
+    result = HandlerDockerEngine().handle(_run_request())
+    assert [argv[1] for argv in seen] == ["run"]
+    assert (result.code, result.detail) == (0, "from the run")
+
+
+def test_the_time_limit_removes_the_named_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _engine(monkeypatch, subprocess.TimeoutExpired("docker", 6))
+    result = HandlerDockerEngine().handle(_run_request(timeout_s=6))
+    assert seen[1:] == [_removal_of(seen[0])]
+    assert result.code == 124
+    assert result.detail == "docker did not answer in 6 s"
+
+
+@pytest.mark.parametrize("code", [3, 125, -9])
+def test_a_run_that_did_not_end_0_removes_the_named_container(
+    code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A client that was killed or lost the daemon leaves the container behind."""
+    gone = (1, "Error response from daemon: No such container: x")
+    seen = _engine(monkeypatch, code, removal_ends=gone)
+    result = HandlerDockerEngine().handle(_run_request())
+    assert seen[1:] == [_removal_of(seen[0])]
+    assert (result.code, result.detail) == (code, "from the run")
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        KeyboardInterrupt(),
+        OSError("pipe broke"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ],
+)
+def test_an_exception_removes_the_named_container_and_is_raised(
+    raised: BaseException, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _engine(monkeypatch, raised)
+    with pytest.raises(type(raised)) as caught:
+        HandlerDockerEngine().handle(_run_request())
+    assert caught.value is raised
+    assert seen[1:] == [_removal_of(seen[0])]
+    assert getattr(raised, "__notes__", []) == []
+
+
+@pytest.mark.parametrize(
+    "removal",
+    [
+        (1, "Cannot connect to the Docker daemon"),
+        subprocess.TimeoutExpired("docker", 30),
+    ],
+)
+def test_a_failed_removal_names_the_container_in_the_result(
+    removal: tuple[int, str] | BaseException, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _engine(monkeypatch, subprocess.TimeoutExpired("docker", 6), removal)
+    result = HandlerDockerEngine().handle(_run_request(timeout_s=6))
+    assert result.code == 124
+    assert result.detail.startswith("docker did not answer in 6 s")
+    assert f"container {_name_of(seen[0])} was not removed: " in result.detail
+
+
+def test_a_run_that_said_nothing_carries_only_the_failed_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _engine(monkeypatch, (3, ""), (1, "daemon gone"))
+    result = HandlerDockerEngine().handle(_run_request())
+    assert result.detail == (
+        f"container {_name_of(seen[0])} was not removed: daemon gone"
+    )
+
+
+def test_a_failed_removal_after_an_exception_names_the_container_on_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raised = KeyboardInterrupt()
+    seen = _engine(monkeypatch, raised, (1, "Cannot connect to the Docker daemon"))
+    with pytest.raises(KeyboardInterrupt):
+        HandlerDockerEngine().handle(_run_request())
+    assert raised.__notes__ == [
+        f"container {_name_of(seen[0])} was not removed: "
+        "Cannot connect to the Docker daemon"
+    ]
+
+
+def test_another_operation_that_hangs_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _engine(monkeypatch, subprocess.TimeoutExpired("docker", 30))
+    result = HandlerDockerEngine().handle(
+        ModelDockerEngineRequest(operation=EnumDockerEngineOperation.STATE)
+    )
+    assert result.code == 124
+    assert [argv[1] for argv in seen] == ["info"]

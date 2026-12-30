@@ -10,6 +10,7 @@ sanctions this package for docker administration (AC172), as it does the host in
 from __future__ import annotations
 
 import subprocess
+import uuid
 from importlib import resources
 
 import yaml
@@ -113,6 +114,8 @@ def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
             "docker",
             "run",
             "--rm",
+            "--name",
+            f"onex-run-{uuid.uuid4().hex}",
             "--memory",
             limits.memory,
             "--memory-swap",
@@ -131,12 +134,35 @@ class HandlerDockerEngine:
     """Make one Docker engine call and return what it said."""
 
     def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
-        code, detail, output = _run(
-            list(command_for(request)), timeout=request.timeout_s
-        )
+        argv = list(command_for(request))
+        if request.operation is not EnumDockerEngineOperation.RUN_CONTAINER:
+            code, detail, output = _run(argv, timeout=request.timeout_s)
+            return ModelDockerEngineResult(
+                operation=request.operation, code=code, detail=detail, output=output
+            )
+        name = argv[argv.index("--name") + 1]
+        try:
+            code, detail, output = _run(argv, timeout=request.timeout_s)
+        except BaseException as exc:
+            note = self._removal_note(name)
+            if note is not None:
+                exc.add_note(note)
+            raise
+        if code != 0:
+            note = self._removal_note(name)
+            if note is not None:
+                detail = f"{detail}; {note}" if detail else note
         return ModelDockerEngineResult(
             operation=request.operation, code=code, detail=detail, output=output
         )
+
+    @staticmethod
+    def _removal_note(name: str) -> str | None:
+        """Force-remove a failed run's container; report only a failed removal."""
+        code, stderr, _ = _run(["docker", "rm", "--force", name])
+        if code != 0 and "No such container" not in stderr:
+            return f"container {name} was not removed: {stderr}"
+        return None
 
 
 __all__ = ["HandlerDockerEngine", "command_for"]
