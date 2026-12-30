@@ -318,7 +318,8 @@ def test_a_key_goes_once_to_the_environment_in_use_and_to_no_other(onex: Onex) -
     sent = onex.clouds["dev"].heard_of("POST")
     assert [one.path for one in sent] == [KEYS_PATH]
     body = json.loads(sent[0].body)
-    assert re.fullmatch(r"openai [0-9a-f]{8}", body.pop("name"))
+    name = body.pop("name")
+    assert re.fullmatch(r"openai [0-9a-f]{8}", name)
     assert body == {
         "provider": "openai",
         "key_value": _PLANTED,

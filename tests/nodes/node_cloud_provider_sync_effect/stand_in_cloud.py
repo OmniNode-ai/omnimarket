@@ -278,8 +278,9 @@ class StandInCloud:
                 self.send_response(reply[0])
                 self.send_header("content-length", str(len(raw)))
                 if reply[0] == 307:
+                    # Never the request's own path: a header takes no sent text.
                     self.send_header(
-                        "location", f"{cloud.redirect_writes_to}{self.path}"
+                        "location", f"{cloud.redirect_writes_to}{KEYS_PATH}"
                     )
                 self.end_headers()
                 self.wfile.write(raw)

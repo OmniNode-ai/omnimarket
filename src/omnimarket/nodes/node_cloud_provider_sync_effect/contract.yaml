@@ -116,7 +116,8 @@ descriptor:
   timeout_ms: 900000
 
 metadata:
-  transport_type: http
+  # The node's entry is an in-process call (runtime_dispatch above), not a bus topic; the handlers reach the cloud over HTTP.
+  transport_type: local
   author: OmniNode Team
   description: The providers of the cloud environment in use, for the onex CLI and the onex TUI.
   tags: [effect, providers, credentials]
