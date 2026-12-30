@@ -4,8 +4,8 @@
 
 The replay fixtures are the repository-status rows the ledger holds: 2026-10-31, when
 one required context went red on nearly every open pull request of one repository and
-the first alarm came 2h37m after the cause, and 12 ordinary days from 2026-10-16 to
-2026-10-30. The thresholds are read from the node's overlay, never a literal in code
+the first alarm came 2h37m after the cause, and 14 ordinary days from 2026-10-16 to
+2026-11-05. The thresholds are read from the node's overlay, never a literal in code
 (the fixture overlay carries the ruling's values).
 """
 
@@ -128,9 +128,9 @@ def test_stall_replay_14_ordinary_days_open_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     thresholds = _ruling_thresholds(monkeypatch)
-    snaps = _snapshots("ordinary_days_2026_10.json")
+    snaps = _snapshots("ordinary_days_2026.json")
     days = {s.observed_at.date() for s in snaps}
-    assert len(days) == len(snaps) == 12
+    assert len(days) == len(snaps) == 14
     assert _run(snaps, thresholds).stalls == ()
 
 
@@ -138,7 +138,7 @@ def test_stall_replay_ordinary_days_zero_is_not_vacuous(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     thresholds = _ruling_thresholds(monkeypatch)
-    snaps = _snapshots("ordinary_days_2026_10.json")
+    snaps = _snapshots("ordinary_days_2026.json")
     loose = thresholds.model_copy(update={"share_percent": 50})
     assert _run(snaps, loose).stalls, "a lower share must open stalls on the same rows"
     # The rollup is red wherever anything is: 7 of 8 open on 2026-10-28.
