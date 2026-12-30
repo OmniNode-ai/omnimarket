@@ -128,6 +128,11 @@ KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
 )
 
 
+_SUPERSEDED_LOG = (
+    "credential-registered for tenant_id=%s provider=%s arrived after "
+    "a newer save of the same key slot; the route stays with that save."
+)
+
 #: The full credential-state row: every catalog column, never a secret.
 #: OMN-19996: last_used_at rides along so a register or revoke publishes the
 #: row with the key's last-used time instead of dropping it from the served
@@ -944,13 +949,16 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             )
             return None
 
-        superseded = HandlerCredentialRouteWrite.superseded(
-            "$7::TEXT",
-            "$1::TEXT",
-            "$2::TEXT",
-            credentials=self._table_credentials,
-            routes=self._table_routing_overlay,
-        )
+        def newer_save(ref: str) -> str:
+            return HandlerCredentialRouteWrite.superseded(
+                ref,
+                "$1::TEXT",
+                "$2::TEXT",
+                credentials=self._table_credentials,
+                routes=self._table_routing_overlay,
+            )
+
+        superseded = newer_save("$7::TEXT")
 
         # Runs after the route write in one statement: the key's own choices
         # change when the route's do, and for a save that came too late for it.
@@ -1005,11 +1013,17 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 current = await self.db_for(
                     self._table_routing_overlay, operation="write"
                 ).execute(
-                    f"SELECT version FROM {self._table_routing_overlay} WHERE tenant_id = $1 AND task_type = $2",
+                    f"SELECT version, {newer_save('$3::TEXT')} AS superseded "
+                    f"FROM {self._table_routing_overlay} "
+                    "WHERE tenant_id = $1 AND task_type = $2",
                     tenant_id,
                     BYOK_ALL_TASK_TYPES,
+                    api_key_ref,
                     tenant=tenant_id,
                 )
+                if current and current[0].get("superseded"):
+                    logger.info(_SUPERSEDED_LOG, tenant_id, provider)
+                    return None
                 logger.warning(
                     "credential_models_version_conflict tenant_id=%s current_version=%s",
                     tenant_id,
@@ -1117,12 +1131,7 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             )
             return None
         if rows[0].get("superseded"):
-            logger.info(
-                "credential-registered for tenant_id=%s provider=%s arrived after "
-                "a newer save of the same key slot; the route stays with that save.",
-                tenant_id,
-                provider,
-            )
+            logger.info(_SUPERSEDED_LOG, tenant_id, provider)
             return dict(rows[0])
         logger.info(
             "BYOK delegation route minted for tenant_id=%s provider=%s "

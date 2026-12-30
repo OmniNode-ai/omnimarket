@@ -20,7 +20,13 @@ older save's address. Failure modes, each with a test below:
   L10 the newer save stored its key and failed before its route: a company
       without a route must get the older save's one, not none;
   L11 the cloud writer loses its route write to other saves every time: it must
-      say so, so that the event is delivered again, not report success.
+      say so, so that the event is delivered again, not report success;
+  L13 the process stops right after the refused route write: the older key is
+      left without its own models;
+  L14 the company's route was emptied by a revoke and the newer save has stored
+      only its key: the older save gives way to a route that no key can use;
+  L15 the older save names the route's version: it takes the newer route, or
+      the log blames a version that was right.
 
 The local store. The same rule on Postgres, and two events at the same moment:
 ``tests/integration/test_omn26992_late_save_postgres.py``.
@@ -28,6 +34,7 @@ The local store. The same rule on Postgres, and two events at the same moment:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -85,6 +92,16 @@ def db(tmp_path: Path) -> SqliteDatabaseAdapter:
 def _apply(db: SqliteDatabaseAdapter, *events: dict[str, Any]) -> None:
     for event in events:
         apply_credential_registered(event, db)
+
+
+def _store_key_only(db: SqliteDatabaseAdapter, event: dict[str, Any]) -> None:
+    """A save that stored its key and failed before its route."""
+    stored = ("tenant_id", "provider", "name", "api_key_ref", "key_slot")
+    db.write_credential_row(
+        HandlerCredentialRowWrite.registered(
+            {column: event[column] for column in (*stored, "winner_revision")}
+        )
+    )
 
 
 def _used(db: SqliteDatabaseAdapter, tenant: str = "tenant-a") -> tuple[Any, ...]:
@@ -191,17 +208,58 @@ def test_l7_a_late_older_event_lowers_no_revision(db: SqliteDatabaseAdapter) -> 
 def test_l10_a_company_without_a_route_gets_the_older_one(
     db: SqliteDatabaseAdapter,
 ) -> None:
-    stored = ("tenant_id", "provider", "name", "api_key_ref", "key_slot")
-    db.write_credential_row(
-        HandlerCredentialRowWrite.registered(
-            {column: _NEW[column] for column in (*stored, "winner_revision")}
-        )
-    )
+    _store_key_only(db, _NEW)
     _apply(db, _OLD)
     assert db.query(OVERLAY_TABLE)[0]["secret_ref"] == "old"
     # The newer save's event is delivered again and takes its route.
     _apply(db, _NEW)
     assert _used(db) == ("new", _NEW_URL, "new-model")
+
+
+def test_l13_a_stop_after_the_refused_route_write_loses_no_models(
+    db: SqliteDatabaseAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _apply(db, _NEW)
+    write = db.replace_credential_route
+
+    def then_stop(plan: Any) -> Any:
+        write(plan)
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(db, "replace_credential_route", then_stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        _apply(db, _OLD)
+    row = db.query(CREDENTIALS_TABLE, {"api_key_ref": "old"})[0]
+    assert row["models"] == ["old-model"]
+    assert _used(db) == ("new", _NEW_URL, "new-model")
+
+
+def test_l14_an_emptied_route_holds_no_save_back(db: SqliteDatabaseAdapter) -> None:
+    emptied = _save("first", None, provider="openai", metadata={})
+    _apply(db, emptied)
+    apply_credential_revoked(emptied, db)
+    assert db.query(OVERLAY_TABLE)[0]["secret_ref"] is None
+    _store_key_only(db, _NEW)
+    _apply(db, _OLD)
+    route = db.query(OVERLAY_TABLE)[0]
+    assert (route["secret_ref"], route["endpoint_url"]) == ("old", _OLD_URL)
+    _apply(db, _NEW)
+    assert _used(db) == ("new", _NEW_URL, "new-model")
+
+
+def test_l15_the_right_version_does_not_give_an_older_save_the_route(
+    db: SqliteDatabaseAdapter, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    _apply(db, _NEW)
+    version = db.query(OVERLAY_TABLE)[0]["version"]
+    _apply(db, _OLD | {"expected_version": version})
+    assert db.query(OVERLAY_TABLE)[0]["secret_ref"] == "new"
+    assert "a newer save of the same key slot" in caplog.text
+    assert "version_conflict" not in caplog.text
+    # The control: a version that is wrong is still reported as one.
+    _apply(db, _save("newest", 3, expected_version=int(str(version)) + 5))
+    assert "credential_models_version_conflict" in caplog.text
 
 
 @pytest.mark.asyncio

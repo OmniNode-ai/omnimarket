@@ -78,8 +78,9 @@ class HandlerCredentialRouteWrite:
         build still gets its route. An undone save is revoked and holds nothing
         back. ``'provider'`` is the selector's ``BETA_KEY_SLOT``.
 
-        A company without a route row always gets one: the newer save may have
-        stored its key and failed before its route.
+        A company without a route, or with one that a revoke has emptied, always
+        gets one: the newer save may have stored its key and failed before its
+        route.
         """
         return (
             f"EXISTS (SELECT 1 FROM {credentials} mine JOIN {credentials} newest "
@@ -94,7 +95,7 @@ class HandlerCredentialRouteWrite:
             "AND (mine.winner_revision < newest.winner_revision "
             "OR (mine.winner_revision IS NULL AND mine.created_at <= newest.created_at)) "
             f"AND EXISTS (SELECT 1 FROM {routes} held WHERE held.tenant_id = {tenant} "
-            f"AND held.task_type = {task_type}))"
+            f"AND held.task_type = {task_type} AND held.secret_ref IS NOT NULL))"
         )
 
     @staticmethod
@@ -152,43 +153,6 @@ class HandlerCredentialRouteWrite:
                 if row.get("secret_ref") is not None
                 else None
             ),
-        )
-
-    @staticmethod
-    def late_models(row: dict[str, object]) -> ModelCredentialRouteWrite:
-        """The key's own models, for a save that came too late for the route.
-
-        OMN-26992: the older key answers with them if the newer save is undone.
-        """
-
-        def write(bind: Callable[[str], str], models: str) -> str:
-            return (
-                f"UPDATE {_CREDENTIALS} SET models = {models}, version = version + 1 "
-                f"WHERE tenant_id = {bind('tenant_id')} "
-                f"AND api_key_ref = {bind('secret_ref')} "
-                "AND revoked_at IS NULL RETURNING version"
-            )
-
-        def read(bind: Callable[[str], str]) -> str:
-            return (
-                f"SELECT version FROM {_CREDENTIALS} "
-                f"WHERE api_key_ref = {bind('secret_ref')}"
-            )
-
-        def named(key: str) -> str:
-            return f":{key}"
-
-        def pyformat(key: str) -> str:
-            return f"%({key})s"
-
-        return ModelCredentialRouteWrite(
-            row=MappingProxyType(dict(row)),
-            expected_version=None,
-            parameters=MappingProxyType(dict(row)),
-            sqlite_write=write(named, "NULLIF(:models, '[]')"),
-            postgres_write=write(pyformat, "NULLIF(%(models)s::JSONB, '[]'::JSONB)"),
-            sqlite_read=read(named),
-            postgres_read=read(pyformat),
         )
 
     @staticmethod

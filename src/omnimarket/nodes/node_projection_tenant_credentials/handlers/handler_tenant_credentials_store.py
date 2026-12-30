@@ -202,10 +202,9 @@ def _apply_routing_overlay(
             "updated_at": now,
         }
         applied, current_version = _replace_credential_route(db, row, expected_version)
-        if not applied and expected_version is None:
-            # OMN-26992: the revoked key returned above, so a newer save of the
-            # same key slot holds the route.
-            db.replace_credential_route(HandlerCredentialRouteWrite.late_models(row))
+        if not applied and expected_version in (None, current_version):
+            # OMN-26992: the revoked key returned above and the version is the
+            # expected one, so a newer save of the same key slot holds the route.
             logger.info(
                 "credential-registered for tenant_id=%s provider=%s arrived after "
                 "a newer save of the same key slot; the route stays with that save.",

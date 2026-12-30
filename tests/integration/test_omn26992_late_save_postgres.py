@@ -13,6 +13,8 @@ on both Postgres writers, and the two that only a real server shows:
   L12 a late save publishes a route it did not write, so every reader of the
       state topic gets it.
 
+L13 to L15 of the unit file are here on the Postgres writers too.
+
 The database is the one the real-Postgres write-path suite provisions, from the
 INTEGRATION_POSTGRES_* settings, or a throwaway server when none is given.
 """
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock
@@ -113,7 +116,17 @@ async def _key(conn: asyncpg.Connection, ref: str) -> tuple[Any, ...]:
         ref,
     )
     assert row is not None
-    return row["winner_revision"], json.loads(row["models"])
+    return row["winner_revision"], json.loads(row["models"] or "null")
+
+
+async def _store_new_key_only(conn: asyncpg.Connection) -> None:
+    """The newer save stored its key and failed before its route."""
+    await conn.execute(
+        "INSERT INTO tenant_inference_credentials (api_key_ref, tenant_id, name, "
+        "provider, created_at, key_slot, winner_revision) "
+        "VALUES ('new', $1, 'new', 'anthropic', NOW(), 'provider', 2)",
+        BYOK_TENANT,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -171,15 +184,74 @@ async def test_a_company_without_a_route_gets_the_older_one(driver: str) -> None
     async with _provisioned_runner() as (runner, conn, schema):
         send = _sender(runner, schema, driver)
         # L10: the newer save stored its key and failed before its route.
-        await conn.execute(
-            "INSERT INTO tenant_inference_credentials (api_key_ref, tenant_id, name, "
-            "provider, created_at, key_slot, winner_revision) "
-            "VALUES ('new', $1, 'new', 'anthropic', NOW(), 'provider', 2)",
-            BYOK_TENANT,
-        )
+        await _store_new_key_only(conn)
         await send(TOPIC_REGISTERED, _OLD)
         assert await _route(conn) == ("old", _OLD_URL, ["old-model"])
         await send(TOPIC_REGISTERED, _NEW)
+        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+
+
+@pytest.mark.integration
+@_DRIVERS
+async def test_an_emptied_route_holds_no_save_back(driver: str) -> None:
+    async with _provisioned_runner() as (runner, conn, schema):
+        send = _sender(runner, schema, driver)
+        # L14: the route is another provider's, emptied by a revoke.
+        emptied = _save("first", None, provider="openai", metadata={})
+        await send(TOPIC_REGISTERED, emptied)
+        await send(TOPIC_REVOKED, emptied)
+        assert (await _route(conn))[0] is None
+        await _store_new_key_only(conn)
+        await send(TOPIC_REGISTERED, _OLD)
+        assert await _route(conn) == ("old", _OLD_URL, ["old-model"])
+        await send(TOPIC_REGISTERED, _NEW)
+        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+
+
+@pytest.mark.integration
+@_DRIVERS
+async def test_the_right_version_does_not_give_an_older_save_the_route(
+    driver: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    async with _provisioned_runner() as (runner, conn, schema):
+        send = _sender(runner, schema, driver)
+        await send(TOPIC_REGISTERED, _NEW)
+        version = await conn.fetchval(
+            "SELECT version FROM delegation_routing_tenant_overlay WHERE tenant_id = $1",
+            BYOK_TENANT,
+        )
+        # L15
+        await send(TOPIC_REGISTERED, _OLD | {"expected_version": version})
+        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+        assert "a newer save of the same key slot" in caplog.text
+        assert "version_conflict" not in caplog.text
+        # The control: a version that is wrong is still reported as one.
+        wrong = _save("newest", 3, expected_version=version + 5)
+        await send(TOPIC_REGISTERED, wrong)
+        assert "credential_models_version_conflict" in caplog.text
+
+
+@pytest.mark.integration
+async def test_a_stop_after_the_refused_route_write_loses_no_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _provisioned_runner() as (runner, conn, schema):
+        send = _sender(runner, schema, "sync")
+        await send(TOPIC_REGISTERED, _NEW)
+        write = PostgresSyncProjectionAdapter.replace_credential_route
+
+        def then_stop(store: PostgresSyncProjectionAdapter, plan: Any) -> Any:
+            write(store, plan)
+            raise RuntimeError("stopped")
+
+        # L13
+        monkeypatch.setattr(
+            PostgresSyncProjectionAdapter, "replace_credential_route", then_stop
+        )
+        with pytest.raises(RuntimeError, match="stopped"):
+            await send(TOPIC_REGISTERED, _OLD)
+        assert await _key(conn, "old") == (1, ["old-model"])
         assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
 
 
