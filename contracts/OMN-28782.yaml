@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28782
+title: "The lander asks the goal directly before its merge request, with nothing to wait for in between"
+summary: >-
+  On the windowed merge road the reader of the last goal read opens its database pool and takes its connection before
+  the last look, and closes them after the merge request has its answer or was refused. A close that fails is logged by
+  its class and changes no result. Every other read of the landing row is unchanged. The ticket's third criterion, the lab proof by a second worker, stays
+  open and is not listed here.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28782-goal-read-direct:
+      - label: AC1
+        criterion_hash: "9acf3a9cfe5947b002e00a2707e75e3a784f43a76d8e236145a1a85d78c2ada3"
+        proposed_by: "lane=q-rsd-goaldirect-1140"
+        accepted_by: "lane=q-rsd-goaldirectreader-1800"
+        accepted_at: "2026-12-30T18:52:00Z"
+    dod-omn28782-reader-closes:
+      - label: AC2
+        criterion_hash: "1f0fee081785662d09df21b749ff6d823b854b601880baa50851874de0c3e7ef"
+        proposed_by: "lane=q-rsd-goaldirect-1140"
+        accepted_by: "lane=q-rsd-goaldirectreader-1800"
+        accepted_at: "2026-12-30T18:52:00Z"
+requirements:
+  - id: req-omn28782-last-goal-read
+    statement: Nothing is waited for between the lander's last goal read and its merge request.
+    acceptance:
+      - id: AC1
+        statement: "AC1: between the answer of the last goal read and the merge request the program waits for nothing but the request itself: the reader's connection is opened before and closed after, a failing close changes no result, and a goal withdrawn during a slow close sends nothing"
+      - id: AC2
+        statement: "AC2: every other road that reads the landing row keeps its answers, and no connection stays open after a refusal, an error, a cancelled run or a sent request"
+evidence_requirements:
+  - kind: tests
+    description: Run the landing row reader tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly -k "goal_read_is_directly_before_the_request or landing_row_reader_closes"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28782-goal-read-direct
+    description: >-
+      The real handler with its production row reader: no turn of the event loop between the goal's answer and the
+      send, a slow close cannot let a withdrawn goal be sent, and a failing close changes no result.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly -k goal_read_is_directly_before_the_request
+        cwd: .
+  - id: dod-omn28782-reader-closes
+    description: Every pool the reader opens is closed on each road, sent, refused, failed and cancelled.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly -k landing_row_reader_closes
+        cwd: .
+  - id: dod-omn28782-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      held reader.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HeldLandingRowReader' > /dev/null"
+        cwd: .
+  - id: dod-omn28782-integration-proof
+    description: Run the writing part's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28782 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

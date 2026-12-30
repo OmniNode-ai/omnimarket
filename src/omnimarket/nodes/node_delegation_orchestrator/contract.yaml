@@ -588,6 +588,21 @@ reask_directives:
     Mark every test with @pytest.mark.unit, or set a module-level pytestmark
     that names pytest.mark.unit.
 
+# OMN-18925: what a re-ask states after a length rule refused an answer. {limit}
+# is the number the quality gate applied to that rule: the count the prompt
+# states, or the threshold the task class declares.
+reask_limit_directives:
+  within_word_limit: "Keep the whole answer to at most {limit} words."
+  within_sentence_limit: "Keep the whole answer to at most {limit} sentences."
+  concise: "Keep the whole answer to at most {limit} words."
+
+# OMN-18925: what a re-ask states beside that limit. {count} is what the quality
+# gate counted in the refused answer; only the number is carried over.
+reask_count_directives:
+  within_word_limit: "The refused answer had {count} words."
+  within_sentence_limit: "The refused answer had {count} sentences."
+  concise: "The refused answer had {count} words."
+
 escalation:
   max_attempts: 10
   # OMN-13215: the shelled ``cli_agents`` tier was removed. Every tier — including
