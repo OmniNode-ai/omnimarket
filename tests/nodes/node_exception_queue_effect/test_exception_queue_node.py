@@ -289,7 +289,8 @@ def test_a_resolved_row_leaves_the_queue_and_its_recurrence_counts_as_a_new_occu
 def test_no_runner_never_dispatches_and_says_so(tmp_path):
     emit(tmp_path, row(key="a"))
     second = emit(tmp_path, row(key="b"))
-    assert second.mechanize == "unsent:no-runner"
+    assert second.mechanize.startswith("unsent:no-runner: ")
+    assert "set ONEX_EXCEPTION_RUNNER" in second.mechanize
 
 
 def test_the_contract_names_the_handlers_and_their_topics():
@@ -379,9 +380,9 @@ def test_the_cli_handler_emits_lists_and_resolves_through_the_node(
     assert op.out.strip() == "EXCEPTION-QUEUE operator decision=0"
 
 
-def read(tmp_path):
+def read(tmp_path, now=None):
     return create_handler_exception_queue_read().handle(
-        models.ModelExceptionQueueReadRequest(tmp_path / "q")
+        models.ModelExceptionQueueReadRequest(tmp_path / "q", now=now)
     )
 
 
@@ -394,7 +395,8 @@ def test_the_queue_status_read_shows_the_queue_and_names_each_audiences_next_mov
     emit(tmp_path, row(cls="credential-rotation", key="dev", decision=True))
     emit(tmp_path, row(key="a"))
     emit(tmp_path, row(key="b"))
-    full = read(tmp_path)
+    # Read inside the hour of the emit, before the unsent class raises its alarm row (OMN-27505).
+    full = read(tmp_path, now="2026-10-19T00:40:00Z")
     assert full.line == "exceptions decision=1 open=2 unmechanized=1"
     assert any("decision row(s) await an operator ruling" in r for r in full.reasons)
     assert any("open exception row(s)" in r for r in full.reasons)

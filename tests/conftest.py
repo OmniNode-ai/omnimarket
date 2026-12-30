@@ -304,8 +304,12 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
+    """No test starts a real repair lane through the host's configured or installed exception runner (OMN-27505)."""
     monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_exception_queue_effect.handler.declared_runner_file",
+        lambda: Path("/nonexistent/no-installed-exception-runner"),
+    )
 
 
 @pytest.fixture(autouse=True)

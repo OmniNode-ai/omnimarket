@@ -15,6 +15,8 @@ description: >
   a RELEASE prevents first ingestion but never clears an already opened stop or removes its readback.
   queue_status.py reaches it
   through --exception (HandlerExceptionCli) and prints its read (HandlerExceptionQueueRead) in every block.
+  The emit resolves the remote-lane runner from the runner block below, and a class whose lane stays unsent past
+  unsent_alarm raises one alarm row (OMN-27505).
 input_model:
   name: ModelExceptionEmitRequest
   module: omnimarket.nodes.node_exception_queue_effect.models
@@ -26,6 +28,15 @@ handler:
   class: HandlerExceptionEmit
   input_model: omnimarket.nodes.node_exception_queue_effect.models.ModelExceptionEmitRequest
   output_model: omnimarket.nodes.node_exception_queue_effect.models.ModelExceptionEmitResult
+# OMN-27505: where an emit finds the remote-lane runner. The variable env names wins; else default, the installed
+# plugin's script, when it is there. With neither, the class is recorded unsent with a detail that names the setting.
+runner:
+  env: ONEX_EXCEPTION_RUNNER
+  default: ~/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py
+# OMN-27505: a class whose lane has stayed unsent for longer than after_s raises one alarm row of this class.
+unsent_alarm:
+  after_s: 3600
+  class: mechanize-unsent
 entrypoint:
   name: NodeExceptionQueueEffect
   module: omnimarket.nodes.node_exception_queue_effect.node
