@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_pr_landing_snapshot_effect
-version: "0.1.0"
+version: "0.2.0"
 description: "The landing snapshot step fills the PR node id, failed run ids and declared liveness reads before recording each tick"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:

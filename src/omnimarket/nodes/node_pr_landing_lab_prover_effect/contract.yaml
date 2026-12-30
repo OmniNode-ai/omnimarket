@@ -21,15 +21,16 @@ lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 3
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 3
   patch: 0
 description: >
   Starts, probes and reaps the per-repository lab prover of the landing pass over
-  an injected port, and records each prover's result in the lab state it returns.
+  an injected port, and records each prover's result in the lab state it returns. An accepted draft's planned
+  whole test run or Lab line step joins its repository's prover job, naming the step (OMN-27838).
 input_model:
   name: "ModelLandingLabProverRequest"
   module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover"
@@ -46,7 +47,7 @@ handler:
 dependencies:
   - name: LabProverPort
     dependency_type: protocol
-    description: "probes, reads, kills, releases, saves and spawns the lab prover; resolved from the container. No adapter is registered yet."
+    description: "probes, reads, kills, releases, saves and spawns the lab prover; resolved from the container. DetachedLabProverPort is the adapter; the landing bus tick pass registers it (OMN-27838)."
     required: true
 handler_routing:
   routing_strategy: "operation_match"
@@ -56,7 +57,7 @@ handler_routing:
       handler:
         name: "HandlerPrLandingLabProver"
         module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover"
-# A step of the landing workflow; no caller publishes the command until the tick cutover.
+# A step of the landing workflow; no caller publishes the command until the tick cutover. The bus tick pass calls the handler.
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"
   terminal_events:

@@ -17,16 +17,18 @@ handle(ModelLandingBusTickRequest) -> ModelLandingBusTickResult, on every host t
    actions. A holder past its own deadline, or one a higher epoch has replaced, writes nothing and
    ends in the typed failed event state_fenced.
 
-Nothing is read from or written to a file: a host needs the overlay, its name and the bus. This slice
-runs observe mode only and never constructs a writer.
+The handler reads and writes no file: a host needs the overlay, its name and the bus. This slice
+never constructs a merge, arm or rerun writer. Between the decision and the state record it hands the
+planned steps of an accepted draft to the hands serve() is given, when there are any (OMN-27838).
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Protocol
 from uuid import uuid4
 
 import yaml
@@ -43,7 +45,12 @@ from omnimarket.models.landing_bus_tick import (
     ModelLandingBusTickResult,
     ModelLandingTickStateRecord,
 )
-from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.models.landing_decision import (
+    EnumLandingDraftStep,
+    ModelLandingControllerState,
+    ModelLandingDraftStep,
+    ModelLandingFacts,
+)
 from omnimarket.models.landing_tick_record import ModelLandingTickRecord
 from omnimarket.models.lease_receipt.enum_lease import (
     EnumLeaseOperation,
@@ -70,6 +77,10 @@ from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.topic_log import 
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.models.model_bus_tick_overlay import (
     ModelBusTickOverlay,
 )
+from omnimarket.nodes.node_pr_landing_bus_tick_effect.models.model_draft_steps import (
+    ModelDraftStepsRequest,
+    ModelDraftStepsResult,
+)
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_ports import (
     NodePathDecider,
     ProtocolTickDecider,
@@ -78,6 +89,20 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_ports impo
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _EXAMPLE_OVERLAY = Path(__file__).resolve().parents[1] / "bus_tick.overlay.example.yaml"
 MODE = "observe"
+
+
+def draft_step_key(step: ModelLandingDraftStep) -> str:
+    """One planned step of one head, as the tick state records it once a node took it (OMN-27838)."""
+    return f"{step.pr.partition('/')[2]}@{step.head_sha}:{step.step.value}"
+
+
+class ProtocolDraftStepHands(Protocol):
+    """Hands an accepted draft's planned steps to the nodes that act on them; never a ready mark or a merge.
+
+    Called on every served tick, with no step too: the lab prover reaps its finished runs there.
+    """
+
+    def handle(self, request: ModelDraftStepsRequest) -> ModelDraftStepsResult: ...
 
 
 class ModelBusTickTopics(BaseModel):
@@ -131,6 +156,48 @@ def newest_state(
     return newest
 
 
+def _hands_own(step: ModelLandingDraftStep) -> bool:
+    """Whether a node takes this step. A behind join is the decision's own branch update, not the hands'."""
+    return step.step is not EnumLandingDraftStep.JOIN_BASE or step.base_conflict
+
+
+def _replan(
+    state: ModelLandingControllerState, not_taken: set[str]
+) -> ModelLandingControllerState:
+    """The state with no planned draft step on a pull request whose step no node took, so it is planned again."""
+    if not not_taken:
+        return state
+    cleared = {"draft_step": None, "draft_step_head": None, "draft_step_at": None}
+    return state.model_copy(
+        update={
+            "records": tuple(
+                record.model_copy(update=cleared) if record.pr in not_taken else record
+                for record in state.records
+            )
+        }
+    )
+
+
+def _still_open(
+    keys: Sequence[str],
+    facts: ModelLandingFacts,
+    state: ModelLandingControllerState,
+) -> tuple[str, ...]:
+    """The taken steps of a pull request these facts show at that head, or the decision still keeps a record of.
+
+    One facts record that leaves a pull request out keeps its entries, so a partial read cannot hand a step twice.
+    """
+    heads = {p.pr.partition("/")[2]: p.head_sha for p in facts.prs}
+    known = {r.pr.partition("/")[2] for r in state.records}
+    kept: list[str] = []
+    for key in dict.fromkeys(keys):
+        short, _, rest = key.partition("@")
+        head = rest.partition(":")[0]
+        if heads[short] == head if short in heads else short in known:
+            kept.append(key)
+    return tuple(kept)
+
+
 class _Lease(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -157,6 +224,31 @@ class HandlerPrLandingBusTick:
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
         self._topics = bus_tick_topics()
         self._subject = f"{self._overlay.lease.kind}:{self._overlay.scope}"
+
+    # ------------------------------------------------------------------ the pass line
+    @staticmethod
+    def tick_line(result: ModelLandingBusTickResult) -> dict[str, object]:
+        """The line a unit pass prints for one tick."""
+        line: dict[str, object] = {
+            "correlation_id": str(result.correlation_id),
+            "status": result.status.value,
+        }
+        for name in ("epoch", "sequence", "held_by_run", "lease_reason"):
+            value = getattr(result, name)
+            if value is not None:
+                line[name] = value
+        if result.failure_reason is not None:
+            line["failure_reason"] = result.failure_reason.value
+            line["failure_detail"] = result.failure_detail
+        if result.state_source is not None:
+            line["state_source"] = result.state_source.value
+        if result.status is EnumBusTickStatus.COMPLETED:
+            line["actions"] = len(result.actions)
+        if result.draft_steps_taken:
+            line["draft_steps_taken"] = list(result.draft_steps_taken)
+        if result.draft_steps_failure:
+            line["draft_steps_failure"] = result.draft_steps_failure
+        return line
 
     # ------------------------------------------------------------------ requests
     def request(self, requested_by: str) -> ModelLandingBusTickRequest:
@@ -200,6 +292,16 @@ class HandlerPrLandingBusTick:
 
     # ------------------------------------------------------------------ the tick
     def handle(self, request: ModelLandingBusTickRequest) -> ModelLandingBusTickResult:
+        """One tick that hands no draft step over."""
+        return self.serve(request, hands=None)
+
+    def serve(
+        self,
+        request: ModelLandingBusTickRequest,
+        *,
+        hands: ProtocolDraftStepHands | None,
+    ) -> ModelLandingBusTickResult:
+        """One tick; a served one hands an accepted draft's planned steps to ``hands``."""
         overlay = self._overlay
         if request.scope != overlay.scope:
             raise ValueError(
@@ -258,6 +360,7 @@ class HandlerPrLandingBusTick:
             request_correlation_id=request.correlation_id,
             facts_correlation_id=record.correlation_id,
             state=decision.next_state,
+            draft_taken=projected.draft_taken if projected is not None else (),
         )
         payload = state.model_dump_json().encode("utf-8")
         if len(payload) > overlay.state_max_bytes:
@@ -276,6 +379,43 @@ class HandlerPrLandingBusTick:
                 EnumBusTickFailureReason.STATE_FENCED,
                 "the tick ran past its lease deadline; its state is not written",
             )
+        handed = ModelDraftStepsResult()
+        hand_failure = ""
+        fresh = tuple(
+            s
+            for s in decision.draft_steps
+            if draft_step_key(s) not in state.draft_taken
+        )
+        settings = overlay.draft_steps
+        if hands is not None and settings is not None:
+            try:
+                handed = hands.handle(
+                    ModelDraftStepsRequest(
+                        steps=fresh,
+                        facts=facts,
+                        now=now,
+                        lab_repos=settings.lab_repos,
+                        ledger_path=settings.ledger_path,
+                    )
+                )
+            except (
+                Exception
+            ) as exc:  # nothing counts as taken; the tick is still recorded
+                hand_failure = f"{type(exc).__name__}: {exc}"[:400]
+        taken_keys = tuple(draft_step_key(s) for s in handed.taken)
+        state = state.model_copy(
+            update={
+                # a step no node took is not running: it is planned again, by this host or one that has hands
+                "state": _replan(
+                    decision.next_state,
+                    {s.pr for s in fresh if _hands_own(s) and s not in handed.taken},
+                ),
+                "draft_taken": _still_open(
+                    (*state.draft_taken, *taken_keys), facts, decision.next_state
+                ),
+            }
+        )
+        payload = state.model_dump_json().encode("utf-8")
         self._log.append(self._topics.state, overlay.scope, payload)
         written = self._state()
         if written is None or written.holder_run != run:
@@ -304,7 +444,9 @@ class HandlerPrLandingBusTick:
                     projected.sequence if projected is not None else None
                 ),
                 actions=actions,
-                writes_performed=0,
+                writes_performed=handed.pushes,
+                draft_steps_taken=taken_keys,
+                draft_steps_failure=hand_failure,
                 completed_at=self._clock(),
             ),
         )
@@ -317,6 +459,8 @@ class HandlerPrLandingBusTick:
             sequence=state.sequence,
             state_source=source,
             actions=actions,
+            draft_steps_taken=taken_keys,
+            draft_steps_failure=hand_failure,
         )
 
     # ------------------------------------------------------------------ the lease
@@ -511,6 +655,7 @@ class HandlerPrLandingBusTick:
 __all__: list[str] = [
     "HandlerPrLandingBusTick",
     "ModelBusTickTopics",
+    "ProtocolDraftStepHands",
     "bus_tick_topics",
     "default_overlay",
     "newest_state",

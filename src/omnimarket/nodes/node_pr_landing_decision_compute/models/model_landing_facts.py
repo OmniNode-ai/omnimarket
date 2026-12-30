@@ -54,6 +54,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingResultKind,
     EnumLandingSuspension,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_draft_step import (
+    ModelLandingWholeTestsFact,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exhaustion_owner import (
     ModelLandingExhaustionOwner,
 )
@@ -181,6 +184,14 @@ class ModelLandingPrFacts(BaseModel):
 
     pr: str = Field(..., pattern=PR_KEY_PATTERN)
     head_sha: str = Field(..., pattern=SHA_PATTERN)
+    head_ref: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        min_length=1,
+        description=(
+            "The head branch, read with head_sha (OMN-27838). A conflicting draft join pushes to it."
+        ),
+    )
     base_ref: str | None = Field(
         default=None,
         min_length=1,
@@ -373,6 +384,23 @@ class ModelLandingPrFacts(BaseModel):
             "merges only on a CLEAN verdict for its exact head, and any other reading "
             "of a new-work PR holds it with its own reason. Absent: decided as before, "
             "unless policy.review_read_expected, which holds it as review_unread."
+        ),
+    )
+    reading_accepted_head: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        pattern=SHA_PATTERN,
+        description=(
+            "The head at which a second lane accepted every delivered binding of the ticket contract (OMN-27838). "
+            "A draft gets its next step only when this is its head. Absent: no step is planned."
+        ),
+    )
+    whole_tests: ModelLandingWholeTestsFact | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "The newest whole test run read for this PR (OMN-27838). Absent means unread: a draft then gets no "
+            "step but the join a conflict forces."
         ),
     )
     binding_verdicts: tuple[ModelLandingBindingVerdictRow, ...] = Field(

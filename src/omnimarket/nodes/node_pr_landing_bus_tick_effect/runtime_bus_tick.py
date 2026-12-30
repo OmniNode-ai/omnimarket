@@ -11,6 +11,9 @@ unanswered requests from the bus and hands each to the handler: the host that ta
 the tick, every other host leaves it. Every host runs the same pass with the same overlay; none of
 them is the tick's host. A request is published the same way from any machine that can reach the bus.
 
+With a draft_steps section in the overlay the pass also gives a served tick its hands (OMN-27838): the heal
+node for a conflicting join, the lab prover node for the whole test run and the Lab line.
+
 Exit 0: every request was served or left to its lease holder, or none was open. Exit 1: a tick this
 host held the lease for ended in the typed failed event. Exit 3: the overlay could not be read, it
 enables act mode, the host has no name, or the bus could not be read; nothing was served.
@@ -19,11 +22,16 @@ enables act mode, the host has no name, or the bus could not be read; nothing wa
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
@@ -41,6 +49,12 @@ from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landin
     MODE,
     HandlerPrLandingBusTick,
 )
+from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_draft_steps import (
+    HandlerPrLandingDraftSteps,
+    ProtocolContractHeal,
+    ProtocolLabProverStep,
+    ProtocolLabStateReader,
+)
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.topic_log import (
     InMemoryTopicLog,
     ProtocolTopicLog,
@@ -48,7 +62,19 @@ from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.topic_log import 
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.models.model_bus_tick_overlay import (
     OVERLAY_ID,
     EnumBusTickBackend,
+    ModelBusTickDraftStepsOverlay,
     ModelBusTickOverlay,
+)
+from omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal import (
+    HandlerPrLandingHeal,
+)
+from omnimarket.nodes.node_pr_landing_heal_effect.runtime_pr_landing_heal import (
+    heal_container,
+)
+from omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover import (
+    DetachedLabProverPort,
+    HandlerPrLandingLabProver,
+    LabProverPort,
 )
 
 PROBE_FLAG = "--probe"
@@ -85,23 +111,22 @@ def build_log(overlay: ModelBusTickOverlay) -> ProtocolTopicLog:
     )
 
 
-def _tick_line(result: ModelLandingBusTickResult) -> dict[str, object]:
-    line: dict[str, object] = {
-        "correlation_id": str(result.correlation_id),
-        "status": result.status.value,
-    }
-    for name in ("epoch", "sequence", "held_by_run", "lease_reason"):
-        value = getattr(result, name)
-        if value is not None:
-            line[name] = value
-    if result.failure_reason is not None:
-        line["failure_reason"] = result.failure_reason.value
-        line["failure_detail"] = result.failure_detail
-    if result.state_source is not None:
-        line["state_source"] = result.state_source.value
-    if result.status is EnumBusTickStatus.COMPLETED:
-        line["actions"] = len(result.actions)
-    return line
+async def _draft_box(
+    settings: ModelBusTickDraftStepsOverlay,
+) -> ModelONEXContainer:
+    """This host's nodes and ports for the draft-step hand-over."""
+    lab = DetachedLabProverPort(
+        Path(settings.lab_root).expanduser(),
+        settings.prover_argv,
+        kill_wait_seconds=settings.kill_wait_seconds,
+    )
+    box = await heal_container(Path(settings.repos_root).expanduser())
+    register: Any = box.service_registry.register_instance
+    await register(LabProverPort, lab)
+    await register(ProtocolLabStateReader, lab)
+    await register(ProtocolContractHeal, HandlerPrLandingHeal(box))
+    await register(ProtocolLabProverStep, HandlerPrLandingLabProver(box))
+    return box
 
 
 def run_once(
@@ -130,10 +155,15 @@ def run_once(
         log=log if log is not None else build_log(overlay),
         clock=clock,
     )
+    hands = (
+        None
+        if overlay.draft_steps is None
+        else HandlerPrLandingDraftSteps(asyncio.run(_draft_box(overlay.draft_steps)))
+    )
     results: list[ModelLandingBusTickResult] = []
     try:
         for request in handler.unanswered():
-            results.append(handler.handle(request))
+            results.append(handler.serve(request, hands=hands))
     except (
         Exception
     ) as exc:  # the bus could not be read or written, or the lease log is unreadable
@@ -142,7 +172,7 @@ def run_once(
             "host": host,
             "detail": type(exc).__name__,
             "reason": str(exc)[:200],
-            "ticks": [_tick_line(result) for result in results],
+            "ticks": [HandlerPrLandingBusTick.tick_line(result) for result in results],
         }
     count = {
         status: sum(result.status is status for result in results)
@@ -168,7 +198,7 @@ def run_once(
         "failed": failed,
         "lease_held": count[EnumBusTickStatus.LEASE_HELD],
         "lease_refused": count[EnumBusTickStatus.LEASE_REFUSED],
-        "ticks": [_tick_line(result) for result in results],
+        "ticks": [HandlerPrLandingBusTick.tick_line(result) for result in results],
     }
     return (1 if failed else 0), line
 

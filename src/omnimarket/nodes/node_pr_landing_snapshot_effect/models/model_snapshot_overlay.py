@@ -149,6 +149,13 @@ class ModelSnapshotOverlay(BaseModel):
             "a PR sharing an area with what merged since it branched is held until its merged tree passes."
         ),
     )
+    controller_lab_state_path: str | None = Field(
+        default=None,
+        description=(
+            "OMN-27838: the lab prover's state file. When set, each open draft's whole test run is read from it "
+            "(running, passed, failed or not run); absent or unreadable leaves the run unread."
+        ),
+    )
     controller_facts_path: str | None = Field(
         default=None,
         description=(

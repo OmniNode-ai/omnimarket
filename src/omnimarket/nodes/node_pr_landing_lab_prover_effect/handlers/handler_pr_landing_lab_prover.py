@@ -12,14 +12,25 @@ returned as ``next_state``; the port persists it), a gone lease calls ``port.rea
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import json
+import os
 import re
-from collections.abc import Collection, Iterable, Mapping
+import signal
+import subprocess
+import time
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
+from omnimarket.models.landing_decision import (
+    EnumLandingDraftStep,
+    ModelLandingDraftStep,
+)
 from omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover import (
     ModelLabOutcome,
     ModelLandingLabProverRequest,
@@ -52,6 +63,120 @@ class LabProverPort(Protocol):
     def save_state(self, state: dict[str, Any]) -> None: ...
 
     def spawn(self, lease_id: int, repo: str, job: dict[str, Any]) -> int | None: ...
+
+
+class DetachedLabProverPort:
+    """``LabProverPort`` on the host that runs the landing pass: one detached prover per lease (OMN-27838).
+
+    ``root/state.json`` is the lab state (the file the landing snapshot reads whole test runs from) and
+    ``root/workers/<lease id>/`` holds job.json, lease.json, prover.log and the prover's result.json. The root and
+    the prover program come from whoever builds the port, never from a bus command; the program is run with
+    ``--job-dir <dir>`` in its own session, so it outlives the pass that started it.
+    """
+
+    def __init__(
+        self, root: Path, prover_argv: Sequence[str], *, kill_wait_seconds: float
+    ) -> None:
+        self._kill_wait_seconds = kill_wait_seconds
+        self._root = root
+        self._argv = list(prover_argv)
+
+    def load_state(self) -> dict[str, Any]:
+        """The saved lab state; empty before the first save. A state that cannot be read raises."""
+        path = self._root / "state.json"
+        if not path.exists():
+            return {}
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError(f"lab state is not an object: {path}")
+        return state
+
+    def save_state(self, state: dict[str, Any]) -> None:
+        self._write(self._root / "state.json", state)
+
+    @staticmethod
+    def _write(path: Path, data: Mapping[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
+        part.write_text(json.dumps(data), encoding="utf-8")
+        part.replace(path)
+
+    def _directory(self, lease_id: int) -> Path:
+        return self._root / "workers" / f"{lease_id:06d}"
+
+    def _group(self, lease_id: int) -> int | None:
+        """The live process group of the lease's prover, or None. A reused process id is not the prover."""
+        directory = self._directory(lease_id)
+        try:
+            pid = int(json.loads((directory / "lease.json").read_text("utf-8"))["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        # collect it when this process started it, so an ended prover is no zombie
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+        try:
+            command = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:  # no leader, or no /proc: the group signal below decides
+            command = None
+        if command and os.fsencode(str(directory)) not in command:
+            return None
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return None
+        except (
+            PermissionError
+        ):  # another user's group: never the prover this port started
+            return None
+        return pid
+
+    def probe(self, lease_id: int) -> tuple[bool, bool]:
+        alive = self._group(lease_id) is not None
+        return alive, alive
+
+    def read_result(self, lease_id: int) -> Any:
+        try:
+            return json.loads(
+                (self._directory(lease_id) / "result.json").read_text("utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+
+    def kill(self, lease_id: int) -> dict[str, list[int]]:
+        pid = self._group(lease_id)
+        if pid is None:
+            return {"termed": [], "killed": []}
+        os.killpg(pid, signal.SIGTERM)
+        time.sleep(self._kill_wait_seconds)
+        if self._group(lease_id) is None:
+            return {"termed": [pid], "killed": []}
+        os.killpg(pid, signal.SIGKILL)
+        return {"termed": [pid], "killed": [pid]}
+
+    def mark_released(self, lease_id: int, now: str) -> None:
+        self._write(self._directory(lease_id) / "released.json", {"at": now})
+
+    def spawn(self, lease_id: int, repo: str, job: dict[str, Any]) -> int | None:
+        directory = self._directory(lease_id)
+        self._write(directory / "job.json", job)
+        argv = [*self._argv, "--job-dir", str(directory)]
+        try:
+            with (directory / "prover.log").open("ab") as log:
+                process = subprocess.Popen(
+                    argv,
+                    cwd=directory,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except OSError:
+            return None
+        self._write(
+            directory / "lease.json",
+            {"lease_id": lease_id, "repo": repo, "pid": process.pid, "argv": argv},
+        )
+        return process.pid
 
 
 def _stamp(dt: datetime | None = None) -> str:
@@ -133,6 +258,42 @@ def candidates(
             }
         )
     out.sort(key=lambda c: (c["created_at"], c["pr"]))
+    return out
+
+
+def draft_candidates(
+    steps: Iterable[ModelLandingDraftStep],
+    repo: str,
+    st: Mapping[str, Any],
+    passed: Mapping[str, Collection[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """The accepted drafts of ``repo`` owed a whole test run or a Lab line (OMN-27838).
+
+    A recorded FAIL or a live backoff holds either step; a recorded PASS holds the test run only, since the Lab
+    line is what follows it. A conflicting join is the heal node's and is never a candidate here."""
+    out: list[dict[str, Any]] = []
+    for s in steps:
+        short = s.pr.partition("/")[2]
+        if short.partition("#")[0] != repo or s.step is EnumLandingDraftStep.JOIN_BASE:
+            continue
+        k = key_of(short, s.head_sha)
+        if k in st["fails"] or k in st["backoff"]:
+            continue
+        if s.step is EnumLandingDraftStep.WHOLE_TESTS and (
+            k in st.get("passes", {})
+            or any(s.head_sha.startswith(x) for x in (passed or {}).get(short, ()))
+        ):
+            continue
+        out.append(
+            {
+                "pr": int(short.partition("#")[2]),
+                "short": short,
+                "head": s.head_sha,
+                "created_at": "",
+                "step": s.step.value,
+            }
+        )
+    out.sort(key=lambda c: c["pr"])
     return out
 
 
@@ -265,7 +426,10 @@ class HandlerPrLandingLabProver:
         for repo in request.lab_repos:
             if repo in st["leases"] or repo in skip:
                 continue
-            cands = candidates(prs, repo, st, pending, queued, passed)
+            cands = [
+                *candidates(prs, repo, st, pending, queued, passed),
+                *draft_candidates(request.draft_steps, repo, st, passed),
+            ]
             if not cands:
                 continue
             for c in cands:  # the planner proves a risky or lab:solo PR alone
@@ -349,6 +513,7 @@ __all__ = [
     "KILL_GRACE_S",
     "PROVER_DEADLINE_S",
     "SCHEMA",
+    "DetachedLabProverPort",
     "HandlerPrLandingLabProver",
     "LabProverPort",
     "candidates",

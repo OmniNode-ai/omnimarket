@@ -20,11 +20,15 @@ pull-request records of the pull requests in the tick's facts.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
+import subprocess
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.models.landing_controller_carry import (
     ModelLandingControllerCarry,
@@ -33,12 +37,20 @@ from omnimarket.models.landing_controller_carry import (
 from omnimarket.models.landing_decision import (
     EnumLandingPrState,
     EnumLandingSuspension,
+    EnumLandingWholeTestsState,
     EnumLivenessRead,
     ModelLandingControllerState,
     ModelLandingExternalJudged,
     ModelLandingFacts,
     ModelLandingLivenessFacts,
     ModelLandingPrFacts,
+    ModelLandingWholeTestsFact,
+)
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+)
+from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
+    is_accepted_binding,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.adapters.merged_tree_check import (
     MergedTreeReader,
@@ -53,6 +65,9 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_ports im
     InMemoryLandingSnapshotPublisher,
     InMemoryLandingTickRecorder,
     InMemoryLandingWriteFactsSource,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_sources import (
+    resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_snapshot import (
     EnumSnapshotFailureReason,
@@ -104,6 +119,90 @@ def fill_write_facts(
             run_ids += 1
         prs.append(pr.model_copy(update=update))
     return facts.model_copy(update={"prs": tuple(prs)}), node_ids, run_ids
+
+
+def _clone_read(clone: Path, limit: float | None, *args: str) -> str | None:
+    """One local git read in a clone under the overlay's pass limit; None when it cannot be made."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(clone), *args],
+            capture_output=True,
+            text=True,
+            timeout=limit,
+            check=False,
+            env=scrub_git_location_env({}),
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def head_is_accepted(clone: Path, head: str, limit: float | None) -> bool:
+    """Whether every ticket contract the head changes carries a second lane's acceptance of every delivered label.
+
+    The contracts are those that differ from the clone's default branch since the merge base. None changed, or
+    any one unreadable, is not accepted.
+    """
+    changed = _clone_read(
+        clone,
+        limit,
+        "diff",
+        "--name-only",
+        f"origin/HEAD...{head}",
+        "--",
+        "contracts/",
+    )
+    paths = (changed or "").split()
+    for path in paths:
+        text = _clone_read(clone, limit, "show", f"{head}:{path}")
+        try:
+            contract = yaml.safe_load(text) if text is not None else None
+        except yaml.YAMLError:
+            return False
+        if not isinstance(contract, dict):
+            return False
+        records = [
+            record
+            for item in contract.get("dod_evidence") or ()
+            if isinstance(item, dict)
+            for record in item.get("ac_bindings") or ()
+        ]
+        context = contract.get("context")
+        provenance = (
+            context.get("ac_binding_provenance") if isinstance(context, dict) else None
+        )
+        if isinstance(provenance, dict):
+            records += [r for each in provenance.values() for r in each or ()]
+        accepted = {
+            str(record.get("label", "")).upper()
+            for record in records
+            if isinstance(record, dict) and is_accepted_binding(record)
+        }
+        delivers = {label.upper() for label in contract_delivers(contract)}
+        if not delivers or not delivers <= accepted:
+            return False
+    return bool(paths)
+
+
+def whole_tests_of(
+    state: Mapping[str, Any], pr: str, head: str
+) -> ModelLandingWholeTestsFact:
+    """The whole test run of one head, as the lab prover's state records it (OMN-27838)."""
+    short = pr.partition("/")[2]
+    key = f"{short}@{head}"
+    if any(
+        list(member) == [short, head]
+        for lease in (state.get("leases") or {}).values()
+        for member in lease.get("members") or ()
+    ):
+        found = EnumLandingWholeTestsState.RUNNING
+    elif key in (state.get("passes") or {}):
+        found = EnumLandingWholeTestsState.PASSED
+    elif key in (state.get("fails") or {}):
+        found = EnumLandingWholeTestsState.FAILED
+    else:
+        found = EnumLandingWholeTestsState.NOT_RUN
+    return ModelLandingWholeTestsFact(head_sha=head, state=found)
 
 
 # What the PR watcher's state cannot give and the old controller's facts carry (OMN-23665): the
@@ -310,6 +409,44 @@ class HandlerPrLandingSnapshot:
         policy = facts.policy.model_copy(update={"merged_tree_read_expected": True})
         return facts.model_copy(update={"prs": tuple(prs), "policy": policy})
 
+    def _lab_state(self) -> Mapping[str, Any] | None:
+        """The lab prover's state the overlay names; None, never empty, when it cannot be read."""
+        path = self._overlay.controller_lab_state_path
+        if path is None:
+            return None
+        try:
+            state = json.loads(resolve_path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(state, dict) or not isinstance(state.get("leases"), dict):
+            return None
+        return state
+
+    def _fill_draft_reads(self, facts: ModelLandingFacts) -> ModelLandingFacts:
+        """Fill each open draft's accepted head and whole test run (OMN-27838); a read not made leaves it unread."""
+        root = self._overlay.merged_tree_clone_root
+        lab = self._lab_state()
+        prs: list[ModelLandingPrFacts] = []
+        for pr in facts.prs:
+            if (
+                pr.state is EnumLandingPrState.OPEN
+                and EnumLandingSuspension.DRAFT in pr.suspensions
+            ):
+                update: dict[str, object] = {}
+                if root is not None:
+                    clone = (
+                        resolve_path(root) / pr.pr.partition("/")[2].partition("#")[0]
+                    )
+                    if head_is_accepted(
+                        clone, pr.head_sha, self._overlay.pass_limit_seconds
+                    ):
+                        update["reading_accepted_head"] = pr.head_sha
+                if lab is not None:
+                    update["whole_tests"] = whole_tests_of(lab, pr.pr, pr.head_sha)
+                pr = pr.model_copy(update=update)
+            prs.append(pr)
+        return facts.model_copy(update={"prs": tuple(prs)})
+
     def handle(
         self, request: ModelLandingSnapshotRequest
     ) -> ModelLandingSnapshotResult:
@@ -370,6 +507,7 @@ class HandlerPrLandingSnapshot:
                 f"liveness read: {type(exc).__name__}: {str(exc)[:200]}",
             )
         filled = self._fill_merged_tree(filled)
+        filled = self._fill_draft_reads(filled)
         provenance = f"{self._facts_source.name}+{self._write_source.name}"
         if carry is not None and self._controller_source is not None:
             provenance += f"+{self._controller_source.name}"

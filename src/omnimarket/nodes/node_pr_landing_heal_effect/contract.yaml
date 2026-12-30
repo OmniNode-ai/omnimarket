@@ -10,9 +10,9 @@ node_type: EFFECT_GENERIC
 runtime_profiles: [effects]
 contract_version:
   major: 1
-  minor: 0
+  minor: 1
   patch: 0
-node_version: 1.0.0
+node_version: 1.1.0
 description: >
   Union-heal each conflicted product PR whose only conflicts are its append-only ticket contracts, before the
   landing decision: one heal per head, a head that made no progress backing off 3, 6, 12 ... ticks, a head a lane or
@@ -82,7 +82,7 @@ descriptor:
   idempotent: true
   timeout_ms: 5400000
 invariants:
-  - Heal only open, in-scope, non-draft product PRs that are not red, at the head the tick read; the caller picks the targets.
+  - Heal only open, in-scope product PRs that are not red, at the head the tick read; the caller picks the targets, and a draft is one only as a planned join of a conflicting head (draft_steps, OMN-27838).
   - A conflict outside contracts/*.yaml is refused before any push; it stays the conflict worker's.
   - A head that made no progress backs off N, 2N, 4N ticks up to a cap and is tried again when it moves.
   - The first heal of a tick always starts; heals past the tick budget are deferred.

@@ -56,6 +56,26 @@ class ModelBusTickLeaseOverlay(BaseModel):
         return self
 
 
+class ModelBusTickDraftStepsOverlay(BaseModel):
+    """Where this host's pass hands an accepted draft's planned steps (OMN-27838).
+
+    Paths take ``~``. ``lab_root`` holds the lab prover's state (``state.json``, which the
+    snapshot step's ``controller_lab_state_path`` names) and its job directories. ``prover_argv`` is the prover
+    program; the pass appends ``--job-dir <dir>``. The pass runs as a systemd unit, which ends every process of its
+    control group, so on such a host the argv starts the prover in a scope of its own.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repos_root: str = Field(..., min_length=1)
+    lab_root: str = Field(..., min_length=1)
+    lab_repos: tuple[str, ...] = Field(..., min_length=1)
+    prover_argv: tuple[str, ...] = Field(..., min_length=1)
+    ledger_path: str = Field(..., min_length=1)
+    # how long an overdue prover has after SIGTERM before SIGKILL
+    kill_wait_seconds: float = Field(..., ge=0)
+
+
 class ModelBusTickOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -80,6 +100,8 @@ class ModelBusTickOverlay(BaseModel):
     request_max_age_seconds: int = Field(..., ge=1)
     request_tail_records: int = Field(..., ge=1)
     lease: ModelBusTickLeaseOverlay
+    # absent: the pass hands no draft step over
+    draft_steps: ModelBusTickDraftStepsOverlay | None = None
 
     @model_validator(mode="after")
     def _broker_named(self) -> ModelBusTickOverlay:
@@ -98,6 +120,7 @@ class ModelBusTickOverlay(BaseModel):
 __all__: list[str] = [
     "OVERLAY_ID",
     "EnumBusTickBackend",
+    "ModelBusTickDraftStepsOverlay",
     "ModelBusTickLeaseOverlay",
     "ModelBusTickOverlay",
 ]

@@ -11,7 +11,8 @@ patterns are re-exported for the tick's act-mode writer and the snapshot step, w
 read the per-PR write facts (OMN-23409). The CI, merge state, pull request state and red class
 enums are re-exported for the watcher facts node, which writes them from the PR watcher's state
 (OMN-23507). The liveness fact and its read enum are re-exported for the liveness read node, which
-writes the fact the decision reads (OMN-23529). The Lab line fact is re-exported for the watcher facts node, which reads the newest
+writes the fact the decision reads (OMN-23529). The draft step and whole test run facts are re-exported for the
+snapshot, heal and lab prover nodes (OMN-27838). The Lab line fact is re-exported for the watcher facts node, which reads the newest
 Lab line into it (OMN-26736).
 """
 
@@ -20,14 +21,20 @@ from __future__ import annotations
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingActionKind,
     EnumLandingCi,
+    EnumLandingDraftStep,
     EnumLandingMergeState,
     EnumLandingPrState,
     EnumLandingRedClass,
     EnumLandingSuspension,
+    EnumLandingWholeTestsState,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     ModelLandingAction,
     ModelLandingDecision,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_draft_step import (
+    ModelLandingDraftStep,
+    ModelLandingWholeTestsFact,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
     ModelLandingCauseOwner,
@@ -58,16 +65,19 @@ __all__ = [
     "SHA_PATTERN",
     "EnumLandingActionKind",
     "EnumLandingCi",
+    "EnumLandingDraftStep",
     "EnumLandingMergeState",
     "EnumLandingPrState",
     "EnumLandingRedClass",
     "EnumLandingSuspension",
+    "EnumLandingWholeTestsState",
     "EnumLivenessRead",
     "ModelLandingAction",
     "ModelLandingCauseOwner",
     "ModelLandingCauseRelease",
     "ModelLandingControllerState",
     "ModelLandingDecision",
+    "ModelLandingDraftStep",
     "ModelLandingExternalJudged",
     "ModelLandingFacts",
     "ModelLandingLabLineFact",
@@ -75,4 +85,5 @@ __all__ = [
     "ModelLandingPrFacts",
     "ModelLandingSharedCheckVerdict",
     "ModelLandingUpdateNoNewCommits",
+    "ModelLandingWholeTestsFact",
 ]

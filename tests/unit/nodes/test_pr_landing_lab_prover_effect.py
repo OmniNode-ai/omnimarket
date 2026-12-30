@@ -10,7 +10,13 @@ and detail the controller logged, with the lease written before the spawn and th
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +24,7 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover import (
+    DetachedLabProverPort,
     HandlerPrLandingLabProver,
 )
 from omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover import (
@@ -282,3 +289,135 @@ def test_a_live_prover_past_its_deadline_and_grace_is_killed_and_kept_live() -> 
     assert [(o.kind, o.outcome) for o in out.outcomes] == [("lab_kill", "killed")]
     assert out.live == ["omnimarket"]
     assert "omnimarket" in out.next_state["leases"]
+
+
+# The adapter the landing pass registers: one detached prover process per lease (OMN-27838).
+
+
+def _port(
+    tmp_path: Path, body: str = "", *, wait: float = 1.0
+) -> DetachedLabProverPort:
+    program = tmp_path / "prover.py"
+    program.write_text(body)
+    return DetachedLabProverPort(
+        tmp_path / "lab", [sys.executable, str(program)], kill_wait_seconds=wait
+    )
+
+
+def _write_lease(tmp_path: Path, text: str) -> None:
+    directory = tmp_path / "lab" / "workers" / "000001"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "lease.json").write_text(text)
+
+
+def _until(done: Any) -> None:
+    deadline = time.monotonic() + 30
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+SLEEPS = "import time\ntime.sleep(60)\n"
+# Says it is up only once SIGTERM is ignored, so the test never signals it before that.
+IGNORES_TERM = """
+import pathlib, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+pathlib.Path("up").write_text("")
+time.sleep(60)
+"""
+
+
+def test_the_adapter_refuses_a_state_that_is_no_object(tmp_path: Path) -> None:
+    port = _port(tmp_path)
+    assert port.load_state() == {}
+    port.save_state({"fails": {}})
+    assert port.load_state() == {"fails": {}}
+    (tmp_path / "lab" / "state.json").write_text("[]")
+    with pytest.raises(ValueError, match="not an object"):
+        port.load_state()
+
+
+@pytest.mark.parametrize("text", [None, "{", "{}", '{"pid": null}'])
+def test_a_lease_with_no_readable_process_is_not_alive(
+    tmp_path: Path, text: str | None
+) -> None:
+    port = _port(tmp_path)
+    if text is not None:
+        _write_lease(tmp_path, text)
+    assert port.probe(1) == (False, False)
+    assert port.read_result(1) is None
+    assert port.kill(1) == {"termed": [], "killed": []}
+
+
+def test_a_prover_runs_in_its_own_session_and_is_stopped(tmp_path: Path) -> None:
+    port = _port(tmp_path, SLEEPS)
+    pid = port.spawn(1, "omnimarket", {"candidates": []})
+    assert pid is not None
+    try:
+        assert os.getsid(pid) == pid
+        assert port.probe(1) == (True, True)
+        assert port.kill(1) == {"termed": [pid], "killed": []}
+        assert port.probe(1) == (False, False)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_a_prover_that_ignores_the_stop_is_killed(tmp_path: Path) -> None:
+    port = _port(tmp_path, IGNORES_TERM, wait=0.2)
+    pid = port.spawn(1, "omnimarket", {})
+    assert pid is not None
+    try:
+        _until((tmp_path / "lab" / "workers" / "000001" / "up").exists)
+        assert port.kill(1) == {"termed": [pid], "killed": [pid]}
+        _until(lambda: port.probe(1) == (False, False))
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_an_ended_prover_is_collected_and_not_alive(tmp_path: Path) -> None:
+    port = _port(tmp_path, "")
+    assert port.spawn(1, "omnimarket", {}) is not None
+    _until(lambda: port.probe(1) == (False, False))
+    (tmp_path / "lab" / "workers" / "000001" / "result.json").write_text("{")
+    assert port.read_result(1) is None
+    port.mark_released(1, "2026-12-29T07:00:00Z")
+    released = tmp_path / "lab" / "workers" / "000001" / "released.json"
+    assert json.loads(released.read_text()) == {"at": "2026-12-29T07:00:00Z"}
+
+
+def test_a_reused_process_id_is_not_the_prover(tmp_path: Path) -> None:
+    other = subprocess.Popen([sys.executable, "-c", SLEEPS], start_new_session=True)
+    try:
+        _write_lease(tmp_path, json.dumps({"pid": other.pid}))
+        assert _port(tmp_path).probe(1) == (False, False)
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_group_of_another_user_is_not_the_prover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port = _port(tmp_path, SLEEPS)
+    pid = port.spawn(1, "omnimarket", {})
+    assert pid is not None
+
+    def refused(_pid: int, _signal: int) -> None:
+        raise PermissionError
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "killpg", refused)
+            assert port.probe(1) == (False, False)
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
+def test_a_prover_program_that_cannot_start_gives_no_process(tmp_path: Path) -> None:
+    port = DetachedLabProverPort(
+        tmp_path / "lab", [str(tmp_path / "absent")], kill_wait_seconds=0
+    )
+    assert port.spawn(1, "omnimarket", {}) is None

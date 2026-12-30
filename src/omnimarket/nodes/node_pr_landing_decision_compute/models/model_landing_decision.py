@@ -37,6 +37,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingOutcomeReason,
     EnumLandingResultKind,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_draft_step import (
+    ModelLandingDraftStep,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exhaustion_owner import (
     ModelLandingExhaustionOwner,
 )
@@ -493,6 +496,11 @@ class ModelLandingDecision(BaseModel):
     )
     gates: tuple[ModelLandingGateRow, ...] = Field(
         default=(), description="Every open gate-suspended PR, with its named gates."
+    )
+    draft_steps: tuple[ModelLandingDraftStep, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The one next step of each accepted, unheld draft that owes one (OMN-27838).",
     )
     land_skips: tuple[ModelLandingLandSkip, ...] = Field(
         default=(),

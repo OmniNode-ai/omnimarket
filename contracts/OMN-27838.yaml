@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 schema_version: 1.0.0
 ticket_id: OMN-27838
-title: A draft whose lane asked for a second reader gets one stored reading line from the lab fill
-summary: The plan step reads the ledger rows that ask for a second reader and loads one line per draft head
-  through the queue's own load. The other criteria of the ticket are delivered elsewhere or open.
+title: The landing decision plans the next step of a draft a second lane accepted
+summary: An accepted, unheld draft gets one next step at a time from the landing decision, the join of the
+  base, the whole test run or the Lab line. The other criteria of the ticket are delivered elsewhere or open.
 delivers:
-- AC8
+- AC9
+- AC10
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +23,14 @@ context:
     - label: AC8
       criterion_hash: sha256:961fc37e68aadb33351bdb6c8e7f888414f1a3ac6aee95caac0bdbde2a83e982
       proposed_by: lane=q-readerwhy27838-1445
+    dod-omn27838-ac9-accepted-draft-next-step:
+    - label: AC9
+      criterion_hash: sha256:96b60c1854e2ebabf2be9d6e98310852fee78d331590299deb08c2472527be49
+      proposed_by: lane=q-nextstep27838-0705-r1
+    dod-omn27838-ac10-draft-steps-act:
+    - label: AC10
+      criterion_hash: sha256:b0936ade73a3f27fea22c54bf58a601511399b598332b92685950302f454ecb4
+      proposed_by: lane=q-steps27838-0844
 requirements:
 - id: req-omn27838-second-reader-lines
   statement: A request for a second reader becomes a queued line without a session writing it.
@@ -33,6 +42,16 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: isolated: a queue plan pass that loads no second-reader line for a change that asked leaves the reason in what that pass returns (eligible, loaded, refused, held, unread or the failure), readable after the run has ended -- falsifier: a test under tests/nodes/node_lab_fill_temporal_effect whose pass fails to read its rows finds the reason in the returned result, failing at the merge base'
+- id: req-omn27838-accepted-draft-next-step
+  statement: An accepted draft gets its next step without an order.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: isolated: a draft with an accepted reading at its head and no hold gets its next step (join of the base, whole test run, Lab line) planned by the landing decision without an order, one step at a time and never the ready mark or the merge -- falsifier: uv run pytest tests -q -k accepted_draft_gets_its_next_step, failing at the merge base'
+- id: req-omn27838-draft-steps-act
+  statement: The snapshot fills an accepted draft's facts and a node acts on each planned step.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: isolated: the landing snapshot fills the facts the next step of an accepted draft needs and a node acts on each planned draft step, so the running system takes it without an order -- falsifier: uv run pytest tests/nodes/node_pr_landing_snapshot_effect/test_draft_steps_act_omn27838.py -q fails at the merge base, where nothing acts on a planned step, and passes on the change'
 evidence_requirements:
 - kind: tests
   description: Run the second-reader outcome tests.
@@ -40,6 +59,12 @@ evidence_requirements:
 - kind: tests
   description: Run the second-reader line tests.
   command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly
+- kind: tests
+  description: Run the next-step tests of the landing decision.
+  command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_accepted_draft_gets_its_next_step.py -q --no-cov -n 0 -p no:randomly
+- kind: tests
+  description: Run the tests of the snapshot fill and of the nodes that act on a draft step.
+  command: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_draft_steps_act_omn27838.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -84,4 +109,44 @@ dod_evidence:
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
       --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac8 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn27838-ac9-accepted-draft-next-step
+  description: The decision plans one step at a time for an accepted, unheld draft, and none otherwise.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_accepted_draft_gets_its_next_step.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27838-ac9-integration-proof
+  description: The same tests run through lab placement at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac9 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_accepted_draft_gets_its_next_step.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn27838-ac10-draft-steps-act
+  description: The snapshot fills the two facts and the heal and lab prover nodes take each planned step.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_draft_steps_act_omn27838.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27838-ac10-integration-proof
+  description: The same tests run through lab placement at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac10 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_draft_steps_act_omn27838.py -q --no-cov -n 0 -p no:randomly'
     cwd: .
