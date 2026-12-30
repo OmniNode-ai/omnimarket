@@ -726,6 +726,17 @@ def test_a_verdict_on_an_old_head_leaves_the_new_head_asking(
     assert lines == [case.name()]
 
 
+def test_a_readers_ready_of_an_old_head_keeps_the_writers_request(
+    tmp_path: Path,
+) -> None:
+    case = _Case(tmp_path)
+    case.rows += [
+        case.claim("q-rd7-0605", hours=2),
+        case.ending("q-rd7-0605", head="0" * 40, hours=1),
+    ]
+    assert case.plan() == [case.name()]
+
+
 def _tick(
     case: _Case,
     *,
