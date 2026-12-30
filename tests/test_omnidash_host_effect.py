@@ -1388,3 +1388,74 @@ def test_omnidash_host_store_declaration_is_all_or_nothing(tmp_path: Path) -> No
             settings_bootstrap_file="relative.bootstrap",
             store_env_command=("/usr/bin/python3",),
         )
+
+
+# -- serve mode: settings come from the settings store, not an env file (OMN-27050) ------------
+def test_omnidash_host_serve_unit_with_store_names_carries_no_environment_file_line(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path,
+        env_files=[],
+        store_names=["OMNIDASH_DATA_SOURCE"],
+        registry_root=str(tmp_path / "registry"),
+    )
+    service = render_units(
+        load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    # An EnvironmentFile line added to the renderer for a store row turns this assertion red.
+    assert "EnvironmentFile" not in service
+    assert ".env" not in service.replace("/.omnibase/.env", "")
+
+
+def test_omnidash_host_install_writes_no_declared_env_file_for_a_store_row(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path,
+        env_files=[],
+        store_names=["OMNIDASH_DATA_SOURCE"],
+        registry_root=str(tmp_path / "registry"),
+    )
+    assert declared_env_file_of(host) == ""
+
+
+def test_omnidash_host_install_restarts_the_active_unit_when_it_moves_to_the_store(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path,
+        env_files=[],
+        build_root=str(tmp_path / "root"),
+        status_path=str(tmp_path / "root" / "status.json"),
+        store_names=["OMNIDASH_DATA_SOURCE"],
+        registry_root=str(tmp_path / "registry"),
+    )
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        out = {"show-user": "Linger=yes", "is-active": "active"}.get(
+            argv[1] if argv[0] == "loginctl" else argv[2], "enabled"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    installer = OmnidashHostInstaller(
+        schedule=load_schedule(),
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "o.yaml",
+        run=run,
+        fetch=lambda _url: b"",
+    )
+    node_dir = Path(host.tools_root) / node_archive(host) / "bin"
+    node_dir.mkdir(parents=True)
+    (node_dir / "node").write_text("")
+    first = installer.install(host.name)
+    assert first.exit_code == 0, first.stderr
+    assert not list((tmp_path / "root").glob("*.env"))
+    restarts = [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+    assert len(restarts) == 1
+    calls.clear()
+    assert installer.install(host.name).exit_code == 0
+    assert [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]] == []

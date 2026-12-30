@@ -21,11 +21,23 @@ import sys
 from pathlib import Path
 
 import pytest
+from omnibase_infra.nodes.node_setup_local_provision_effect import (
+    runtime_host_store_env as host_store,
+)
 
+from omnimarket.models.model_omnidash_host import ModelOmnidashHostRow
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     HandlerRegistryUnits,
     load_units,
 )
+from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_install import (
+    load_schedule,
+    render_units,
+)
+from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
+    serve_candidate,
+)
+from tests import test_omnidash_host_effect as dash
 from tests.nodes.conftest import (
     installer_default_overlays_root as installer_default_overlays_root,
 )
@@ -349,3 +361,147 @@ def test_the_program_starts_only_when_every_name_is_answered(
     assert (done.returncode == 0) is starts
     if starts:
         assert "CLAUDE_CODE_OAUTH_TOKEN" in marker.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# OMN-27050: the omnidash serve unit starts through the reader, no env file.
+# --------------------------------------------------------------------------
+
+_DASH_NAMES = ("OMNIDASH_DATA_SOURCE", "OMNIDASH_SECRET_STORE_PATH")
+_DASH_IDENTITY = (
+    "INFISICAL_ADDR=http://store.invalid:8880\n"
+    "INFISICAL_PROJECT_ID=00000000-0000-4000-8000-000000000000\n"
+    "INFISICAL_ENVIRONMENT_SLUG=dev\n"
+    "INFISICAL_CLIENT_ID=synthetic-id\n"
+    "INFISICAL_CLIENT_"
+    "SECRET=placeholder\n"
+)
+
+
+def _dash_row(tmp_path: Path, **extra: object) -> ModelOmnidashHostRow:
+    values: dict[str, object] = {
+        "mode": "serve",
+        "serve_ref": "a" * 40,
+        "store_names": list(_DASH_NAMES),
+        "registry_root": str(tmp_path / "registry"),
+    }
+    values.update(extra)
+    return dash.row(tmp_path, **values)
+
+
+def _dash_service(tmp_path: Path) -> str:
+    return render_units(
+        load_schedule(),
+        _dash_row(tmp_path),
+        overlay_path=tmp_path / "o.yaml",
+        home=tmp_path / "home",
+    )[0]
+
+
+def _dash_exec_words(service: str) -> list[str]:
+    (line,) = [x for x in service.splitlines() if x.startswith("ExecStart=")]
+    return shlex.split(line.removeprefix("ExecStart="))
+
+
+def test_the_omnidash_unit_declares_no_environment_file(tmp_path: Path) -> None:
+    service = _dash_service(tmp_path)
+    assert "EnvironmentFile" not in service
+    assert ".declared.env" not in service
+
+
+def test_the_omnidash_unit_names_its_settings_as_store_keys(tmp_path: Path) -> None:
+    schedule = load_schedule()
+    words = _dash_exec_words(_dash_service(tmp_path))
+    assert words[0] == schedule.store_interpreter
+    assert words[1] == f"{tmp_path}/registry/{schedule.store_reader}"
+    assert words[1].endswith("/runtime_host_store_env.py")
+    assert words[2] == f"{tmp_path}/home/{schedule.store_identity_file}"
+    split = words.index("--")
+    assert words[3:split] == [
+        "--folder",
+        "/shared/env",
+        "--timeout-seconds",
+        "10",
+        *(f"{name}=HOST_A_OMNIDASH_{name}" for name in _DASH_NAMES),
+    ]
+    assert words[split + 1].endswith(f"/{schedule.serve_runner}")
+    assert words[split + 2 :] == [schedule.serve_entry]
+
+
+def test_the_omnidash_unit_starts_nothing_when_a_name_is_unanswered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The rendered ExecStart words, run through the reader the unit names."""
+    words = _dash_exec_words(_dash_service(tmp_path))
+    identity = tmp_path / "bootstrap.env"
+    identity.write_text(_DASH_IDENTITY, encoding="utf-8")
+    argv = [str(identity), *words[3:]]
+    held = {f"HOST_A_OMNIDASH_{name}": f"synthetic-{name}" for name in _DASH_NAMES}
+    started: list[dict[str, str]] = []
+
+    def call(
+        method: str,
+        url: str,
+        headers: object,
+        body: bytes | None,
+        timeout: float,
+    ) -> dict[str, object]:
+        if url.endswith("/api/v1/auth/universal-auth/login"):
+            return {"access" + "Token": "t"}
+        key = url.split("/api/v3/secrets/raw/", 1)[1].split("?", 1)[0]
+        if key not in held:
+            raise OSError("store answered HTTP 404")
+        return {"secret": {"secretKey": key, "secretValue": held[key]}}
+
+    def execute(command: object, environ: dict[str, str]) -> int:
+        started.append(dict(environ))
+        return 0
+
+    monkeypatch.setattr(host_store, "_call", call)
+    monkeypatch.setattr(host_store, "_exec", execute)
+    assert host_store.main(argv, environ={}) == 0
+    assert started == [{name: f"synthetic-{name}" for name in _DASH_NAMES}]
+    assert "synthetic-OMNIDASH" not in capsys.readouterr().err
+
+    started.clear()
+    del held["HOST_A_OMNIDASH_OMNIDASH_DATA_SOURCE"]
+    assert host_store.main(argv, environ={}) == 1
+    assert started == []
+    assert "HOST_A_OMNIDASH_OMNIDASH_DATA_SOURCE" in capsys.readouterr().err
+
+
+def test_the_omnidash_health_candidate_starts_through_the_reader_on_the_scratch_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A candidate with no settings would fail every health check and freeze the served build."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    schedule = load_schedule()
+    argv, env = serve_candidate(_dash_row(tmp_path), schedule, tmp_path / "build")
+    unit = _dash_exec_words(_dash_service(tmp_path))
+    split = unit.index("--")
+    assert argv[: split + 1] == unit[: split + 1]
+    assert argv[split + 1 :] == [
+        str(tmp_path / "build" / schedule.serve_runner),
+        schedule.serve_entry,
+    ]
+    assert env["PORT"] == "18081"
+
+
+@pytest.mark.parametrize(
+    ("extra", "refusal"),
+    [
+        ({"env_files": ["/srv/a.env"]}, "store_names replace env_files"),
+        ({"env": {"OMNIDASH_DATA_SOURCE": "http"}}, "store_names replace env_files"),
+        ({"registry_root": ""}, "registry_root"),
+        ({"store_names": ["A", "A"]}, "twice"),
+        ({"store_names": ["PORT"]}, "row's port"),
+        ({"store_names": ["a=b"]}, "malformed"),
+    ],
+)
+def test_an_omnidash_store_row_that_could_carry_a_file_or_value_is_refused(
+    tmp_path: Path, extra: dict[str, object], refusal: str
+) -> None:
+    with pytest.raises(ValueError, match=refusal):
+        _dash_row(tmp_path, **extra)
