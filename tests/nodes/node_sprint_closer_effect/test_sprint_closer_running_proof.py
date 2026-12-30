@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -307,7 +309,7 @@ def test_unreadable_repository_still_holds(
         if clone.name == slow:
             raise subprocess.TimeoutExpired(["git", *args], timeout=1)
         result = real_git(clone, *args)
-        if result.returncode == 0:
+        if args[0] == "log" and result.returncode == 0:
             successful.append(clone.name)
         return result
 
@@ -324,6 +326,93 @@ def test_unreadable_repository_still_holds(
     assert (
         f"not read: the merges of {', '.join(unread)} were not read" in ruling.missing
     )
+
+
+def _inside_parent_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """The listed folders of ``_repository_scope`` with a registry root that is itself
+    a repository, whose own log does not name the ticket."""
+    world = _repository_scope(tmp_path, monkeypatch)
+    sha = _commit(world.home, "parent work")
+    _git(world.home, "update-ref", "refs/remotes/origin/dev", sha)
+    return world
+
+
+def _empty_folder(folder: Path) -> None:
+    folder.mkdir()
+
+
+def _empty_git_folder(folder: Path) -> None:
+    (folder / ".git").mkdir(parents=True)
+
+
+def _damaged_head(folder: Path) -> None:
+    _git(folder.parent, "init", "-q", folder.name)
+    (folder / ".git" / "HEAD").write_text("damaged", encoding="utf-8")
+
+
+def _assert_only_unread(world: World, name: str) -> None:
+    overlay = load_scope_overlay(world.scope_path)
+    reader = RepositoryMergeReader(world.home, overlay)
+    found = reader.merges_by_repository(TICKET)
+    assert reader.unread_repositories == (name,)
+    assert found == {world.clone.name: (str(world.clone), world.sha)}
+    ruling = _ruling(world)
+    assert not ruling.may_close
+    assert f"not read: the merges of {name} were not read" in ruling.missing
+
+
+@pytest.mark.parametrize("broken", [_empty_folder, _empty_git_folder, _damaged_head])
+def test_unreadable_repository_still_holds_a_folder_that_is_no_clone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: Callable[[Path], None],
+) -> None:
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    folder = world.home / "project-2"
+    shutil.rmtree(folder)
+    broken(folder)
+    _assert_only_unread(world, "project-2")
+
+
+@pytest.mark.parametrize("answer", ["times out", "fails"])
+def test_unreadable_repository_still_holds_when_its_root_is_not_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """The question whether the folder is a clone's own root gets no answer, though
+    the log of the folder could be read."""
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    real_git = RepositoryMergeReader._git
+
+    def read(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if clone.name == "project-11" and "--show-cdup" in args:
+            if answer == "times out":
+                raise subprocess.TimeoutExpired(["git", *args], timeout=1)
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal")
+        return real_git(clone, *args)
+
+    monkeypatch.setattr(RepositoryMergeReader, "_git", staticmethod(read))
+    _assert_only_unread(world, "project-11")
+
+
+@pytest.mark.parametrize("shape", ["worktree", "link"])
+def test_every_listed_repository_is_read_through_a_worktree_or_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    real = tmp_path / "real"
+    world.clone.rename(real)
+    if shape == "worktree":
+        _git(real, "worktree", "add", "-q", "--detach", str(world.clone))
+        assert (world.clone / ".git").is_file()
+    else:
+        world.clone.symlink_to(real, target_is_directory=True)
+    reader = RepositoryMergeReader(world.home, load_scope_overlay(world.scope_path))
+    assert reader.merges_by_repository(TICKET) == {
+        world.clone.name: (str(world.clone), world.sha)
+    }
+    assert reader.unread_repositories == ()
+    ruling = _ruling(world)
+    assert ruling.may_close, ruling.missing
 
 
 @pytest.mark.parametrize(

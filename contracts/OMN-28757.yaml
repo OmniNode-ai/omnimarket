@@ -46,6 +46,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q -k unreadable_repository_still_holds
         cwd: .
+  - id: dod-omn28757-folder-that-is-no-clone
+    description: An empty or damaged clone folder inside a parent repository is named as unread and holds the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q -k folder_that_is_no_clone
+        cwd: .
   - id: dod-omn28757-integration-proof
     description: Exercise the reader and closeout ruling at the pushed revision on a lab worker.
     source: manual

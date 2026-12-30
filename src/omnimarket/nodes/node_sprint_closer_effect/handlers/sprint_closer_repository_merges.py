@@ -10,6 +10,7 @@ reuses its clone and log reads, one read for each listed repository.
 from __future__ import annotations
 
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
@@ -33,18 +34,20 @@ class RepositoryMergeReader(GitCloneMergeReader):
         the newest of them first.
 
         ``unread_repositories`` then names every repository not read: one with no
-        clone, one whose log failed and one whose read passed its time limit.
+        clone of its own (git would answer for a repository around the folder),
+        one whose log failed and one whose read passed its time limit.
         """
         held: list[tuple[int, str, str, Path]] = []
         unread: list[str] = []
         for repository in self._overlay.pr_repositories:
             clone = clone_path(self._home, repository)
             index = None
-            if clone.is_dir():
-                try:
+            with suppress(subprocess.TimeoutExpired):
+                # A missing folder fails here; in a folder that is no clone of its
+                # own, git climbs to a repository around it and prints the path up.
+                root = self._git(clone, "rev-parse", "--show-cdup")
+                if not (root.returncode or root.stdout.strip()):
                     index = self._index(clone, f"origin/{repository.default_branch}")
-                except subprocess.TimeoutExpired:
-                    index = None
             if index is None:
                 unread.append(repository.name)
             elif ticket_id in index:
