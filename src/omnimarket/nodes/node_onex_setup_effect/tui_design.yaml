@@ -1865,7 +1865,7 @@ words:
   privacy_cloud: "OmniNode Cloud{where}"
   privacy_and: "{some} and {last}"
   privacy_files: "Files  Only those you name with @, and what a model reads in this project. Never .env files or SSH keys"
-  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes to its own provider, and to the cloud only if you say yes"
+  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider, and to the cloud if you say yes"
   privacy_history: "History  Stays here, in {folders}, readable only by you."
   privacy_history_chosen: "Each task's events are also kept in {folder}."
   privacy_history_events: "Each task's events also go to your message server {server}."

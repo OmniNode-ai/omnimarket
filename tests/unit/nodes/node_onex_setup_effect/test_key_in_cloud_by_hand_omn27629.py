@@ -458,5 +458,5 @@ async def test_w10_privacy_says_that_a_yes_sends_a_key_to_the_cloud() -> None:
         await sup.command(pilot, "privacy")
         await _until(pilot, lambda: "Keys Stay here" in _seen(app))
         assert (
-            "Each goes to its own provider, and to the cloud only if you say yes"
+            "Each goes only to its own provider, and to the cloud if you say yes"
         ) in _seen(app), _seen(app)
