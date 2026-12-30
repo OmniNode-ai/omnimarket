@@ -20,6 +20,26 @@ requirements:
         statement: "AC1: an ordered list of single-handler layout requests gives one node with every handler, its shared records, enums, protocols, exports and documents, the same bytes on two runs, and a list of one gives exactly what the layout program gives"
       - id: AC2
         statement: "AC2: two members that give one class name with different text, one class at two places, one handler or operation twice, or a member that is refused end in a refusal that names the place and both members, with no file"
+context:
+  ac_binding_provenance:
+    dod-omn28784-joined-node:
+      - label: AC1
+        criterion_hash: ac07af4f00dd9c8e2bcd22645e97d4a089ac135224c368681ca09ba71d7aff5e
+        proposed_by: lane=q-rsd-joinframesbuild-1525
+        accepted_by: lane=q-rsd-joinframesread3-2255
+        accepted_at: "2026-12-30T23:13:00Z"
+    dod-omn28784-refusals:
+      - label: AC2
+        criterion_hash: 0d43dc81bcbd651af2e059af714f2d577e3d60240ec7da30cd4a1e403c0577a0
+        proposed_by: lane=q-rsd-joinframesbuild-1525
+        accepted_by: lane=q-rsd-joinframesread3-2255
+        accepted_at: "2026-12-30T23:13:00Z"
+    dod-omn28784-joined-facts:
+      - label: AC1
+        criterion_hash: ac07af4f00dd9c8e2bcd22645e97d4a089ac135224c368681ca09ba71d7aff5e
+        proposed_by: lane=q-rsd-joindocs-1700
+        accepted_by: lane=q-rsd-joinframesread3-2255
+        accepted_at: "2026-12-30T23:13:00Z"
 evidence_requirements:
   - kind: tests
     description: Run the frame node's tests.
