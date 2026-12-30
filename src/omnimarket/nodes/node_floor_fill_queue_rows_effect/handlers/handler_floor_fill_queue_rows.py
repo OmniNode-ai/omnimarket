@@ -78,13 +78,13 @@ class HandlerFloorFillQueueRows:
     def _live_store(self) -> ProtocolFloorStateStore:
         """The store the fill's settings name, or the refusal by name."""
         environ = process_environment()
-        overlay_id = str(node_contract(NODE)["store_settings_overlay"])
+        contract = node_contract(NODE)
         try:
             settings_store, _ = declared_source.resolve_declared_or_lane_store(
-                overlay_id, environ
+                str(contract["store_settings_overlay"]), environ
             )
             live = load_store_setting(
-                overlay_id,
+                str(contract["store_settings_overlay"]),
                 ModelFloorFillStoreRecord,
                 environ,
                 store=settings_store,

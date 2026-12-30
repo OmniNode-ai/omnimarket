@@ -1417,7 +1417,8 @@ def test_repair_order_a_restart_does_not_repeat_the_whole_attempt() -> None:
     assert run.state.whole_attempt == "rejected"
     assert run.state.bodies["line_total"] == _A
     run.state = ModelGenerationState.model_validate_json(run.state.model_dump_json())
-    _turns(run, more["line_total"], _B, _A, _B, _A)
+    # Alternating further would repeat a question, which ends the run instead (OMN-28619).
+    _turns(run, more["line_total"], _B, _A)
     assert len(_wholes(run)) == 1
 
 
@@ -3609,3 +3610,70 @@ def test_types_are_stated_and_checked_a_part_check_that_timed_out_is_nobodys() -
     assert not run.tests(out)
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.UNASSIGNED
+
+
+def test_only_unambiguous_missing_names_qualify_for_import_repair() -> None:
+    from omnimarket.models.function_generation import ModelCheckResult
+
+    permitted = {"Status": ("parts.status",), "Entry": ("parts.record",)}
+    names = set(permitted)
+    missing = ModelCheckResult(
+        check_id="one",
+        passed=False,
+        failure=EnumCheckFailure.ERROR,
+        error="NameError: name 'Status' is not defined\nmodule.py:7: NameError",
+    )
+    typing = ModelCheckResult(
+        check_id=TYPE_CHECK,
+        passed=False,
+        error='artifact.py:8: error: Name "Entry" is not defined  [name-defined]',
+    )
+    decide = reducer_module.missing_type_imports
+    assert decide((missing, typing, missing), permitted, names, False) == (
+        "from parts.record import Entry",
+        "from parts.status import Status",
+    )
+    assert not decide((missing,), permitted, names, True)
+    assert not decide((missing,), permitted, {"Entry"}, False)
+    assert not decide((missing,), {"Status": ("a", "b")}, names, False)
+    other = typing.model_copy(
+        update={"error": typing.error + "\nartifact.py:8: error: wrong type"}
+    )
+    assert not decide((missing, other), permitted, names, False)
+    wrong = missing.model_copy(update={"failure": EnumCheckFailure.ASSERTION})
+    assert not decide((typing, wrong), permitted, names, False)
+
+
+def test_token_budget_stops_a_whole_part_retry_at_equality() -> None:
+    run = Run()
+    request = run_request().model_copy(update={"token_budget": 1})
+    tasks = run.tasks(proofs(run, run.feed(request)))
+    for name in ("discounted", "cart_total"):
+        judged(run, tasks[name], RIGHT[name])
+    out = _turns(run, tasks["line_total"], _A, _B)
+    call = run.tasks(out)["line_total"]
+    charged = answer(call.correlation_id, _A).model_copy(
+        update={"prompt_tokens": 1, "total_tokens": 1}
+    )
+    (test,) = run.tests(run.feed(charged))
+    last = run.feed(run_tests(test))
+    assert not run.tasks(last)
+    assert not _wholes(run)
+    (ended,) = run.ended()
+    assert ended.outcome is EnumRunOutcome.UNFINISHED
+    assert ended.whole_attempt == "not_used"
+    assert ended.total_tokens_in == 1
+
+
+def test_refused_continuation_still_names_the_pass_and_budget() -> None:
+    run = Run(max_tries=None)
+    earlier = UUID(int=7)
+    request = run_request().model_copy(
+        update={"continues_run_id": earlier, "token_budget": 0}
+    )
+    out = run.feed(request)
+    assert not run.tasks(out)
+    assert not run.tests(out)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert (end.continues_run_id, end.token_budget) == (earlier, 0)

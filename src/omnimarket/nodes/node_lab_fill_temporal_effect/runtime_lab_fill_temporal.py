@@ -28,6 +28,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_ru
     StepRunner,
     run_step,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission import (
+    queue_argv,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
     ModelLabFillRunResult,
     ModelLabFillTemporalPlan,
@@ -41,7 +44,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     add_arguments,
     load_queue_config,
-    queue_argv,
     run_verb,
 )
 

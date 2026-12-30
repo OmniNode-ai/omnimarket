@@ -27,6 +27,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handov
     HandlerRsdHandoverCheck,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
+    EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
@@ -201,7 +202,10 @@ def _run(
 
 
 def _stops(result: ModelRsdHandoverCheckResult, missing: str) -> None:
-    assert result.line == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing}", result
+    assert (
+        result.line
+        == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing} owed=not-selected"
+    ), result
 
 
 def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
@@ -209,13 +213,18 @@ def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
 
 
 def _ready(result: ModelRsdHandoverCheckResult, note: str = "") -> None:
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [], result.notes
     said = [n for n in result.notes if NOTE in n or "approval" in n or "labels" in n]
     if note:
         assert any(note in n for n in said), result.notes
     else:
         assert said == [], result.notes
+
+
+def _unread(result: ModelRsdHandoverCheckResult, what: str) -> None:
+    assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result.line
+    assert what in result.why, result.why
 
 
 def test_delivers_differs_names_a_missing_label(
@@ -240,7 +249,7 @@ def test_delivers_differs_names_an_added_label_and_does_not_stop(
         contract=_contract(delivers='["AC1", "AC7"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == ["also delivers AC7, not given to this job"], result.notes
 
 
@@ -271,7 +280,7 @@ def test_delivers_differs_the_line_names_the_job_that_holds_an_extra_label(
         contract=_contract(delivers='["AC1", "AC7", "AC8"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [
         "also delivers AC7, AC8, not given to this job; AC7 is on the CLAIM of job-beta"
     ], result.notes
@@ -459,7 +468,7 @@ def test_delivers_differs_takes_a_real_incoming_approval(
     stored = _Stored([_claim("AC1,AC2", stored=True), _approval("AC1")])
     result = _run(tmp_path, monkeypatch, stored)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("approval" in note for note in result.notes), result.notes
 
 
@@ -512,15 +521,18 @@ def test_delivers_differs_does_not_judge_an_approval_it_cannot_tell_from_the_job
     )
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "not verifiable")
+    if login:
+        _ready(result, "not verifiable")
+    else:
+        _unread(result, "broker login")
 
 
-def test_delivers_differs_unread_rows_give_a_note_and_no_stop(
+def test_delivers_differs_unread_rows_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _run(tmp_path, monkeypatch, _Stored([], fail="no answer"))
 
-    _ready(result, "approvals not read")
+    _unread(result, "approvals not read")
 
 
 def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
@@ -532,13 +544,13 @@ def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
     _stops(result, "AC2")
 
 
-def test_delivers_differs_a_cut_off_answer_without_the_claim_is_not_judged(
+def test_delivers_differs_a_cut_off_answer_without_the_claim_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stored = _Stored([_claim("AC2", stored=True, lane="job-beta")], truncated=True)
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "no stored CLAIM")
+    _unread(result, "cut off before this job's CLAIM")
 
 
 @pytest.mark.parametrize(
@@ -716,7 +728,9 @@ def _job(
 
 
 def _passes_naming(result: ModelRsdHandoverCheckResult, *clauses: str) -> None:
-    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)), result
+    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)) + " owed=0", (
+        result
+    )
     assert re.search(r"\bdelivered\b|merged", result.line) is None
 
 
@@ -918,7 +932,11 @@ def test_delivers_differs_delivered_by_a_self_reference_through_the_program(
     )
 
     assert code == 1
-    assert capsys.readouterr().out.rstrip().endswith(f"{ITEM}missing=AC2")
+    assert (
+        capsys.readouterr()
+        .out.rstrip()
+        .endswith(f"{ITEM}missing=AC2 owed=not-selected")
+    )
 
 
 def test_delivers_differs_delivered_by_not_judged_beside_a_missing_label_still_stops(

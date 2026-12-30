@@ -31,6 +31,8 @@ class ModelConsumerGroupCensus(BaseModel):
     error: str = ""
     groups_reaped: int = Field(default=0, ge=0)
     reap_detail: str = ""
+    #: Alarms standing after this run: groups with no progress and listed groups over their lag bound.
+    groups_stalled: int = Field(default=0, ge=0)
 
 
 class ModelReapRules(BaseModel):

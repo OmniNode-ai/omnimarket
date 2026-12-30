@@ -31,6 +31,9 @@ import pytest
 import yaml
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.models.delegation.wire.model_quality_gate import (
+    NO_NAMED_TESTS_UNTESTED_REASON,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
@@ -38,7 +41,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
     DelegationProjectionWriter,
     HandlerCloudRunPrompt,
 )
-from omnimarket.projection.runner import BaseProjectionRunner
+from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 from tests.test_omn15359_ac3_replay_real_postgres import (
     local_postgres as _native_cluster,
 )
@@ -120,6 +123,45 @@ async def dsn(request: pytest.FixtureRequest) -> str | None:
 
 @pytest.mark.integration
 class TestOneRuntimeDeliveryWritesTheRow:
+    @pytest.mark.parametrize("sparse_first", [False, True])
+    async def test_untested_reason_survives_sparse_terminal(
+        self, dsn: str | None, sparse_first: bool
+    ) -> None:
+        correlation_id = str(uuid4())
+        completed = _real_delegation_completed_payload(
+            correlation_id=correlation_id, tenant_id="beta-business-proof"
+        )
+        sparse = dict(completed, failure_reason="completed")
+        del sparse["task_type"]
+        completed["task_type"] = "code_generation"
+        completed["rule_evaluations"] = [
+            {
+                "rule": "passes_existing_tests",
+                "enforcement": "scored",
+                "passed": False,
+                "detail": NO_NAMED_TESTS_UNTESTED_REASON,
+            }
+        ]
+        events = (sparse, completed) if sparse_first else (completed, sparse)
+        async with _provisioned_runner(dsn) as (runner, admin_conn, _schema):
+            for offset, event in enumerate(events):
+                assert await runner.project_event(
+                    runner._topic_delegation_completed,
+                    event,
+                    MessageMeta(partition=0, offset=offset, fallback_id=correlation_id),
+                )
+            row = await admin_conn.fetchrow(
+                "SELECT * FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert row is not None
+            assert row["task_type"] == "code_generation"
+            assert row["quality_gate_detail"] == NO_NAMED_TESTS_UNTESTED_REASON
+            assert row["terminal_ok"] is True
+            assert row["content_verdict"] == "undetermined"
+            assert row["quality_gate_passed"] is None
+            assert row["actual_score"] is None
+
     async def test_a_delivery_through_the_writer_stores_a_delegation_row(
         self, dsn: str | None, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -74,11 +74,13 @@ def runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
             _NODE: {"answer_timeout_seconds": 2.0},
         }
     )
-    monkeypatch.setattr(
-        declared_source,
-        "resolve_declared_or_lane_store",
-        lambda *_a: (settings, False),
-    )
+    sources: list[str] = []
+
+    def resolve(overlay_id: str, *_a: object) -> tuple[_SettingsStore, bool]:
+        sources.append(overlay_id)
+        return settings, False
+
+    monkeypatch.setattr(declared_source, "resolve_declared_or_lane_store", resolve)
     # A marker, not a connection string.
     monkeypatch.setenv(_DSN_ENV, "synthetic-store-marker")
     monkeypatch.setenv("OMNIBASE_PATH", str(tmp_path))
@@ -154,6 +156,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         failures=failures,
         store=store,
         settings=settings,
+        sources=sources,
     )
 
 
@@ -177,6 +180,8 @@ def test_one_command_is_sent_once_and_answered_once(
     assert runtime.messages == {_COMMAND: 1, _COMPLETED: 1}
     # One call by this host; the runtime ran the node once and the sender never.
     assert runtime.calls == {"sender": 1, "node": 1}
+    # The sender finds its settings store by its own record, the node by the fill's.
+    assert runtime.sources == [_NODE, "node_floor_fill_orchestrator"]
 
 
 def test_a_node_crash_reaches_the_sender_and_not_its_time_limit(

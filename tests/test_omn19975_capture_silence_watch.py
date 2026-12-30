@@ -45,6 +45,7 @@ from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     CaptureWatchPolicyError,
     EnumCaptureWatchState,
     ModelActorNewest,
+    ModelCaptureNamedObservation,
     ModelCaptureObservation,
     ModelCaptureSource,
     ModelCaptureWatchEvaluation,
@@ -54,6 +55,7 @@ from omnimarket.nodes.node_capture_silence_watch_effect.models import (
 from omnimarket.nodes.node_slack_publish_effect.models.model_slack_publish import (
     ModelSlackPublish,
 )
+from tests.nodes.node_capture_silence_watch_effect.support import use_expected_list
 
 pytestmark = pytest.mark.unit
 NODE_ROOT = (
@@ -105,6 +107,14 @@ class _Reader:
             raise RuntimeError(self.error)
         return self.observation
 
+    def read_named(
+        self, source: ModelCaptureSource, *, names: tuple[str, ...]
+    ) -> ModelCaptureNamedObservation:
+        return ModelCaptureNamedObservation(
+            answered=names,
+            rows=tuple(a for a in self.observation.actors if a.actor in names),
+        )
+
 
 class _Publisher:
     def __init__(self, error: str | None = None) -> None:
@@ -118,6 +128,12 @@ class _Publisher:
 
     def matching(self, fragment: str) -> list[tuple[str, bytes]]:
         return [(topic, payload) for topic, payload in self.calls if fragment in topic]
+
+
+@pytest.fixture
+def _expected_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hook source needs a readable list; listing the fake principal keeps its findings as they were."""
+    use_expected_list(monkeypatch, "principal-a")
 
 
 @pytest.fixture(autouse=True)
@@ -274,6 +290,7 @@ async def test_actor_outside_active_window_is_not_read() -> None:
     assert all(v.scope == "source" for v in result.verdicts)
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_heartbeat_published_every_tick() -> None:
     publisher, clock = _Publisher(), _Clock()
@@ -449,6 +466,7 @@ def test_reader_sql_binds_actor_pattern(
     connection.close.assert_called_once()
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.parametrize(("actor_age", "expected_exit"), [(0, 0), (15000, 2)])
 def test_cli_dry_run_prints_evaluation(
     monkeypatch: pytest.MonkeyPatch,
@@ -533,6 +551,7 @@ def test_dsn_uses_only_contract_identity(monkeypatch: pytest.MonkeyPatch) -> Non
     assert resolve_reads_source_dsn(source) == "test-dsn"
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_missing_dsn_is_lazy_unknown_and_recovers(
     monkeypatch: pytest.MonkeyPatch,
@@ -574,10 +593,12 @@ async def test_unresolved_channel_records_failure_and_keeps_heartbeat(
     assert result.heartbeat_published
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_one_dark_source_does_not_abort_the_rest() -> None:
     reader = MagicMock()
     reader.read.side_effect = [RuntimeError("first source dark"), _Reader().observation]
+    reader.read_named.side_effect = _Reader().read_named
     publisher = _Publisher()
     result = await HandlerCaptureSilenceWatch(
         reader=reader, event_publisher=publisher, clock=_Clock(), host="test-host"
@@ -685,6 +706,7 @@ async def test_cli_kafka_publishes_immediately_over_the_declared_broker_with_nam
     producer.stop.assert_awaited_once_with()
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reader_error", [None, "database dark"])
 async def test_runtime_bus_publishes_heartbeat_and_terminal(
@@ -733,6 +755,7 @@ async def test_runtime_bus_publishes_heartbeat_and_terminal(
         await bus.close()
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_runtime_bus_publish_failure_is_recorded() -> None:
     bus = MagicMock(spec=ProtocolLocalRuntimeBus)
@@ -924,6 +947,7 @@ def test_unset_reference_variable_leaves_the_dsn_as_given() -> None:
     assert store.asked == []
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_password_reference_chain_golden_reads_with_the_resolved_password(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

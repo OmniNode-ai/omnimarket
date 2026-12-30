@@ -144,7 +144,7 @@ def _line(
             f"Read at: {read_at}",
             "Lane kind: review-readiness",
             "Exclusion: reads one draft as its second lane; marks nothing ready, arms nothing, merges nothing",
-            "kind: code",
+            "kind: code\nlab-task: test-run",
             f"continues-pr={pr}",
             f"Task: the draft {pr} at head {head} waits for a second reader from another lane. Accept each delivered "
             f"binding of contracts/{ticket}.yaml, under your own lane name and never the name in proposed_by, when its "
