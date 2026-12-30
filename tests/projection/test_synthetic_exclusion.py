@@ -16,6 +16,7 @@ and skips when none is reachable.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -49,6 +50,7 @@ from omnimarket.projection.discovery import build_projection_topic_map
 from omnimarket.projection.postgres_sync_database import PostgresSyncProjectionAdapter
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.projection.sqlite_metering_reader import read_metering_records
+from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.helpers.tenant_registry import (
     PROJECTION_TENANT_SLUG,
     PROJECTION_TENANT_UUID,
@@ -92,6 +94,63 @@ def _write(db: Any, payload: dict[str, Any]) -> None:
     HandlerProjectionDelegation().handle({**payload, "_db": db})
 
 
+_SAVINGS_MIGRATIONS_DIR = (
+    _MIGRATIONS_DIR.parent.parent / "node_projection_savings" / "migrations"
+)
+# When a view was computed, which moves between two reads of unchanged rows.
+_CLOCK_KEYS = frozenset(
+    {"captured_at", "latest_projection_updated_at", "projected_at", "observed_at"}
+)
+
+
+def _comparable(rows: list[Any]) -> list[str]:
+    return sorted(
+        json.dumps(
+            {k: v for k, v in dict(row).items() if k not in _CLOCK_KEYS},
+            sort_keys=True,
+            default=str,
+        )
+        for row in rows
+    )
+
+
+def _sqlite_views(path: Path) -> dict[str, list[str]]:
+    """Every view a local store holds, so a new one is covered without naming it."""
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        names = [
+            name
+            for (name,) in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'view'"
+            )
+        ]
+        return {
+            name: _comparable(conn.execute(f'SELECT * FROM "{name}"').fetchall())
+            for name in names
+        }
+    finally:
+        conn.close()
+
+
+async def _postgres_views(conn: Any, schema: str) -> dict[str, list[str]]:
+    names = [
+        row["table_name"]
+        for row in await conn.fetch(
+            "SELECT table_name FROM information_schema.views WHERE table_schema = $1",
+            schema,
+        )
+    ]
+    return {
+        name: _comparable(await conn.fetch(f'SELECT * FROM {schema}."{name}"'))
+        for name in names
+    }
+
+
+def _changed(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
+    return sorted(name for name in before if before[name] != after[name])
+
+
 @pytest.mark.unit
 def test_sqlite_totals_ignore_a_synthetic_run_and_runs_still_lists_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -133,6 +192,10 @@ def test_sqlite_totals_ignore_a_synthetic_run_and_runs_still_lists_it(
         return metering, summary
 
     before = totals()
+    views_before = _sqlite_views(path)
+    assert {"projection_delegation_daily", "projection_delegation_savings"} <= set(
+        views_before
+    )
     assert before[0]["runs_total"] == 1
     assert before[1]["totalDelegations"] == 1
 
@@ -148,6 +211,7 @@ def test_sqlite_totals_ignore_a_synthetic_run_and_runs_still_lists_it(
     }
 
     assert totals() == before
+    assert _changed(views_before, _sqlite_views(path)) == []
     assert [r.correlation_id for r in read_metering_records(db_path=path)] == [
         real["correlation_id"]
     ]
@@ -224,6 +288,8 @@ async def test_postgres_totals_ignore_a_synthetic_run_and_runs_still_lists_it() 
             PROJECTION_TENANT_SLUG,
             PROJECTION_TENANT_UUID,
         )
+        for migration in sorted(_SAVINGS_MIGRATIONS_DIR.glob("*.sql")):
+            await conn.execute(for_isolated_schema(migration.read_text()))
         tenant = str(PROJECTION_TENANT_UUID)
         pg = PostgresSyncProjectionAdapter(_base_dsn(), schema=schema)
         import asyncio
@@ -253,16 +319,37 @@ async def test_postgres_totals_ignore_a_synthetic_run_and_runs_still_lists_it() 
             )
             return dict(summary), records
 
+        async def estimate(payload: dict[str, Any], savings: float) -> None:
+            await conn.execute(
+                "INSERT INTO savings_estimates (session_id, tenant_id, savings_usd, "
+                "local_cost_usd, cloud_cost_usd, prompt_tokens, completion_tokens, "
+                "usage_source, event_timestamp, model_local, model_cloud_baseline) "
+                "VALUES ($1, $2, $3, 0, $3, 100, 20, 'measured', now(), 'local', 'cloud')",
+                payload["correlation_id"],
+                tenant,
+                savings,
+            )
+
         real = _terminal(None, _REAL_SAVINGS)
         real["tenant_id"] = tenant
         await write(real)
+        await estimate(real, _REAL_SAVINGS)
         before = await totals()
+        views_before = await _postgres_views(conn, schema)
+        assert {
+            "projection_delegation_daily",
+            "projection_delegation_token_usage",
+            "projection_delegation_savings",
+            "projection_delegation_savings_series",
+            "projection_cost_savings_overview",
+        } <= set(views_before)
         assert before[0]["totalDelegations"] == 1
         assert len(before[1]) == 1
 
         synthetic = _terminal("synthetic", _SYNTHETIC_SAVINGS)
         synthetic["tenant_id"] = tenant
         await write(synthetic)
+        await estimate(synthetic, _SYNTHETIC_SAVINGS)
         # Positive control: the synthetic run is stored, typed experiment.
         stored = {
             r["correlation_id"]: r["data_source"]
@@ -277,5 +364,58 @@ async def test_postgres_totals_ignore_a_synthetic_run_and_runs_still_lists_it() 
         }
 
         assert await totals() == before
+        assert _changed(views_before, await _postgres_views(conn, schema)) == []
         # ... and the table the Runs listing reads still holds both runs.
         assert await conn.fetchval("SELECT COUNT(*) FROM delegation_events") == 2
+
+
+# The series view as a shipped database holds it: the forward-migration repository
+# adds a tenant_id column after the eight this chain creates (OMN-17882).
+_SHIPPED_SERIES_COLUMNS = (
+    ("bucket", "timestamptz"),
+    ("actual_cost_usd", "float8"),
+    ("baseline_cost_usd", "float8"),
+    ("savings_usd", "float8"),
+    ("task_count", "int"),
+    ("local_pct", "float8"),
+    ("cheap_pct", "float8"),
+    ("prem_pct", "float8"),
+    ("tenant_id", "text"),
+)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_migration_applies_over_the_shipped_series_view() -> None:
+    async with _provisioned_runner() as (_runner, conn, schema):
+        registry_migration = (
+            _MIGRATIONS_DIR.parent.parent
+            / "node_projection_tenant_registry/migrations/0000_create_tenant_registry_mirror.sql"
+        )
+        await conn.execute(registry_migration.read_text())
+        migrations = sorted(_SAVINGS_MIGRATIONS_DIR.glob("*.sql"))
+        earlier = [m for m in migrations if int(m.name.split("_", 1)[0]) < 104]
+        later = [m for m in migrations if m not in earlier]
+        for migration in earlier:
+            await conn.execute(for_isolated_schema(migration.read_text()))
+        shipped = ", ".join(
+            f"NULL::{kind} AS {name}" for name, kind in _SHIPPED_SERIES_COLUMNS
+        )
+        await conn.execute(
+            "CREATE OR REPLACE VIEW projection_delegation_savings_series AS "
+            f"SELECT {shipped} WHERE false"
+        )
+
+        for migration in later:
+            await conn.execute(for_isolated_schema(migration.read_text()))
+
+        columns = await conn.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = $1 "
+            "AND table_name = 'projection_delegation_savings_series' "
+            "ORDER BY ordinal_position",
+            schema,
+        )
+        assert [c["column_name"] for c in columns] == [
+            name for name, _ in _SHIPPED_SERIES_COLUMNS
+        ]
