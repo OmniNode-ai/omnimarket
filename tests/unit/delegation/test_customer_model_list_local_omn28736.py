@@ -91,6 +91,14 @@ class _Provider(FakeProvider):
         return httpx.Response(status, request=httpx.Request("POST", url), json=body)
 
 
+@pytest.fixture(autouse=True)
+def _no_health_check_of_a_real_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every host counts as reachable without a question, except the next house rung."""
+    monkeypatch.setattr(
+        effect, "_is_endpoint_healthy", lambda url: url != SUCCESSOR_URL
+    )
+
+
 async def _no_wait(_seconds: float) -> None:
     """The provider row waits 20 s before it asks a busy model again."""
 
@@ -567,7 +575,7 @@ def test_a_body_without_the_key_stays_as_the_provider_sent_it() -> None:
         }
     }
 
-    cut = effect.cut_sent_keys(body, (UNKNOWN_FORM,))
+    cut = effect.SENT_KEY_REMOVAL.cut(body, (UNKNOWN_FORM,))
     assert repr(cut) == repr(body)
 
 

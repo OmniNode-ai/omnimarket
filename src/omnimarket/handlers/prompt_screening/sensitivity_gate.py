@@ -57,9 +57,11 @@ _RE_SK_PREFIX = re.compile(
 _RE_PK_PREFIX = re.compile(r"\bpk_[A-Za-z0-9]{20,}", re.I | re.A)
 _RE_AKIA = re.compile(r"\b(?:AKIA[A-Z0-9]{16}\b|AIza[0-9A-Za-z_\-]{35})", re.A)
 # GitHub: classic 36+, fine-grained, and stateless App installation tokens
-# ghs_<app id>_<JWT> (about 520 characters with underscores and dots).
+# ghs_<app id>_<JWT> (about 520 characters with underscores and dots). That one is
+# read once for each run of its signs, to keep the time in step with the text.
 _RE_GH_TOKEN = re.compile(
-    r"(?a)\b(?:gh[pousr]_[^\W_]{36,}|ghs_\d+_[\w-]+\.[\w.-]{20,}|github_pat_\w{22,})"
+    r"(?a)\b(?:gh[pousr]_[^\W_]{36,}|github_pat_\w{22,})"
+    r"|(?<![\w-])(?>[\w-]*?\bghs_\d+_)[\w-]++\.[\w.-]{20,}"
 )
 _RE_SLACK_TOKEN = re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}", re.I | re.A)
 _RE_GENERIC_TOKEN = re.compile(
@@ -67,9 +69,9 @@ _RE_GENERIC_TOKEN = re.compile(
     re.I | re.A,
 )
 
-# Private keys
+# Private keys. One repetition only, to keep the time in step with the text.
 _RE_PRIVATE_KEY = re.compile(
-    r"-----BEGIN\s+(?:[A-Z\s]+\s+)?PRIVATE KEY-----", re.IGNORECASE
+    r"-----BEGIN(?=\s)[A-Z\s]*(?<=\s)PRIVATE KEY-----", re.IGNORECASE
 )
 
 # Credentials in key=value patterns
@@ -97,7 +99,8 @@ _RE_SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b", re.A)
 # Gate
 # ---------------------------------------------------------------------------
 
-_CHECKS: list[tuple[re.Pattern[str], str]] = [
+#: A key, a password or a token. The lines of a file are asked these too (OMN-28191).
+SECRET_CHECKS: tuple[tuple[re.Pattern[str], str], ...] = (
     (_RE_BEARER, "Bearer token detected"),
     (_RE_SK_PREFIX, "Secret key (sk-) detected"),
     (_RE_PK_PREFIX, "Public/private key (pk_) detected"),
@@ -109,10 +112,13 @@ _CHECKS: list[tuple[re.Pattern[str], str]] = [
     (_RE_PRIVATE_KEY, "PEM private key block detected"),
     (_RE_PASSWORD_KV, "Password or secret in key=value form"),
     (_RE_ENV_SENSITIVE, "Sensitive environment variable assignment"),
+)
+_CHECKS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *SECRET_CHECKS,
     (_RE_EMAIL, "Email address (PII) detected"),
     (_RE_PHONE_US, "Phone number (PII) detected"),
     (_RE_SSN, "Social Security Number (PII) detected"),
-]
+)
 
 
 class SensitivityGate:

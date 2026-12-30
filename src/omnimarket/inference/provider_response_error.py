@@ -103,7 +103,7 @@ class ModelProviderResponseError(BaseModel):
         """
         detail: list[str] = []
         if self.code is not None:
-            detail.append(f"provider code {self.code}")
+            detail.append(f"provider code {scrub_secrets(str(self.code), secrets)}")
         if self.error_type:
             detail.append(f"error_type={scrub_secrets(self.error_type, secrets)}")
         detail.append(f"failure_class={self.failure_class.value}")
@@ -246,9 +246,7 @@ def provider_error_from_body(
     # A provider may send the code as a string; a non-numeric one is dropped
     # rather than coerced, because a wrong number is worse than no number.
     code: int | None = None
-    if isinstance(code_raw, bool):
-        code = None
-    elif isinstance(code_raw, int):
+    if type(code_raw) is int:  # not a bool, which is an int too
         code = code_raw
     elif isinstance(code_raw, str) and code_raw.strip().isdigit():
         code = int(code_raw.strip())

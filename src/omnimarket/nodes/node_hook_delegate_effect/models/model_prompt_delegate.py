@@ -73,6 +73,9 @@ class ModelPromptDelegateRequest(BaseModel):
         gt=0,
         description="The hook's own limit; a prompt never waits longer than this.",
     )
+    project_folder: object = Field(
+        default=None, description="The open project, as the hook event says it."
+    )
 
     @classmethod
     def of(

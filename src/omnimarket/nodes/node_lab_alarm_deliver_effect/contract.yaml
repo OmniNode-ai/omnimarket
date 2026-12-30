@@ -21,7 +21,7 @@ description: >
   repeat_interval_minutes, to the channel and its owner route, naming how long it has been open; with no interval
   it is not. An episode ends
   only when its condition reads OK, and an INDETERMINATE read neither ends nor starts one. An OK request
-  can carry a recovery notice, which is sent through the same channel before its episode is cleared. A ledger row that could
+  can carry a recovery notice, which is sent once through the same channel before the episodes are cleared. A ledger row that could
   not be written is kept and retried on every later request until it lands; a subject that clears and re-raises
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
   of the run, never a silent skip. A post the channel does not take, for want of a destination or by a refusal, also

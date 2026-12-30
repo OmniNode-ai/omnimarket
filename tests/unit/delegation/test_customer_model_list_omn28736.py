@@ -15,6 +15,7 @@ goes through the real call step first.
 from __future__ import annotations
 
 import json
+import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -107,8 +108,9 @@ BAD_GATEWAY = (
 CUT_ANSWER = TRUNCATED_RESPONSE_ERROR_MESSAGE
 ANSWER = ""
 
-#: A status and a body, as the provider writes them, or a call that got no answer.
-Answered = tuple[int, str] | httpx.TransportError
+#: A status and a body, as the provider writes them, a whole response, or a call that
+#: got no answer.
+Answered = tuple[int, str] | httpx.Response | httpx.TransportError
 GOOGLE_BAD_KEY: Answered = (
     400,
     '[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API '
@@ -128,6 +130,9 @@ def _through_the_call_step(
     post = client.return_value.__enter__.return_value.post
     if isinstance(answered, httpx.TransportError):
         post.side_effect = answered
+    elif isinstance(answered, httpx.Response):
+        answered.request = httpx.Request("POST", call.base_url)
+        post.return_value = answered
     else:
         status, body = answered
         post.return_value = httpx.Response(
@@ -853,6 +858,98 @@ def test_no_part_is_left_of_a_key_that_begins_like_a_known_one(
     assert rest not in "".join(run.limits)
     assert "HandlerInferenceIntent failed" in caplog.text
     assert rest not in caplog.text
+
+
+#: Made-up keys with a sign that JSON can write in another way, each with a text in
+#: which a server wrote it so. The last one is JSON inside a JSON text.
+KEYS_THAT_JSON_REWRITES = {
+    "slash": ("acme/41f7c2d9e0", r"acme\/41f7c2d9e0"),
+    "plus": ("acme+41f7c2d9e0", r"acme\u002B41f7c2d9e0"),
+    "quote": ('acme"41f7c2d9e0', r"acme\"41f7c2d9e0"),
+    "backslash": ("acme\\41f7c2d9e0", r"acme\\41f7c2d9e0"),
+    "twice": ("acme/41f7c2d9e0", r"acme\\\/41f7c2d9e0"),
+}
+KEY_OF_DIGITS = "4071" * 4
+
+
+def _json_rewrites() -> list[Any]:
+    return [
+        pytest.param(
+            key,
+            (status, f'{{"error": {{"message": "limit for {written}"}}}}'),
+            id=f"json {name} {status}",
+        )
+        for name, (key, written) in KEYS_THAT_JSON_REWRITES.items()
+        for status in (429, 400, 503)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "answered"),
+    [
+        *_json_rewrites(),
+        pytest.param(
+            KEY_OF_DIGITS,
+            _in_a_200("rate limit reached", code=int(KEY_OF_DIGITS)),
+            id="a number inside a 200",
+        ),
+        *(
+            pytest.param(
+                KEY,
+                httpx.Response(
+                    status, extensions={"reason_phrase": f"No {KEY}".encode()}
+                ),
+                id=f"the words of a {status}",
+            )
+            for status in (429, 503)
+        ),
+        *(
+            pytest.param(
+                KEY,
+                httpx.Response(status, headers={"Retry-After": KEY}),
+                id=f"Retry-After of a {status}",
+            )
+            for status in (429, 503)
+        ),
+        pytest.param(
+            KEY,
+            httpx.LocalProtocolError(f"Illegal header value b'Bearer {KEY} '"),
+            id="a broken connection",
+        ),
+        pytest.param(KEY, httpx.ReadTimeout(f"No answer to {KEY}"), id="a timeout"),
+    ],
+)
+def test_the_key_is_nowhere_in_what_the_cloud_keeps(
+    key: str,
+    answered: Answered,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The result, the limits, the log, and the error that is raised again with its cause."""
+    raised: list[str] = []
+    call = call_step.HandlerInferenceIntent._call_llm
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return call(*args, **kwargs)
+        except Exception as exc:
+            raised.append("".join(traceback.format_exception(exc)))
+            raise
+
+    monkeypatch.setattr(call_step.HandlerInferenceIntent, "_call_llm", watched)
+    run = _Run(("a",), _always(a=answered), key=key)
+
+    assert run.ended is not None
+    assert raised
+    assert run.limits
+    assert "HandlerInferenceIntent failed" in caplog.text
+    kept = {
+        "result": run.ended.model_dump_json(),
+        "limits": "".join(run.limits),
+        "log": caplog.text,
+        "error": "".join(raised),
+    }
+    assert [where for where, text in kept.items() if key[-10:] in text] == []
 
 
 def test_a_key_that_is_a_word_of_our_own_sentence_changes_no_rule() -> None:
