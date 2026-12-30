@@ -1,6 +1,6 @@
 ---
 name: database_sweep
-contract_version: {major: 1, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 2, patch: 0}
 node_type: compute
 runtime_profiles: [main]
 node_version: {major: 1, minor: 0, patch: 0}
@@ -15,7 +15,9 @@ description: >
   never recorded in schema_migrations — the silent application-gap failure mode.
   Supports per-table staleness thresholds with fallback to a global default.
   Also answers table, index and overflow table sizes of each declared database,
-  on demand and on the runtime tick (OMN-28618).
+  on demand and on the runtime tick (OMN-28618). It also answers, on demand,
+  whether the declared record keys of the ledgers are present and valid and how
+  many rows have an empty second key.
 
 handler:
   module: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep
@@ -90,11 +92,19 @@ inputs:
     required: false
     default: false
     description: "When true the run answers only table, index and overflow table sizes of the declared databases"
+  record_keys:
+    type: bool
+    required: false
+    default: false
+    description: "When true the run answers only the state of the declared record keys"
 
 outputs:
   table_size_results:
     type: list[ModelDatabaseSizes]
     description: "Per declared database, each table's table, index and overflow table bytes; an unbound database names its alarm"
+  record_key_results:
+    type: ModelRecordKeysRead
+    description: "Per declared key, present, valid and the count of rows with an empty second key; no row value"
   table_results:
     type: list[ModelTableHealthResult]
     description: "Per-table health classification results"
@@ -127,6 +137,22 @@ table_size_read:
       database_url_secret_ref: env:OMNIDASH_ANALYTICS_DB_URL
     - name: internal
       database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
+
+# Declared read-only check of the two record keys of the ledgers. It answers
+# booleans and counts only, on a read-only session, and reads no row value.
+record_key_read:
+  database:
+    name: infra
+    database_url_secret_ref: env:OMNIBASE_INFRA_DB_URL
+  keys:
+    - schema: public
+      table: event_ledger
+      index: uk_event_ledger_kafka_record
+      second_key_column: event_value
+    - schema: public
+      table: validation_event_ledger
+      index: uk_validation_ledger_kafka_record
+      second_key_column: envelope_hash
 
 terminal_event: onex.evt.omnimarket.database-sweep-completed.v1
 
