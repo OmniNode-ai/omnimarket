@@ -25,14 +25,18 @@ event_bus:
   subscribe_topics: []
   publish_topics:
     - "onex.evt.omnimarket.pr-lifecycle-triage-completed.v1"
-# How long a required context may still be running before it stops holding a red
-# head off the worker queue.
+# How long a check may still be running before it stops holding a red head off the worker queue.
 pending_required:
-  bound_minutes: 30
+  # A check a red summary waits for, running in a later run (summed_checks below). This is the timeout-minutes of the
+  # test split job in ci.yml, the longest job such a summary waits for; a test compares the two.
+  bound_minutes: 90
+  # An ordinary pending required context.
+  pending_bound_minutes: 30
   # Each summary check and a pattern of the checks it waits for. One of those, running in a later workflow run than the
   # red summary's own, is a newer run of the summary's own workflow (OMN-19998). The run ids are the watcher record's
-  # red_facts and pending_facts. A name that a second pull-request workflow also uses must not match.
-  summed_checks: {"CI Summary": "^(Tests \\(Split |lint-group-)", "lint": "^lint-group-"}
+  # red_facts and pending_facts. The replacement CI Summary itself counts after its last split finishes.
+  # A name that a second pull-request workflow also uses must not match.
+  summed_checks: {"CI Summary": "^(Tests \\(Split |lint-group-|CI Summary$)", "lint": "^lint-group-"}
 input_model:
   name: "ModelPrTriageInput"
   module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pr_triage_input"
@@ -207,8 +211,9 @@ operations:
   - name: "list_pending_required"
     description: >-
       The required contexts still running on a head; a context pending longer than the bound declared in
-      pending_required.bound_minutes holds nothing. A required summary red with a newer run going counts as still
-      running when every required red is one (pending_required.summed_checks, OMN-19998). Pure, no I/O.
+      pending_required.pending_bound_minutes holds nothing. A required summary red with a newer run going counts as
+      still running when every required red is a declared summary (pending_required.summed_checks). A check of that
+      newer run holds for up to pending_required.bound_minutes. Pure, no I/O.
     input_model:
       name: "ModelPendingRequiredFacts"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts"

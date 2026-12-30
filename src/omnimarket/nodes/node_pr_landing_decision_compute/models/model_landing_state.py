@@ -102,6 +102,7 @@ _SHARED_RED_RECORD_FIELDS = (
     "conflict_since",
     "dirty_msg_heads",
     "unworked_red_since",
+    "blocked_signatures",
 )
 
 
@@ -135,8 +136,8 @@ class ModelLandingPrRecord(BaseModel):
     blocked_head: str | None = Field(
         default=None,
         description=(
-            "The head the newest worker result was blocked on. A second blocked result in "
-            "a row at this head and red set parks the head; any other result clears it."
+            "The latest blocked dispatch head. One confirmed block or two consecutive "
+            "bare blocks at the same head and red set park it."
         ),
     )
     blocked_red_checks: tuple[str, ...] = Field(
@@ -144,7 +145,10 @@ class ModelLandingPrRecord(BaseModel):
         description="The red checks at blocked_head when the worker ended blocked.",
     )
     blocked_reason: str = Field(
-        default="", description="Why that worker was blocked, as its result named it."
+        default="", description="The worker's reason or the evidence for the block."
+    )
+    blocked_signatures: tuple[tuple[str, str], ...] = Field(
+        default=(), description="Check names and known failure signatures at the block."
     )
     exhaustion_owner: ModelLandingExhaustionOwner | None = None
     rerun_heads: tuple[str, ...] = Field(

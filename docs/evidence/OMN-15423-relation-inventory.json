@@ -9700,6 +9700,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_ledger_effect",
         "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_criterion_reading_publish_effect",

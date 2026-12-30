@@ -204,7 +204,7 @@ def _next_page(base: str, body: Any) -> str | None:
     if isinstance(token, str) and token:
         return str(httpx.URL(base).copy_set_param("pageToken", token))
     last = body.get("last_id")
-    if body.get("has_more") is True and isinstance(last, str) and last:
+    if _says_more(body) and isinstance(last, str) and last:
         return str(httpx.URL(base).copy_set_param("after_id", last))
     return None
 
@@ -237,12 +237,9 @@ def _opencode_price(entry: dict[str, Any], side: str) -> float | None:
 
 def _opencode_inputs(entry: dict[str, Any]) -> tuple[str, ...]:
     """``modalities.input`` media types ("image/png") as words ("image")."""
-    words: list[str] = []
-    for media in _strings(_object(entry, "modalities").get("input")):
-        word = _MEDIA_WORDS.get(media.split("/", 1)[0])
-        if word is not None and word not in words:
-            words.append(word)
-    return tuple(words)
+    stated = _strings(_object(entry, "modalities").get("input"))
+    kinds = dict.fromkeys(media.split("/", 1)[0] for media in stated)
+    return tuple(_MEDIA_WORDS[kind] for kind in kinds if kind in _MEDIA_WORDS)
 
 
 def _opencode_parameters(entry: dict[str, Any]) -> tuple[str, ...]:
@@ -296,10 +293,8 @@ def cannot_chat(backend: ModelByokProviderBackend, model_id: str) -> bool:
 
 
 def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
-    if not _chats(entry):
-        return None
     raw = _text(entry.get("id") or entry.get("name"))
-    if raw is None:
+    if raw is None or not _chats(entry):
         return None
     model_id = raw.removeprefix("models/")
     pricing = _object(entry, "pricing")
@@ -385,7 +380,7 @@ def list_byok_models(
         return ModelByokModelListing(
             provider=provider, outcome="rejected", message="enter an API key first"
         )
-    fetch = get if get is not None else discovery.get_models_json
+    fetch = get or discovery.get_models_json
     headers = {
         **discovery.models_request_headers(backend, secret.strip()),
         **client_headers(backend.models_url, None),  # OMN-26688
@@ -450,8 +445,9 @@ def list_byok_models(
     entries = [e for body in bodies for e in _entries(body)]
     found = [m for e in entries if (m := _listed(e))]
     unique: dict[str, ModelByokListedModel] = {}
-    for model in (m for m in found if not cannot_chat(backend, m.id)):
-        unique.setdefault(model.id, model)
+    for model in found:
+        if not cannot_chat(backend, model.id):
+            unique.setdefault(model.id, model)
     nothing = "the provider listed no models for this key"
     if found:
         nothing = "the provider listed only models that cannot chat for this key"

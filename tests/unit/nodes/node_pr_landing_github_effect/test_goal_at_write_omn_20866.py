@@ -722,12 +722,13 @@ async def test_goal_at_write_limit_stale_between_thread_queue_and_network(
         events.append("decided")
         return real_decide(*args, **kwargs)
 
-    async def paused(function: Any, request: Any) -> Any:
-        if events:
+    async def paused(function: Any, *request: Any) -> Any:
+        # The window read takes no argument; only the transport's call is held.
+        if events and request:
             events.append("handed_off")
             await queued.judge(verdict="held")
             events.append("held")
-        return await real_to_thread(function, request)
+        return await real_to_thread(function, *request)
 
     def urlopen(request: Any, timeout: float) -> _Reply:
         events.append("network")

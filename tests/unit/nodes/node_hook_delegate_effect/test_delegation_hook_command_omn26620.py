@@ -38,7 +38,7 @@ from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli im
 )
 from omnimarket.nodes.node_hook_delegate_effect.handlers import handler_claude_hook
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
-    HISTORY_CHARS,
+    OUTPUT_BORDER,
     HandlerPromptDelegate,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models import (
@@ -358,7 +358,7 @@ def test_a_broken_gate_leaves_unseen_history_unread(
     assert _run(_payload()).stdout == ""
     assert classified == []
     assert delegate.calls == []
-    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")
+    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")[0]
 
 
 def test_a_timed_out_delegation_leaves_unseen_history_unread(
@@ -373,7 +373,7 @@ def test_a_timed_out_delegation_leaves_unseen_history_unread(
     )
     assert _run(_payload()).stdout == ""
     assert "timed_out" in _log(tmp_path)
-    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")
+    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")[0]
 
 
 def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
@@ -407,21 +407,28 @@ def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
 
 
 def _delivered(session: str = "session-1") -> list[str]:
-    """Every context handed over until nothing is pending."""
+    """Every context handed over, and acknowledged, until nothing is pending."""
     batches: list[str] = []
     while len(batches) < 10:
-        output = HandlerPromptDelegate.drain_history(session)
+        output, receipt = HandlerPromptDelegate.drain_history(session)
         if not output:
             return batches
         batches.append(json.loads(output)["hookSpecificOutput"]["additionalContext"])
+        assert receipt is not None
+        assert HandlerPromptDelegate.acknowledge(receipt)
     raise AssertionError("the pending history never empties")
 
 
-@pytest.mark.parametrize("longest", [1500, 9000], ids=["many", "one-oversized"])
+@pytest.mark.parametrize(
+    "longest",
+    [OUTPUT_BORDER // 6, OUTPUT_BORDER - 1000],
+    ids=["many", "one-near-the-border"],
+)
 def test_exchanges_over_the_limit_wait_for_the_next_prompt(longest: int) -> None:
     """OMN-26620 AC102: a merged history can be longer than one delivery."""
+    shorter = OUTPUT_BORDER // 6
     entries = [
-        {"run_id": f"run-{i}", "model": "m", "prompt": "p", "answer": "x" * 1500}
+        {"run_id": f"run-{i}", "model": "m", "prompt": "p", "answer": "x" * shorter}
         for i in range(6)
     ]
     entries[-1]["answer"] = "y" * longest
@@ -429,28 +436,24 @@ def test_exchanges_over_the_limit_wait_for_the_next_prompt(longest: int) -> None
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(entries))
     batches = _delivered()
-    assert all(0 < len(batch) <= HISTORY_CHARS for batch in batches)
+    assert all(0 < len(batch) <= OUTPUT_BORDER for batch in batches)
     assert len(batches) > 1
     told = "".join(batches)
-    assert [told.count(f"run run-{i})") for i in range(6)] == [1] * 6
-    assert "run run-5)" in batches[0]  # the newest goes first
+    assert told.count("x" * shorter) == 5
+    assert told.count("y" * longest) == 1
+    assert "run run-0)" in batches[0]  # the oldest goes first
 
 
 @pytest.mark.parametrize("bad", ["a string", None, 7, ["x"]])
-def test_an_entry_that_is_not_an_object_is_skipped(bad: object) -> None:
-    """OMN-26620 AC102: a damaged or foreign file must not hold up the rest."""
+def test_a_damaged_file_is_never_written_over(bad: object) -> None:
+    """OMN-28671: a damaged or foreign file is not an empty one."""
     path = HandlerPromptDelegate._history_file("session-1")
     path.parent.mkdir(parents=True)
     good = {"run_id": "run-1", "model": "m", "prompt": "p", "answer": _ANSWER}
     path.write_text(json.dumps([bad, good, bad]))
-    HandlerPromptDelegate._record("session-1", "q", "later answer", "m", "run-2")
-    [told] = _delivered()
-    assert (told.count("run run-1)"), told.count("run run-2)")) == (1, 1)
-    assert json.loads(path.read_text()) == []
-
-
-def test_a_list_of_only_unreadable_entries_says_nothing() -> None:
-    path = HandlerPromptDelegate._history_file("session-1")
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(["a string", None]))
-    assert HandlerPromptDelegate.drain_history("session-1") == ""
+    before = path.read_text()
+    assert not HandlerPromptDelegate._record(
+        "session-1", "q", "later answer", "m", "run-2"
+    )
+    assert _delivered() == []
+    assert path.read_text() == before
