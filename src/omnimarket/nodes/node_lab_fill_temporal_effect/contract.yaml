@@ -34,6 +34,10 @@ dependencies:
     dependency_type: internal
     description: "which commit ratchets of a repository cover a code line's site, appended to its brief at queue-load."
     required: true
+  - name: omnimarket.nodes.node_canonical_architecture_check_compute
+    dependency_type: internal
+    description: "its contract's writer rules, appended at queue-load to a code line's brief; no handler of it is called."
+    required: true
   - name: temporalio
     dependency_type: library
     description: "the workflow, the activities, the worker and the schedule."

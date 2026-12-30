@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """What a queue line's live ticket refuses at load: a doubled criterion label (OMN-28357), and another person's ticket
-under a line that writes code (OMN-27663), whose writes the ticket write node would refuse."""
+under a line that writes code (OMN-27663), whose writes the ticket write node would refuse.
+
+A kept line is also told, before its writer starts, the target repository's commit checks (OMN-24650) and, where its
+config runs a gate the architecture check's contract names, that contract's writer rules (OMN-22933)."""
 
 from __future__ import annotations
 
@@ -10,6 +13,10 @@ import re
 import shlex
 import subprocess
 from collections.abc import Mapping
+from importlib.resources import files
+from typing import Any
+
+import yaml
 
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
@@ -21,9 +28,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     TicketReader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    SITE_BASE,
+    ConfigReader,
     delivers_of,
     doubled_label_refusals,
     is_read_only,
+    repo_checks_block,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusal,
@@ -116,11 +126,56 @@ class HandlerQueueTicketRefusals:
                     )
                 )
         return ModelQueueTicketRefusals(
-            lines=kept,
+            lines=self._told(kept, request.read_config),
             refused=tuple(refused),
             labels_unread=tuple(labels_unread),
             assignees_unread=tuple(assignees_unread),
         )
+
+    def _told(
+        self, lines: dict[str, str], read_config: ConfigReader | None
+    ) -> dict[str, str]:
+        """Each line with the commit checks and the writer rules appended to its brief cell."""
+        if read_config is None:
+            return lines
+        declared = files(
+            "omnimarket.nodes.node_canonical_architecture_check_compute"
+        ).joinpath("contract.yaml")
+        rules = yaml.safe_load(declared.read_text(encoding="utf-8"))["config"][
+            "writer_rules"
+        ]
+        out: dict[str, str] = {}
+        for lane, raw in lines.items():
+            cells = raw.split("\t")
+            brief = cells[5].replace("\\n", "\n")
+            blocks = [
+                repo_checks_block(brief, read_config, cells[1]),
+                self._writer_rules(brief, cells[2], read_config, rules),
+            ]
+            for block in filter(None, blocks):
+                cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
+            out[lane] = "\t".join(cells)
+        return out
+
+    def _writer_rules(
+        self,
+        brief: str,
+        repo: str,
+        read_config: ConfigReader,
+        rules: Mapping[str, Any],
+    ) -> str:
+        """The declared rules for a code order on a repository that runs one of the gates, else empty."""
+        if is_read_only(brief) or rules["heading"] in brief:
+            return ""
+        try:
+            config = yaml.safe_load(read_config(repo, SITE_BASE) or "")
+            hooks = {hook["id"] for each in config["repos"] for hook in each["hooks"]}
+        except (yaml.YAMLError, KeyError, TypeError):
+            return ""
+        if not hooks.intersection(rules["gate_hooks"]):
+            return ""
+        quoted = [f"  > {rule}" for rule in rules["rules"]]
+        return "\n".join([rules["heading"], "```text", *quoted, "```"])
 
     def _admission(self, env: Mapping[str, str]) -> tuple[str, frozenset[str]] | None:
         """The operator the fill declares and the ticket write node's admitted set, casefolded; None when unreadable."""

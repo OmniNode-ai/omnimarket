@@ -21,6 +21,19 @@ description: >
   names passes with its findings named. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
   contracts and models. No I/O.
 
+# What a writer of a code order is told before its first line (OMN-22933). The lane queue's load appends the heading and
+# rules to the job text of a code order whose repository's pre-commit config, at its base branch, has one of the gate
+# hooks. Told text only: no gate, baseline or limit reads it.
+config:
+  writer_rules:
+    gate_hooks: [canonical-architecture-check, handler-di-gate, canonical-file-shape]
+    heading: "the architecture gates of this repository, read their rules before the first line"
+    rules:
+      - "Logic goes only in a handler: a class with a handle method that a node contract names by module and class."
+      - "Logic outside handlers may only shrink: a file that already holds some may not grow it, and a new one is refused."
+      - "A handler neither builds nor imports another handler."
+      - "Each failing commit hook gets three counted rounds: read every failure of a round and fix them all together."
+
 inputs:
   changes:
     type: list
