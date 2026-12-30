@@ -332,6 +332,23 @@ def test_a_table_its_owner_does_not_declare_is_not_read(
     assert databases.claims.statements == []
 
 
+@pytest.mark.usefixtures("addresses")
+def test_a_table_name_its_owner_does_not_declare_is_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _declare(
+        monkeypatch,
+        "table: delegate_skill_command_claims",
+        "table: another_table",
+    )
+    databases = _Databases(_CLAIM_ROWS, _LEDGER_ROWS)
+
+    with pytest.raises(ValueError, match="unpack"):
+        _sweep(databases)
+
+    assert databases.claims.statements == []
+
+
 def test_correlation_id_is_a_uuid_not_free_text() -> None:
     with pytest.raises(ValueError, match="claim_correlation_id"):
         DatabaseSweepRequest.model_validate({"claim_correlation_id": "x' OR '1'='1"})
