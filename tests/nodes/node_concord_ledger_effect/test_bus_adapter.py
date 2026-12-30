@@ -144,6 +144,7 @@ _UNREAD = {"status": "error", "error": "database not read"}
             _latest(_NEWEST),
             _lines(_ROW, next_cursor="c1"),
             _lines(_ROW, next_cursor="c2"),
+            _lines(_ROW),
         ),
         (_latest(_NEWEST), _lines(_ROW, **_UNREAD)),
         (_latest(_NEWEST), _lines(_ROW, error="half read")),

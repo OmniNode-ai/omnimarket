@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import random
 import string
+import time
 
 import pytest
 
@@ -77,6 +78,12 @@ _HELD = {
     ),
     "random_hex_32": ("the value is ", _made_up(_HEX, 32, 10), " ok"),
     "random_hex_64": ("use ", _made_up(_HEX, 64, 11), " now"),
+    "random_after_a_hash_word": (
+        "look at ",
+        _made_up(string.ascii_lowercase + string.digits, 40, 14),
+        " now",
+    ),
+    "npm": ("use ", "np" + "m_" + "a1b2c3d4e5" * 3, " now"),
     "random_hex_after_a_word_that_ends_in_at": (
         "that ",
         _made_up(_HEX, 40, 12),
@@ -114,8 +121,13 @@ def test_withholds_a_login(case: str) -> None:
         "HandlerWorkLedgerAppendEffectProtocolAdapter and ROLLING_WORK_LEDGER_EXPORT",
         "test_withholds_a_login_leaves_plain_text_alone_for_OMN28762",
         "report q-concord28762b-2335-r2-2026-12-30T0611Z.md",
-        "image 20261229T114007Z-d80ee505 is back",
+        "image 20261229T114007Z-d8e0a5c1b9f2 is back",
+        "max_tokens: 4096 and input_tokens=12",
+        "read it from secret://lab/one",
         "a" * 40 + " " + "7" * 40,
+        "record 01HZX4K7Q9M2N8P5R3T6V1W4Y7 of the run",
+        "branch q-a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3",
+        "Ab----------------------------Cd",
     ],
 )
 def test_withholds_a_login_leaves_plain_text_alone(plain: str) -> None:
@@ -162,3 +174,20 @@ def test_withholds_a_login_in_each_of_two_key_blocks() -> None:
         assert "PRIVATE KEY" not in text
         assert _A not in text
         assert text.endswith("\nafter")
+
+
+def test_withholds_a_login_to_the_end_of_the_line_that_ends_a_key_block() -> None:
+    text, count = withhold_logins(f"see {_PEM}left-over\nafter")
+
+    assert count == 1
+    assert "left-over" not in text
+    assert text.endswith("\nafter")
+
+
+def test_withholds_a_login_reading_a_long_word_once() -> None:
+    """Time in step with the length of the text: a name is looked for from the start of a word only."""
+    text = "a" * 200_000
+    started = time.monotonic()
+
+    assert withhold_logins(text) == (text, 0)
+    assert time.monotonic() - started < 10

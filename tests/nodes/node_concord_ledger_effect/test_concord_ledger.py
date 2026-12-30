@@ -430,3 +430,17 @@ async def test_withholds_a_login_beside_half_a_character_and_goes_on(
     assert (result.status, result.recorded) == ("ok", ("m1", "m2"))
     assert "half \\ud83d and password=[withheld" in ledger.events[0].text
     assert "cdefgh" not in ledger.events[0].text
+
+
+async def test_one_row_per_message_listed_twice(tmp_path: Path) -> None:
+    concord = Concord(tmp_path, [message("m1", "once"), message("m1", "once")])
+    ledger = Ledger(tmp_path)
+
+    result = await HandlerConcordLedger(ledger_opener=ledger.opened).handle(
+        ModelConcordLedgerRequest(
+            mode=EnumConcordLedgerMode.RECORD, now=NOW, settings=overrides(concord)
+        )
+    )
+
+    assert (result.listed, result.recorded) == (1, ("m1",))
+    assert (len(ledger.events), len(ledger.rows())) == (1, 1)

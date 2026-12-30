@@ -290,3 +290,31 @@ async def test_a_row_too_big_for_any_page_is_an_error(bus: Any) -> None:
 
     with pytest.raises(ConcordLedgerUnreadableError):
         await _reader(node, bus).recorded_rows(NOW - timedelta(hours=1))
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"ledger_window_days": 32},
+        {"ledger_window_days": 0},
+        {"ledger_clock_skew_seconds": -1},
+    ],
+)
+async def test_names_missing_ids_or_refuses_a_window_setting_out_of_range(
+    tmp_path: Path, bus: Any, given: dict[str, object]
+) -> None:
+    ledger = _StoredLedger(tmp_path, _QueryNode([NOW]), bus)
+    concord = Concord(tmp_path, [])
+
+    result = await HandlerConcordLedger(ledger_opener=ledger.opened).handle(
+        ModelConcordLedgerRequest(
+            mode=EnumConcordLedgerMode.CHECK,
+            now=NOW,
+            settings=overrides(concord, **given),
+        )
+    )
+
+    assert (result.status, result.error) == (
+        "failed",
+        "unusable settings: ValidationError",
+    )
