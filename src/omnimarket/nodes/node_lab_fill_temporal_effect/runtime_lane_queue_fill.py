@@ -173,7 +173,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     open_labels,
     pass_umbrella_tickets,
     repo_checks_block,
-    saved_patch_refusals,
     watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
@@ -1746,23 +1745,6 @@ def _ticket_reader(config: Mapping[str, Any], env: Mapping[str, str]) -> TicketR
     )
 
 
-def _refuse_patch_delivers(
-    registry_root: Path, lines: Mapping[str, str]
-) -> tuple[dict[str, str], list[ModelLineRefusal]]:
-    """The lines to keep, and each line refused for a saved patch that delivers other labels than it proves."""
-    kept = dict(lines)
-    refused: list[ModelLineRefusal] = []
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
-        if reasons := saved_patch_refusals(ticket, brief, registry_root):
-            del kept[lane]
-            refused.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
-            )
-    return kept, refused
-
-
 def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
@@ -1866,14 +1848,15 @@ def load_text(
             lines=lines,
             read_ticket=read_ticket or _ticket_reader(config, env),
             env=dict(env),
+            queue=queue,
+            config=dict(config),
+            now=now,
         )
     )
     lines = checked.lines
-    lines, patched = _refuse_patch_delivers(at_base[0], lines)
     refused = (
         *refused,
         *(ModelLineRefusal(**each.model_dump()) for each in checked.refused),
-        *patched,
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))

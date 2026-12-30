@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""What a queue line's live ticket refuses at load: a doubled criterion label (OMN-28357), and another person's ticket
-under a line that writes code (OMN-27663), whose writes the ticket write node would refuse."""
+"""What a queue load refuses by reading beyond the line: a new name for work the queue already holds (OMN-22678), a
+doubled criterion label (OMN-28357), another person's ticket under a line that writes code (OMN-27663), whose writes the
+ticket write node would refuse, and a saved patch that delivers other labels than the line proves."""
 
 from __future__ import annotations
 
@@ -10,20 +11,35 @@ import re
 import shlex
 import subprocess
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay import (
     ModelLabFillSettingsOverlay,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED_REASON_PREFIX,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ALREADY_MET_REASON_PREFIX,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketFacts,
     TicketReader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    READ_AT_RE,
+    REPO_CHECKS_SENTENCE,
+    WATCHER_STATE_ENV,
     delivers_of,
     doubled_label_refusals,
     is_read_only,
+    park_key,
+    saved_patch_refusals,
+    without_head_delivers,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusal,
@@ -33,6 +49,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_re
 
 #: The settings store record that holds ``operator_id``, the operator the fill declares.
 FILL_SETTINGS_RECORD = "node_lab_fill_effect"
+
+#: The queue's stored row states and the mark it puts before a lane's ending in a brief. The queue handler declares
+#: them and a handler may not import another handler module; a test holds these to that declaration.
+END_MARK = "Previous end of this lane"
+STATE_DONE, STATE_LEASED, STATE_REFUSED = "done", "leased", "refused"
+#: The commit checks a load appends to a stored brief, which a line not yet loaded does not carry.
+_REPO_CHECKS = re.compile(
+    rf"{re.escape(REPO_CHECKS_SENTENCE)}:\n```text\n.*?\n```", re.DOTALL
+)
 
 
 class HandlerQueueTicketRefusals:
@@ -84,9 +109,24 @@ class HandlerQueueTicketRefusals:
         labels_unread: list[str] = []
         assignees_unread: list[str] = []
         admission = self._admission(request.env)
+        rows = request.queue.rows() if request.queue is not None else {}
+        stored = request.queue.documents() if request.queue is not None else {}
+        held = {
+            lane: (raw, rows.get(lane) or {})
+            for lane, raw in stored.items()
+            if (rows.get(lane) or {}).get("state") != STATE_REFUSED
+        }
         for lane, raw in request.lines.items():
             cells = raw.split("\t")
             ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+            if request.queue is not None and lane not in stored:
+                if said := self._held_work(request, lane, raw, held):
+                    del kept[lane]
+                    refused.append(
+                        ModelQueueTicketRefusal(lane=lane, ticket=ticket, reason=said)
+                    )
+                    continue
+                held[lane] = (raw, {})
             if is_read_only(brief):
                 continue
             labels = bool(delivers_of(brief))
@@ -115,12 +155,146 @@ class HandlerQueueTicketRefusals:
                         lane=lane, ticket=ticket, reason="; ".join(reasons)
                     )
                 )
+        for lane, raw in list(kept.items()) if request.config else ():
+            cells = raw.split("\t")
+            ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+            clone_root = Path(str(request.config["pr_state"]["clone_root"]))
+            if reasons := saved_patch_refusals(ticket, brief, clone_root):
+                del kept[lane]
+                refused.append(
+                    ModelQueueTicketRefusal(
+                        lane=lane, ticket=ticket, reason="; ".join(reasons)
+                    )
+                )
         return ModelQueueTicketRefusals(
             lines=kept,
             refused=tuple(refused),
             labels_unread=tuple(labels_unread),
             assignees_unread=tuple(assignees_unread),
         )
+
+    def _held_work(
+        self,
+        request: ModelQueueTicketRefusalsRequest,
+        lane: str,
+        raw: str,
+        held: Mapping[str, tuple[str, Mapping[str, Any]]],
+    ) -> str:
+        """Why ``lane`` is a new name for held work, empty when it is not. Work is the ticket, the pull request and the
+        brief without either line's name and without what a send or a load adds to a brief."""
+        cells = raw.split("\t")
+        ticket, pr = cells[1], cells[4]
+        for other, (stored, row) in held.items():
+            was = stored.split("\t")
+            if len(was) < 6 or was[1] != ticket:
+                continue
+            brief = was[5].replace("\\n", "\n")
+            # A lane that ended and was reopened may have had its pull request written into its stored line.
+            if was[4] != pr and not (pr == "-" and END_MARK in brief):
+                continue
+            names = (lane, other)
+            if park_key(ticket, pr, self._work(brief, names)) != park_key(
+                ticket, pr, self._work(cells[5].replace("\\n", "\n"), names)
+            ):
+                continue
+            if said := self._still_held(request, other, pr, row):
+                return (
+                    f"HELD-WORK {lane}: this ticket and brief are held by line {other} {said}; fix: do not send it "
+                    "under another name"
+                )
+        return ""
+
+    def _work(self, brief: str, names: tuple[str, ...]) -> str:
+        text = brief.partition("\n\n" + END_MARK)[0]
+        text = READ_AT_RE.sub("", without_head_delivers(_REPO_CHECKS.sub("", text)))
+        for name in sorted(names, key=len, reverse=True):
+            text = re.sub(rf"(?<![\w-]){re.escape(name)}(?!\w)", "", text)
+        return "\n".join(line for line in text.splitlines() if line.strip())
+
+    def _still_held(
+        self,
+        request: ModelQueueTicketRefusalsRequest,
+        lane: str,
+        pr: str,
+        row: Mapping[str, Any],
+    ) -> str:
+        """How line ``lane`` holds its work: waiting, leased, running, or ended done on the change's present head."""
+        if row.get("state") != STATE_DONE:
+            return "(leased)" if row.get("state") == STATE_LEASED else "(waiting)"
+        placed = str(row.get("placed_at") or "")
+        closed = (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+        if not placed or str(row.get("reason", "")).startswith(closed):
+            return ""
+        end = self._end_row(request, lane, datetime.fromisoformat(placed))
+        if not end:
+            life = int(request.config["lane_rows"]["running_life_seconds"])
+            now = request.now() if request.now else datetime.now(UTC)
+            age = now - datetime.fromisoformat(placed)
+            if age > timedelta(seconds=life):
+                return ""
+            return f"(running): sent at {placed} and no end row of it was read"
+        said = dict(c.split("=", 1) for c in end.split(" | ") if "=" in c)
+        if said.get("outcome") != "done":
+            return ""
+        head, now_head = said.get("head", ""), self._head(request, pr)
+        if pr != "-" and not (head and now_head and now_head.startswith(head)):
+            return ""
+        return f"which ended done, end row: {' | '.join(end.split(' | ')[:3])}"
+
+    def _end_row(
+        self,
+        request: ModelQueueTicketRefusalsRequest,
+        lane: str,
+        since: datetime,
+    ) -> str:
+        """The newest TERMINAL row of ``lane`` written since it was sent, empty when none was read."""
+        config = request.config["lane_rows"]
+        command_env = str(config["command_env"])
+        declared = str(
+            (request.config.get("step_environment") or {}).get(command_env, "")
+        )
+        command = shlex.split(request.env.get(command_env) or declared)
+        if not command:
+            return ""
+        query = {
+            "query": "rows",
+            "kinds": ["TERMINAL"],
+            "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "term": f"lane={lane} |",
+            "lines_only": True,
+        }
+        try:
+            done = subprocess.run(
+                [*command, *map(str, config["command_args"])],
+                input=json.dumps(query),
+                capture_output=True,
+                text=True,
+                timeout=int(config["timeout_seconds"]),
+                check=False,
+            )
+            answer = json.loads(done.stdout)
+            if done.returncode != 0 or answer["status"] != "ok":
+                return ""
+            return max((str(line) for line in answer["lines"]), default="")
+        except (
+            OSError,
+            subprocess.TimeoutExpired,
+            ValueError,
+            LookupError,
+            TypeError,
+        ):
+            return ""
+
+    def _head(self, request: ModelQueueTicketRefusalsRequest, pr: str) -> str:
+        """The change's head as the PR watcher's state holds it, empty when it holds none."""
+        path = request.env.get(WATCHER_STATE_ENV, "").strip() or str(
+            request.config["pr_state"]["watcher_state"]
+        )
+        try:
+            state = json.loads(Path(path).read_text(encoding="utf-8"))
+            return str(state["prs"][pr]["facts"]["head_sha"])
+        except (OSError, ValueError, LookupError, TypeError):
+            return ""
 
     def _admission(self, env: Mapping[str, str]) -> tuple[str, frozenset[str]] | None:
         """The operator the fill declares and the ticket write node's admitted set, casefolded; None when unreadable."""
