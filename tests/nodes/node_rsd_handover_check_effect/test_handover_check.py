@@ -870,3 +870,67 @@ def test_handover_declared_folder_narrowing_needs_every_file_on_the_merge_base(
     assert there.arguments == ["tests/suite/test_there.py", "-k", "it"]
     assert absent == run
     assert unknown == run
+
+
+# --- the order files are handed to the runner (OMN-28559) -------------------------------------
+
+
+def test_handover_declared_folder_files_are_handed_over_sorted_with_no_folder_split(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "ran.log"
+    body = (
+        "import os\nimport pathlib\n\n\ndef test_it():\n"
+        f"    with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "        seen.write(f'{os.getpid()} {pathlib.Path(__file__)}\\n')\n"
+    )
+    # Every test of every change, in two folders, and declared files named out of order.
+    always = [f"tests/gates/test_{n}.py" for n in ("a", "b", "c")]
+    always += [f"tests/walls/test_{n}.py" for n in ("d", "e", "f")]
+    declared = ["tests/two/test_k.py", "tests/one/test_h.py", "tests/two/test_g.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/gates/\n  - tests/walls/"
+    )
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "tests/gates/test_gate.py": body,
+            **dict.fromkeys((*always, *declared), body),
+        },
+    )
+
+    result = _check(root, policy=_policy(_checks(tests=declared)))
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    runs: dict[str, list[str]] = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        pid, _, path = line.partition(" ")
+        if path.startswith(f"{root.resolve()}/"):
+            runs.setdefault(pid, []).append(path.removeprefix(f"{root.resolve()}/"))
+    assert all(files == sorted(files) for files in runs.values()), runs
+    for folder in ("tests/gates", "tests/walls"):
+        holding = [p for p, files in runs.items() if any(folder in f for f in files)]
+        assert len(holding) == 1, (folder, runs)
+    # Two folders of every-change tests still take two processes.
+    assert "tests of every change, 1 (" in _ran(result)
+    assert "tests of every change, 2 (" in _ran(result)
+
+
+def test_handover_declared_folder_shards_keep_folders_whole_and_balance_seconds() -> (
+    None
+):
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        folder_shards,
+    )
+
+    files = ["t/b/two.py", "t/a/one.py", "t/c/one.py", "t/b/one.py", "t/one.py"]
+    seconds = {"t/a/one.py": 9.0, "t/b/one.py": 4.0, "t/b/two.py": 4.0}
+
+    first, second = folder_shards(files, seconds)
+
+    assert first == ("t/a/one.py", "t/c/one.py")
+    assert second == ("t/b/one.py", "t/b/two.py", "t/one.py")
+    assert folder_shards(["t/b.py", "t/a.py"], {}) == (("t/a.py", "t/b.py"), ())
+    assert folder_shards([], {}) == ((), ())

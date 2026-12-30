@@ -468,6 +468,27 @@ def plan_tests(
     )
 
 
+def folder_shards(
+    files: Sequence[str], seconds: Mapping[str, float]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The files of two processes, each sorted: the files of one folder go to one process,
+    the slowest folder first, each to the process with fewer recorded seconds."""
+    folders: dict[str, list[str]] = {}
+    for path in files:
+        folders.setdefault(Path(path).parent.as_posix(), []).append(path)
+    cost = {
+        folder: sum(seconds.get(path, _UNTIMED_S) for path in held)
+        for folder, held in folders.items()
+    }
+    shards: tuple[list[str], list[str]] = ([], [])
+    spent = [0.0, 0.0]
+    for folder in sorted(folders, key=lambda name: (-cost[name], name)):
+        lighter = 1 if spent[1] < spent[0] else 0
+        shards[lighter].extend(folders[folder])
+        spent[lighter] += cost[folder]
+    return tuple(sorted(shards[0])), tuple(sorted(shards[1]))
+
+
 # pytest's summary line: the test's id, which may hold spaces, then " - " and the message.
 _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 _NOT_FOUND = re.compile(r"^ERROR: not found: (.+)$", re.MULTILINE)
@@ -1341,9 +1362,12 @@ class HandlerRsdHandoverCheck:
             for name, argv in checks.commands.items()
         ]
         # The tests every change runs hold the slowest files, so they take two processes.
+        first, second = folder_shards(
+            plan.every, recorded_seconds(parts.runner.root, uncompleted)
+        )
         groups: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
-            ("tests of every change, 1", plan.every[::2], ()),
-            ("tests of every change, 2", plan.every[1::2], ()),
+            ("tests of every change, 1", first, ()),
+            ("tests of every change, 2", second, ()),
             *(
                 (f"declared {entry}", files, (entry,))
                 for entry, files in plan.folders.items()
@@ -1355,8 +1379,8 @@ class HandlerRsdHandoverCheck:
         found += [
             (
                 f"{name} ({len(files)})",
-                partial(run.tests, parts, files, required),
-                (name, *files),
+                partial(run.tests, parts, tuple(sorted(files)), required),
+                (name, *sorted(files)),
             )
             for name, files, required in groups
             if files
