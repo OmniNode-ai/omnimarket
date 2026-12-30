@@ -11,8 +11,22 @@ from uuid import UUID
 
 import pytest
 import yaml
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.services.service_handler_resolver import ServiceHandlerResolver
+from omnibase_core.services.service_local_handler_ownership_query import (
+    ServiceLocalHandlerOwnershipQuery,
+)
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from omnibase_infra.runtime.auto_wiring.handler_wiring import _prepare_handler_wiring
+from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
+from omnibase_infra.topology import load_topology_profile
 
-from omnimarket.models.function_generation import ModelGenerationPageDue
+from omnimarket.models.function_generation import (
+    ModelGenerationEarlierRunDue,
+    ModelGenerationPageDue,
+)
 from omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay import (
     ModelFunctionGenerationOpenRunsOverlay,
 )
@@ -155,3 +169,85 @@ def test_the_request_and_the_answer_travel_on_their_declared_topics() -> None:
         said["GenerationEarlierRunFound"]
         in orchestrator["event_bus"]["subscribe_topics"]
     )
+
+
+async def _dispatch(route: int, request: Any) -> Any:
+    """Wire one routed entry the way the pinned runtime does, and hand it the request."""
+    (contract,) = discover_contracts_from_paths(
+        [Path(node_package.__file__).parent / "contract.yaml"]
+    ).contracts
+    assert contract.handler_routing is not None
+    prepared = _prepare_handler_wiring(
+        contract=contract,
+        entry=contract.handler_routing.handlers[route],
+        dispatch_engine=MessageDispatchEngine(),
+        resolver=ServiceHandlerResolver(),
+        ownership_query=ServiceLocalHandlerOwnershipQuery(
+            local_node_names=frozenset({contract.name})
+        ),
+        event_bus=EventBusInmemory(),
+        container=ModelONEXContainer(),
+        topology=load_topology_profile("local"),
+    )
+    assert prepared.dispatcher is not None
+    return await prepared.dispatcher(
+        ModelEventEnvelope(payload=request.model_dump(mode="json"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("route", "request_model", "answer"),
+    [
+        (
+            0,
+            ModelGenerationPageDue(after="k"),
+            ("ModelGenerationOpenRunsFound", {"after": "k", "unread": ""}),
+        ),
+        (
+            1,
+            ModelGenerationEarlierRunDue(
+                correlation_id=UUID(int=1),
+                run_id=UUID(int=2),
+                earlier_run_id=_ENDED_RUN,
+            ),
+            (
+                "GenerationEarlierRunFound",
+                {"earlier_run_id": _ENDED_RUN, "unread": "unknown earlier run"},
+            ),
+        ),
+    ],
+    ids=["page-due", "earlier-run-due"],
+)
+async def test_the_runtime_hands_each_request_to_its_handler_as_its_model(
+    monkeypatch: pytest.MonkeyPatch,
+    route: int,
+    request_model: Any,
+    answer: tuple[str, dict[str, Any]],
+) -> None:
+    class Connection:
+        async def fetch(self, sql: str, *args: object) -> list[dict[str, str]]:
+            return []
+
+        async def fetchval(self, sql: str, *args: object) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def connect(dsn: str) -> Connection:
+        return Connection()
+
+    # The DSN is never connected to. It lets the projection arm be built, so a handler
+    # wired there fails on the dict it is handed and not on the environment.
+    for name in ("OMNIBASE_INFRA_DB_URL", "STAND_IN_DB_URL"):
+        monkeypatch.setenv(name, "postgresql://probe@127.0.0.1:1/probe")
+    monkeypatch.setattr(reader_module, "load_store_setting", lambda *_, **__: _size(5))
+    monkeypatch.setattr(reader_module.asyncpg, "connect", connect)
+
+    result = await _dispatch(route, request_model)
+
+    assert result is not None
+    (event,) = result.output_events
+    name, fields = answer
+    assert type(event).__name__ == name
+    assert {key: getattr(event, key) for key in fields} == fields
