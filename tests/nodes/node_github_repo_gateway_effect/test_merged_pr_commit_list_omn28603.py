@@ -226,15 +226,10 @@ def test_incomplete_commit_list_is_unknown(case: str) -> None:
 
 
 def test_plain_merged_read_is_unchanged() -> None:
+    """Against the same PR, only the caller that asks costs more than one request."""
     before = _pull(3, head=_sha(2))
-
-    result, transport = _read(
-        [JsonExchange(get(PR_PATH), json_response(before))], include_commits=False
-    )
-
-    transport.assert_drained()
-    assert len(transport.sent) == 1
-    assert result.model_dump(mode="json") == {
+    items = [_commit(i) for i in range(3)]
+    plain_answer = {
         "operation": "merged_pr",
         "repo": REPO,
         "pr_number": NUMBER,
@@ -246,6 +241,20 @@ def test_plain_merged_read_is_unchanged() -> None:
         "merge_commit_sha": MERGE_SHA,
         "merged_at": "2026-12-27T10:00:00Z",
     }
+
+    plain, plain_transport = _read(
+        [JsonExchange(get(PR_PATH), json_response(before))], include_commits=False
+    )
+    asked, asked_transport = _read(_exchanges(before, [items]))
+
+    plain_transport.assert_drained()
+    asked_transport.assert_drained()
+    assert len(plain_transport.sent) == 1
+    assert len(asked_transport.sent) == 3
+    assert plain.model_dump(mode="json") == plain_answer
+    asked_answer = asked.model_dump(mode="json")
+    assert asked_answer.pop("commit_list")["complete"] is True
+    assert asked_answer == plain_answer
 
 
 def test_plain_merged_read_is_unchanged_on_the_wire() -> None:
