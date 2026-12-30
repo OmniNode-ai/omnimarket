@@ -25,6 +25,9 @@ import pytest
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -229,9 +232,12 @@ def test_a_store_that_fails_at_the_number_does_not_end_the_task(
     assert _route(store, 0)[1] is None
 
 
+@pytest.mark.parametrize("plan", ["api_native", "api"])
 def test_the_number_shows_in_no_log_and_no_error(
-    stand_in: StandIn, caplog: pytest.LogCaptureFixture
+    plan: str, stand_in: StandIn, caplog: pytest.LogCaptureFixture
 ) -> None:
+    row = resolve_byok_provider_backend("anthropic", plan)
+    assert row is not None
     caplog.set_level(logging.DEBUG)
     _key, headers = next(
         found
@@ -243,7 +249,10 @@ def test_the_number_shows_in_no_log_and_no_error(
     said = f"workspace {number} has no credit"
     for status in (401, 200):
         stand_in.says = (status, {"type": "error", "error": {"message": said}})
-        answer = from_the_cloud("anthropic", MODEL, extra_headers={HEADER: number})
+        answer = from_the_cloud(
+            "anthropic", MODEL, url=row.endpoint_url, extra_headers={HEADER: number}
+        )
+        assert stand_in.urls[-1] == row.endpoint_url
         assert stand_in.headers[-1][HEADER] == number
         assert "has no credit" in answer.error_message
         assert number not in answer.model_dump_json()

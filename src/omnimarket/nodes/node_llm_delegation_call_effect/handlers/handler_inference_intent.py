@@ -1375,11 +1375,13 @@ class HandlerInferenceIntent:
         if intent.extra_headers:
             headers.update(intent.extra_headers)
         native = _native_request(intent)
-        private: tuple[str, ...] = ()
         if native is not None:
             headers = anthropic_messages.native_headers(native, api_key or None)
-            # The workspace of the key is cut from what the provider says, as the key is.
-            private = tuple(native.extra_headers.values())
+        # OMN-26688 AC10: the workspace of the key is cut from what the provider says, as
+        # the key is, on each address that takes one.
+        row = resolve_byok_backend_by_endpoint(base_url)
+        workspace = row.workspace_header if row is not None else None
+        private = tuple(said for name, said in headers.items() if name == workspace)
 
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
