@@ -166,11 +166,15 @@ def _alone(layout: dict[str, Any]) -> dict[str, Any]:
     if documents is not None:
         contract = dict(documents["contract"])
         operation = contract.pop("operation")
+        name = f"node_{stem(frame['node_name'])}"
+        contract.update(contract_name=name, node_name=name, runtime_profiles=None)
         documents = {
             **documents,
             "contract": contract,
+            "metadata_header": documents["header"],
             "timeout_ms": None,
             "ticket": None,
+            "key_orders": [],
         }
     return {
         "node_name": frame["node_name"],
@@ -188,6 +192,9 @@ def _alone(layout: dict[str, Any]) -> dict[str, Any]:
             for item in [*layout["types_files"], *layout["protocol_files"]]
         ],
         "documents": documents,
+        "bare_protocol_classes": [],
+        "decisions_with_protocol_docstring": [],
+        "one_name_per_line_imports": [],
     }
 
 

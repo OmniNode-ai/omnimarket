@@ -121,6 +121,8 @@ def test_joined_frames_are_refused_for_member_document_facts() -> None:
     documents = dict(request["documents"])
     contract = {**documents["contract"], "operation": "bed_report_other"}
     del documents["timeout_ms"], documents["ticket"]
+    del documents["metadata_header"], documents["key_orders"]
+    del contract["contract_name"], contract["node_name"], contract["runtime_profiles"]
     request["members"][3]["layout"]["documents"] = {**documents, "contract": contract}
 
     _refused(

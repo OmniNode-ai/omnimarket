@@ -47,6 +47,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k joined_frames_are_refused
         cwd: .
+  - id: dod-omn28784-joined-facts
+    description: >-
+      The join writes exactly the document facts it is given, a null key not at all, and keeps each written rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_node_frame_compute/test_joined_frames_give_one_node_facts.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28784-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

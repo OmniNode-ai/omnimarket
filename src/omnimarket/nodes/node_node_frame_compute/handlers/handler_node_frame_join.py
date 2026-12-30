@@ -38,6 +38,7 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
     ModelNodeFrameComputeResult,
 )
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_join import (
+    ModelFrameJoinMember,
     ModelFrameJoinPart,
     ModelNodeFrameJoinRequest,
 )
@@ -402,10 +403,147 @@ def _check_existing(
                 )
 
 
+def _without_docstring(text: str) -> str:
+    """One class text without its class docstring and the blank lines after it."""
+    lines = text.splitlines()
+    node = ast.parse(text).body[0]
+    assert isinstance(node, ast.ClassDef)
+    docstring = node.body[0]
+    end = docstring.end_lineno or docstring.lineno
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    del lines[docstring.lineno - 1 : end]
+    return "\n".join(lines)
+
+
+def _bare_classes(
+    request: ModelNodeFrameJoinRequest, shared: dict[tuple[int, str], _Shared]
+) -> frozenset[tuple[str, str]]:
+    """The (path, name) of every protocol class the request wants written without a docstring."""
+    protocols = {
+        item.name: item.path
+        for member in request.members
+        for item in member.layout.protocol_files
+    }
+    found: set[tuple[str, str]] = set()
+    for name in request.bare_protocol_classes:
+        if name not in protocols:
+            _refuse("no protocol class of this name", name)
+        if (protocols[name], name) in found:
+            _refuse("a bare protocol class named twice", name)
+        found.add((protocols[name], name))
+    return frozenset(found)
+
+
+def _docstring_lines(docstring: str) -> list[str]:
+    """One function docstring at four blanks, as the frame writes it."""
+    first, *rest = docstring.split("\n")
+    if not rest:
+        return [f'    """{first}"""']
+    return [
+        f'    """{first}',
+        *[f"    {line}" if line else "" for line in rest],
+        '    """',
+    ]
+
+
+def _protocol_docstrings(member: ModelFrameJoinMember) -> dict[str, str]:
+    """Method name -> docstring of the member's own protocol."""
+    frame = member.layout.frame
+    return {
+        method.name: ast.get_docstring(method) or ""
+        for node in ast.parse(frame.protocol_source).body
+        if isinstance(node, ast.ClassDef) and node.name == frame.protocol_name
+        for method in node.body
+        if isinstance(method, ast.FunctionDef)
+    }
+
+
+def _with_docstrings(source: str, member: ModelFrameJoinMember, number: int) -> str:
+    """The member's handler with its protocol's docstring in every decision that holds none."""
+    rules = _protocol_docstrings(member)
+    decisions = {body.name for body in member.layout.frame.bodies}
+    bare = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in decisions
+        and ast.get_docstring(node) is None
+    ]
+    if not bare:
+        _refuse("every decision has a docstring already", member.operation, [number])
+    lines = source.split("\n")
+    for node in reversed(bare):
+        if not rules.get(node.name):
+            _refuse("the protocol method has no docstring", node.name, [number])
+        statement = node.body[0]
+        decorators = getattr(statement, "decorator_list", [])
+        start = min([statement.lineno, *(d.lineno for d in decorators)]) - 1
+        while not lines[start - 1].strip() or lines[start - 1].lstrip().startswith("#"):
+            start -= 1
+        if start < node.lineno:
+            _refuse("a decision written on one line", node.name, [number])
+        written = _docstring_lines(rules[node.name])
+        if isinstance(statement, ast.FunctionDef | ast.ClassDef):
+            written.append("")
+        lines[start:start] = written
+    return "\n".join(lines)
+
+
+def _decision_docstrings(
+    request: ModelNodeFrameJoinRequest,
+    written: Sequence[_Written],
+    folder: str,
+    files: dict[str, str],
+) -> None:
+    """Write each asked member's protocol docstrings into its handler file under ``folder``, in ``files``."""
+    operations = {member.operation: n for n, member in enumerate(request.members)}
+    asked: list[int] = []
+    for operation in request.decisions_with_protocol_docstring:
+        if operation not in operations:
+            _refuse("no member has this operation", operation)
+        if operations[operation] in asked:
+            _refuse("an operation named twice for its docstring", operation)
+        asked.append(operations[operation])
+    for number in asked:
+        path = f"{folder}/handlers/handler_{written[number].stem}.py"
+        files[path] = _with_docstrings(files[path], request.members[number], number)
+
+
+def _one_name_per_line(
+    request: ModelNodeFrameJoinRequest, files: dict[str, str]
+) -> None:
+    """Write each declared import of ``files`` in parentheses, one name per line."""
+    for item in request.one_name_per_line_imports:
+        place = f"{item.path}: {item.module}"
+        source = files.get(item.path, "") if item.path.endswith(".py") else ""
+        found = [
+            node
+            for node in ast.parse(source).body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == item.module
+            and node.lineno == node.end_lineno
+        ]
+        if len(found) != 1:
+            _refuse("no one-line import of this module", place)
+        lines = source.split("\n")
+        names = [
+            f"    {name.name} as {name.asname}," if name.asname else f"    {name.name},"
+            for name in found[0].names
+        ]
+        lines[found[0].lineno - 1 : found[0].lineno] = [
+            f"from {item.module} import (",
+            *names,
+            ")",
+        ]
+        files[item.path] = "\n".join(lines)
+
+
 def _write_shared(
     owners: Sequence[ModelFrameJoinPart],
     shared: dict[tuple[int, str], _Shared],
     docstrings: dict[str, str],
+    bare: frozenset[tuple[str, str]],
     top: str,
 ) -> dict[str, str]:
     """Each joined file: the union of its members' imports and its owners' texts, in the owners' order."""
@@ -428,8 +566,12 @@ def _write_shared(
                     )
         mine = [part for part in owners if part.path == path]
         _check_order(mine, shared)
+        texts = [(part, shared[part.position, path]) for part in mine]
         body = "\n\n\n".join(
-            shared[part.position, path].classes[part.name] for part in mine
+            _without_docstring(file.classes[part.name])
+            if (path, part.name) in bare
+            else file.classes[part.name]
+            for part, file in texts
         )
         files[path] = module_text(
             _SPDX, docstrings[path], import_text(imports, top), body
@@ -529,15 +671,13 @@ def _write_node(
         main = routes[primary]
         contract = documents.contract
         dispatch = contract.runtime_dispatch
-        command = dispatch.on_demand.command.replace(
-            "{handler_module}", main.handler_module
-        ).replace("{handler_class}", main.handler_class)
-        on_demand = dispatch.on_demand.model_copy(update={"command": command})
-        contract = contract.model_copy(
-            update={
-                "runtime_dispatch": dispatch.model_copy(update={"on_demand": on_demand})
-            }
-        )
+        if dispatch.on_demand is not None:
+            command = dispatch.on_demand.command.replace(
+                "{handler_module}", main.handler_module
+            ).replace("{handler_class}", main.handler_class)
+            on_demand = dispatch.on_demand.model_copy(update={"command": command})
+            dispatch = dispatch.model_copy(update={"on_demand": on_demand})
+            contract = contract.model_copy(update={"runtime_dispatch": dispatch})
         files.update(
             render_documents(
                 documents.header,
@@ -550,6 +690,11 @@ def _write_node(
                 primary=primary,
                 timeout_ms=documents.timeout_ms,
                 ticket=documents.ticket,
+                contract_name=contract.contract_name,
+                node_name=contract.node_name,
+                runtime_profiles=contract.runtime_profiles,
+                metadata_header=documents.metadata_header,
+                key_orders=documents.key_orders,
             )
         )
     return files, f"{root}/{node}/handlers/handler_{written[primary].stem}.py"
@@ -569,10 +714,17 @@ def join(request: ModelNodeFrameJoinRequest) -> ModelNodeFrameComputeResult:
             return ModelNodeFrameComputeResult(refusals=(owners,))
         _check_existing(request, written, owners)
         files = _write_shared(
-            owners, shared, docstrings, request.package_root.split(".")[0]
+            owners,
+            shared,
+            docstrings,
+            _bare_classes(request, shared),
+            request.package_root.split(".")[0],
         )
         node_files, handler_path = _write_node(request, written, primary)
         files.update(node_files)
+        folder = handler_path.rsplit("/", 2)[0]
+        _decision_docstrings(request, written, folder, files)
+        _one_name_per_line(request, files)
     except _JoinRefusedError as fault:
         return ModelNodeFrameComputeResult(refusals=(fault.refusal,))
     except LayoutRefusedError as fault:

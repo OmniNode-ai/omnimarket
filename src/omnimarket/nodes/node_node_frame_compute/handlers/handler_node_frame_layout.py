@@ -29,6 +29,11 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
     ModelFrameRefusal,
     ModelNodeFrameComputeResult,
 )
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_join import (
+    ModelFrameJoinContractFacts,
+    ModelFrameJoinKeyOrder,
+    ModelFrameJoinMetadata,
+)
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_layout import (
     ModelNodeFrameLayoutRequest,
 )
@@ -922,13 +927,47 @@ def write_documents(
         primary=0,
         timeout_ms=None,
         ticket=None,
+        contract_name=node,
+        node_name=node,
+        runtime_profiles=None,
+        metadata_header=request.documents.header,
+        key_orders=(),
     )
+
+
+def order_keys(
+    name: str,
+    data: dict[str, object],
+    orders: Sequence[ModelFrameJoinKeyOrder],
+) -> dict[str, object]:
+    """``data`` of the document ``name`` with the keys of each declared mapping in the declared order.
+
+    A declared order holds exactly the written keys, each once. No key is added and none is dropped.
+    """
+    seen: set[str] = set()
+    for order in orders:
+        if order.document != name:
+            continue
+        place = f"{name}: {order.path}" if order.path else name
+        if order.path in seen:
+            refuse("two key orders for one place", place)
+        seen.add(order.path)
+        found: object = data
+        for key in order.path.split(".") if order.path else ():
+            found = found.get(key) if isinstance(found, dict) else None
+        if not isinstance(found, dict):
+            refuse("a key order for a place that holds no mapping", place)
+        if sorted(order.keys) != sorted(found):
+            refuse("a key order that is not exactly the written keys", place)
+        kept = {key: found.pop(key) for key in order.keys}
+        found.update(kept)
+    return data
 
 
 def render_documents(
     header: Sequence[str],
-    c: ModelFrameLayoutContractFacts,
-    m: ModelFrameLayoutMetadata,
+    c: ModelFrameLayoutContractFacts | ModelFrameJoinContractFacts,
+    m: ModelFrameLayoutMetadata | ModelFrameJoinMetadata,
     *,
     root_package: str,
     root: str,
@@ -937,21 +976,36 @@ def render_documents(
     primary: int,
     timeout_ms: int | None,
     ticket: str | None,
+    contract_name: str | None,
+    node_name: str | None,
+    runtime_profiles: tuple[str, ...] | None,
+    metadata_header: Sequence[str],
+    key_orders: Sequence[ModelFrameJoinKeyOrder],
 ) -> dict[str, str]:
     """contract.yaml and metadata.yaml of one node, as ``write_documents`` orders them.
 
     ``routes`` are written in their order under handler_routing.handlers. The top-level input_model, output_model
     and handler and the default handler are those of ``routes[primary]``. ``timeout_ms``, when not None, is the last
     key of the descriptor; ``ticket``, when not None, is the last key of the contract's metadata.
+
+    A null value, given here or in ``c`` or ``m``, means that its key is not written; an empty list or map is
+    written empty. The root keys ``contract_name``, ``node_name`` and ``runtime_profiles`` are the arguments of
+    those names. ``header`` belongs to contract.yaml, ``metadata_header`` to metadata.yaml, and ``key_orders``
+    are applied by ``order_keys``.
     """
-    for line in header:
-        if not all(char.isprintable() or char == "\t" for char in line.rstrip()):
-            refuse("a header line must be one printable line", "documents.header")
+    for place, lines in (
+        ("documents.header", header),
+        ("documents.metadata_header", metadata_header),
+    ):
+        for line in lines:
+            if not all(char.isprintable() or char == "\t" for char in line.rstrip()):
+                refuse("a header line must be one printable line", place)
     main = routes[primary]
-    descriptor = c.descriptor.model_dump(mode="json")
+    facts = c.model_dump(mode="json", exclude_none=True)
+    descriptor = facts["descriptor"]
     if timeout_ms is not None:
         descriptor["timeout_ms"] = timeout_ms
-    contract_metadata = c.metadata.model_dump(mode="json")
+    contract_metadata = facts["metadata"]
     if ticket is not None:
         contract_metadata["ticket"] = ticket
     handlers: list[dict[str, object]] = [
@@ -968,10 +1022,13 @@ def render_documents(
     ]
     contract_data: dict[str, object] = {
         "name": node,
-        "contract_name": node,
-        "node_name": node,
+        "contract_name": contract_name,
+        "node_name": node_name,
         "lifecycle": c.lifecycle,
         "node_type": c.node_type,
+        "runtime_profiles": None
+        if runtime_profiles is None
+        else list(runtime_profiles),
         "contract_version": c.contract_version.model_dump(mode="json"),
         "node_version": c.node_version.model_dump(mode="json"),
         "description": c.description,
@@ -997,9 +1054,9 @@ def render_documents(
             "handlers": handlers,
         },
         "descriptor": descriptor,
-        "runtime_dispatch": c.runtime_dispatch.model_dump(mode="json"),
-        "event_bus": c.event_bus.model_dump(mode="json"),
-        "replay": c.replay.model_dump(mode="json"),
+        "runtime_dispatch": facts["runtime_dispatch"],
+        "event_bus": facts["event_bus"],
+        "replay": facts.get("replay"),
         "metadata": contract_metadata,
     }
     metadata_data: dict[str, object] = {
@@ -1021,10 +1078,16 @@ def render_documents(
         "display_name": m.display_name,
         "node_role": m.node_role,
     }
-    return {
-        f"{root}/{node}/contract.yaml": yaml_text(header, contract_data),
-        f"{root}/{node}/metadata.yaml": yaml_text(header, metadata_data),
-    }
+    documents: dict[str, str] = {}
+    for name, lines, data in (
+        ("contract.yaml", header, contract_data),
+        ("metadata.yaml", metadata_header, metadata_data),
+    ):
+        written = {key: value for key, value in data.items() if value is not None}
+        documents[f"{root}/{node}/{name}"] = yaml_text(
+            lines, order_keys(name, written, key_orders)
+        )
+    return documents
 
 
 def lay_out(request: ModelNodeFrameLayoutRequest) -> ModelNodeFrameComputeResult:

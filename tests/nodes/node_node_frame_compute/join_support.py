@@ -285,7 +285,16 @@ def document_facts() -> dict[str, Any]:
     documents["contract"]["runtime_dispatch"]["on_demand"]["command"] = (
         "uv run python -m {handler_module} --handler {handler_class}"
     )
-    return {**documents, "timeout_ms": TIMEOUT_MS, "ticket": TICKET}
+    documents["contract"].update(
+        contract_name=NODE, node_name=NODE, runtime_profiles=None
+    )
+    return {
+        **documents,
+        "metadata_header": documents["header"],
+        "timeout_ms": TIMEOUT_MS,
+        "ticket": TICKET,
+        "key_orders": [],
+    }
 
 
 def member(index: int) -> dict[str, Any]:
@@ -306,6 +315,9 @@ def join_request() -> dict[str, Any]:
             {"path": path, "docstring": text} for path, text in DOCSTRINGS.items()
         ],
         "documents": document_facts(),
+        "bare_protocol_classes": [],
+        "decisions_with_protocol_docstring": [],
+        "one_name_per_line_imports": [],
     }
 
 
