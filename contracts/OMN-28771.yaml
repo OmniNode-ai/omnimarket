@@ -22,6 +22,26 @@ requirements:
         statement: "AC2: a request that leaves out or doubles an owner, names a place outside the package, brings a finished file or free source text, or binds a body to another digest is refused with a named reason and no file"
       - id: AC3
         statement: "AC3: every request without a layout gives the same files, dump and digest as before"
+context:
+  ac_binding_provenance:
+    dod-omn28771-kept-files:
+      - label: AC1
+        criterion_hash: 7169cba472cbdfdfc3047828fe47a2f0956a71358d3f01d3957e88d85ebb067c
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
+    dod-omn28771-refusals:
+      - label: AC2
+        criterion_hash: 91310fbd39d291dc7c9b61a55d9905dcb19a48ee83d87c2398a193fc5006fe0e
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
+    dod-omn28771-plain-requests:
+      - label: AC3
+        criterion_hash: 9aa400ffe20ce724328019a0506dd200c56065058bf6f4398245c2792616a921
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
 evidence_requirements:
   - kind: tests
     description: Run the frame node's tests.
