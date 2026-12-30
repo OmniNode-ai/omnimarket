@@ -1,0 +1,571 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""One pass over the Concord list: each message not yet on the ledger becomes one bus event and one row.
+
+The ledger is the only memory: a message is recorded when a row of an earlier pass carries its id, so a
+pass that stopped half way is finished by the next one and no position file is kept. The event is published
+before the row is written, so a message with a row has had its event; a retry keeps the same event id.
+A row is a STATUS row with no ``to=`` cell, so it enters no lane's inbox.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import re
+import socket
+import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from importlib import resources
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+import yaml
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.utils.util_dlq_credential_redaction import (
+    CREDENTIAL_VALUE_PATTERNS,
+    is_credential_field_name,
+)
+from pydantic import ValidationError
+
+from omnimarket.delegated_test_loop.lab_run_bus import (
+    ProtocolLabRunBus,
+    event_type_for,
+)
+from omnimarket.models.work_ledger_append import (
+    EnumWorkLedgerAppendStatus,
+    ModelWorkLedgerAppendReceipt,
+    ModelWorkLedgerAppendRequest,
+)
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryRequest,
+    ModelWorkLedgerQueryResult,
+)
+from omnimarket.nodes.node_agent_message_client_effect.adapter_concord_cli import (
+    ConcordCli,
+)
+from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_concord_inbox import (
+    ConcordUnavailableError,
+)
+from omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger import (
+    EnumConcordLedgerMode,
+    ModelConcordLedgerRequest,
+    ModelConcordLedgerResult,
+    ModelConcordLedgerSettings,
+    ModelConcordListedMessage,
+    ModelConcordMessageRecorded,
+)
+from omnimarket.nodes.node_concord_ledger_effect.protocols import (
+    ConcordLedgerBusError,
+    ConcordLedgerUnreadableError,
+    ProtocolConcordLedger,
+    ProtocolConcordList,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import BusQueryCaller
+from omnimarket.nodes.node_lab_alarm.protocols import ProjectionUnreadableError
+from omnimarket.work_ledger_bus.bus import WorkLedgerAppendCaller
+
+ROW_LANE = "concord-ledger"
+_MESSAGE_CELL = "concord_message="
+_ROW_CHARS = 65536
+#: What would split a row or a cell: the separator, and every character a line reader breaks on.
+_BREAKERS = re.compile("[|\\x00-\\x1f\\x7f\\x85\\u2028\\u2029]")
+
+_RECORDED = frozenset(
+    {
+        EnumWorkLedgerAppendStatus.ACCEPTED,
+        EnumWorkLedgerAppendStatus.DUPLICATE,
+        EnumWorkLedgerAppendStatus.ALREADY_PRESENT,
+    }
+)
+
+
+_TOKEN_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"),
+    re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+)
+_PEM_BEGIN = re.compile(r"-----BEGIN [^-]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [^-]*PRIVATE KEY-----[^\n]*")
+_URL_USERINFO = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/@\s]+:[^/@\s]+)@")
+_FLAG = re.compile(
+    r"--(?:password|token|secret|api-key)(?:=(\S*)|\s+(\S+))", re.IGNORECASE
+)
+_USER_FLAG = re.compile(r"-u\s+(\S+)")
+_ASSIGNMENT = re.compile(
+    r"(?P<quote>[\"']?)(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)(?P=quote)"
+    r"(?P<sep>\s*=\s*|:\s+)"
+    r"(?P<value>(?i:Basic|Bearer|Token)\s+\S+|\"[^\"]*\"|'[^']*'|\S+)"
+)
+_SCHEME_WORDS = frozenset({"basic", "bearer", "token"})
+
+
+def _quoted_span(text: str, start: int, end: int) -> tuple[int, int]:
+    if end - start >= 2 and text[start] in "\"'" and text[end - 1] == text[start]:
+        return start + 1, end - 1
+    return start, end
+
+
+def _collect(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for pattern in CREDENTIAL_VALUE_PATTERNS:
+        for match in pattern.finditer(text):
+            spans.append(match.span())
+    for pattern in _TOKEN_PATTERNS:
+        for match in pattern.finditer(text):
+            spans.append(match.span())
+    for begin in _PEM_BEGIN.finditer(text):
+        end_match = _PEM_END.search(text, begin.end())
+        spans.append((begin.start(), end_match.end() if end_match else len(text)))
+    for match in _URL_USERINFO.finditer(text):
+        spans.append(match.span(1))
+    for match in _FLAG.finditer(text):
+        group = 1 if match.group(1) is not None else 2
+        start, end = match.span(group)
+        spans.append(_quoted_span(text, start, end))
+    for match in _USER_FLAG.finditer(text):
+        value = match.group(1)
+        if ":" in value:
+            spans.append(_quoted_span(text, *match.span(1)))
+    for match in _ASSIGNMENT.finditer(text):
+        if not is_credential_field_name(match.group("name")):
+            continue
+        start, end = match.span("value")
+        start, end = _quoted_span(text, start, end)
+        spans.append((start, end))
+    return spans
+
+
+def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if start >= end:
+            continue
+        if merged and start <= merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def withhold_logins(text: str) -> tuple[str, int]:
+    """Replace each login- or key-shaped part with a length/hash marker."""
+    merged = _merge(_collect(text))
+    if not merged:
+        return text, 0
+    parts: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        parts.append(text[cursor:start])
+        held = text[start:end]
+        digest = hashlib.sha256(held.encode("utf-8")).hexdigest()
+        parts.append(f"[withheld login or key: chars={len(held)} sha256={digest}]")
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts), len(merged)
+
+
+def _cell(value: str) -> str:
+    return _BREAKERS.sub(lambda m: f"%{ord(m.group()):04X}", value)
+
+
+def _text_cell(text: str) -> str:
+    """``text``, whole, as one JSON string that cannot forge a cell or a row."""
+    encoded = json.dumps(text, ensure_ascii=False)
+    return _BREAKERS.sub(lambda m: f"\\u{ord(m.group()):04x}", encoded)
+
+
+def _thread(message_id: str, replies: dict[str, str | None]) -> str:
+    """The first message of the reply chain, which is what Concord calls a thread."""
+    seen = {message_id}
+    current = message_id
+    while (parent := replies.get(current)) is not None and parent not in seen:
+        seen.add(parent)
+        current = parent
+    return current
+
+
+def recorded_message_cells(rows: tuple[str, ...]) -> frozenset[str]:
+    """The ``concord_message`` cell of every row an earlier pass wrote."""
+    return frozenset(
+        cell.removeprefix(_MESSAGE_CELL)
+        for row in rows
+        for cell in row.split(" | ")
+        if cell.startswith(_MESSAGE_CELL)
+    )
+
+
+def ledger_row(
+    event: ModelConcordMessageRecorded, now: datetime, request_id: UUID
+) -> str:
+    """The one STATUS row of a message; the append host requires its request's ``req=`` cell."""
+    cells = (
+        now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "STATUS",
+        f"lane={ROW_LANE}",
+        f"id={_row_id(event.message_id)}",
+        f"{_MESSAGE_CELL}{_cell(event.message_id)}",
+        f"sender={_cell(event.sender)}",
+        f"recipient={_cell(event.recipient)}",
+        f"thread={_cell(event.thread)}",
+        f"reply_to={_cell(event.reply_to or 'none')}",
+        f"task={_cell(event.task_id or 'none')}",
+        f"sent_at={event.sent_at.isoformat()}",
+        f"withheld_parts={event.withheld_parts}",
+        f"req={request_id}",
+        f"text={_text_cell(event.text)}",
+    )
+    return " | ".join(cells)
+
+
+def _row_id(message_id: str) -> str:
+    return f"concord-{uuid5(NAMESPACE_URL, message_id)}"
+
+
+class HandlerConcordLedger:
+    """Join the Concord list to the ledger: ``record`` writes what is missing, ``check`` only names it."""
+
+    def __init__(
+        self,
+        *,
+        settings: ModelConcordLedgerSettings,
+        concord: ProtocolConcordList,
+        ledger: ProtocolConcordLedger,
+        host: str,
+    ) -> None:
+        self._settings = settings
+        self._concord = concord
+        self._ledger = ledger
+        self._host = host
+
+    async def handle(
+        self, request: ModelConcordLedgerRequest
+    ) -> ModelConcordLedgerResult:
+        try:
+            messages = self._listed()
+            recorded = recorded_message_cells(await self._ledger.recorded_rows())
+        except (ConcordUnavailableError, ConcordLedgerUnreadableError) as exc:
+            return ModelConcordLedgerResult(mode=request.mode, ok=False, error=str(exc))
+        absent = [m for m in messages if _cell(m.message_id) not in recorded]
+        if request.mode is EnumConcordLedgerMode.CHECK:
+            newest = request.now - timedelta(
+                seconds=self._settings.check_min_age_seconds
+            )
+            missing = tuple(m.message_id for m in absent if m.sent_at <= newest)
+            return ModelConcordLedgerResult(
+                mode=request.mode,
+                ok=not missing,
+                listed=len(messages),
+                missing=missing,
+            )
+        return await self._record(request, messages, absent)
+
+    def _listed(self) -> list[ModelConcordListedMessage]:
+        limit = self._settings.list_limit
+        rows = self._concord.message_list(limit)
+        if len(rows) >= limit:
+            raise ConcordUnavailableError(
+                f"concord returned {len(rows)} messages, the whole limit: older ones may be unread"
+            )
+        try:
+            return [ModelConcordListedMessage.model_validate(row) for row in rows]
+        except ValidationError as exc:
+            fields = sorted({str(e["loc"][0]) for e in exc.errors(include_input=False)})
+            raise ConcordUnavailableError(
+                f"a concord message lacks a usable {', '.join(fields)}"
+            ) from None
+
+    async def _record(
+        self,
+        request: ModelConcordLedgerRequest,
+        messages: list[ModelConcordListedMessage],
+        absent: list[ModelConcordListedMessage],
+    ) -> ModelConcordLedgerResult:
+        replies = {m.message_id: m.reply_to for m in messages}
+        written: list[str] = []
+        refused: list[str] = []
+        error = ""
+        for message in absent[: self._settings.max_messages_per_pass]:
+            text, parts = withhold_logins(message.content)
+            event = ModelConcordMessageRecorded(
+                event_id=uuid5(NAMESPACE_URL, f"concord-message/{message.message_id}"),
+                message_id=message.message_id,
+                sender=message.sender,
+                recipient=message.recipient,
+                thread=_thread(message.message_id, replies),
+                reply_to=message.reply_to,
+                task_id=message.task_id,
+                sent_at=message.sent_at,
+                text=text,
+                withheld_parts=parts,
+            )
+            request_id = uuid4()
+            row = ledger_row(event, request.now, request_id)
+            if len(row) > _ROW_CHARS:
+                refused.append(message.message_id)
+                continue
+            try:
+                await self._ledger.publish(event)
+                receipt = await self._ledger.append(
+                    ModelWorkLedgerAppendRequest(
+                        request_id=request_id,
+                        rows=row,
+                        requested_by_lane=ROW_LANE,
+                        requesting_host=self._host,
+                        requested_at=request.now,
+                        append_if_absent_row_id=_row_id(message.message_id),
+                    )
+                )
+            except ConcordLedgerBusError as exc:
+                error = str(exc)
+                break
+            if receipt.status in _RECORDED:
+                written.append(message.message_id)
+            elif receipt.status is EnumWorkLedgerAppendStatus.REFUSED:
+                refused.append(message.message_id)
+            else:
+                error = f"the ledger answered {receipt.status.value}"
+                break
+        done = {*written}
+        return ModelConcordLedgerResult(
+            mode=request.mode,
+            ok=not error and not refused,
+            listed=len(messages),
+            recorded=tuple(written),
+            missing=tuple(m.message_id for m in absent if m.message_id not in done),
+            refused=tuple(refused),
+            error=error,
+        )
+
+
+class BusConcordLedger:
+    """``ProtocolConcordLedger`` over one open bus connection."""
+
+    def __init__(
+        self,
+        *,
+        bus: ProtocolLabRunBus,
+        principal: str,
+        topic: str,
+        settings: ModelConcordLedgerSettings,
+        query: BusQueryCaller,
+    ) -> None:
+        self._bus = bus
+        self._topic = topic
+        self._settings = settings
+        self._query = query
+        self._caller = WorkLedgerAppendCaller(bus, principal=principal)
+
+    async def stop(self) -> None:
+        await self._caller.stop()
+
+    async def publish(self, event: ModelConcordMessageRecorded) -> None:
+        envelope = ModelEventEnvelope[dict[str, object]](
+            payload=event.model_dump(mode="json"),
+            correlation_id=event.event_id,
+            event_type=event_type_for(self._topic),
+        )
+        try:
+            await self._bus.publish(
+                self._topic,
+                event.message_id.encode("utf-8"),
+                envelope.model_dump_json().encode("utf-8"),
+            )
+        except Exception as exc:
+            # Only the error's name: its text could quote the message.
+            raise ConcordLedgerBusError(
+                f"the bus did not take an event: {type(exc).__name__}"
+            ) from None
+
+    async def append(
+        self, request: ModelWorkLedgerAppendRequest
+    ) -> ModelWorkLedgerAppendReceipt:
+        try:
+            return await self._caller.append(
+                request, timeout_s=self._settings.bus_timeout_seconds
+            )
+        except Exception as exc:
+            raise ConcordLedgerBusError(
+                f"the ledger did not answer an append: {type(exc).__name__}"
+            ) from None
+
+    async def recorded_rows(self) -> tuple[str, ...]:
+        rows: list[str] = []
+        cursor: str | None = None
+        for _ in range(self._settings.query_max_pages):
+            result = await asyncio.to_thread(self._page, cursor)
+            rows.extend(row.text for row in result.rows)
+            cursor = result.next_cursor
+            if cursor is None:
+                if result.truncated:
+                    raise ConcordLedgerUnreadableError("the ledger read was cut")
+                return tuple(rows)
+        raise ConcordLedgerUnreadableError(
+            "the ledger read has more pages than allowed"
+        )
+
+    def _page(self, cursor: str | None) -> ModelWorkLedgerQueryResult:
+        correlation_id = uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.ROWS,
+            since=self._settings.ledger_rows_since,
+            lanes=(ROW_LANE,),
+            kinds=("STATUS",),
+            page_size=self._settings.query_page_size,
+            cursor=cursor,
+        )
+        try:
+            terminal = self._query.ask(request, correlation_id)
+            body = terminal.payload
+            if "query" not in body:
+                inner = body.get("result")
+                body = inner if isinstance(inner, dict) else {}
+            if terminal.failed:
+                raise ConcordLedgerUnreadableError("the ledger query failed")
+            result = ModelWorkLedgerQueryResult.model_validate(body)
+        except ConcordLedgerUnreadableError:
+            raise
+        except (ProjectionUnreadableError, ValidationError) as exc:
+            raise ConcordLedgerUnreadableError(
+                f"the ledger query gave no answer: {type(exc).__name__}"
+            ) from None
+        if result.status != "ok" or result.error or result.refusal is not None:
+            raise ConcordLedgerUnreadableError(
+                f"the ledger query answered {result.status}"
+            )
+        return result
+
+
+NODE = "node_concord_ledger_effect"
+EXIT_NOT_RECORDED = 1
+EXIT_UNUSABLE_SETTINGS = 65
+EXIT_UNREAD = 69
+
+LedgerOpener = Callable[
+    [ModelConcordLedgerSettings], AbstractAsyncContextManager[ProtocolConcordLedger]
+]
+
+
+def _contract() -> dict[str, Any]:
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return dict(yaml.safe_load(text))
+
+
+def load_settings(overlay: Path | None) -> ModelConcordLedgerSettings:
+    """The contract's ``concord_ledger`` block with the keys of the file ``--settings`` names laid over it."""
+    values: dict[str, Any] = dict(_contract()["concord_ledger"])
+    if overlay is not None:
+        values.update(yaml.safe_load(overlay.read_text(encoding="utf-8")))
+    return ModelConcordLedgerSettings.model_validate(values)
+
+
+@asynccontextmanager
+async def open_bus_ledger(
+    settings: ModelConcordLedgerSettings,
+) -> AsyncIterator[ProtocolConcordLedger]:
+    # Imported here: a pass with an injected ledger needs no bus client.
+    from omnimarket.delegated_test_loop.lane_bus import bound_lane_principal
+    from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
+
+    (topic,) = _contract()["event_bus"]["publish_topics"]
+    async with open_lane_bus(
+        bus="kafka",
+        lane=settings.bus_lane,
+        kafka_bootstrap=None,
+        root=None,
+    ) as bus:
+        ledger = BusConcordLedger(
+            bus=bus,
+            principal=bound_lane_principal(),
+            topic=topic,
+            settings=settings,
+            query=BusQueryCaller(settings.ledger_lane, settings.bus_timeout_seconds),
+        )
+        try:
+            yield ledger
+        finally:
+            await ledger.stop()
+
+
+async def run(
+    mode: EnumConcordLedgerMode,
+    settings: ModelConcordLedgerSettings,
+    *,
+    open_ledger: LedgerOpener,
+) -> ModelConcordLedgerResult:
+    concord = ConcordCli(
+        settings.concord_command,
+        agent_id=settings.concord_agent_id,
+        agent_kind=settings.concord_agent_kind,
+        timeout=settings.command_timeout_seconds,
+    )
+    async with open_ledger(settings) as ledger:
+        handler = HandlerConcordLedger(
+            settings=settings,
+            concord=concord,
+            ledger=ledger,
+            host=socket.gethostname(),
+        )
+        return await handler.handle(
+            ModelConcordLedgerRequest(mode=mode, now=datetime.now(UTC))
+        )
+
+
+def main(
+    argv: list[str] | None = None, *, open_ledger: LedgerOpener = open_bus_ledger
+) -> int:
+    parser = argparse.ArgumentParser(prog=NODE, description=__doc__)
+    parser.add_argument("mode", choices=[m.value for m in EnumConcordLedgerMode])
+    parser.add_argument(
+        "--settings", type=Path, help="a YAML mapping that overrides the contract"
+    )
+    args = parser.parse_args(argv)
+    try:
+        settings = load_settings(args.settings)
+    except Exception as exc:
+        sys.stderr.write(f"{NODE}: unusable settings: {type(exc).__name__}\n")
+        return EXIT_UNUSABLE_SETTINGS
+    try:
+        result = asyncio.run(
+            run(
+                EnumConcordLedgerMode(args.mode),
+                settings,
+                open_ledger=open_ledger,
+            )
+        )
+    except Exception as exc:  # no bus: nothing was read, so nothing is "none missing"
+        sys.stderr.write(f"{NODE}: the bus was not reached: {type(exc).__name__}\n")
+        return EXIT_UNREAD
+    sys.stdout.write(result.model_dump_json() + "\n")
+    for message_id in result.missing:
+        sys.stdout.write(f"missing {message_id}\n")
+    if result.error:
+        sys.stderr.write(f"{NODE}: {result.error}\n")
+        return EXIT_UNREAD
+    return 0 if result.ok else EXIT_NOT_RECORDED
+
+
+__all__ = [
+    "ROW_LANE",
+    "BusConcordLedger",
+    "HandlerConcordLedger",
+    "ledger_row",
+    "load_settings",
+    "main",
+    "open_bus_ledger",
+    "recorded_message_cells",
+    "run",
+    "withhold_logins",
+]

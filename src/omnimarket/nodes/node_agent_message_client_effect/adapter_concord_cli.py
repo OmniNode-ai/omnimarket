@@ -47,7 +47,7 @@ class ConcordCli:
         agent_id: str,
         agent_kind: str,
         timeout: float,
-        environ: Mapping[str, str],
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         self._command = command
         self._agent_id = agent_id
@@ -69,7 +69,7 @@ class ConcordCli:
                 capture_output=True,
                 text=True,
                 timeout=self._timeout,
-                env=dict(self._environ),
+                env=None if self._environ is None else dict(self._environ),
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
@@ -118,6 +118,19 @@ class ConcordCli:
             raise ConcordUnavailableError(
                 "concord messages did not answer with a message list"
             ) from None
+
+    def message_list(self, limit: int) -> tuple[dict[str, object], ...]:
+        """The newest ``limit`` messages of every agent, as records; marks nothing (OMN-28762)."""
+        output = self._checked(["messages", "--limit", str(limit), "--json"])
+        try:
+            rows = json.loads(output)
+        except ValueError:
+            rows = None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise ConcordUnavailableError(
+                "concord messages did not answer with a message list"
+            )
+        return tuple(rows)
 
     def prompt(self, *, to: str, content: str, idempotency_key: str) -> None:
         payload = {
