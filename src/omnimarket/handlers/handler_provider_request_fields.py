@@ -10,6 +10,7 @@ the overlay ``byok_provider_models.v1.yaml``, each with the page it rests on.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
@@ -27,6 +28,8 @@ from omnimarket.models.delegation.model_provider_request_fields import (
     ModelRequestFieldRules,
 )
 
+logger = logging.getLogger(__name__)
+
 
 @lru_cache(maxsize=1)
 def _rules() -> ModelRequestFieldRules:
@@ -39,7 +42,7 @@ def _is_one_of(model_id: str, patterns: Iterable[str]) -> bool:
     return any(re.fullmatch(pattern, model_id.lower()) for pattern in patterns)
 
 
-def _is_own_server(endpoint_url: str) -> bool:
+def _is_own_server(endpoint_url: str, own_names: tuple[str, ...]) -> bool:
     """A server on this computer or its network, as the address itself says.
 
     An address of a private overlay network is neither private nor global, so it is
@@ -51,7 +54,7 @@ def _is_own_server(endpoint_url: str) -> bool:
     try:
         return not ipaddress.ip_address(host).is_global
     except ValueError:
-        return is_non_public_host(host)
+        return is_non_public_host(host) or host.endswith(own_names)
 
 
 def _without_prefix(messages: Any, prefix: str) -> Any:
@@ -80,6 +83,11 @@ class HandlerProviderRequestFields:
         for rule in rules.leave_out:
             if provider in rule.providers and _is_one_of(request.model_id, rule.models):
                 fields = {k: v for k, v in fields.items() if k not in rule.fields}
+        if "temperature" in request.fields and "temperature" not in fields:
+            logger.info(
+                "temperature is left out for %s: this model does not take one",
+                request.model_id,
+            )
 
         thinking = fields.get("thinking")
         if (
@@ -94,7 +102,8 @@ class HandlerProviderRequestFields:
 
         for only in rules.only_to:
             if provider in only.providers or (
-                only.own_computer_or_network and _is_own_server(request.endpoint_url)
+                only.own_computer_or_network
+                and _is_own_server(request.endpoint_url, only.own_names)
             ):
                 continue
             switch = fields.get("chat_template_kwargs")
