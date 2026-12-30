@@ -45,6 +45,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.snapshot_publisher import encode_snapshot_delta
+from tests.nodes.scratch_identity_postgres import server_or_scratch_dsn
 
 _NODES = Path(__file__).resolve().parents[1] / "src" / "omnimarket" / "nodes"
 _MIGRATIONS = (
@@ -93,7 +94,14 @@ class _Published(list[Any]):
         self.routes: list[Any] = []
 
 
+_resolved_dsn: str | None = None
+
+
 def _base_dsn() -> str:
+    return _resolved_dsn or _server_dsn()
+
+
+def _server_dsn() -> str:
     password = os.environ.get(
         "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD", "")
     )
@@ -104,16 +112,14 @@ def _base_dsn() -> str:
     return f"postgresql://{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{db}"
 
 
-async def _connect_or_skip() -> asyncpg.Connection:
-    password = os.environ.get(
+async def _connect() -> asyncpg.Connection:
+    """The provisioned server, else a throwaway one; with neither the run is not run, never passed."""
+    global _resolved_dsn
+    provisioned = os.environ.get(
         "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD", "")
     )
-    if not password:
-        pytest.skip("POSTGRES_PASSWORD not set -- skipping OMN-21217 replay proof")
-    try:
-        return await asyncpg.connect(_base_dsn())
-    except (OSError, asyncpg.PostgresError) as exc:
-        pytest.skip(f"no reachable Postgres for OMN-21217 replay proof: {exc}")
+    _resolved_dsn = await server_or_scratch_dsn(_server_dsn() if provisioned else None)
+    return await asyncpg.connect(_resolved_dsn)
 
 
 @asynccontextmanager
@@ -121,7 +127,7 @@ async def _registry() -> AsyncIterator[
     tuple[HandlerTenantCredentialsProjectionRunner, asyncpg.Connection, _Published]
 ]:
     """A runner over a fresh schema; the third item collects its state publishes."""
-    admin_conn = await _connect_or_skip()
+    admin_conn = await _connect()
     schema = f"omn21217_{uuid4().hex[:16]}"
     pool: asyncpg.Pool | None = None
     published = _Published()
