@@ -321,13 +321,13 @@ async def test_enforce_goal_with_no_fact_nothing_is_armed() -> None:
 
 async def test_enforce_goal_a_fact_older_than_its_bound_is_refused() -> None:
     emitted = await _Lander(LISTED).green(_produce(LISTED, minutes=-20))
-    assert "older than" in _assert_withheld(emitted, "goal_unknown")
+    assert "goal_unknown: too_old" in _assert_withheld(emitted, "goal_unknown")
 
 
 async def test_enforce_goal_a_fact_of_another_head_is_refused() -> None:
     (payload,) = _produce(LISTED)
     emitted = await _Lander(LISTED).green([payload | {"head_sha": "9" * 40}])
-    assert "another head" in _assert_withheld(emitted, "goal_unknown")
+    assert "goal_unknown: other_head" in _assert_withheld(emitted, "goal_unknown")
 
 
 @pytest.mark.parametrize(

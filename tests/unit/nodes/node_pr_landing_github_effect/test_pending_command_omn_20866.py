@@ -61,6 +61,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedGateFacts,
     GoalAdmittedHandler,
     answer,
+    at_t0,
     landing_reader,
     only_request,
 )
@@ -155,6 +156,7 @@ async def test_dispatch_requires_same_known_base_commit(
         fake,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=at_t0,
     ).handle(command)
     if allowed and name != "arm_auto_merge_200":
         assert isinstance(result, ModelPrLandingGithubCompleted)
@@ -205,6 +207,7 @@ async def test_dispatch_requires_authorized_method_and_base(
         fake,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=at_t0,
     ).handle(command)
     if allowed:
         assert isinstance(result, ModelPrLandingGithubCompleted)
@@ -253,6 +256,7 @@ async def test_final_read_must_match_authorized_merge_state(
         fake,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=at_t0,
     ).handle(command)
     if status == "CLEAN":
         assert isinstance(result, ModelPrLandingGithubCompleted)
@@ -274,6 +278,7 @@ async def test_refused_command_cannot_revive_on_cold_redelivery(name: str) -> No
         first,
         gate_facts_factory=lambda _: FixedGateFacts(unreadable="offline"),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=at_t0,
     ).handle(arm)
     assert isinstance(refusal, ModelPrLandingGithubFailed)
     assert refusal.detail == "ledger_holds_unknown"
@@ -295,12 +300,26 @@ async def test_refused_command_cannot_revive_on_cold_redelivery(name: str) -> No
         replay,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(cold)),
+        clock=at_t0,
     ).handle(ModelPrLandingGithubRequest.model_validate_json(raw))
     assert len(replay.sent) == 1  # policy read, no arm, merge or enqueue
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.correlation_id == arm.correlation_id
     assert result.reason.value == "gate_withheld"
-    assert result.detail == "mutation_not_authorized"
+    assert result.detail == "mutation_not_authorized: dispatch_not_owned"
+
+
+_UNREAD = "goal_unreadable: read_failed"
+_REFUSAL = {
+    "absent": "mutation_not_authorized: dispatch_not_owned",
+    "superseded": "mutation_not_authorized: dispatch_not_owned",
+    # A recovery that dropped the flight leaves nothing outstanding.
+    "recovered": "mutation_not_authorized: dispatch_not_owned",
+    "ambiguous": "mutation_not_authorized: send_uncertain",
+    "malformed": _UNREAD,
+    "unreadable": _UNREAD,
+    "no_infra": _UNREAD,
+}
 
 
 @pytest.mark.parametrize(
@@ -359,22 +378,25 @@ async def test_effect_requires_its_current_state_io_dispatch(
     result = await HandlerPrLandingGithubEffect(
         transport,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
+        clock=at_t0,
     ).handle(arm)
     if stored == "no_infra":
         create.assert_not_awaited()
     else:
-        connection.fetchrow.assert_awaited_once()
-        query, bound = connection.fetchrow.await_args.args
+        # A command that reaches the write is read twice (OMN-20866).
+        reads = 2 if stored == "current" and name != "arm_auto_merge_200" else 1
+        assert connection.fetchrow.await_count == reads
+        query, key_bound = connection.fetchrow.await_args.args
         assert "FROM pr_landing_workflow_state WHERE landing_key = $1" in query
-        assert bound == key
-        pool.close.assert_awaited_once()
+        assert key_bound == key
+        assert pool.close.await_count == reads
     if stored == "current" and name != "arm_auto_merge_200":
         assert isinstance(result, ModelPrLandingGithubCompleted)
         transport.assert_drained()
         return
     assert len(transport.sent) == 1
     assert isinstance(result, ModelPrLandingGithubFailed)
-    assert result.detail == "mutation_not_authorized"
+    assert result.detail == _REFUSAL.get(stored, "mutation_not_authorized")
     assert "private-malformed-row" not in result.model_dump_json()
 
 
@@ -491,6 +513,7 @@ async def test_dispatch_requires_live_ticket_token(
         fake,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=at_t0,
     ).handle(command)
     if allowed:
         assert isinstance(result, ModelPrLandingGithubCompleted)
