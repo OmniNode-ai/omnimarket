@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteCompleted,
@@ -283,3 +284,23 @@ def test_the_ticket_node_contract_names_the_planner_handler() -> None:
     }["plan_label_repair"]
     named = getattr(importlib.import_module(bound["module"]), bound["name"])
     assert named is HandlerLabelRepair
+
+
+def test_a_closing_full_stop_is_the_same_sentence() -> None:
+    old = "- [ ] AC1: the gate passes."
+    new = "- [ ] AC1: the gate passes"
+    assert plan_label_repair(_body(old, new)).remove == (old,)
+
+
+def test_an_indented_list_item_under_a_copy_holds_the_label() -> None:
+    old = "- [ ] AC1: the gate passes -- falsifier: x"
+    new = "- [ ] AC1: the gate passes -- falsifier: y"
+    plan = plan_label_repair(_body(old, new, "  - seen on the second run"))
+    assert plan.remove == ()
+    assert plan.held == ("AC1",)
+
+
+def test_the_request_needs_only_a_description_and_refuses_other_fields() -> None:
+    assert ModelLabelRepairRequest(description="x").pinned_hashes == frozenset()
+    with pytest.raises(ValidationError):
+        ModelLabelRepairRequest.model_validate({"description": "x", "pinned": []})

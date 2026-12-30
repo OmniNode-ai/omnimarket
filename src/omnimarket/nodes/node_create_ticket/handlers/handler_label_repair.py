@@ -75,8 +75,6 @@ class HandlerLabelRepair:
             return True
         if _HEADING_RE.match(next_line) or _LIST_ITEM_RE.match(next_line):
             return False
-        if CRITERION_LINE_RE.match(next_line):
-            return False
         return True
 
     @staticmethod
