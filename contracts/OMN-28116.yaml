@@ -32,6 +32,12 @@ context:
         proposed_by: "lane=q-rolluntouched28116-2345"
         accepted_by: "lane=q-rd9574-0803"
         accepted_at: "2026-12-29T09:25:51Z"
+    dod-omn28116-ac47-busy-host-pause:
+      - label: "AC47"
+        criterion_hash: "0ac094e220768e04ad8ea144d355f47e831d5acb2fc9a96404e2b9a9d8acf35c"
+        proposed_by: "lane=q-busypause28116-0125"
+        accepted_by: "lane=q-body9724-2235"
+        accepted_at: "2026-12-30T22:56:24Z"
 requirements:
   - id: "req-omn28116-ac3"
     statement: "queued lines each reach a running worker because a pass ends before its deadline"
