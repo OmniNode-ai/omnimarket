@@ -917,10 +917,11 @@ def _open_parent(path: str) -> tuple[int | None, list[_Id], str]:
     """
     parts = Path(path).parts[1:]
     above: list[_Id] = []
-    handle = os.open("/", os.O_PATH | os.O_DIRECTORY)
+    # os.O_PATH is Linux-only; these folder reads run on the Linux lab hosts.
+    handle = os.open("/", os.O_PATH | os.O_DIRECTORY)  # type: ignore[attr-defined]
     try:
         for position, name in enumerate(parts):
-            flags = _OPEN_DIR if position == len(parts) - 1 else os.O_PATH
+            flags = _OPEN_DIR if position == len(parts) - 1 else os.O_PATH  # type: ignore[attr-defined]
             try:
                 info = os.stat(name, dir_fd=handle, follow_symlinks=False)
                 if stat.S_ISLNK(info.st_mode):
