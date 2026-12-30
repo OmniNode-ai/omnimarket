@@ -8,7 +8,7 @@ import shutil
 import socket
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -147,6 +147,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # for each host, the stamp being that host's newest hook event (OMN-19998). None means this
     # host has none configured, which the tick reports and never treats as a pass.
     hook_events_command: tuple[str, ...] | None = None
+    # ``projection`` reads each host's newest hook event from the claude_hook_events projection through the read-only reader, the
+    # address coming from OMNINODE_INTERNAL_DB_URL (the unit's store_environment); it replaces the command (OMN-27826).
+    hook_events_source: Literal["projection"] | None = None
     hook_events_timeout_seconds: int = Field(gt=0)
     # Where the hook-emit drainer is watched and reinstalled (OMN-19998). None means this caller
     # configured none, which the tick reports as UNCONFIGURED and never treats as a pass.
