@@ -74,7 +74,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -505,14 +505,25 @@ async def _read_goal_row(answers: list[PendingAnswer]) -> PendingRead | None:
     return await read_again()
 
 
+def _goal_age_limit() -> timedelta | None:
+    """The goal's age limit; None when the contract gives none or cannot be read."""
+    try:
+        return load_contract_config().goal_fact_max_age
+    except Exception:
+        _log.exception("the goal age limit cannot be read")
+        return None
+
+
 def _judge_goal_row(
-    answers: list[PendingAnswer], second: PendingRead | None, moment: float
+    answers: list[PendingAnswer],
+    second: PendingRead | None,
+    moment: float,
+    max_age: timedelta | None,
 ) -> str | None:
     """The full goal check of the direct road (AC9 of OMN-20866) as of ``moment``."""
-    answer = answers[-1]
-    max_age = load_contract_config().goal_fact_max_age
     if max_age is None:
         return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD)
+    answer = answers[-1]
     if answer.first is None or answer.still_owns is None:
         return not_authorized()
     return judge_write(
@@ -1505,6 +1516,8 @@ class HandlerPrLandingGithubEffect:
             except Exception:
                 _log.exception("the final workflow version cannot be read")
 
+        # Taken before the goal's last read, so no file is opened after it.
+        max_age = _goal_age_limit() if failure is None else None
         quota = exchange.graphql_quota
         floor = self._floor.min_remaining.get("graphql")
         checked_at = self._clock()
@@ -1517,7 +1530,7 @@ class HandlerPrLandingGithubEffect:
         # judgments on what was read, by the clock taken after it.
         goal_row = None
         goal_unread: str | None = None
-        if failure is None and window is None:
+        if failure is None and window is None and max_age is not None:
             try:
                 goal_row = await _read_goal_row(answers)
             except Exception:
@@ -1550,7 +1563,9 @@ class HandlerPrLandingGithubEffect:
             if failure is not None and reason == failure.failed.detail:
                 raise failure
             raise _RefusedError(self._window_refused(command, reasons(reason)))
-        goal_refusal = goal_unread or _judge_goal_row(answers, goal_row, finished_at)
+        goal_refusal = goal_unread or _judge_goal_row(
+            answers, goal_row, finished_at, max_age
+        )
         if goal_refusal is not None:
             raise exchange.failed(
                 EnumPrLandingGithubFailureReason.GATE_WITHHELD,

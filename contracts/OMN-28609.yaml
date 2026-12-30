@@ -174,6 +174,21 @@ dod_evidence:
           uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py
           -q -k 'after_mark_quota or after_mark_send_refused or after_mark_transport_error or after_mark_winner_stays'
         cwd: .
+  - id: dod-omn28609-goal-read-is-last
+    description: >-
+      The goal's age limit is taken before the goal's last read; an unread limit or a failed last read sends
+      nothing and is named, and nothing is opened or awaited between that read and the request.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py::test_target_or_admission_changes_before_send_age_limit_unread
+          tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py::test_target_or_admission_changes_before_send_last_goal_read_raises
+          tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py::test_target_or_admission_changes_before_send_nothing_after_goal_read -q
+        cwd: .
   - id: dod-omn28609-used-once
     description: Two workers, a lost answer, a crash and a repeat give at most one request and no untrue confirmation.
     source: manual

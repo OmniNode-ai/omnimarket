@@ -9,6 +9,10 @@ through ``handle``. The stored reason must name the fact; the general words
 
 from __future__ import annotations
 
+import asyncio
+import builtins
+import dataclasses
+import io
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -17,6 +21,9 @@ import pytest
 
 from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
     EnumPrLandingWindowRefusal as Refusal,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github as handler_module,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
@@ -29,6 +36,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
     EnumPrLandingFactState,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    PrLandingContractConfigError,
     load_contract_config,
 )
 
@@ -665,3 +673,119 @@ async def test_target_or_admission_changes_before_send_one_goal_read_after_windo
     result = await lab.run()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     assert seen == ["row", "merge"]
+
+
+# --- the age limit and the goal read, at the last look ------------------------
+# The first ``after_last_pending`` after the mark is the last read of the second
+# admission: from there on, every config load and row read is the last look's.
+
+
+def at_last_look(world: Lab, change: Callable[[], None]) -> None:
+    world.hooks["after_last_pending"] = change
+
+
+def goal_reads_after_window_row(world: Lab, seen: list[str]) -> None:
+    async def counted(key: str) -> Any:
+        seen.append("row")
+        return await world.load_landing(key)
+
+    world.hooks["final_load"] = lambda: setattr(world, "loader", counted)
+
+
+def assert_goal_unreadable(world: Lab, result: Any, detail: str) -> None:
+    assert_withheld(world, result, ("goal_unreadable",))
+    named = f"goal_unreadable: {detail}"
+    assert (result.reason.value, result.detail) == ("gate_withheld", named)
+    assert row(world.store).reason == named
+
+
+def without_limit(config: Any) -> Any:
+    return dataclasses.replace(config, goal_fact_max_age=None)
+
+
+def raising(error: type[Exception]) -> Callable[[], Any]:
+    def load() -> Any:
+        raise error("the contract cannot be read")
+
+    return load
+
+
+@pytest.mark.parametrize(
+    "loader",
+    [
+        raising(OSError),
+        raising(PrLandingContractConfigError),
+        lambda: without_limit(load_contract_config()),
+    ],
+    ids=["file_unreadable", "contract_invalid", "no_limit"],
+)
+async def test_target_or_admission_changes_before_send_age_limit_unread(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, loader: Callable[[], Any]
+) -> None:
+    """No limit: a named refusal, no request, and the goal is not asked again."""
+    seen: list[str] = []
+    goal_reads_after_window_row(lab, seen)
+    at_last_look(
+        lab,
+        lambda: monkeypatch.setattr(handler_module, "load_contract_config", loader),
+    )
+    result = await lab.run()
+    assert_goal_unreadable(lab, result, "age_limit_unread")
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OSError, ValueError, RuntimeError],
+    ids=["store", "undecodable", "other"],
+)
+async def test_target_or_admission_changes_before_send_last_goal_read_raises(
+    lab: Lab, error: type[Exception]
+) -> None:
+    """The first read admitted; it never stands in for a last read that failed."""
+
+    async def fail(key: str) -> Any:
+        raise error("the row cannot be read")
+
+    after_window_row(lab, setting("loader", fail))
+    result = await lab.run()
+    assert_goal_unreadable(lab, result, "read_failed")
+
+
+async def test_target_or_admission_changes_before_send_nothing_after_goal_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is taken first; after the goal read no file, load or await."""
+    seen: list[str] = []
+
+    def start() -> None:
+        load_config = handler_module.load_contract_config
+        opened = io.open
+
+        async def counted(key: str) -> Any:
+            stored = await lab.load_landing(key)
+            seen.append("row")
+            # Runs only if something yields to the loop before the request.
+            asyncio.get_running_loop().call_soon(seen.append, "yield")
+            return stored
+
+        def limit() -> Any:
+            seen.append("limit")
+            return load_config()
+
+        def file(*args: Any, **kwargs: Any) -> Any:
+            seen.append("open")
+            return opened(*args, **kwargs)
+
+        lab.loader = counted
+        monkeypatch.setattr(handler_module, "load_contract_config", limit)
+        monkeypatch.setattr(io, "open", file)
+        monkeypatch.setattr(builtins, "open", file)
+        lab.hooks["merge"] = lambda: seen.append("merge")
+
+    at_last_look(lab, start)
+    result = await lab.run()
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    last_read = len(seen) - 1 - seen[::-1].index("row")
+    assert "limit" in seen[:last_read], seen
+    assert seen[last_read + 1 : seen.index("merge") + 1] == ["merge"], seen
