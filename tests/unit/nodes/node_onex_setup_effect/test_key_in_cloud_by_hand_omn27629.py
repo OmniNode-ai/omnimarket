@@ -20,6 +20,8 @@ repair:
       or hides that nobody is signed in
   W8  the cloud step breaks, and the window says that the key was not saved
   W9  signed out while the box is open, a yes still sends the key
+  W10 a page promises that a key goes only to its provider, although a yes sends it to
+      the cloud too; or the promise for a server the person runs, which holds, is gone
 """
 
 from __future__ import annotations
@@ -290,6 +292,8 @@ async def test_w5_a_server_the_person_runs_is_not_offered(signed_in: _Gateway) -
     async with app.run_test(size=WIDE, notifications=True) as pilot:
         await _go_to(app, pilot, "openai_compatible")
         await pilot.press("enter")
+        await _until(pilot, lambda: isinstance(app.screen, KeyScreen))
+        assert "Your key is sent only to this address." in _seen(app)  # W10: kept
         await _type(app, pilot, SERVER, "tab", KEY)
         await _models_listed(app, pilot)
         if not sup.one(app, "#found").ticked:
@@ -301,6 +305,7 @@ async def test_w5_a_server_the_person_runs_is_not_offered(signed_in: _Gateway) -
     assert SERVER in added
     assert backend.stdins[backend.calls.index(added)] == f"{KEY}\n"
     assert _sent(backend) == []
+    assert signed_in.bodies == []
 
 
 @pytest.mark.parametrize(
@@ -422,3 +427,36 @@ async def test_w9_a_sign_out_while_the_box_is_open_sends_nothing(
         assert LOGIN in await _page_alone(app, pilot)
     assert _sent(backend) == []
     assert signed_in.bodies == []
+
+
+@pytest.mark.parametrize("way", [ADD, CHANGE])
+async def test_w10_the_key_window_says_that_a_yes_sends_the_key_to_the_cloud(
+    way: str,
+) -> None:
+    provider, host = (
+        ("anthropic", "api.anthropic.com")
+        if way == ADD
+        else ("openrouter", "openrouter.ai")
+    )
+    promise = f"Your key is sent to {host}, and to the cloud only if you say yes."
+    app = _app(_Commands())
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        await _go_to(app, pilot, provider)
+        if way == ADD:  # its Details say it before the window opens
+            details = str(sup.one(app, "#details").render())
+            assert promise in " ".join(details.split()), details
+        await pilot.press("enter" if way == ADD else "ctrl+k")
+        await _until(pilot, lambda: isinstance(app.screen, KeyScreen))
+        await sup.settle(pilot)
+        assert promise in _seen(app), _seen(app)
+
+
+async def test_w10_privacy_says_that_a_yes_sends_a_key_to_the_cloud() -> None:
+    app = _app(_Commands())
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "privacy")
+        await _until(pilot, lambda: "Keys Stay here" in _seen(app))
+        assert (
+            "Each goes to its own provider, and to the cloud only if you say yes"
+        ) in _seen(app), _seen(app)
