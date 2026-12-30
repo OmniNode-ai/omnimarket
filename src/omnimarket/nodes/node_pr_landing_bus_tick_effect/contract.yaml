@@ -9,8 +9,8 @@
 name: node_pr_landing_bus_tick_effect
 contract_name: node_pr_landing_bus_tick_effect
 node_name: node_pr_landing_bus_tick_effect
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 0, minor: 2, patch: 0}
 node_type: effect
 lifecycle: experimental
 runtime_profiles: [effects]
@@ -21,8 +21,9 @@ description: >
   reads the newest facts record of node_pr_landing_snapshot_effect, reads the controller state as the newest state
   record on the bus (the state the facts record carries when there is none yet), decides through the landing decision
   node, writes the next state under the lease epoch and publishes the completed event with the decision's actions, or
-  the typed failed event. A host that does not get the lease publishes nothing. Observe mode only: an overlay that
-  enables act mode is refused.
+  the typed failed event. A host that does not get the lease publishes nothing. No merge, arm or rerun writer: an
+  overlay that enables act mode is refused. With a draft_steps section in the overlay, a served tick hands an accepted
+  draft's planned steps to the heal and lab prover nodes, each once per head (OMN-27838).
 
 handler:
   module: omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick
@@ -39,6 +40,10 @@ handler_routing:
       handler:
         name: "HandlerPrLandingBusTick"
         module: "omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick"
+    - operation: "hand_draft_steps"
+      handler:
+        name: "HandlerPrLandingDraftSteps"
+        module: "omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_draft_steps"
     - operation: "record_landing_tick_state"
       handler:
         name: "HandlerPrLandingTickState"
@@ -49,7 +54,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [bus-publish]
+  side_effects: [bus-publish, subprocess, file-write]
   timeout_ms: 120000
 
 input_model:
@@ -86,6 +91,25 @@ bus_tick:
   facts_topic: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1
   lease_node: node_lease_receipt_reducer
   decision_node: node_pr_landing_tick_compute
+
+# OMN-27838: who takes an accepted draft's planned steps. A conflicting join goes to the heal node (it may push the healed
+# head branch); the whole test run and the Lab line go to the lab prover node, whose port is DetachedLabProverPort; a
+# behind join is the decision's own branch update. Both handlers are called by this host's pass, which publishes no
+# command to them. A step a node took is recorded in the tick state and never handed over again for that head; one no
+# node took is planned again. Nothing here marks a change ready or merges it. Without the overlay section: nothing.
+draft_steps:
+  overlay_section: draft_steps
+  heal_node: node_pr_landing_heal_effect
+  lab_prover_node: node_pr_landing_lab_prover_effect
+  transport: in_process
+
+# The node subscribes to no topic: each host's systemd pass runs it (runtime_dispatch.external_trigger).
+lab_proof_surface:
+  runs_by: command
+  reason: "The host unit's pass runs the tick and reads its request with no consumer group; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tick and draft-step tests at the change's exact head on a lab host"
+    host_classes: [lab]
 
 # OMN-27691: the tick state the landing controller keeps in files of one host (sidecar memories, strict-slot record,
 # decisions and outcomes log, tick receipt), recorded as records of these topics by handlers/handler_pr_landing_tick_state.py

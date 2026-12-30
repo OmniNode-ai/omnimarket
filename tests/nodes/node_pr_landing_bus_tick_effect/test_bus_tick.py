@@ -158,6 +158,7 @@ def _host(
         log=log,
         decider=decider or _Decider(),
         clock=clock,
+        hands=None,
     )
 
 

@@ -28,3 +28,16 @@ lease:
     retain_receipts: false
     max_receipts_per_subject: 1
     outcome_ref_pattern: "^$"
+# Who takes an accepted draft's planned steps (OMN-27838). Absent: the pass hands nothing over, and a step it plans is
+# planned again until a host that has the section serves a tick.
+# The lab state is a file of the host that started the prover, so one host's pass reaps it; the taken steps are on the
+# bus, so no other host hands the same step over again. Paths take ~.
+# draft_steps:
+#   repos_root: ~/clones              # the canonical clones the heal node reads and pushes from
+#   lab_root: ~/.onex_state/landing-lab
+#   lab_repos: [omnimarket]
+#   # the prover program; the pass appends --job-dir <dir>. Under a systemd unit, start it in a scope of its own
+#   # (systemd-run --user --scope), or the unit's end stops it.
+#   prover_argv: [systemd-run, --user, --scope, --quiet, --collect, <prover>, run]
+#   ledger_path: ~/landing-ledger.md  # named in each prover job
+#   kill_wait_seconds: 10             # an overdue prover's time between SIGTERM and SIGKILL

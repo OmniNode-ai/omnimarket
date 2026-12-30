@@ -91,6 +91,14 @@ class ModelLandingTickStateRecord(BaseModel):
     request_correlation_id: UUID
     facts_correlation_id: UUID
     state: ModelLandingControllerState
+    draft_taken: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description=(
+            "The draft steps a node has taken, as repo#n@head:step (OMN-27838). One of these is never handed "
+            "over again; an entry goes when its pull request moves to another head."
+        ),
+    )
 
 
 class ModelLandingBusTickAction(BaseModel):
@@ -121,6 +129,17 @@ class ModelLandingBusTickCompletedEvent(BaseModel):
     state_sequence_read: int | None = None
     actions: tuple[ModelLandingBusTickAction, ...] = ()
     writes_performed: int = Field(default=0, ge=0)
+    draft_steps_taken: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The draft steps the heal and lab prover nodes took on this tick (OMN-27838).",
+    )
+    draft_steps_failure: str = Field(
+        default="",
+        max_length=400,
+        exclude_if=lambda value: not value,
+        description="Why the hand-over of this tick's draft steps raised; the tick itself is still recorded.",
+    )
     completed_at: datetime
 
 
@@ -156,6 +175,8 @@ class ModelLandingBusTickResult(BaseModel):
     failure_detail: str = ""
     state_source: EnumBusTickStateSource | None = None
     actions: tuple[ModelLandingBusTickAction, ...] = ()
+    draft_steps_taken: tuple[str, ...] = ()
+    draft_steps_failure: str = ""
 
 
 __all__: list[str] = [
