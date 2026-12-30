@@ -10,17 +10,25 @@ reselects the credential or consults the platform ladder.
 OMN-25827: only a customer's route is retried this way. A house overlay route
 (``cost_tier`` ``house_overlay``) has no customer key to protect and returns ``None``
 here, so its failure reaches the escalation decision.
+
+OMN-28736: a model the provider does not offer to this key is passed by, not the
+end of the task. Once the list is used up, a model whose failure was temporary is
+asked again, first choice first, within the same retry limit.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.models.delegation.wire.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
@@ -57,22 +65,31 @@ def next_customer_retry(
     max_retries_for: Callable[[str], int | None],
     is_blocked: Callable[[str], bool],
     provider_said_do_not_retry: bool = False,
+    failures: Mapping[str, EnumChosenModelFailure] | None = None,
 ) -> ModelRoutingDecision | ModelRoutingIntent | None:
-    """Walk chosen models first; retain the bounded same-model retry afterward.
+    """Walk chosen models first; then ask the busy ones again, bounded.
+
+    ``failures`` holds why each model last gave no answer; only a temporary
+    failure is asked again (OMN-28736). A refused key ends the task before this.
 
     An old decision with no candidates retains its original routing-intent
     behavior. A new decision always reuses its captured route/key, including
     a same-model reissue: a catalogue refresh must not restart or widen it.
     """
     # OMN-26620 Amendment 23, item 5: ``x-should-retry: false`` (Anthropic,
-    # Reflection) means asking the same backend again cannot help.
-    if provider_said_do_not_retry:
-        return None
+    # Reflection) means asking the same backend again cannot help. About a model
+    # that is not offered to this key it says nothing of the next one.
     decision = workflow.routing_decision
+    failures = failures or {}
     if (
         workflow.current_tier_name != TENANT_OVERLAY_TIER_NAME
         or workflow.request is None
         or decision is None
+        or (
+            provider_said_do_not_retry
+            and failures.get(decision.selected_model)
+            is not EnumChosenModelFailure.NOT_OFFERED
+        )
     ):
         return None
     # OMN-25827: the house tenant's own overlay row is one rung of the platform
@@ -85,26 +102,20 @@ def next_customer_retry(
     max_retries = max_retries_for(backend_ref)
     if max_retries is None:
         return None
-    candidates = decision.model_candidates
-    next_model = None
-    if candidates:
-        if decision.selected_model not in candidates:
-            return None
-        index = candidates.index(decision.selected_model) + 1
-        if index < len(candidates):
-            next_model = candidates[index]
-    target = next_model or decision.selected_model
-    if is_blocked(target):
-        return None
     if workflow.customer_route_retry_backend_ref != backend_ref:
         workflow.customer_route_retry_backend_ref = backend_ref
         workflow.customer_route_retry_count = 0
-    if next_model is None:
-        if workflow.customer_route_retry_count >= max_retries:
-            return None
-        workflow.customer_route_retry_count += 1
-    if candidates:
-        return decision.model_copy(
-            update={"selected_model": next_model or decision.selected_model}
-        )
+    step = CUSTOMER_MODEL_LIST.handle(
+        tuple(decision.model_candidates or (decision.selected_model,)),
+        asked=decision.selected_model,
+        failures=failures,
+        is_blocked=is_blocked,
+        retries_used=workflow.customer_route_retry_count,
+        max_retries=max_retries,
+    )
+    if step is None:
+        return None
+    model, workflow.customer_route_retry_count = step
+    if decision.model_candidates:
+        return decision.model_copy(update={"selected_model": model})
     return ModelRoutingIntent(payload=workflow.request)

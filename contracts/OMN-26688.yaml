@@ -12,6 +12,10 @@ delivers:
 - AC7
 - AC9
 - AC16
+- AC8
+- AC10
+- AC11
+- AC15
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,6 +39,14 @@ requirements:
     statement: 'AC9: the model menu of an OpenAI key offers no model that OpenAI''s own model page marks as not supported by Chat Completions, and hides no model that the page marks as supported. Falsifier: tests/unit/routing/test_omn26688_openai_menu.py'
   - id: AC16
     statement: 'AC16: the OpenCode and OpenCode Go menus offer the same models, sizes and prices whether an entry has recommended_api, api, or both, and offer no embedding, image, realtime or free model. Falsifier: tests/unit/routing/test_omn26688_opencode_list.py'
+  - id: AC8
+    statement: 'AC8: each request, from this computer and in the cloud, has only the fields that the provider''s page allows for that model. Falsifier: tests/unit/delegation/test_provider_request_fields_omn26688.py on the recorded requests, red on the code before the change'
+  - id: AC10
+    statement: 'AC10: a Claude task in the cloud is sent in the format of Anthropic, and its answer is read. Falsifier: tests/unit/delegation/test_claude_in_the_cloud_omn26688.py on a server that answers as Anthropic does, red on the code before the change'
+  - id: AC11
+    statement: 'AC11: an answer that was cut, refused or broken off is never given as finished, in the cloud and on this computer. Falsifier: tests/unit/delegation/test_cut_and_failed_answers_omn26688.py on the end words of the providers, red on the code before the change'
+  - id: AC15
+    statement: 'AC15: each cloud task to opencode.ai carries x-opencode-session and the User-Agent onex/<version>; all tries of one task carry the same session id, two tasks never share one, and no other provider gets these headers. Falsifier: tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py on the real cloud request code and a server on the same machine, red on the code before the change'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
@@ -57,6 +69,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac8-request-fields
+  description: 'Real cloud and local runs of one task against a server on the same machine, with every other address blocked. At the merge base the requests hold a temperature that the model does not take, thinking disabled for a GLM model that cannot stop, and the switches of a vLLM server or of OpenRouter at another provider. The guards for the unchanged providers, for an own server and for a pinned request pass before and after. No real provider is asked, so this does not prove AC12.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-provider-in-metering
   description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
@@ -93,6 +114,36 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_opencode_list.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac10-claude-in-the-cloud
+  description: 'Real cloud runs of one task against a server on the same machine, with every other address blocked. At the merge base the task goes to the Messages API as a chat request with an Authorization header, and a good answer is read as an empty one, so this item fails there. The second check asks the handler that the runtime builds: the number kept with a key reaches the request, no log and no error, and the chosen key stays the same.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_workspace_of_the_key_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac11-half-answers
+  description: 'Real cloud and local runs against a server on the same machine that breaks off, cuts or refuses its answer. At the merge base half a text is given as the answer, so this item fails there.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac15-opencode-session
+  description: 'Real cloud runs against a server on the same machine, with every other address blocked. At the merge base a task to OpenCode or OpenCode Go carries neither the session id nor the name of onex, so this item fails there. The tests that no other address gets the two headers also pass there and are regression guards. No real provider is asked, so this does not prove that OpenCode accepts the id.'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'

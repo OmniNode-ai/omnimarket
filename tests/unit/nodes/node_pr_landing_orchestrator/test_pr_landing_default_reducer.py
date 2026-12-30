@@ -10,13 +10,18 @@ read answer transitions, the withheld-arm chain stops at READY), a handler
 whose reducer is left explicitly unwired refuses with the typed error and
 leaves the row untouched, and the classes that cross the seam are the ones
 the reducer node's contract names.
+
+The same seam holds for the goal switch (OMN-20866): a handler built with no
+``goal_binding_switch`` asks the stored setting, so the write it sends carries
+the goal binding the write gate asks for while the setting is on.
 """
 
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping
 from pathlib import Path
-from typing import cast, get_type_hints
+from typing import Any, cast, get_type_hints
 
 import pytest
 import yaml
@@ -31,6 +36,7 @@ from omnimarket.events.topics import (
     OCC_AUTOBIND_COMMAND_TOPIC_V1,
     PR_LANDING_GITHUB_REQUESTED_TOPIC_V1,
 )
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -55,8 +61,14 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models import (
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     PrLandingOrchestratorInput,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    load_contract_config,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     PrLandingOrchestratorConfig,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    GOAL_BINDING_OVERLAY_ID,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     LazyPrLandingReducer,
@@ -64,6 +76,10 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingRead,
+    judge_write,
 )
 from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reducer import (
     HandlerPrLandingReducer,
@@ -76,11 +92,18 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_ve
 )
 from tests.chains.chain_assert import ChainRecorder, assert_chain
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    HEAD_1,
     KEY,
+    PR,
+    REPO,
+    ArmingGate,
     FixedClassifier,
+    admit_goal,
     answer,
     check_run,
+    later,
     only_request,
+    passing_gate_facts,
     pr_fact,
     prompt,
 )
@@ -96,14 +119,16 @@ _ENFORCE = PrLandingOrchestratorConfig(
 )
 
 
-def _default_handler() -> HandlerPrLandingOrchestrator:
-    """The handler as the runtime auto-wiring builds it: no reducer injected."""
-    return HandlerPrLandingOrchestrator(
-        arm_gate=HandlerPrArmGate(),
-        classifier=FixedClassifier(EnumHeadCheckVerdict.GREEN),
-        config=_ENFORCE,
-        store=InMemoryPrLandingRowStore(),
-    )
+def _default_handler(**seams: Any) -> HandlerPrLandingOrchestrator:
+    """The handler as the runtime auto-wiring builds it: no reducer and no goal
+    switch injected. ``config=None`` reads the contract, as the runtime does."""
+    built: dict[str, Any] = {
+        "arm_gate": HandlerPrArmGate(),
+        "classifier": FixedClassifier(EnumHeadCheckVerdict.GREEN),
+        "config": _ENFORCE,
+        "store": InMemoryPrLandingRowStore(),
+    }
+    return HandlerPrLandingOrchestrator(**(built | seams))
 
 
 def _topic_for(event: BaseModel) -> str:
@@ -213,3 +238,105 @@ def test_seam_orchestrator_reducer_models() -> None:
     assert frozenset(ModelPrLandingReduceInput.model_fields) == frozenset(
         {"state", "observation"}
     )
+
+
+class _RecordingSettings:
+    """The settings store: one answer (a document, or no row) and what was asked."""
+
+    def __init__(self, document: Mapping[str, object] | None) -> None:
+        self.document = document
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> Mapping[str, object] | None:
+        self.asked.append(overlay_id)
+        return None if self.document is None else {"document": dict(self.document)}
+
+
+def _declare_store(
+    monkeypatch: pytest.MonkeyPatch, document: Mapping[str, object] | None
+) -> _RecordingSettings:
+    """Declare the process's settings store where the runtime's handler finds it."""
+    settings = _RecordingSettings(document)
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        lambda _environ, **_kwargs: settings,
+    )
+    return settings
+
+
+async def _to_write(
+    store: InMemoryPrLandingRowStore,
+) -> ModelPrLandingGithubRequest:
+    """Drive a default-built handler on the contract's config to its landing write.
+
+    The arm gate and the gate facts are stand-ins that let a green head through;
+    the goal switch is not passed.
+    """
+    handler = _default_handler(
+        config=None,
+        arm_gate=ArmingGate(),
+        gate_facts=passing_gate_facts(),
+        store=store,
+    )
+    read = only_request(await handler.handle(prompt()))
+    checks = only_request(await handler.handle(answer(read, pr_state=pr_fact())))
+    await admit_goal(handler, REPO, PR, HEAD_1)
+    command = only_request(
+        await handler.handle(answer(checks, check_runs=(check_run("ci", 1, 1),)))
+    )
+    assert command.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    return command
+
+
+async def test_goal_at_write_default_built_handler_binds_with_stored_setting_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the stored setting on, the write that leaves is bound to the row's
+    subject and head, so the write gate lets it through."""
+    settings = _declare_store(monkeypatch, {"write_goal_binding": True})
+    store = InMemoryPrLandingRowStore()
+
+    command = await _to_write(store)
+
+    row, version = await store.load(KEY)
+    assert row is not None
+    max_age = load_contract_config().goal_fact_max_age
+    assert max_age is not None
+    read = PendingRead(key=KEY, version=version, row=row)
+    assert (
+        judge_write(command, read, read, lambda _: True, now=later(1), max_age=max_age)
+        is None
+    )
+    binding = command.goal_binding
+    assert binding is not None
+    assert row.landing is not None
+    assert (binding.repository, binding.pr_number, binding.head_sha) == (
+        row.repository,
+        row.pr_number,
+        row.landing.head_sha,
+    )
+    assert row.effect_in_flight is not None
+    assert row.effect_in_flight.goal_binding == binding
+    assert GOAL_BINDING_OVERLAY_ID in settings.asked
+
+
+@pytest.mark.parametrize(
+    "document", [{"write_goal_binding": False}, None], ids=["off", "no_row"]
+)
+async def test_goal_at_write_default_built_handler_sends_unbound_with_setting_not_on(
+    monkeypatch: pytest.MonkeyPatch, document: Mapping[str, object] | None
+) -> None:
+    """With the setting off, or no record of it, the stored switch is still the
+    one asked and the write leaves without the field, as before the change."""
+    settings = _declare_store(monkeypatch, document)
+    store = InMemoryPrLandingRowStore()
+
+    command = await _to_write(store)
+
+    assert "goal_binding" not in command.model_dump_json()
+    row, _ = await store.load(KEY)
+    assert row is not None
+    assert row.effect_in_flight is not None
+    assert row.effect_in_flight.goal_binding is None
+    assert GOAL_BINDING_OVERLAY_ID in settings.asked

@@ -94,6 +94,15 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
     HandlerSetupAccountWatch,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models import (
+    HandlerSetupAddModels,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
+    HandlerSetupCloudKey,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
+    HandlerSetupSaveModels,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
     HandlerSetupSettingsPage,
 )
@@ -109,6 +118,11 @@ from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_account_look import (
     ModelSetupAccountLook,
     ModelSetupAccountSeen,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
+    ModelSetupAddModels,
+    ModelSetupCloudKey,
+    ModelSetupCloudKeys,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -267,6 +281,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
     ThemeScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
+    KeyInCloudScreen,
     KeyScreen,
     KeysScreen,
     PromptInput,
@@ -549,6 +564,9 @@ class OnexTui(OnexApp):
     account_watch = HandlerSetupAccountWatch()
     settings_page = HandlerSetupSettingsPage()
     sign_command = HandlerSetupSignCommand()
+    add_models = HandlerSetupAddModels()
+    save_models = HandlerSetupSaveModels()
+    cloud_key = HandlerSetupCloudKey()
 
     def __init__(
         self,
@@ -1918,7 +1936,7 @@ class OnexTui(OnexApp):
         account = signed_in_account()
         if account is None or not stay_signed_in_offered():
             return
-        self.push_screen(StaySignedInScreen(account), self._stay_signed_in)
+        self.push_screen(StaySignedInScreen(account=account), self._stay_signed_in)
 
     def _stay_signed_in(self, yes: bool | None) -> None:
         if yes:
@@ -2080,93 +2098,34 @@ class OnexTui(OnexApp):
         Nothing is written to the main screen; the outcome is returned for the
         open tab and pops up.
         """
-        glyphs = tui_design().glyphs
         lines: list[Text] = []
         all_ok = True
         refused_any = False
+        #: Hosted providers' keys whose test just passed.
+        passed: list[ModelSetupCloudKey] = []
         for choice in choices or ():
             stored = tuple(
                 e.model_id
                 for e in (self._selection.entries if self._selection else ())
                 if e.provider == choice.provider and not e.server_url
             )
-            argv = choice.models_argv(stored)
-            if argv[:2] == ("models", "add"):
-                argv = (*argv, "--json")
-            stdin = choice.key.get_secret_value() + "\n" if choice.key else None
-            provider = _label(choice.provider)
-            heard: list[str] = []
-            results: list[dict[str, object]] = []
-            total = len(choice.models)
-
-            def hear(
-                raw: str,
-                results: list[dict[str, object]] = results,
-                heard: list[str] = heard,
-                total: int = total,
-            ) -> None:
-                row = _json_rows(raw)
-                if row and row[0].get("model") and row[0].get("status"):
-                    results.append(row[0])
-                    if progress is not None:
-                        progress(
-                            _say(
-                                "model_tested",
-                                done=len(results),
-                                total=total,
-                                model=row[0]["model"],
-                            )
-                        )
-                elif raw.strip():
-                    heard.append(raw.strip())
-
-            if progress is not None:
-                progress(
-                    _say(
-                        "adding_models",
-                        provider=provider,
-                        models=", ".join(choice.models),
-                    )
-                )
-            code = await self._runner.stream(argv, hear, stdin=stdin)
-            refused = _not_saved(argv, results)
-            if refused:
-                all_ok = False
-                refused_any = True
-                lines.append(Text(f"{glyphs.failed} {refused}", style=_style("error")))
-            elif results or not code:
-                lines += [_tested_line(provider, row) for row in results]
-                if not results:  # add-model: no per-model results to read
-                    lines.append(
-                        Text(
-                            f"{glyphs.done} "
-                            + _say(
-                                "setup_ready",
-                                provider=provider,
-                                models=", ".join(choice.models),
-                            ),
-                            style=_style("success"),
-                        )
-                    )
-                all_ok = all_ok and all(r.get("status") == "passed" for r in results)
-            else:
-                all_ok = False
-                refused_any = True
-                lines.append(
-                    Text(
-                        f"{glyphs.failed} "
-                        + _say(
-                            "add_failed",
-                            provider=provider,
-                            models=", ".join(choice.models),
-                            reason=plain_reason(
-                                heard[-1] if heard else "", tui_design().reason_chars
-                            )
-                            or _say("no_answer"),
-                        ),
-                        style=_style("error"),
-                    )
-                )
+            added = await self.add_models.handle(
+                ModelSetupAddModels(
+                    provider=choice.provider,
+                    label=_label(choice.provider),
+                    hosted=_hosted(choice.provider),
+                    argv=choice.models_argv(stored),
+                    models=choice.models,
+                    key=choice.key,
+                ),
+                self._runner,
+                progress,
+            )
+            lines += added.lines
+            all_ok = all_ok and added.ok
+            refused_any = refused_any or not added.saved
+            if added.for_cloud:
+                passed.append(added.for_cloud)
         await self._refresh_status()
         # A stored model is not chosen again on a retry, even if its test
         # failed; a choice the CLI refused stays chosen for the retry.
@@ -2177,7 +2136,24 @@ class OnexTui(OnexApp):
             return None
         outcome = Text("\n").join(lines)
         self._toast(outcome, ok=all_ok, fix="fix_test")
+        if passed:  # first: a small window shows only the top of it all
+            in_cloud = await self.offer_in_cloud(passed, progress)
+            outcome = Text("\n").join((*in_cloud, outcome))
         return outcome
+
+    async def offer_in_cloud(
+        self,
+        keys: Sequence[ModelSetupCloudKey],
+        progress: Callable[[str], None] | None,
+    ) -> tuple[Text, ...]:
+        """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16)."""
+        return await self.cloud_key.handle(
+            ModelSetupCloudKeys(keys=tuple(keys)),
+            self._runner,
+            lambda label: self.push_screen_wait(KeyInCloudScreen(provider=label)),
+            self._toast,
+            progress,
+        )
 
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:
         """One real delegation for ``provider``, as `onex models test` runs it,

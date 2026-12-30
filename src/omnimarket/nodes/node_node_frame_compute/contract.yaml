@@ -32,6 +32,10 @@ inputs:
   bodies:
     type: list
     required: false
+  picks:
+    type: list
+    required: false
+    description: Each compute pick names a decision, parameter, earlier from_step and direct field of its result.
   versioned_reducer:
     type: dict
     required: false

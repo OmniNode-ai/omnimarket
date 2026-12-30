@@ -40,10 +40,15 @@ import yaml
 from omnibase_core.models.delegation.wire import ModelDelegationRawResponse
 
 from omnimarket.delegation.reasoning_preamble import strip_leading_inline_reasoning
+from omnimarket.enums.enum_anthropic_stop_reason import EnumAnthropicStopReason
 from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
@@ -58,6 +63,7 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
+from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -81,7 +87,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
     record_local_byok_model,
     resolve_local_byok_model_chooser,
 )
-from omnimarket.inference.provider_finish_reason import finish_reason_from_choice
+from omnimarket.inference.provider_finish_reason import (
+    finish_reason_from_choice,
+)
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
     observe_failed_call,
@@ -117,6 +125,9 @@ from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_model_de
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
     ModelLocalCredentialRefusal,
+)
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_payload_digest import provider_payload_sha256
@@ -163,6 +174,12 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -680,6 +697,65 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
 
 
+def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
+    """The provider the row of this backend names (OMN-26688 AC8).
+
+    The request carries only the backend's id. The row is read when there are options
+    whose sending depends on it, and not for every call.
+    """
+    if not request.provider_request_options:
+        return None
+    for row in delegation_backend_resolution.load_bifrost_backends(announce=False):
+        if row.get("backend_id") == request.provider:
+            return str(row.get("provider") or "") or None
+    return None
+
+
+def _as_it_ended(
+    request: ModelLlmDelegationCallRequest,
+    result: ModelLlmDelegationCallResult,
+    choice: dict[str, Any],
+    sent_keys: tuple[str, ...],
+) -> ModelLlmDelegationCallResult:
+    """``result``, or a failure when the provider broke off or refused (OMN-26688 AC11).
+
+    The tokens and the cost stay, because the call was paid. A cut answer is left to the
+    quality gate, as before. An end word that is not known changes nothing and is logged.
+    A review (OMN-20910) and a trial that pins its request judge a refusal themselves.
+    """
+    end = result.finish_reason
+    if end is EnumProviderFinishReason.UNRECOGNISED:
+        word = choice.get("finish_reason") or choice.get("stop_reason")
+        logger.warning(
+            "unknown end word from %s for %s: %s",
+            request.provider,
+            request.model_id,
+            scrub_secrets(str(word), sent_keys)[:64],
+        )
+    if end is EnumProviderFinishReason.ERROR or choice.get("error"):
+        failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        message = BROKEN_OFF_MESSAGE
+    elif (
+        end is EnumProviderFinishReason.CONTENT_FILTER
+        and request.review is None
+        and request.expected_payload_sha256 is None
+    ):
+        failure = EnumDelegationFailureClass.UNKNOWN
+        message = REFUSED_BY_PROVIDER_MESSAGE
+    else:
+        return result
+    return result.model_copy(
+        update={
+            "success": False,
+            "failure_class": failure,
+            "error_message": message,
+            "content": "",
+            "raw_response": None,
+            "quality_gate_passed": False,
+        }
+    )
+
+
 class HandlerLlmDelegationCall:
     """Executes a single LLM API call and returns a typed result with cost telemetry.
 
@@ -697,6 +773,7 @@ class HandlerLlmDelegationCall:
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         *,
+        sent_keys: tuple[str, ...],
         succeeded: bool,
         latency_ms: int,
         error_message: str = "",
@@ -711,6 +788,10 @@ class HandlerLlmDelegationCall:
         process, and the dispatch port in the parent is what delivers it and
         what must see it before its next routing decision. Never raises:
         observation enriches a call that has already happened.
+
+        OMN-28736: a server can repeat the key in any field. ``sent_keys`` has no
+        default, so no call can forget it, and the keys are cut out here, before the
+        record, the verdict and the log are made.
         """
         verdict: ModelQuotaVerdict | None = None
         observation: ModelProviderQuotaObserved | None = None
@@ -736,13 +817,13 @@ class HandlerLlmDelegationCall:
                     endpoint_url=endpoint_url,
                     api_key_ref=request.secret_ref,
                     model_name=request.model_id,
-                    error_message=error_message,
+                    error_message=SENT_KEY_REMOVAL.cut(error_message, sent_keys),
                     observed_at=now,
                     latency_ms=latency_ms,
                     source=EnumProviderQuotaSource.INPROCESS_EFFECT,
                     correlation_id=correlation,
                     http_status=http_status,
-                    body=body,
+                    body=SENT_KEY_REMOVAL.cut(body, sent_keys),
                     headers=headers,
                 )
         except Exception as exc:
@@ -1296,6 +1377,15 @@ class HandlerLlmDelegationCall:
                     tenant_id=None,
                     correlation_id=request.correlation_id,
                 )
+            if not native and request.expected_payload_sha256 is None:
+                payload = PROVIDER_REQUEST_FIELDS.handle(
+                    ModelProviderRequestFieldsRequest(
+                        endpoint_url=endpoint_url,
+                        model_id=request.model_id,
+                        provider=_provider_of_row(request),
+                        fields=payload,
+                    )
+                ).fields
 
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
@@ -1440,6 +1530,7 @@ class HandlerLlmDelegationCall:
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=(),
                 succeeded=False,
                 latency_ms=int(request.timeout_seconds * 1000),
                 error_message="request timed out",
@@ -1489,7 +1580,9 @@ class HandlerLlmDelegationCall:
             # unit tests that pass a bare MagicMock() as the response.
             response_text = status_text
             detail = response_text.strip() if isinstance(response_text, str) else ""
-            error_message = str(exc)
+            # OMN-28736: the words of the status and a redirect's address are the
+            # server's too.
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             if detail:
                 error_message = f"{error_message} | provider response: {detail[:2000]}"
             # OMN-16891: a 429 is not one failure class. Classify it against the
@@ -1521,6 +1614,7 @@ class HandlerLlmDelegationCall:
             observation, verdict = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1602,10 +1696,14 @@ class HandlerLlmDelegationCall:
             # reset it (ReadError). A rung killed mid-call lands here. Timeouts
             # are typed above (TimeoutException is a TransportError), so this
             # is the endpoint-gone case: retryable, same class as an outage.
-            error_message = str(exc) or type(exc).__name__
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = (
+                SENT_KEY_REMOVAL.cut(str(exc), sent_keys) or type(exc).__name__
+            )
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1629,17 +1727,20 @@ class HandlerLlmDelegationCall:
                 detail_text=str(exc),
             )
         except Exception as exc:
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
-                error_message=str(exc),
+                error_message=error_message,
             )
             return self._failure_result(
                 request,
                 EnumDelegationFailureClass.UNKNOWN,
-                str(exc),
+                error_message,
                 quota_observation=observation,
                 secret_source=secret_source,
             )
@@ -1651,17 +1752,25 @@ class HandlerLlmDelegationCall:
         # local path too, where INVALID_JSON below is deliberately terminal.
         # Read before the empty-choices branch so the two facts cannot be
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
-        provider_error = provider_error_from_body(response_json)
+        # OMN-28736: a server can repeat the key, whatever form it has.
+        sent_keys = secrets_from_headers(outbound_headers)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        first = next(iter(response_json.get("choices") or ()), None)
+        provider_error = provider_error_from_body(
+            response_json
+        ) or provider_error_from_body(first)
         if provider_error is not None:
+            error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
             # like any other; a rate-limit class inside a 200 is classified
             # as the 429 it is.
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=latency_ms,
-                error_message=provider_error.as_error_message(),
+                error_message=error_text,
                 http_status=(
                     429
                     if provider_error.failure_class
@@ -1673,7 +1782,7 @@ class HandlerLlmDelegationCall:
             return self._failure_result(
                 request,
                 provider_error.failure_class,
-                provider_error.as_error_message(),
+                error_text,
                 quota_observation=observation,
                 secret_source=secret_source,
             )
@@ -1687,8 +1796,13 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
             )
-            return native_result.model_copy(
-                update={"inference_posts": inference_posts[0]}
+            return _as_it_ended(
+                request,
+                native_result.model_copy(
+                    update={"inference_posts": inference_posts[0]}
+                ),
+                response_json,
+                sent_keys,
             )
 
         choices = response_json.get("choices") or []
@@ -1796,12 +1910,16 @@ class HandlerLlmDelegationCall:
         )
 
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
-        return result
+        return _as_it_ended(request, result, choices[0], sent_keys)
 
     def _finish_native_call(
         self,
@@ -1820,7 +1938,15 @@ class HandlerLlmDelegationCall:
         whether a cut reply is usable belongs to the caller's parser, which
         receives it typed and not as a string it would have to recognise.
         """
-        reading = anthropic_messages.parse_messages_response(response_json)
+        body = response_json
+        end = EnumAnthropicStopReason.parse(body.get("stop_reason")).to_finish_reason()
+        if body.get("content") == [] and end in (
+            EnumProviderFinishReason.CONTENT_FILTER,
+            EnumProviderFinishReason.LENGTH,
+        ):
+            # OMN-26688 AC11: Claude refused, or was cut, before its first word.
+            body = {**body, "content": [{"type": "text", "text": ""}]}
+        reading = anthropic_messages.parse_messages_response(body)
         if reading is None:
             return self._failure_result(
                 request,
@@ -1889,7 +2015,11 @@ class HandlerLlmDelegationCall:
             http_status=200,
         )
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))

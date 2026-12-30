@@ -93,6 +93,12 @@ missing_tool:
     - uv
     - uvx
 
+# OMN-21217: a command check that exits with this code says no database could be
+# had for it. It is recorded as not run (cause database_not_available), never
+# passed and never failed. The database checks themselves start a throwaway one.
+database_not_available:
+  exit_code: 86
+
 # OMN-28460: an item recorded tool_not_available is sent, as a lab work unit of
 # node_lab_work_unit_effect, to a pool host that has the tool; only the receipt
 # answering that unit counts. job_argv runs in a checkout of the contract's

@@ -76,8 +76,8 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repositor
     RepositoryMergeReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    ImageReader,
     RunningBuildReader,
-    repository_holds,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseoutRuling,
@@ -238,7 +238,8 @@ class CloseoutDecision:
         verdicts: DoneVerdictStore,
         receipts: ProtocolCloserRuntimeReceipts | None,
         settings_store: ProtocolOverlayStore | None = None,
-        image_labels: Callable[[], Mapping[str, str] | None] | None = None,
+        running_holds: Callable[..., tuple[str, ...]],
+        image_labels: ImageReader,
         plugin_record: Path | None = None,
     ) -> None:
         self._node = node
@@ -246,6 +247,7 @@ class CloseoutDecision:
         self.home_root = home_root
         self._overlay = overlay
         self.verdicts = verdicts
+        self._running_holds = running_holds
         # What the build running now records, per repository (OMN-28339).
         self.running = RunningBuildReader(
             home_root,
@@ -355,11 +357,12 @@ class CloseoutDecision:
             )
         all_merged: bool | None = None
         if watcher is not None and not unread_repositories:
-            pending = open_prs(watcher, self._overlay).get(ticket_id)
-            all_merged = merge is not None and not pending
+            all_merged = merge is not None and not open_prs(watcher, self._overlay).get(
+                ticket_id
+            )
 
         running = self.running.read()
-        unproven = repository_holds(merges, self._overlay, running)
+        unproven = self._running_holds(merges, running)
         proof: ModelProofCloseRequest | None = None
         if merge is not None and not unread_repositories:
             clone, sha = merge
