@@ -822,7 +822,10 @@ def plan_tick(
         age = _age(row, "placed_at", now)
         if row.get("state") != STATE_DONE or age is None or at <= now - age:
             continue
-        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+        # A holder's refusal spends no send either, or a later never-started line would be retired a send early.
+        if not queue.reopen(
+            lane, "refused-on-host", counted="is held by lane " not in said
+        ) or not queue.lease(lane, placer):
             continue
         line = _line_of(queue, lane)
         verdict = judge(
@@ -1008,8 +1011,6 @@ def plan_tick(
     )
     # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
     take = order.take
-    finished = {*take, *already, *pr_merged}
-    marked = [lane for lane in gave_up if queue.is_p0(lane)]
     p0_unplaced = tuple(
         ModelLaneQueueUnplaced(
             lane=lane,
@@ -1025,8 +1026,8 @@ def plan_tick(
                 owners=owners,
             ),
         )
-        for lane in (*marked, *order.marked)
-        if lane not in finished
+        for lane in (*filter(queue.is_p0, gave_up), *order.marked)
+        if lane not in {*take, *already, *pr_merged}
     )
     return ModelLaneQueuePlan(
         placer=placer,

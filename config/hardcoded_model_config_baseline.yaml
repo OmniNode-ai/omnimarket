@@ -9995,9 +9995,6 @@ entries:
     content_sha1: 876c4b1bc0ea64d1d6885ee4f2d63350cc0f7ae0
   - path: src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/placement_verdict.py
     family: O
-    content_sha1: 7ef54d7eb927ba83a7724650553b590c6c387441
-  - path: src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/placement_verdict.py
-    family: O
     content_sha1: 8505ddabd8f402992f49a786c50f340b73ab3e63
   - path: src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
     family: F

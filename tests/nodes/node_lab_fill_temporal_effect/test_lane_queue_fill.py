@@ -279,9 +279,9 @@ def test_a_refusal_with_no_fix_ends_the_line_with_the_runner_s_words() -> None:
 
 
 def test_a_passing_refusal_waits_and_a_line_out_of_attempts_is_refused() -> None:
-    held = "REFUSED OMN-1 is held by lane other"
-    assert judge("b", "-", 3, held, attempts=0, max_attempts=3).delay_seconds == 1800
-    assert judge("b", "-", 3, held, attempts=2, max_attempts=3).action == "refuse"
+    failed = "something broke"
+    assert judge("b", "-", 1, failed, attempts=0, max_attempts=3).delay_seconds == 300
+    assert judge("b", "-", 1, failed, attempts=2, max_attempts=3).action == "refuse"
     stale = judge("b", "-", 3, "REFUSED stale: a row", attempts=0, max_attempts=3)
     assert (stale.action, stale.delay_seconds) == ("release", 0)
     placing = judge("b", "-", 3, "PLACING lane=q-a", attempts=0, max_attempts=3)

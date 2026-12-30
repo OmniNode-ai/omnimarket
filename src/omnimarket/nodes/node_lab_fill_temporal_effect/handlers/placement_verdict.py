@@ -4,8 +4,11 @@
 
 The rules are the ones the session fill learned one refusal at a time. A refusal that names its own fix in the brief (an
 acknowledgement, a cited or continued pull request) gets that fix and goes back at once; a line that was refused for
-something that passes (a newer ledger row, a ticket another lane holds) goes back later; any other refusal ends the line
-with the runner's own words, so a line is never dropped without its reason.
+something that passes (a newer ledger row) goes back too; any other refusal ends the line with the runner's own words,
+so a line is never dropped without its reason. A line refused because another lane holds its ticket or change spends no
+attempt and asks for no wait: the next pass may lease it, and the plan step holds it while a running remote lane holds
+it. The plan step does not see every holder the runner does (a session lane is one it misses), so such a line can be
+sent and refused once a pass until the holder ends.
 """
 
 from __future__ import annotations
@@ -32,7 +35,6 @@ LINE_OWN_REFUSALS = (
 )
 # The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
 CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
-HELD_TICKET_DELAY_SECONDS = 1800
 RETRY_DELAY_SECONDS = 300
 REASON_CHARS = 400
 
@@ -161,8 +163,11 @@ def refusal_text(output: str) -> str:
 
 def _asked(refusal: str) -> list[tuple[str, str]]:
     """The acks the refusal asks the brief to carry."""
-    merged = [(ticket, "merged") for ticket in _MERGED.findall(refusal)]
-    return list(dict.fromkeys(_ACK.findall(refusal) + merged))
+    return list(
+        dict.fromkeys(
+            _ACK.findall(refusal) + [(t, "merged") for t in _MERGED.findall(refusal)]
+        )
+    )
 
 
 def _remembered(brief: str) -> dict[tuple[str, str], str]:
@@ -275,11 +280,13 @@ def judge(
         return verdict("refuse", reason)
     # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own
     # and spend no attempt: a line on its last one, or a site several open pull requests change, is still sent again.
-    sited = any(
+    # A holder ends on its own, so a line it holds is uncounted too: no number of these refusals retires it.
+    held = "is held by lane " in refusal
+    uncounted = held or any(
         not re.search(rf"-pr={re.escape(found)}(?!\d)", brief)
         for found in _SITE_OVERLAP.findall(refusal)
     )
-    if attempts + 1 >= max_attempts and not sited:
+    if attempts + 1 >= max_attempts and not uncounted:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
@@ -294,17 +301,10 @@ def judge(
             f"repaired: {reason}",
             brief=new_brief,
             pr=new_pr,
-            counted=not sited,
+            counted=not uncounted,
         )
-    if "REFUSED stale:" in refusal:
-        return verdict("release", reason, brief=new_brief)
-    if "is held by lane" in refusal:
-        return verdict(
-            "release",
-            reason,
-            brief=new_brief,
-            delay_seconds=HELD_TICKET_DELAY_SECONDS,
-        )
+    if held or "REFUSED stale:" in refusal:
+        return verdict("release", reason, brief=new_brief, counted=not held)
     return verdict("refuse", reason)
 
 
