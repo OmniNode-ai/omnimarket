@@ -4,7 +4,8 @@
 store (OMN-28340).
 
 No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
-without theirs; the integration publisher sends a full copy on every pass without its own.
+without theirs; the integration publisher sends a full copy on every pass without its own, and the verifier without its
+per-check record keeps the ceiling the record replaces (OMN-25856).
 """
 
 from __future__ import annotations
@@ -58,6 +59,34 @@ class ModelDodVerifyGateLimits(BaseModel):
     item_bound_s: float = Field(gt=0, description="Seconds one evidence item may take.")
 
 
+class ModelDodVerifyCheckLimits(BaseModel):
+    """The ``dod_verify_check_limits`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_timeout_s: int = Field(
+        ge=1, description="Seconds one dod_verify check command may run."
+    )
+
+
+class ModelCheckCeilingRequest(BaseModel):
+    """What the stored per-check ceiling replaces, when the store gives one (OMN-25856)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    replaced_s: float = Field(description="Seconds that stand with no stored record.")
+    replaced_by: str = Field(description="The name of the value that stands.")
+
+
+class ModelCheckCeiling(BaseModel):
+    """The seconds one check command may run, and what raises them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    seconds: float
+    raise_with: str
+
+
 class ModelIntegrationPublishLimits(BaseModel):
     """The ``integration_publish_limits`` record of the settings store."""
 
@@ -70,6 +99,9 @@ class ModelIntegrationPublishLimits(BaseModel):
 
 
 __all__ = [
+    "ModelCheckCeiling",
+    "ModelCheckCeilingRequest",
+    "ModelDodVerifyCheckLimits",
     "ModelDodVerifyGateLimits",
     "ModelIntegrationPublishLimits",
     "ModelSprintCloserRunLimits",

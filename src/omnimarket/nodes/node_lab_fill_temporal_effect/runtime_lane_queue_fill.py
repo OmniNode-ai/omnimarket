@@ -108,6 +108,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission import (
+    HandlerQueueStepAdmission,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
     HandlerQueueTicketRefusals,
 )
@@ -208,6 +211,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_step_admission import (
+    ModelQueueStepAdmissionRequest,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusalsRequest,
@@ -1549,6 +1555,7 @@ def start_look(
 #: One leased line's placer, held by the placement handler.
 runner_placer = HandlerLanePlacement().handle
 second_reader_outcome = HandlerSecondReaderOutcome().handle
+admit_step = HandlerQueueStepAdmission().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
@@ -2453,24 +2460,27 @@ def run_verb(
     def now() -> datetime:
         return datetime.now(UTC)
 
+    env = process_environment() if environ is None else environ
     if store is None:
         from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
             live_store,
         )
 
-        store = live_store(process_environment() if environ is None else environ)
+        store = live_store(env)
+    admitted = admit_step(
+        ModelQueueStepAdmissionRequest(
+            verb=args.verb, env=env, config=config, store=store
+        )
+    )
     queue = HandlerFloorFillWorkQueue(
-        store=store, now=now, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+        store=admitted.store,
+        now=now,
+        lease_ttl_seconds=int(config["lease_ttl_seconds"]),
     )
     try:
-        answer = _answer(
-            args,
-            config,
-            queue,
-            process_environment() if environ is None else environ,
-            now,
-            limits_store,
-        )
+        if admitted.refused:
+            raise LaneQueueError(admitted.refused)
+        answer = _answer(args, config, queue, env, now, limits_store)
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")
         for each in exc.refused:
@@ -2484,14 +2494,3 @@ def run_verb(
         return EXIT_LINE_REFUSED
     sys.stdout.write(answer + "\n")
     return 0
-
-
-def queue_argv(
-    python: str, module: str, registry_root: str
-) -> tuple[Sequence[str], Sequence[str]]:
-    """The plan and launch step commands the schedule's plan carries."""
-    root = ("--registry-root", registry_root)
-    return (
-        (python, "-m", module, "queue-plan", *root),
-        (python, "-m", module, "queue-place", *root),
-    )

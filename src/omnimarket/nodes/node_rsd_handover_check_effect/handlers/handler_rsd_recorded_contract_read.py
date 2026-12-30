@@ -65,7 +65,9 @@ class HandlerRsdRecordedContractRead:
             return unavailable("commit not found")
         tree = _git(root, "ls-tree", "--full-tree", request.commit, "--", path)
         entry = tree.stdout.decode("utf-8", "replace").split()
-        if tree.returncode != 0 or not entry:
+        if tree.returncode != 0:
+            return unavailable("tree listing failed")
+        if not entry:
             return unavailable("no file at the conventional path")
         if entry[0] not in _REGULAR_MODES or entry[1] != "blob":
             return unavailable("not a regular blob")

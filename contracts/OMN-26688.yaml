@@ -4,9 +4,10 @@
 schema_version: 1.0.0
 ticket_id: OMN-26688
 title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
-summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. omnimarket#9511 delivered AC2, AC4 and AC7 for onex models add, onex setup and delegation. This change adds what an independent check of the criteria found missing: onex metering names the provider of each run (AC3), and no other command and no window of the TUI reads a key for a provider that onex knows and does not offer (AC7). Metering names it from the local store only; the shared lanes store and send what they did before. AC1, AC5 and the listing half of AC6 were already on dev before the ticket. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
 delivers:
 - AC2
+- AC3
 - AC4
 - AC7
 is_seam_ticket: false
@@ -21,17 +22,17 @@ requirements:
   - id: AC2
     statement: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. A request for a JSON object on an Anthropic key is sent, with that request in the system prompt. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key'
   - id: AC3
-    statement: 'AC3: metering and the TUI name the provider as its own docs do, and price its calls as OMN-23413 AC35 says (the provider''s own price, else models.dev, else unknown). Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac3_each_of_the_ten_has_the_name_its_own_docs_use'
+    statement: 'AC3: metering and the TUI name the provider as its own docs do, and price its calls as OMN-23413 AC35 says (the provider''s own price, else models.dev, else unknown). Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac3_each_of_the_ten_has_the_name_its_own_docs_use, and tests/unit/routing/test_omn26688_provider_in_metering.py'
   - id: AC4
     statement: 'AC4: a coding or token plan is offered only when the provider''s own official docs allow API-key use in other tools; each ruling is recorded with the doc URL, the sentence it rests on and the date read; a coding plan is offered only after the OMN-20173 rule is amended with the operator''s approval. OpenCode Go has the one approved ruling row, and ClinePass and DevPass have no route. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac4_every_offered_subscription_has_a_ruling_row'
   - id: AC5
     statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
   - id: AC7
-    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused'
+    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, tests/unit/cli/test_omn26688_key_refusal.py and tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py'
 evidence_requirements:
 - kind: tests
-  description: The OMN-26688 provider tests and the OMN-17353 parity suite pass.
-  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+  description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
+  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
@@ -50,6 +51,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-provider-in-metering
+  description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_provider_in_metering.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-no-key-outside-the-ten
+  description: 'The two whole test files behind the rest of AC7. At the merge base onex secret set, onex secret register-tenant-key, onex models default-model and the key windows of the TUI asked for the key of a provider outside the ten, and deleting a ClinePass or DevPass key left a copy of it, so this item fails there. The tests that also pass there are regression guards for the names and keys that stay allowed. onex models add and onex setup already refused such a provider, which the first item proves.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
@@ -73,5 +92,5 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

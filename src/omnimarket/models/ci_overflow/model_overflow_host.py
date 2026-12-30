@@ -15,6 +15,7 @@ class ModelOverflowHost(BaseModel):
     host: str
     is_over: bool
     seen_at: AwareDatetime
+    measured_at: AwareDatetime | None = None
 
 
 __all__ = ["ModelOverflowHost"]
