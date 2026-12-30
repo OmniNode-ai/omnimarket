@@ -38,7 +38,10 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "Direct Python call, in the same process, by both call steps of node_llm_delegation_call_effect and by the text scrubbing they share (OMN-28736)."
+  external_trigger: "Direct Python call, in the same process, by the text scrubbing that both call steps of node_llm_delegation_call_effect share, and by its call step for a local run (OMN-28736)."
+  callers:
+    - path: src/omnimarket/handlers/provider_secret_scrubbing.py
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_llm_delegation_call.py
 
 descriptor:
   node_archetype: compute

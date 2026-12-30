@@ -121,7 +121,7 @@ def test_nothing_on_the_bus_and_no_command_reaches_it() -> None:
     assert contract["metadata"]["transport_type"] == "local"
     assert contract["runtime_profiles"] == []
     assert contract["descriptor"]["runtime_profiles"] == []
-    assert set(contract["runtime_dispatch"]) == {"external_trigger"}
+    assert set(contract["runtime_dispatch"]) == {"external_trigger", "callers"}
     assert not {
         "handler_routing",
         "terminal_event",
