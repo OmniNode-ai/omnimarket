@@ -747,8 +747,8 @@ dlq_depth_bounds:
   topic_prefix: onex.dlq.
   window_seconds: 1800
   max_arrivals_per_window: 0
-  request_timeout_ms: 20000
-  timeout_seconds: 60
+  request_timeout_ms: 60000
+  timeout_seconds: 120
 
 # The image names (registry, path, tag and digest dropped) that make a workload a database for backup coverage (OMN-28167).
 backup_coverage_bounds:

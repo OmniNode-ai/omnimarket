@@ -297,7 +297,7 @@ def test_dlq_depth_the_transport_follows_the_overlay_backend() -> None:
     )
     assert isinstance(live, LaneDlqTransport)
     assert live.client_kwargs()["bootstrap_servers"] == "lane:9092"
-    assert calls == [("dev", 20000)]
+    assert calls == [("dev", 60000)]
     admin = dlq_transport_for(
         ModelAlarmBackend(backend="runtime_admin", lane="dev", bootstrap_servers="b:1"),
         lane_kwargs,
@@ -305,7 +305,7 @@ def test_dlq_depth_the_transport_follows_the_overlay_backend() -> None:
     assert isinstance(admin, LaneDlqTransport)
     assert admin.client_kwargs() == {
         "bootstrap_servers": "b:1",
-        "request_timeout_ms": 20000,
+        "request_timeout_ms": 60000,
     }
 
 
