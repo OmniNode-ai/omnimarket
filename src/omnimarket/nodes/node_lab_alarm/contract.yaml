@@ -649,7 +649,7 @@ alarm_sources:
   - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
   - {condition: ups_batteries, severity: page, review_name: "UPS power or status requires the lab operator", basis: default, posts_via: router, operation: ups_batteries,
-     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_ups_batteries.py}
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_ups_batteries.py:135}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
@@ -671,6 +671,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:200}
   - {condition: delegation_check_flap, severity: page, review_name: "a delegation check flapped twice in 24 hours (red then green inside one interval)", basis: named, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:306}
+  - {condition: consumer_no_progress, severity: page, review_name: "none (a consumer group stands still with records waiting)", basis: default, posts_via: deliver-effect,
+     raised_at: omnimarket/src/omnimarket/nodes/node_consumer_group_guard_effect/handlers/handler_consumer_group_guard.py:59}
   # --- post to the channel by their own path, not through this node: declared, not routed by this table ---
   - {condition: capture_source_stale, severity: page, review_name: hook capture feed dead (CAPTURE SOURCE STALE), basis: named, posts_via: direct,
      raised_at: omnimarket/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/build_slack_command.py:37}

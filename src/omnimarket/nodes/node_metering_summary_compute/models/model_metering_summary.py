@@ -121,6 +121,20 @@ class ModelCounterfactualBaseline(BaseModel):
     )
 
 
+class ModelMeteringProvider(BaseModel):
+    """Who a run's stored backend id says it went to (OMN-26688 AC3).
+
+    ``provider`` is the id of a provider onex knows. Any other backend keeps its own
+    id in ``backend_id``, so a backend that is merely called ``openai`` is never taken
+    for the provider. Both are ``None`` when the run stored no backend id.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    provider: str | None = None
+    backend_id: str | None = None
+
+
 class ModelMeteringRecord(BaseModel):
     """One delegation run as the metering reader saw it on disk.
 
@@ -148,6 +162,15 @@ class ModelMeteringRecord(BaseModel):
         description=(
             "The backend alias the run was routed through, when it differs from the "
             "model that ran (for example byok-reflection for Beam); None when direct."
+        ),
+    )
+    called_provider: ModelMeteringProvider | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "OMN-26688 AC3: who the run went to. None when the reader did not take "
+            "the backend id, as on the shared lanes; it is then left out of the "
+            "record, so a record sent there is the same as before."
         ),
     )
     task_type: str = Field(default="", description="Task class, when recorded.")
@@ -253,6 +276,23 @@ class ModelMeteringModelRow(BaseModel):
         default=(),
         description="OMN-24615 AC6: the backend aliases this model was reached through, sorted.",
     )
+    runs: int = Field(..., ge=0)
+    runs_measured: int = Field(..., ge=0)
+    tokens_in: int = Field(..., ge=0)
+    tokens_out: int = Field(..., ge=0)
+    spend_usd: Decimal | None = Field(
+        default=None, description="Summed over measured runs; None when there are none."
+    )
+    savings_usd: Decimal | None = Field(
+        default=None,
+        description="Summed over measured runs at the summary's baseline; None when there are none.",
+    )
+
+
+class ModelMeteringProviderRow(ModelMeteringProvider):
+    """One provider's runs of one model inside one window (OMN-26688 AC3)."""
+
+    model: str
     runs: int = Field(..., ge=0)
     runs_measured: int = Field(..., ge=0)
     tokens_in: int = Field(..., ge=0)
@@ -401,6 +441,14 @@ class ModelMeteringSummary(BaseModel):
     # OMN-24615 AC8: the one run duration every page shows, with its definition.
     run_duration: ModelRunDuration = Field(default_factory=ModelRunDuration)
     by_model: tuple[ModelMeteringModelRow, ...] = Field(default=())
+    by_provider: tuple[ModelMeteringProviderRow, ...] = Field(
+        default=(),
+        exclude_if=lambda rows: not rows,
+        description=(
+            "OMN-26688 AC3: every provider and model, never cut to the busiest. Left "
+            "out of the stored row when no record says who it went to."
+        ),
+    )
     by_run: tuple[ModelMeteringRunRow, ...] = Field(default=())
 
     @model_validator(mode="after")
@@ -437,3 +485,20 @@ class ModelMeteringSummary(BaseModel):
                 "every run must land in exactly one measurement class (OMN-18697 AC3)"
             )
         return self
+
+
+class ModelMeteringTablesRequest(BaseModel):
+    """A summary whose two tables are to be shown, each cut to its ``top`` rows."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    summary: ModelMeteringSummary
+    top: int | None = Field(default=None, ge=0, description="None shows every row.")
+
+
+class ModelMeteringTables(BaseModel):
+    """What ``onex metering`` shows by provider and by model (OMN-26688 AC3)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lines: tuple[str, ...]

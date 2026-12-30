@@ -44,6 +44,9 @@ OPTIONAL_KEYS = {
     "merged_max_age_hours",
     "runtime_merged_max_age_hours",
     "alarm_repeat_minutes",
+    # Read only by the scheduled roll's gate, which the factory builds with a day record.
+    "roll_window",
+    "drain_log_since_seconds",
 }
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()
@@ -118,6 +121,15 @@ class FakeRunner:
     ) -> ModelCommandResult:
         self.calls.append((argv, dict(env), stdin))
         exe = argv[0]
+        if exe == EXE_REGISTRY and "/manifests/" in argv[-1]:
+            # The same layers under every tag: a build that brings no new schema steps (OMN-27589).
+            body = {
+                "config": {"digest": "sha256:c"},
+                "layers": [{"digest": "sha256:l"}],
+            }
+            return ModelCommandResult(returncode=0, stdout=json.dumps(body))
+        if exe == EXE_REGISTRY and "/blobs/" in argv[-1]:
+            return ModelCommandResult(returncode=0, stdout='{"config": {}}')
         if exe == EXE_REGISTRY:
             repository = argv[-1].split("/v2/", 1)[1].removesuffix("/tags/list")
             tags = self.tags_by_repository.get(repository, self.tags)

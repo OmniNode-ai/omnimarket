@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_file_secret_hide_compute
+contract_name: node_file_secret_hide_compute
+node_name: node_file_secret_hide_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: COMPUTE_GENERIC
+lifecycle: experimental
+runtime_profiles: []
+description: >-
+  Hides in the text of one file the lines with a key or a password that onex recognises.
+  The number of lines stays the same. A text whose secret
+  cannot be tied to lines, or whose check breaks or reaches the time limit of the request, is refused. The names in a folder are asked one by one in the same way. The text stays in this process and is never logged.
+input_model:
+  name: ModelFileSecretHideRequest
+  module: omnimarket.models.file_secret_hide
+  description: The text of one file, and how long its check may take.
+output_model:
+  name: ModelFileSecretHideResult
+  module: omnimarket.models.file_secret_hide
+  description: The text with notes in place of what is hidden, or why it is refused.
+handler:
+  module: omnimarket.nodes.node_file_secret_hide_compute.handlers.handler_file_secret_hide_compute
+  class: HandlerFileSecretHideCompute
+  input_model: omnimarket.models.file_secret_hide.ModelFileSecretHideRequest
+  output_model: omnimarket.models.file_secret_hide.ModelFileSecretHideResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_file_secret_hide_compute.handlers.handler_file_secret_hide_compute:HandlerFileSecretHideCompute
+  handlers:
+  - operation: hide_file_secrets
+    handler:
+      name: HandlerFileSecretHideCompute
+      module: omnimarket.nodes.node_file_secret_hide_compute.handlers.handler_file_secret_hide_compute
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: The text of a person's file stays in the process that read it; no bus topic reaches it.
+  external_trigger: Direct Python invocation by read_file and list_dir, the file tools of a delegated model.
+  callers:
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/read_only_file_tools.py
+descriptor:
+  node_archetype: compute
+  # Not pure: it reads the clock of its own thread, so a slow machine may refuse a text that a fast one shows.
+  purity: impure
+  idempotent: false
+  timeout_ms: 10000
+  runtime_profiles: []
+metadata:
+  ticket: OMN-28191
+  transport_type: local
+  description: Hides keys and passwords in a file's text before a model gets it.
+  author: OmniNode Platform Team
