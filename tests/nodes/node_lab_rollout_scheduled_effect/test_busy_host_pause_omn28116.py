@@ -7,19 +7,28 @@ failed, and the run used to roll the whole namespace back. It now records a paus
 roll again for the runtimes that are left. A wait that runs out with a failed runtime, a failed migrate Job and every
 other refusal keep the way back. The handler here is the one the node's factory builds for the host tick, over the
 fixture cluster of the once-a-day test.
+
+The apply stderr in ``fixtures/apply_stderr_*`` is what the declared apply script writes. ``qdrant_deadline`` is the
+recorded output of one failed lab update; the ``beta`` and ``member`` files are the output of the script's two
+Deployment wait loops, run unchanged over a stand-in kubectl that answers with kubectl's two run-out messages; the
+``migrate_job_timeout`` lines are those a failed lab update recorded for a migrate Job.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
+    FileRollHold,
+    FileRollWait,
     ModelCommandResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
@@ -32,9 +41,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rol
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabBranchPin,
     ModelLabRollPause,
+    ModelLabRollWait,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
     BRANCH_PIN_FILE,
+    ROLL_WAIT_FILE,
 )
 
 from .test_golden_chain_lab_rollout_scheduled import tick
@@ -46,13 +57,30 @@ from .test_roll_holds_members_drains_and_runs_once_a_day import (
     NEWER,
     NOW,
     OLD,
+    OPEN_RUN,
     Cluster,
+    hold,
     run_tick,
 )
 
 pytestmark = pytest.mark.unit
 
-WAIT = "error: timed out waiting for the condition\n"
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _recorded(name: str) -> str:
+    return (FIXTURES / f"apply_stderr_{name}.txt").read_text()
+
+
+WAIT = _recorded("qdrant_deadline")
+#: Every way a Deployment wait of the apply script runs out: both wait loops, both wordings.
+RUN_OUT_WAITS = (
+    "qdrant_deadline",
+    "beta_deadline",
+    "beta_timeout",
+    "member_deadline",
+    "member_timeout",
+)
 FAILED_POD = {
     "metadata": {"name": "runtime-x"},
     "status": {
@@ -107,6 +135,31 @@ class BusyCluster(Cluster):
 
     def verdicts(self) -> list[str]:
         return [row["verdict"] for row in self.rows]
+
+
+def _host_tick(cluster: BusyCluster, state: Path, at: datetime) -> tuple[str, str]:
+    """One run as ``run_tick``, with the held roll and the roll hold kept in files as the host unit keeps them."""
+    handler = create_handler(
+        reader=cluster,
+        runner=cluster,
+        clock=lambda: at,
+        records=state,
+        hold=FileRollHold(state / "held-roll.json"),
+        wait=FileRollWait(state / ROLL_WAIT_FILE),
+    )
+    event = handler.handle(
+        ModelRuntimeTick(
+            now=at,
+            tick_id=uuid4(),
+            sequence_number=1,
+            scheduled_at=at,
+            correlation_id=uuid4(),
+            scheduler_id="fixture",
+            tick_interval_ms=1000,
+        )
+    )
+    assert event is not None
+    return event.outcome, event.detail
 
 
 def _paused(state: Path) -> ModelLabRollPause:
@@ -257,10 +310,22 @@ def test_runtimes_that_cannot_be_read_pause_and_are_a_failed_run(
 @pytest.mark.parametrize(
     "error",
     [
-        "error: timed out waiting for the condition on jobs/m\nFATAL: m did not complete\n",
+        _recorded("migrate_job_timeout"),
         "error: forbidden\n",
+        # A wait loop's last line with no wait that ran out.
+        'error: deployments.apps "x" not found\nNOT READY: x\nFATAL: 1 Deployment(s) did not become ready: x\n',
+        'error: deployments.apps "x" not found\nFATAL: x did not become ready at registry.example/lab/r:t\n',
+        # A run-out wait beside a step that failed for another reason.
+        _recorded("member_deadline")
+        + "FATAL: applied Deployment x runs the auto-wiring kernel and is not in strict wiring mode\n",
     ],
-    ids=["failed-job", "other-error"],
+    ids=[
+        "failed-job",
+        "other-error",
+        "beta-ending-without-a-wait",
+        "member-ending-without-a-wait",
+        "wait-beside-another-failed-step",
+    ],
 )
 def test_other_apply_refusals_still_take_the_way_back(
     tmp_path: Path, error: str
@@ -401,3 +466,209 @@ def test_only_a_failed_container_counts_as_a_failed_runtime(
     run_tick(cluster, tmp_path)
 
     assert cluster.applied_tags() == ([NEW, OLD] if found else [NEW])
+
+
+@pytest.mark.parametrize("name", RUN_OUT_WAITS)
+def test_every_run_out_wait_of_the_apply_script_pauses(
+    tmp_path: Path, name: str
+) -> None:
+    cluster = BusyCluster()
+    cluster.apply_errors = [_recorded(name)]
+
+    outcome, detail = run_tick(cluster, tmp_path)
+
+    assert outcome == "completed", detail
+    assert cluster.applied_tags() == [NEW]
+    assert cluster.verdicts() == ["paused"]
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+@pytest.mark.parametrize("name", RUN_OUT_WAITS)
+def test_every_run_out_wait_of_the_apply_script_reads_the_failed_runtimes(
+    tmp_path: Path, name: str
+) -> None:
+    cluster = BusyCluster()
+    cluster.apply_errors = [_recorded(name)]
+    cluster.pods = [FAILED_POD]
+
+    outcome, detail = run_tick(cluster, tmp_path)
+
+    assert outcome == "failed"
+    assert cluster.applied_tags() == [NEW, OLD]
+    assert "failed runtimes: runtime-x (CrashLoopBackOff)" in detail
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+# NOW is 06:00 UTC and the roll window is 05:00-09:00: +4h is outside it the same day, +22h the next day.
+@pytest.mark.parametrize("hours", [4, 12, 22])
+def test_a_runtime_that_failed_takes_the_way_back_outside_the_roll_window(
+    tmp_path: Path, hours: int
+) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods = [FAILED_POD]
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=hours))
+
+    assert outcome == "failed", detail
+    assert cluster.applied_tags() == [NEW, OLD]
+    assert "runtime-x (CrashLoopBackOff)" in detail
+    assert cluster.verdicts()[-1] == "rolled_back"
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+def test_the_way_back_of_a_paused_roll_is_taken_once(tmp_path: Path) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods = [FAILED_POD]
+    _host_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+    for name in (MAIN, HELD, DELEGATION):
+        cluster.images[name] = (cluster.images[name][0], OLD)
+    cluster.pods = []
+
+    # The next day's window: the roll that was taken back is held, not applied again.
+    outcome, detail = _host_tick(cluster, tmp_path, NOW + timedelta(days=1))
+
+    assert outcome == "failed"
+    assert "is held until a newer build lands" in detail
+    assert cluster.applied_tags() == [NEW, OLD]
+
+
+def test_a_way_back_that_is_refused_is_a_failed_run(tmp_path: Path) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.apply_errors = ["error: forbidden\n"]
+    cluster.pods = [FAILED_POD]
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+
+    assert outcome == "failed"
+    assert "forbidden" in detail
+
+
+def test_outside_the_window_a_paused_roll_with_no_failed_runtime_waits(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+
+    assert outcome == "completed", detail
+    assert "outside the roll window" in detail
+    assert f"the roll to {NEW} is paused since 2026-12-29T06:00:00Z" in detail
+    assert cluster.applied_tags() == [NEW]
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+def test_a_roll_paused_over_a_day_is_a_failed_run_outside_the_window(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=22))
+
+    assert outcome == "failed", detail
+    assert cluster.applied_tags() == [NEW]
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+def test_outside_the_window_runtimes_that_cannot_be_read_are_a_failed_run(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods_unreadable = True
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+
+    assert outcome == "failed"
+    assert "the runtimes could not be read" in detail
+    assert cluster.applied_tags() == [NEW]
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+def test_runs_in_flight_hold_the_next_apply_but_not_the_way_back(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.log = OPEN_RUN
+    at = NOW + timedelta(minutes=10)
+
+    outcome, detail = run_tick(cluster, tmp_path, at)
+
+    assert outcome == "completed", detail
+    assert cluster.applied_tags() == [NEW]
+
+    cluster.pods = [FAILED_POD]
+    run_tick(cluster, tmp_path, at)
+
+    assert cluster.applied_tags() == [NEW, OLD]
+
+
+def test_a_hold_the_roll_cannot_keep_stops_the_way_back_and_names_it(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods = [FAILED_POD]
+    hold(tmp_path, "onex-api", NOW + timedelta(hours=8))
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+
+    assert outcome == "failed"
+    assert "runtime-x (CrashLoopBackOff)" in detail
+    assert "cannot keep the holds of onex-api" in detail
+    assert cluster.applied_tags() == [NEW]
+    assert cluster.verdicts()[-1] == "failed"
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+@pytest.mark.parametrize("pods", [[], [FAILED_POD]], ids=["healthy", "failed"])
+def test_a_roll_hold_applies_nothing_while_paused(
+    tmp_path: Path, pods: list[dict[str, object]]
+) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods = pods
+    at = NOW + timedelta(minutes=30)
+    (tmp_path / ROLL_WAIT_FILE).write_text(
+        ModelLabRollWait(
+            commit="0" * 40,
+            owner="lane-under-test",
+            expires_at=NOW + timedelta(hours=2),
+        ).model_dump_json()
+    )
+    outcome, detail = _host_tick(cluster, tmp_path, at)
+
+    assert cluster.applied_tags() == [NEW]
+    assert (tmp_path / PAUSE_FILE).exists()
+    assert "roll hold by lane-under-test" in detail
+    assert outcome == ("failed" if pods else "completed"), detail
+    assert ("runtime-x (CrashLoopBackOff)" in detail) is bool(pods)
+
+
+def test_a_barred_way_back_whose_row_is_not_written_says_so(tmp_path: Path) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.pods = [FAILED_POD]
+    cluster.status_fails = True
+    hold(tmp_path, "onex-api", NOW + timedelta(hours=8))
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=4))
+
+    assert outcome == "failed"
+    assert "the STATUS row was not written" in detail
+
+
+def test_a_roll_hold_with_a_stale_image_is_a_failed_run_and_names_the_pause(
+    tmp_path: Path,
+) -> None:
+    cluster = _pause_one(tmp_path)
+    (tmp_path / ROLL_WAIT_FILE).write_text(
+        ModelLabRollWait(
+            commit="0" * 40,
+            owner="lane-under-test",
+            expires_at=NOW + timedelta(hours=8),
+        ).model_dump_json()
+    )
+
+    # +6h: what still runs the old tag was built more than a day ago.
+    outcome, detail = _host_tick(cluster, tmp_path, NOW + timedelta(hours=6))
+
+    assert outcome == "failed", detail
+    assert "alarms=" in detail
+    assert f"the roll to {NEW} is paused since" in detail
+    assert cluster.applied_tags() == [NEW]

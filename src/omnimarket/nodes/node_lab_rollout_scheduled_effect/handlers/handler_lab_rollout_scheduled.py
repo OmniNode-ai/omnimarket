@@ -15,7 +15,8 @@ again (OMN-28116).
 A busy host pauses a scheduled roll (contract busy_pause, handler_lab_roll_gate, OMN-28116). When the apply or the check stops only because a rollout wait
 ran out and no container has failed, nothing is rolled back: the run records the pause, gives the day's start back and
 writes a paused row. The next due run applies the same roll again, so only the runtimes that are left move. A failed
-container, found then or while paused, takes the way back. A pause is dropped when a branch pin takes the namespace, the
+container, found then or on any later run while paused (outside the roll window too), takes the way back, unless a roll
+hold or a member hold that cannot be kept forbids an apply; then the run fails and names both. A pause is dropped when a branch pin takes the namespace, the
 registry no longer lists its tag or a newer build already runs. Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 
@@ -622,15 +623,6 @@ class HandlerLabRolloutScheduled:
             if not self._write_unrolled(overlay, detail):
                 detail += "; no STATUS row written"
             return self._event(request, "failed", detail)
-        if waiting is not None:
-            self._wait_note = f"; {waiting}"
-            if decision.alarms:
-                return self._event(
-                    request,
-                    "failed",
-                    f"no roll; {waiting}; alarms={len(decision.alarms)} newest={decision.newest_tag}",
-                )
-            return self._event(request, "completed", f"no roll; {waiting}")
         try:
             pause = None if scheduled is None else scheduled.pause.read()
         except (OSError, ValueError) as exc:
@@ -645,6 +637,31 @@ class HandlerLabRolloutScheduled:
         ):
             self._drop_pause(ports)
             pause = None
+        unread = False
+        if scheduled is not None and pause is not None:
+            # Read before anything that only delays a roll: the way back of a failed runtime does not wait for one.
+            failed = scheduled.pause.failed_runtimes(overlay.namespace)
+            if failed:
+                barred = waiting or scheduled.gate.unkept_holds(holds)
+                return self._back_from_pause(
+                    request, ports, overlay, pause, failed, barred
+                )
+            unread = failed is None
+        if waiting is not None:
+            self._wait_note = f"; {waiting}"
+            alarms = (
+                f"; alarms={len(decision.alarms)} newest={decision.newest_tag}"
+                if decision.alarms
+                else ""
+            )
+            return self._waits(
+                request,
+                f"{waiting}{alarms}",
+                pause,
+                now,
+                unread=unread,
+                alarmed=bool(alarms),
+            )
         roll = decision.roll if pause is None else pause.roll
         held = self._read_hold(ports)
         if held is not None and roll != held:
@@ -676,7 +693,7 @@ class HandlerLabRolloutScheduled:
             if gate.day is None:
                 self._wait_note = f"; {gate.reason}"
                 if not gate.failed:
-                    return self._event(request, "completed", f"no roll; {gate.reason}")
+                    return self._waits(request, gate.reason, pause, now, unread=unread)
                 detail = f"no roll; {gate.reason}; nothing was changed"
                 if not self._write_row(
                     overlay, roll, EnumRolloutVerdict.FAILED, detail
@@ -684,18 +701,6 @@ class HandlerLabRolloutScheduled:
                     detail += "; the STATUS row was not written"
                 return self._event(request, "failed", detail)
             day = gate.day
-        if scheduled is not None and pause is not None:
-            failed = scheduled.pause.failed_runtimes(overlay.namespace)
-            if failed:
-                self._drop_pause(ports)
-                return self._rolled_back(
-                    request,
-                    overlay,
-                    roll,
-                    EnumRolloutVerdict.ROLLED_BACK,
-                    f"a runtime failed while the roll was paused: {', '.join(failed)}",
-                    hold=True,
-                )
         try:
             # A paused roll left Deployments mid-way, which is not Ready until the apply finishes them.
             readiness = (
@@ -1136,6 +1141,59 @@ class HandlerLabRolloutScheduled:
         if ports.scheduled is not None:
             ports.scheduled.pause.write(None)
 
+    @staticmethod
+    def _over_a_day(since: datetime, now: datetime) -> bool:
+        """True when ``now`` is on a later UTC day than the one the roll paused on."""
+        return now.astimezone(UTC).date() > since.astimezone(UTC).date()
+
+    def _waits(
+        self,
+        request: ModelRuntimeTick,
+        reason: str,
+        pause: ModelLabRollPause | None,
+        now: datetime,
+        *,
+        unread: bool,
+        alarmed: bool = False,
+    ) -> ModelScheduleRunEvent:
+        """A run that only waits; a paused roll is named, and is not left unseen when it is old or unreadable."""
+        detail = f"no roll; {reason}"
+        if pause is not None:
+            since = pause.paused_at.astimezone(UTC)
+            detail += f"; the roll to {pause.roll.to_tag} is paused since {since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+            if unread:
+                detail += "; the runtimes could not be read"
+            alarmed = alarmed or unread or self._over_a_day(since, now)
+        return self._event(request, "failed" if alarmed else "completed", detail)
+
+    def _back_from_pause(
+        self,
+        request: ModelRuntimeTick,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        pause: ModelLabRollPause,
+        failed: tuple[str, ...],
+        barred: str | None,
+    ) -> ModelScheduleRunEvent:
+        """The way back of a paused roll with a failed runtime; a hold that forbids an apply is named instead."""
+        cause = f"a runtime failed while the roll was paused: {', '.join(failed)}"
+        if barred is not None:
+            detail = f"no way back; {barred}; {cause}; nothing was applied"
+            if not self._write_row(
+                overlay, pause.roll, EnumRolloutVerdict.FAILED, detail
+            ):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
+        self._drop_pause(ports)
+        return self._rolled_back(
+            request,
+            overlay,
+            pause.roll,
+            EnumRolloutVerdict.ROLLED_BACK,
+            cause,
+            hold=True,
+        )
+
     def _paused_or_back(
         self,
         request: ModelRuntimeTick,
@@ -1186,11 +1244,7 @@ class HandlerLabRolloutScheduled:
             detail += "; the pause record could not be written"
         detail += f"; {cause}"
         # A roll still paused on a later day than it paused is a failed run, so it is not left unseen.
-        alarmed = (
-            judged.failed is None
-            or not kept
-            or now.astimezone(UTC).date() > since.astimezone(UTC).date()
-        )
+        alarmed = judged.failed is None or not kept or self._over_a_day(since, now)
         if not self._write_row(overlay, roll, EnumRolloutVerdict.PAUSED, detail):
             detail += "; the STATUS row was not written"
             alarmed = True

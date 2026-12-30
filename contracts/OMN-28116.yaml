@@ -461,7 +461,8 @@ dod_evidence:
     description: >-
       A scheduled lab roll whose rollout wait runs out with no failed runtime records a pause and takes no way back, the
       next run applies the same roll again, a failed runtime takes the way back and every other refusal behaves as before.
-      The file fails at the merge base. It does not run against a lab cluster.
+      The waits are read from the output the apply script writes, and a paused roll's runtimes are read outside the roll
+      window too. The file fails at the merge base. It does not run against a lab cluster.
     source: "manual"
     binds_ac: ["AC47"]
     execution_scope: "hosted_and_local"

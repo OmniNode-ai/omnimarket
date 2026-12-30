@@ -206,6 +206,8 @@ class ProtocolRollDay(Protocol):
 class ProtocolRollGate(Protocol):
     def handle(self, request: ModelLabRollGateRequest) -> ModelLabRollGateResult: ...
 
+    def unkept_holds(self, holds: tuple[ModelLabMemberHold, ...]) -> str | None: ...
+
 
 class ProtocolRecordWriter(Protocol):
     """Moves the work record writer to the build, alone; raises when it did not come up."""

@@ -223,12 +223,18 @@ config:
   apply_refused_before_change:
     error_pattern: '\bexited 3: .*\berror: .*\bBEFORE the rebuild\b'
   # OMN-28116 (handler_lab_roll_gate, FileRollPause): a busy host pauses a scheduled roll; only a failed runtime starts the way back. A declared apply that
-  # stops on a rollout wait that ran out (wait_ran_out_pattern), with no step saying it failed (step_failed_pattern), or a
+  # stops on a rollout wait that ran out (wait_ran_out_pattern: kubectl's two wordings, the wait's own limit and the
+  # Deployment's progress deadline), with no step saying it failed (step_failed_pattern, read after the last lines of the
+  # apply script's two Deployment wait loops, wait_ending_pattern, are taken out; a Job that did not complete stays), or a
   # check whose only notes are rollouts that ran out of time (check_wait_note_pattern), is paused when no container has
   # failed. A container has failed when it waits with one of failed_waiting_reasons, or is not ready after
-  # failed_restart_count restarts. A roll still paused on a later UTC day makes the run a failed one, with no way back.
+  # failed_restart_count restarts. Every run reads the containers of a paused roll, outside the roll window and while
+  # delegation runs are in flight too, and a failed one takes the way back; a roll hold, or a member hold the roll cannot
+  # keep, applies nothing and makes the run a failed one. A roll still paused on a later UTC day makes the run a failed
+  # one and starts no way back by itself.
   busy_pause:
-    wait_ran_out_pattern: 'timed out waiting for the condition'
+    wait_ran_out_pattern: 'timed out waiting for the condition|deployment "[^"]+" exceeded its progress deadline'
+    wait_ending_pattern: '\bFATAL: (?:\d+ Deployment\(s\) did not become ready:|\S+ did not become ready at )'
     step_failed_pattern: '\bFATAL\b'
     check_wait_note_pattern: '\S+ not rolled out'
     failed_waiting_reasons:

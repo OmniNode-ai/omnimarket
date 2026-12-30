@@ -247,17 +247,10 @@ class HandlerLabRollGate:
         neither a member nor the record writer fails before anything is read, and so does a roll
         window, day record or run list that cannot be read; every other case only waits.
         """
-        unkept = [
-            hold
-            for hold in request.holds
-            if not hold.member.startswith(self._member_prefix)
-            and hold.member != self._record_writer
-        ]
-        if unkept:
-            named = ", ".join(f"{hold.member} ({hold.owner})" for hold in unkept)
+        unkept = self.unkept_holds(request.holds)
+        if unkept is not None:
             return ModelLabRollGateResult(
-                failed=True,
-                reason=f"cannot keep the holds of {named}; nothing was applied",
+                failed=True, reason=f"{unkept}; nothing was applied"
             )
         try:
             window = self._window()
@@ -291,6 +284,19 @@ class HandlerLabRollGate:
                 reason=f"waiting for {len(in_flight)} delegation runs in flight: {ids}"
             )
         return ModelLabRollGateResult(day=day)
+
+    def unkept_holds(self, holds: tuple[ModelLabMemberHold, ...]) -> str | None:
+        """The holds no apply can keep, named, or ``None`` when every hold can be kept."""
+        unkept = [
+            hold
+            for hold in holds
+            if not hold.member.startswith(self._member_prefix)
+            and hold.member != self._record_writer
+        ]
+        if not unkept:
+            return None
+        named = ", ".join(f"{hold.member} ({hold.owner})" for hold in unkept)
+        return f"cannot keep the holds of {named}"
 
     @staticmethod
     def _unread(what: str, exc: Exception) -> ModelLabRollGateResult:
@@ -346,10 +352,11 @@ class FileRollPause:
         block = _busy_pause()
         waited = False
         if request.apply_error is not None:
+            beside = re.sub(block["wait_ending_pattern"], "", request.apply_error)
             waited = (
                 re.search(block["wait_ran_out_pattern"], request.apply_error)
                 is not None
-                and re.search(block["step_failed_pattern"], request.apply_error) is None
+                and re.search(block["step_failed_pattern"], beside) is None
             )
         elif request.check_detail is not None:
             notes = [n.strip() for n in request.check_detail.split(";") if n.strip()]

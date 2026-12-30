@@ -1,0 +1,3 @@
+error: timed out waiting for the condition
+NOT READY: omninode-runtime
+FATAL: 1 Deployment(s) did not become ready: omninode-runtime
