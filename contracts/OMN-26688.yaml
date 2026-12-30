@@ -4,13 +4,14 @@
 schema_version: 1.0.0
 ticket_id: OMN-26688
 title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
-summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. omnimarket#9511 delivered AC2, AC4 and AC7 for onex models add, onex setup and delegation. This change adds what an independent check of the criteria found missing: onex metering names the provider of each run (AC3), and no other command and no window of the TUI reads a key for a provider that onex knows and does not offer (AC7). Metering names it from the local store only; the shared lanes store and send what they did before. It also makes the model menu of an OpenAI key, in the TUI and in onex setup, leave out the models that OpenAI''s own pages mark as not supported by Chat Completions (AC9). AC1, AC5 and the listing half of AC6 were already on dev before the ticket. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. omnimarket#9511 delivered AC2, AC4 and AC7 for onex models add, onex setup and delegation. This change adds what an independent check of the criteria found missing: onex metering names the provider of each run (AC3), and no other command and no window of the TUI reads a key for a provider that onex knows and does not offer (AC7). Metering names it from the local store only; the shared lanes store and send what they did before. It also makes the model menu of an OpenAI key, in the TUI and in onex setup, leave out the models that OpenAI''s own pages mark as not supported by Chat Completions (AC9), and makes the menus of OpenCode and OpenCode Go the same whether their list has recommended_api, api or both (AC16). AC1, AC5 and the listing half of AC6 were already on dev before the ticket. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
 delivers:
 - AC2
 - AC3
 - AC4
 - AC7
 - AC9
+- AC16
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,10 +33,12 @@ requirements:
     statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, tests/unit/cli/test_omn26688_key_refusal.py and tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py'
   - id: AC9
     statement: 'AC9: the model menu of an OpenAI key offers no model that OpenAI''s own model page marks as not supported by Chat Completions, and hides no model that the page marks as supported. Falsifier: tests/unit/routing/test_omn26688_openai_menu.py'
+  - id: AC16
+    statement: 'AC16: the OpenCode and OpenCode Go menus offer the same models, sizes and prices whether an entry has recommended_api, api, or both, and offer no embedding, image, realtime or free model. Falsifier: tests/unit/routing/test_omn26688_opencode_list.py'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
-  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py tests/unit/routing/test_omn26688_openai_menu.py -q -n 0 --no-cov -p no:cacheprovider
+  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py tests/unit/routing/test_omn26688_openai_menu.py tests/unit/routing/test_omn26688_opencode_list.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
@@ -81,6 +84,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_openai_menu.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-opencode-list
+  description: 'The whole test file behind AC16, on the two lists of OpenCode recorded on 2026-11-26, as recorded and with one of the two fields taken out. At the merge base the menu of the TUI offered every model without recommended_api, with no size and no price, and onex setup offered the free, embedding, image and realtime models with either field, so this item fails there. The tests that also pass there are regression guards: a list without api, an entry with the fields of OpenAI only, and the api field of another provider or of an own address.'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_opencode_list.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'

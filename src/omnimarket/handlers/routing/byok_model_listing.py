@@ -215,9 +215,6 @@ def _says_more(body: Any) -> bool:
     return isinstance(body, dict) and body.get("has_more") is True
 
 
-#: OpenCode's list (opencode.ai/docs, models endpoint, read 2026-11-26) marks each
-#: entry with the API it recommends; no other provider's row carries this key.
-_OPENCODE_MARK = "recommended_api"
 #: OpenCode's capability objects, each ``{"supported": bool}``.
 _OPENCODE_PARAMETERS = {"tools": "tools", "reasoning": "reasoning"}
 #: OpenCode's input media types, as the words the other lists use.
@@ -238,10 +235,6 @@ def _opencode_price(entry: dict[str, Any], side: str) -> float | None:
     return round(float(price), 6)
 
 
-def _opencode_limit(entry: dict[str, Any], field: str) -> int | None:
-    return _whole(_object(entry, "limit").get(field))
-
-
 def _opencode_inputs(entry: dict[str, Any]) -> tuple[str, ...]:
     """``modalities.input`` media types ("image/png") as words ("image")."""
     words: list[str] = []
@@ -259,27 +252,33 @@ def _opencode_parameters(entry: dict[str, Any]) -> tuple[str, ...]:
     return said
 
 
-def _opencode_usable(entry: dict[str, Any]) -> bool:
+def from_opencode(entry: dict[str, Any]) -> bool:
+    """An entry of OpenCode's list. Its page names the field ``api``
+    (opencode.ai/docs/console/api/models, read 2026-12-30); its lists also carry
+    ``recommended_api``, which the page does not name. Another provider may have
+    an ``api`` too, so that field counts only with OpenCode as the owner."""
+    return "recommended_api" in entry or (
+        "api" in entry and entry.get("owned_by") == "opencode"
+    )
+
+
+def opencode_usable(entry: dict[str, Any]) -> bool:
     """A paid chat model: "Free-tier chat models are only available from within
     OpenCode. Other harnesses receive HTTP 403 for those models"; embedding,
     image, video, realtime and decision models do not chat."""
-    if entry.get("type") != "chat":
-        return False
-    return not (
-        _opencode_price(entry, "input") == 0 and _opencode_price(entry, "output") == 0
-    )
+    return entry.get("type") == "chat" and {
+        _opencode_price(entry, "input"),
+        _opencode_price(entry, "output"),
+    } != {0}
 
 
 def _chats(entry: dict[str, Any]) -> bool:
     """Google names what a model does in ``supportedGenerationMethods``; one
-    that names some, none of them generateContent, cannot chat. OpenCode states
-    a type and a price (OMN-26688). Anthropic names a lifecycle (OMN-26620
-    Amendment 23, item 13): only an active model, or one that names none, is
-    offered (platform.claude.com/docs/en/api/models-list)."""
+    that names some, none of them generateContent, cannot chat. Anthropic
+    names a lifecycle (OMN-26620 Amendment 23, item 13): only an active model, or
+    one that names none, is offered (platform.claude.com/docs/en/api/models-list)."""
     if entry.get("lifecycle", "active") != "active":
         return False
-    if _OPENCODE_MARK in entry:
-        return _opencode_usable(entry)
     methods = entry.get("supportedGenerationMethods")
     if isinstance(methods, list) and methods:
         return "generateContent" in methods
@@ -299,16 +298,16 @@ def cannot_chat(backend: ModelByokProviderBackend, model_id: str) -> bool:
 def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
     if not _chats(entry):
         return None
-    raw = entry.get("id") or entry.get("name")
-    if not isinstance(raw, str) or not raw.strip():
+    raw = _text(entry.get("id") or entry.get("name"))
+    if raw is None:
         return None
-    model_id = raw.strip().removeprefix("models/")
+    model_id = raw.removeprefix("models/")
     pricing = _object(entry, "pricing")
     top = _object(entry, "top_provider")
     arch = _object(entry, "architecture")
     block = _object(entry, "uniblock")  # Hopscotch (OMN-26688)
-    if _OPENCODE_MARK in entry:
-        return _opencode_listed(model_id, entry)
+    if from_opencode(entry):
+        return _opencode_listed(model_id, entry) if opencode_usable(entry) else None
     label = (
         entry.get("displayName")
         or (entry.get("name") if "id" in entry else None)
@@ -350,11 +349,12 @@ def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
 
 def _opencode_listed(model_id: str, entry: dict[str, Any]) -> ModelByokListedModel:
     """One OpenCode entry, every detail as its list states it (OMN-26688)."""
+    limit = _object(entry, "limit")
     return ModelByokListedModel(
         id=model_id,
         name=_text(entry.get("name")) or model_id,
-        context_tokens=_opencode_limit(entry, "context"),
-        max_output_tokens=_opencode_limit(entry, "output"),
+        context_tokens=_whole(limit.get("context")),
+        max_output_tokens=_whole(limit.get("output")),
         input_usd_per_million=_opencode_price(entry, "input"),
         output_usd_per_million=_opencode_price(entry, "output"),
         supported_parameters=_opencode_parameters(entry),
