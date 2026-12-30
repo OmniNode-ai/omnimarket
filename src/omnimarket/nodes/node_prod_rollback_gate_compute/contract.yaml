@@ -58,6 +58,22 @@ output_model:
   module: omnimarket.events.runtime_rollback
   description: "Rollback decision: allowed + resolved target + typed outcome + reason."
 
+# Nothing on the bus starts this node: it subscribes to a command topic only,
+# with no runtime tick and no schedule, so the gate runs exactly when a rollback
+# is actually being considered and never on a timer. A gate that woke itself up
+# would be deciding about a rollback nobody asked for.
+runtime_dispatch:
+  external_trigger: >-
+    A corridor dispatcher runs node_prod_rollback_gate_compute by publishing its command topic, or in process from the
+    deploy path, once prod has been read back and the second grant signed. There is no caller in the repository yet:
+    the executor that consumes an allowed decision and syncs prod to the target is the follow-on to this change.
+  on_demand:
+    command: >-
+      onex run-node node_prod_rollback_gate_compute --operation redeploy.prod_rollback_gate.evaluate, with the serving
+      digest read back from the prod runtime, the rollback target from the promotion gate decision, and the second
+      grant read from main
+    owner: OmniNode Platform Team
+
 descriptor:
   node_archetype: compute
   purity: pure
