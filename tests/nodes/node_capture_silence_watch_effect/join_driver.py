@@ -33,6 +33,7 @@ from tests.nodes.node_capture_silence_watch_effect.support import (
     NOW,
     Store,
     use_channel,
+    use_lane_store,
     use_store,
 )
 
@@ -95,7 +96,11 @@ def main() -> int:
         )
 
     patch.setattr(cli, "build_handler", build_handler)
-    use_store(patch, Store(request["listed"], mode=request["store_mode"]))
+    stored = Store(request["listed"], mode=request["store_mode"])
+    if request["store_mode"] == "lane":
+        use_lane_store(patch, stored)
+    else:
+        use_store(patch, stored)
     use_channel(patch)
     patch.setenv("OMNINODE_INTERNAL_DB_URL", request["dsn"])
     out, err = io.StringIO(), io.StringIO()

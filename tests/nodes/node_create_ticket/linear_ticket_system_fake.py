@@ -24,6 +24,7 @@ ISSUE_ID = "uuid-issue-1"
 WRITER_ID = "user-writer"
 OWNER_ID = "user-owner"
 OWNER_NAME = "owner name"
+UPDATED_AT = "2026-12-01T00:00:00.000Z"
 
 STATES: dict[str, dict[str, str]] = {
     "st-review": {"id": "st-review", "name": "In Review", "type": "started"},
@@ -64,6 +65,9 @@ class TicketSystem(Linear):
         self.during_gate: Callable[[], None] | None = None
         self.gate_refusal: Exception | None = None
         self._minute = 0
+        # The ticket's time of last change; every change to the record moves it.
+        self.updated_at = UPDATED_AT
+        self._changes = 0
 
         async def _enforce(_guard: object, **_kwargs: object) -> None:
             self.gate_runs += 1
@@ -90,6 +94,10 @@ class TicketSystem(Linear):
             "toState": dict(self.states[target]),
         }
 
+    def touch(self) -> None:
+        self._changes += 1
+        self.updated_at = f"2026-12-24T21:00:00.{self._changes:03d}Z"
+
     def person_moves(
         self, target: str, *, actor: str = "user-person", at: str = ""
     ) -> None:
@@ -97,9 +105,11 @@ class TicketSystem(Linear):
         stamp = at or f"2026-12-24T20:{self._minute:02d}:00Z"
         self.history.append(self.move(self.state_id, target, actor, stamp))
         self.state_id = target
+        self.touch()
 
     def reassign(self, owner: tuple[str, str] | None) -> None:
         self.owner = owner
+        self.touch()
 
     def issue_record(self) -> dict[str, Any]:
         state = dict(self.states[self.state_id])
@@ -117,7 +127,7 @@ class TicketSystem(Linear):
             "parent": None,
             "project": None,
             "createdAt": "2026-12-01T00:00:00Z",
-            "updatedAt": "2026-12-01T00:00:00Z",
+            "updatedAt": self.updated_at,
             "children": {"pageInfo": {"hasNextPage": False}, "nodes": []},
             "attachments": {"pageInfo": {"hasNextPage": False}, "nodes": []},
         }
@@ -185,6 +195,7 @@ class TicketSystem(Linear):
                     self.person_moves(target, actor=WRITER_ID)
                 else:
                     self.state_id = target
+                    self.touch()
             return {"issueUpdate": {"success": True, "issue": self.issue_record()}}
         if name == "AddComment":
             self.comments.append(str(variables["input"]["body"]))

@@ -1278,7 +1278,10 @@ def test_repair_order_a_helper_is_repaired_before_the_caller_that_it_broke() -> 
     run, out = _to_the_part({"line_total": _HELPER_NO_INT})
     assert _repaired(run, out) == "line_total"
     # The new test is the helper's own: the inputs it was called with, not the caller's check.
-    assert "at_line_total_part_ten" in run.tests(out)[0].check_ids
+    assert any(
+        c.startswith("gen_at_line_total_part_ten__")
+        for c in run.tests(out)[0].check_ids
+    )
     assert "part_ten" not in run.tests(out)[0].check_ids
     asked = run.feed(run_tests(run.tests(out)[0]))
     assert list(run.tasks(asked)) == ["line_total"]
@@ -1938,7 +1941,9 @@ def _to_the_boundary_proof() -> tuple[Run, ModelTestRunRequest]:
     queue = run.tests(run.feed(run_tests(run.tests(out)[0])))
     while queue:
         test_run = queue.pop(0)
-        if "at_line_total_part_ten" in test_run.check_ids:
+        if any(
+            c.startswith("gen_at_line_total_part_ten__") for c in test_run.check_ids
+        ):
             return run, test_run
         queue.extend(run.tests(run.feed(run_tests(test_run))))
     raise AssertionError("the boundary check was never put to a wrong body")
@@ -1950,7 +1955,7 @@ def test_repair_order_the_boundary_check_is_proven_by_a_wrong_body() -> None:
     assert [r.failure.value for r in result.results] == ["assertion"]
     run.feed(result)
     assert run.state is not None
-    assert "at_line_total_part_ten" in run.state.proven
+    assert any(c.startswith("gen_at_line_total_part_ten__") for c in run.state.proven)
 
 
 def test_repair_order_a_boundary_check_a_wrong_body_passes_does_not_count() -> None:
@@ -1958,7 +1963,7 @@ def test_repair_order_a_boundary_check_a_wrong_body_passes_does_not_count() -> N
     run.feed(verdict(proof))
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.REFUSED
-    assert end.test == "at_line_total_part_ten"
+    assert end.test.startswith("gen_at_line_total_part_ten__")
 
 
 @pytest.mark.parametrize("restart", [False, True])

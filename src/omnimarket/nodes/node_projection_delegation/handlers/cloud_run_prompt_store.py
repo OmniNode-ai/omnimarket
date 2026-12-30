@@ -13,7 +13,7 @@ keyed by (tenant, run), until that tenant's terminal row is built. Always on
 
 The tenant in the key is the one the writer stamps rows with: the async writer
 resolves both the request's and the terminal's tenant through its own registry
-resolver (``hold_tenant``), so a slug on one side and the canonical UUID on the
+resolver (``HandlerCloudRunPrompt._hold_tenant``), so a slug on one side and the canonical UUID on the
 other still match (review of omnimarket#8521).
 
 Nothing is persisted, and the hold is per process: a restart, a terminal that
@@ -28,8 +28,10 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
-from typing import Final
+from collections.abc import Callable
+from typing import Any, Final
+
+from omnimarket.models.model_projection_request_noop import ModelRequestNoopCapture
 
 DEFAULT_MAX_ENTRIES: Final[int] = 10_000
 DEFAULT_MAX_CHARS: Final[int] = 32_000_000
@@ -79,12 +81,13 @@ class CloudRunPromptStore:
         if entry is not None:
             self._chars -= len(entry[1])
 
-    def put(self, tenant: str, correlation_id: str, prompt: str) -> None:
+    def put(self, tenant: str, correlation_id: str, prompt: str) -> bool:
+        """Hold the prompt and say whether it is held once the bounds are applied."""
         key = _key(tenant, correlation_id)
         with self._lock:
             self._drop(key)
             if len(prompt) > self._max_chars:
-                return
+                return False
             now = self._clock()
             while self._entries:
                 oldest_key, (held_at, _) = next(iter(self._entries.items()))
@@ -97,6 +100,7 @@ class CloudRunPromptStore:
                 len(self._entries) > self._max_entries or self._chars > self._max_chars
             ):
                 self._drop(next(iter(self._entries)))
+            return key in self._entries
 
     def get(self, tenant: str, correlation_id: str) -> str | None:
         key = _key(tenant, correlation_id)
@@ -128,34 +132,27 @@ def request_tenant(data: dict[str, object], envelope_tenant: str | None) -> str 
     return _text(data.get("tenant_id")) or _text(envelope_tenant)
 
 
-async def hold_tenant(
-    tenant: object, resolve: Callable[[str], Awaitable[str | None]]
-) -> str | None:
-    """The tenant as the writer stamps it (``resolve``), or its own spelling.
+def capture_request_prompt(
+    data: dict[str, object], tenant: str | None
+) -> ModelRequestNoopCapture:
+    """Hold a request's prompt under ``tenant``; a request with no tenant is ignored.
 
-    Any resolver failure (an unknown tenant, the registry mirror not caught up,
-    a database error) keeps the tenant's own spelling: holding a prompt must
-    never fail or quarantine the command it came on.
+    Returns what was found of the request and whether its prompt is now held.
     """
-    raw = _text(tenant)
-    if raw is None:
-        return None
-    try:
-        resolved = await resolve(raw)
-    except Exception:
-        return raw
-    return _text(resolved) or raw
-
-
-def capture_request_prompt(data: dict[str, object], tenant: str | None) -> None:
-    """Hold a request's prompt under ``tenant``; a request with no tenant is ignored."""
     correlation_id = _text(data.get("correlation_id"))
-    prompt = data.get("prompt")
-    if tenant is None or correlation_id is None:
-        return
-    if not isinstance(prompt, str) or not prompt.strip():
-        return
-    CLOUD_RUN_PROMPTS.put(tenant, correlation_id, prompt)
+    prompt: Any = data.get("prompt")
+    if _text(prompt) is None:
+        prompt = None
+    held = False
+    if tenant is not None and correlation_id is not None and prompt is not None:
+        held = CLOUD_RUN_PROMPTS.put(tenant, correlation_id, prompt)
+    return ModelRequestNoopCapture(
+        is_request=True,
+        has_tenant=tenant is not None,
+        has_run_id=correlation_id is not None,
+        has_prompt=prompt is not None,
+        held=held,
+    )
 
 
 def held_prompt_for_terminal(row: dict[str, object], *tenants: object) -> str | None:

@@ -326,7 +326,6 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     # This test covers app credentials; the OMN-17427 duplicate guard has its own suite.
     monkeypatch.setattr(scm_cli, "refuse_or_continue", lambda **_: None)
     # So has the OMN-27100 ready limit; its stderr line would break the JSON read below.
-    monkeypatch.setattr(scm_cli, "waiting_label", lambda *_: "")
     caplog.set_level(logging.DEBUG)
     answer = CliRunner().invoke(
         scm_group,
@@ -414,7 +413,7 @@ def _pr_request(operation: str, **fields: Any) -> ModelRepoWriteRequest:
         correlation_id=uuid4(),
         operation=EnumRepoWriteOperation(operation),
         repo=_REPO,
-        requested_by_lane="app-auth-test",
+        requested_by_lane="orchestrator-app-auth-test",
         idempotency_key=f"{operation}-identity",
         pr_number=1,
         expected_head_sha="a" * 40,
