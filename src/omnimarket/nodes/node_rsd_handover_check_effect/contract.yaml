@@ -23,6 +23,11 @@ description: >
   too, with every number but a line position, a duration and a process number compared.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
+  An evidence command or a bound test of the form pytest <folder> -k <expression> collects the
+  folder once, on the head (the clean run of a fault report): the merge base control and each
+  fault run are given only the files that run's report names, so the same tests run. Where that
+  cannot be read for certain, or a selected file is not in the tree to run in, the command runs
+  as it is written.
   A contract that names a file of clauses and planted faults also gets a clause-fault report, which
   changes no verdict: in a throwaway copy of the head each bound test runs clean and once per fault.
   A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
@@ -210,10 +215,36 @@ handover_check:
         - onex-validate-patterns
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
+      not_run:
+        - "tests/ci: every file of the folder that is not named here; the whole folder is not run by this check"
       pytest_args:
         - "--no-cov"
         - "-m"
         - not kafka
+    # A repository whose name is not public takes its entry from the settings store record of this
+    # overlay_id. The entries below name what was measured on lab hosts on 2026-12-30 to pass on an unchanged
+    # tree and to end inside the time limit. The change's own tests run beside them.
+    omnibase_core:
+      hook_stage: manual
+      hooks:
+        - canonical-file-shape
+        - check-shape-gate-independence
+        - no-noncanonical-lifecycle-classes
+      tests:
+        - tests/ci/test_contract_validation_in_tree_omn20074.py
+      not_run:
+        - "tests: every file that is neither named here nor picked for the change"
+    omnibase_spi:
+      hook_stage: manual
+      hooks:
+        - canonical-file-shape
+        - check-shape-gate-independence
+        - no-noncanonical-lifecycle-classes
+      # The whole folder: 279 tests in 122 s.
+      tests:
+        - tests/ci
+      not_run:
+        - "tests: every folder other than tests/ci, unless picked for the change"
 # The first look at a complete contract (OMN-28620): where its records lie under the DoD evidence
 # home, and the two node commands it asks.
 first_look:
