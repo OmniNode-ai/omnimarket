@@ -70,3 +70,23 @@ dod_evidence:
       - check_type: command
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28765 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28765-picked-field:
+      - label: AC1
+        criterion_hash: "c63f3029f22e4d8f7fd6785b0ff44741e1d89b7dc64a4205957f4a10dc8472ad"
+        proposed_by: "lane=q-framepickbuild-0405"
+        accepted_by: "lane=q-framepickreader-0650"
+        accepted_at: "2026-12-30T07:20:03Z"
+    dod-omn28765-refusals:
+      - label: AC2
+        criterion_hash: "25f5c2033d7cc55e28779d61af2fe2ad56daf8514aa10f7d905387585f15bd42"
+        proposed_by: "lane=q-framepickbuild-0405"
+        accepted_by: "lane=q-framepickreader-0650"
+        accepted_at: "2026-12-30T07:20:03Z"
+    dod-omn28765-unchanged:
+      - label: AC3
+        criterion_hash: "079b307bef30b9206cec6e2957268110c35ec389519db809189c3bc380f0db96"
+        proposed_by: "lane=q-framepickbuild-0405"
+        accepted_by: "lane=q-framepickreader-0650"
+        accepted_at: "2026-12-30T07:20:03Z"
