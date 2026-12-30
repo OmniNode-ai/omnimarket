@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC18"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -263,13 +263,25 @@ dod_evidence:
     description: >-
       The pass appends one MSG through the declared append command naming waiting P0 lines, closed lines and, when it
       placed nothing, every waiting line, once per line and reason; a failed append is named in the result and sent by
-      the next pass. Four of the six tests fail at the merge base; the two that expect no MSG already held there.
+      the next pass. A line closed by a pass cut before its report is named by the next pass, and a line closed as never
+      started says what its starts answered, on the queue row, the STATUS row and the MSG; the three tests of those two
+      cases fail at the merge base.
     source: "manual"
     binds_ac: ["AC18"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac18-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the waiting report's test file runs through the lab work unit: the CronJob's own
+      entry with the ledger append command replaced by a script. The deployed fill pass is read after the lab image moves.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac18 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28116-ac20-no-host-run"
     description: >-

@@ -59,11 +59,14 @@ class _Ledger:
             "ONEX_HOST_NAME": "test-host",
         }
 
-    def messages(self) -> list[str]:
+    def appended(self) -> list[str]:
         if not self.log.exists():
             return []
-        rows = [json.loads(line)["rows"] for line in self.log.read_text().splitlines()]
-        return [row for row in rows if " | MSG | " in row]
+        lines = self.log.read_text().splitlines()
+        return [row for line in lines for row in json.loads(line)["rows"].split("\n")]
+
+    def messages(self) -> list[str]:
+        return [row for row in self.appended() if " | MSG | " in row]
 
 
 def _lab(tmp_path: Path, running: int = 0) -> _Lab:
@@ -71,7 +74,7 @@ def _lab(tmp_path: Path, running: int = 0) -> _Lab:
     return _Lab(tmp_path, settings=settings, running=running)
 
 
-def _run(lab: _Lab, ledger: _Ledger) -> int:
+def _run(lab: _Lab, ledger: _Ledger, after_s: int = 0) -> int:
     return main(
         [
             "--state-dir",
@@ -88,8 +91,32 @@ def _run(lab: _Lab, ledger: _Ledger) -> int:
         read_lanes=lab._read_lanes,
         settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
-        now=lambda: T0,
+        now=lambda: T0 + timedelta(seconds=after_s),
     )
+
+
+def _answering(
+    lab: _Lab, monkeypatch: pytest.MonkeyPatch, *answers: tuple[int, str]
+) -> None:
+    """A runner that gives the next of ``answers`` to each start of a line; the last one is repeated."""
+    given: dict[str, int] = {}
+
+    def make(
+        settings: lane_queue.ModelLaneQueueSettings, /
+    ) -> Callable[[lane_queue.ModelLaneQueueLine], tuple[int, str]]:
+        def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+            at = given.get(line.lane, 0)
+            given[line.lane] = at + 1
+            code, words = answers[min(at, len(answers) - 1)]
+            return code, words.format(lane=line.lane)
+
+        return place
+
+    monkeypatch.setattr(lab, "_make_placer", make)
+
+
+class _Killed(BaseException):
+    """The pod's deadline: nothing after this point of the pass runs."""
 
 
 def _p0(lab: _Lab, lane: str, waited_s: int) -> None:
@@ -188,3 +215,73 @@ def test_a_failed_append_is_named_and_sent_by_the_next_pass(tmp_path: Path) -> N
     assert _run(lab, ledger) == 0
     (message,) = ledger.messages()
     assert "q-bad " in message
+
+
+def test_a_line_closed_by_a_pass_cut_before_its_report_is_named_by_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab, ledger = _lab(tmp_path), _Ledger(tmp_path)
+    lab.queue.enqueue_documents({"q-bad": "q-bad\tOMN-9\tomnimarket"})
+
+    def make(
+        settings: lane_queue.ModelLaneQueueSettings, /
+    ) -> Callable[[lane_queue.ModelLaneQueueLine], tuple[int, str]]:
+        def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+            raise _Killed
+
+        return place
+
+    with monkeypatch.context() as cut:
+        cut.setattr(lab, "_make_placer", make)
+        with pytest.raises(_Killed):
+            _run(lab, ledger)
+    assert (lab.queue.row("q-bad") or {})["state"] == "refused"
+    assert ledger.messages() == []
+    assert _run(lab, ledger, after_s=600) == 0
+    (message,) = ledger.messages()
+    assert "q-bad age=unknown reason=" in message
+    assert _run(lab, ledger, after_s=1200) == 0
+    assert len(ledger.messages()) == 1
+
+
+def test_a_never_started_line_says_what_its_starts_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab, ledger = _lab(tmp_path), _Ledger(tmp_path)
+    _answering(
+        lab,
+        monkeypatch,
+        (75, "NOT-PLACED lane={lane} host=h1 exit=75: no host"),
+        (0, "PLACED lane={lane} host=h1 snapshot=s steps=a,b"),
+        (3, "PLACING lane={lane} host=h2 exit=3: the lane is still placing"),
+    )
+    # The first pass finds no host: that start is no send, and its answer is not among the two sends' answers.
+    for after_s in (0, 1000, 2000, 3000):
+        assert _run(lab, ledger, after_s=after_s) == 0
+    said = (
+        "never-started after 2 sends; starts answered "
+        "exit=0 PLACED host=h1, exit=3 PLACING host=h2"
+    )
+    (status,) = [
+        row
+        for row in ledger.appended()
+        if " | STATUS | lane=q-1 | state=queue-refused " in row
+    ]
+    assert f" | reason={said}" in status
+    assert (lab.queue.row("q-1") or {})["reason"] == said
+    (message,) = [row for row in ledger.messages() if "never-started" in row]
+    assert f"q-1 age=unknown reason={said}" in message
+
+
+def test_a_start_that_answered_nothing_is_said_to_have_answered_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab, ledger = _lab(tmp_path), _Ledger(tmp_path)
+    _answering(lab, monkeypatch, (0, ""))
+    for after_s in (0, 1000, 2000):
+        assert _run(lab, ledger, after_s=after_s) == 0
+    (message,) = ledger.messages()
+    assert (
+        "q-1 age=unknown reason=never-started after 2 sends; starts answered "
+        "exit=0 with no output, exit=0 with no output"
+    ) in message
