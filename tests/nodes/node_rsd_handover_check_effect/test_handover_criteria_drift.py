@@ -15,6 +15,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
 from .test_handover_check import (
     FAILS,
     PYTEST,
+    _before_caller_inputs,
     _check,
     _contract,
     _repo,
@@ -67,9 +68,8 @@ def test_criteria_drift_before_push_is_not_a_label_the_base_already_binds(
     """A claim of the base that the ticket has since dropped is not this change's."""
     base = _no_delivers()
     changed = base.replace(
-        "evidence_requirements: []",
-        '      - id: "AC2"\n        statement: "AC2: the second behaviour"\n'
-        "evidence_requirements: []",
+        "context:\n",
+        '      - id: "AC2"\n        statement: "AC2: the second behaviour"\ncontext:\n',
     ) + (
         '  - id: "dod-fixture-second"\n    description: "the second"\n'
         '    source: "manual"\n    binds_ac: ["AC2"]\n    checks:\n'
@@ -79,7 +79,7 @@ def test_criteria_drift_before_push_is_not_a_label_the_base_already_binds(
     )
     root = _repo(
         tmp_path,
-        base_files={"contracts/OMN-1.yaml": base},
+        base_files={"contracts/OMN-1.yaml": _before_caller_inputs(base)},
         change_files={"contracts/OMN-1.yaml": changed},
     )
     result = _check(root, ticket=_Ticket(AC2, AC3))

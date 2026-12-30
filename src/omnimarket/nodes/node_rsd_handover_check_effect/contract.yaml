@@ -25,6 +25,10 @@ description: >
   is NOT-READY.
   A contract that names a file of clauses and planted faults also gets a clause-fault report, which
   changes no verdict: in a throwaway copy of the head each bound test runs clean and once per fault.
+  The contract lists under context.caller_inputs the inputs a real caller can send that the change
+  must refuse or survive (empty, missing, twice, late, too_large, called_part_error), each with
+  what was sent and what came of it; a list that lacks a case, or is the one the merge base already
+  holds, is NOT-READY. The check reads that the list is written, not that it is true.
   A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
   a label delivered beyond the given list is named in a note, with the job that holds it where the
   same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
@@ -192,6 +196,8 @@ handover_check:
         - tests/ci/test_schema_compat_core_owner_omn20885.py
         - tests/ci/test_setup_uv_pinned_omn27027.py
         - tests/ci/test_ticket_contracts_schema_omn17427.py
+        # A settings record the product reads that no row declares is red here (OMN-28559).
+        - tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py
       not_run:
         - "tests/ci: every file of the folder that is not named here; the whole folder does not end inside the time limit"
       tests_on_change:
@@ -208,8 +214,11 @@ handover_check:
       hook_stage: manual
       hooks:
         - onex-validate-patterns
+      # Measured on a lab host, see not_run: the one file named here ends inside the time limit.
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
+      not_run:
+        - "tests/ci: every file of the folder that is not named here; the whole folder is not run by this check"
       pytest_args:
         - "--no-cov"
         - "-m"
