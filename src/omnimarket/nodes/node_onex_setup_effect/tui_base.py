@@ -113,6 +113,7 @@ _SETTINGS_FILE = "omnimarket.handlers.local_settings_file"
 _SETUP_HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 #: What finds the model servers on this computer (OMN-26620 AC190).
 _SERVERS = "omnimarket.nodes.node_model_setup_effect.handlers.local_server_search"
+_KEYS = "omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store"
 
 
 def _lazy(module: str) -> Any:

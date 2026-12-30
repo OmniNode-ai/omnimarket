@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28663
+title: "The ticket closer reads its running-image record on a host that declares no settings store"
+summary: >-
+  With no declared settings store the closer reads the running-image record from the store's settings topic, with a
+  reader of its own at each read, as it reads its run limits. A declared store stays the only source when there is one.
+  A missing, malformed or unanswered record is unread by name and proves no merge.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28663-running-image-topic
+    statement: The closer reads its running-image record on a host that declares no settings store.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a closer process that declares no store reads the running-image record from the settings topic, fresh at the start of each run; a declared store that fails is unread and never falls through to the topic; a missing, malformed or unanswered record is unread by name and never proves a merge"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer's running-image tests with no declared store.
+    command: uv run pytest tests/nodes/node_sprint_closer_effect -q -k running_image_without_declared_store
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28663-read-from-settings-topic
+    description: >-
+      The closer's real construction, the real store resolvers and snapshot reader, over a controlled bus: read, read
+      again after a change, unread by name, and no fall-through from a declared store that fails.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k running_image_without_declared_store
+        cwd: .
+  - id: dod-omn28663-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reader that names the store the way the run limits do.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_running_image.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'resolve_process_overlay_store(own_reader=True)' > /dev/null"
+        cwd: .
+  - id: dod-omn28663-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28663 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

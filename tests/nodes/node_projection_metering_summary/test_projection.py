@@ -174,7 +174,8 @@ def test_refresh_baseline_changes_every_window_and_replaces(
 
 def test_cli_json_is_stored_content_and_keys(tmp_path: Path) -> None:
     """OMN-19977: the CLI prints the stored row (its columns, with summary_json
-    spread) and reads it as stored: a second read is byte-identical."""
+    spread) and reads it as stored: a second read is byte-identical. The one thing
+    it adds is the name of each provider (OMN-26688 AC3)."""
     path = tmp_path / "db.sqlite"
     tenant = mint_tenant(path)
     seed(path, tenant)
@@ -193,6 +194,8 @@ def test_cli_json_is_stored_content_and_keys(tmp_path: Path) -> None:
             if key != "summary_json"
         }
     )
+    names = [entry.pop("name") for entry in payload["by_provider"]]
+    assert names == ["not recorded", "not recorded"]  # the seeded runs name no backend
     assert payload == expected
     again = CliRunner().invoke(metering_command, ["--db", str(path), "--json"])
     assert again.stdout == result.stdout
