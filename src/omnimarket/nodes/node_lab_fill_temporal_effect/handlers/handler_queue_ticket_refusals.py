@@ -128,7 +128,8 @@ class HandlerQueueTicketRefusals:
                     "bus": "kafka",
                     "bus_lane": str(declared["bus_lane"]),
                     "kafka_bootstrap": None,
-                    "omnibase_path": None,
+                    # The bus lane is declared under the workspace root.
+                    "omnibase_path": Path(env.get("OMNIBASE_PATH") or root),
                 },
                 DEFAULT_TIMEOUT_S,
             )
@@ -137,8 +138,14 @@ class HandlerQueueTicketRefusals:
             except (OpenPrFactsUnreadableError, OSError, RuntimeError, ValueError) as e:
                 logger.warning("open pull requests of %s were not read: %s", name, e)
                 return None
-            # A cut list cannot say that no other draft changes the file.
-            return None if result.truncated else result
+            if result.truncated:
+                # A draft the cut list holds is still proof; one it dropped cannot be judged.
+                logger.warning(
+                    "open drafts of %s were not all read: the list is cut at %d",
+                    name,
+                    len(result.prs),
+                )
+            return result
 
         def git(clone: Path, *args: str) -> str | None:
             try:

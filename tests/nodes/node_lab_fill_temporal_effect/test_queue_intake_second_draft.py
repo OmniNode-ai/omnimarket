@@ -148,6 +148,18 @@ def test_queue_intake_holds_second_draft_on_same_file(
     assert f"continues-pr={DRAFT}" in reason
 
 
+def test_queue_intake_holds_second_draft_on_same_file_found_in_a_cut_list(
+    tmp_path: Path, head: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository with more open changes than the gateway lists still holds on a draft it did list."""
+    _serve(monkeypatch, _Gateway(_draft(head), truncated=True))
+
+    answer = _load(tmp_path)
+
+    assert answer["stored_names"] == []
+    assert f"SECOND-DRAFT {DRAFT}" in answer["refused"][0]["reason"]
+
+
 def test_queue_intake_holds_second_draft_on_same_file_but_stores_its_continuation(
     tmp_path: Path, head: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
