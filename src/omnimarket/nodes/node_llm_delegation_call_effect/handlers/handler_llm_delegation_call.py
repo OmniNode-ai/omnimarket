@@ -27,7 +27,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -681,6 +681,32 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     return result.failure_class is EnumDelegationFailureClass.MODEL_UNAVAILABLE and (
         result.error_message or ""
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
+
+
+def _raw_reply_record(
+    body: Mapping[str, object], content: str, *, source_field: str
+) -> ModelDelegationRawResponse:
+    """Keep the answer, with the reply's own id and model name (OMN-28794).
+
+    Only the reply supplies them. The installed record decides what may be
+    added, and a record with an addition is validated again.
+    """
+    record = ModelDelegationRawResponse.from_provider_content(
+        content, source_field=source_field
+    )
+    origin = {
+        name: value
+        for name, value in (
+            ("provider_response_id", body.get("id")),
+            ("provider_reported_model", body.get("model")),
+        )
+        if name in ModelDelegationRawResponse.model_fields
+        and isinstance(value, str)
+        and value.strip()
+    }
+    if not origin:
+        return record
+    return ModelDelegationRawResponse.model_validate({**record.model_dump(), **origin})
 
 
 class HandlerLlmDelegationCall:
@@ -1733,8 +1759,8 @@ class HandlerLlmDelegationCall:
         # made a scratchpad score 1.0.
         finish_reason = finish_reason_from_choice(choices[0])
         content: str = choices[0].get("message", {}).get("content") or ""
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field="choices[0].message.content"
+        raw_response = _raw_reply_record(
+            response_json, content, source_field="choices[0].message.content"
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator
@@ -1856,8 +1882,8 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
             )
         content = reading.content
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field=reading.source_field
+        raw_response = _raw_reply_record(
+            response_json, content, source_field=reading.source_field
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator
