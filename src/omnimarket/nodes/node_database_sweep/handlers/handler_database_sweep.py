@@ -27,6 +27,7 @@ from omnimarket.handlers.declared_row_count import (
     DeclaredRowCountError,
     count_sweep_claim_rows,
 )
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.declared_table_sizes import (
     UNBOUND_ALARM,
     ModelDatabaseSizes,
@@ -39,8 +40,14 @@ from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
 )
-from omnimarket.projection.postgres_read_database import connect_read_only
-from omnimarket.projection.relation_domains import NODES_DIR
+from omnimarket.projection.postgres_read_database import (
+    connect_read_only,
+    read_sql_composer,
+)
+from omnimarket.projection.relation_domains import (
+    NODES_DIR,
+    iter_contract_relation_declarations,
+)
 from omnimarket.projection.runner import ModelProjectionRuntimeBinding
 
 # Injectable probe seam (OMN-13676). The database sweep collects every signal it
@@ -120,6 +127,30 @@ class ModelMigrationStateResult(BaseModel):
     message: str = ""
 
 
+class ModelClaimRow(BaseModel):
+    """One row of the claim table: its key, kind, time and answer flag."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    delivery_id: str
+    row_kind: str
+    claimed_at: str | None
+    final_answer_held: bool | None  # None: this kind of row holds no answer
+
+
+class ModelLedgerRecord(BaseModel):
+    """One event ledger record: its position, times and envelope id."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    topic: str
+    partition: int
+    offset: int
+    event_time: str | None
+    written_at: str
+    envelope_id: str | None
+
+
 class ModelRecordKeyReading(BaseModel):
     """One declared record key's state — booleans and a count, never a row value."""
 
@@ -159,6 +190,8 @@ class DatabaseSweepRequest(BaseModel):
     dry_run: bool = False
     # Set means the run answers only the claim row count for that delivery id.
     claim_delivery_id: UUID | None = None
+    # Set means the run answers only the claim rows and ledger records for that run.
+    claim_correlation_id: UUID | None = None
     # Set means the run answers only the table sizes of the declared databases.
     table_sizes: bool = False
     # Set means the run answers only the state of the declared record keys.
@@ -189,6 +222,9 @@ class DatabaseSweepResult(BaseModel):
     table_scan_error: str = ""
     claim_row_count: int | None = None
     claim_read_error: str = ""
+    claim_rows: list[ModelClaimRow] | None = None
+    ledger_records: list[ModelLedgerRecord] | None = None
+    ledger_read_error: str = ""
     table_size_results: list[ModelDatabaseSizes] = Field(default_factory=list)
     record_key_results: ModelRecordKeysRead | None = None
 
@@ -825,6 +861,7 @@ class NodeDatabaseSweep:
         psql_runner: PsqlRunner | None = None,
         claim_counter: Callable[[str], int] | None = None,
         size_connect: SizeConnect | None = None,
+        record_connect: SizeConnect | None = None,
     ) -> None:
         """Wire the psql probe collaborator.
 
@@ -838,6 +875,7 @@ class NodeDatabaseSweep:
         self._psql_runner: PsqlRunner | None = psql_runner
         self._claim_counter: Callable[[str], int] | None = claim_counter
         self._size_connect: SizeConnect | None = size_connect
+        self._record_connect: SizeConnect | None = record_connect
         # In-process stamp for the runtime-tick schedule, the idiom
         # node_retention_cleanup uses.
         self._last_size_run: dt.datetime | None = None
@@ -856,6 +894,121 @@ class NodeDatabaseSweep:
         return DatabaseSweepResult(
             status="healthy", dry_run=dry_run, claim_row_count=count
         )
+
+    def _fetch_run_rows(
+        self,
+        block: Mapping[str, Any],
+        schema: str,
+        statement: str,
+        correlation_id: UUID,
+    ) -> list[tuple[Any, ...]]:
+        """One read-only read of one declared table by correlation id."""
+        ref = str(block["database_url_secret_ref"])
+        dsn = declared_setting(ref.removeprefix("env:"))
+        if not ref.startswith("env:") or not dsn or dsn.startswith("$"):
+            raise DeclaredRowCountError(f"no address for {ref.removeprefix('env:')}")
+        connect = self._record_connect or connect_read_only
+        conn: Any = None
+        try:
+            conn = connect(dsn)
+            conn.set_session(readonly=True)
+            with conn.cursor() as cur:
+                cur.execute(
+                    read_sql_composer.SQL(statement).format(
+                        table=read_sql_composer.Identifier(schema, block["table"]),
+                        column=read_sql_composer.Identifier(
+                            block["correlation_column"]
+                        ),
+                    ),
+                    (str(correlation_id),),
+                )
+                return list(cur.fetchall())
+        except Exception as exc:
+            # The message can carry the address, so only the class and code leave.
+            code = getattr(exc, "pgcode", None)
+            raise DeclaredRowCountError(
+                type(exc).__name__ + (f" ({code})" if code else "")
+            ) from None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def _claim_rows(
+        self, block: Mapping[str, Any], correlation_id: UUID
+    ) -> list[ModelClaimRow]:
+        """Every claim table row of the run; the schema is the owning node's."""
+        (declared,) = [
+            d
+            for d in iter_contract_relation_declarations()
+            if d.node == block["table_owner"] and d.relation == block["table"]
+        ]
+        rows = self._fetch_run_rows(
+            block,
+            declared.schema,
+            "SELECT delivery_id, claimed_at, COALESCE(terminal_json, '') <> '' "
+            "FROM {table} WHERE {column} = %s ORDER BY claimed_at, delivery_id",
+            correlation_id,
+        )
+        result: list[ModelClaimRow] = []
+        for delivery_id, claimed_at, held in rows:
+            # A row beside a command's own claim is keyed "<kind>:<delivery id>...".
+            kind = delivery_id.split(":", 1)[0] if ":" in delivery_id else "claim"
+            result.append(
+                ModelClaimRow(
+                    delivery_id=delivery_id,
+                    row_kind=kind,
+                    # The stored value is "<time>#<attempt token>".
+                    claimed_at=claimed_at.split("#", 1)[0] if claimed_at else None,
+                    final_answer_held=(
+                        held if kind in block["answer_row_kinds"] else None
+                    ),
+                )
+            )
+        return result
+
+    def _ledger_records(
+        self, block: Mapping[str, Any], correlation_id: UUID
+    ) -> list[ModelLedgerRecord]:
+        """Every event ledger record of the run."""
+        rows = self._fetch_run_rows(
+            block,
+            block["schema"],
+            "SELECT topic, partition, kafka_offset, event_timestamp, "
+            "ledger_written_at, envelope_id FROM {table} WHERE {column} = %s "
+            "ORDER BY ledger_written_at, topic, partition, kafka_offset",
+            correlation_id,
+        )
+        return [
+            ModelLedgerRecord(
+                topic=topic,
+                partition=partition,
+                offset=offset,
+                event_time=event_time.isoformat() if event_time else None,
+                written_at=written_at.isoformat(),
+                envelope_id=str(envelope_id) if envelope_id else None,
+            )
+            for topic, partition, offset, event_time, written_at, envelope_id in rows
+        ]
+
+    def _read_run_records(
+        self, correlation_id: UUID, dry_run: bool
+    ) -> DatabaseSweepResult:
+        """Answer one run's claim rows and ledger records; an unread one is None."""
+        declared = load_contract(NODES_DIR / "node_database_sweep" / "contract.yaml")[
+            "run_record_read"
+        ]
+        result = DatabaseSweepResult(status="healthy", dry_run=dry_run)
+        try:
+            result.claim_rows = self._claim_rows(declared["claims"], correlation_id)
+        except DeclaredRowCountError as exc:
+            result.status, result.claim_read_error = "error", str(exc)
+        try:
+            result.ledger_records = self._ledger_records(
+                declared["ledger"], correlation_id
+            )
+        except DeclaredRowCountError as exc:
+            result.status, result.ledger_read_error = "error", str(exc)
+        return result
 
     def _read_table_sizes(self, dry_run: bool) -> DatabaseSweepResult:
         """Answer only the declared databases' sizes; any unread one is an error."""
@@ -923,6 +1076,8 @@ class NodeDatabaseSweep:
             return self._read_claim_row_count(
                 request.claim_delivery_id, request.dry_run
             )
+        if request.claim_correlation_id is not None:
+            return self._read_run_records(request.claim_correlation_id, request.dry_run)
         omni_home = request.omni_home or os.environ.get("OMNI_HOME", "")
         analytics_db = "omnidash_analytics"
 
