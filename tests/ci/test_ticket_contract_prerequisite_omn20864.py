@@ -160,7 +160,7 @@ async def test_pr_create_valid_contract_allows_creation(repo: str) -> None:
                     head="lane",
                     base="dev",
                     body="",
-                    draft=False,
+                    draft=True,
                 ),
                 _response({"number": 42}, 201),
             ),

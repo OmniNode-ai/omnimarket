@@ -51,6 +51,7 @@ import os
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -154,15 +155,14 @@ def resolve_routing_tiers_path() -> Path:
     return config_path
 
 
-def _store_snapshot_root() -> Path:
-    """The folder of the machine's kept copies, as the routing node's contract declares it."""
+def delegation_routing_block() -> dict[str, Any]:
+    """The ``delegation_routing`` block of the routing node's contract."""
     text = (
         resources.files(f"omnimarket.nodes.{ROUTING_TIERS_OVERLAY_NODE}")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    contract = yaml.safe_load(text)
-    return Path(contract["delegation_routing"]["store_snapshot_root"]).expanduser()
+    return dict(yaml.safe_load(text)["delegation_routing"])
 
 
 def _kept_routing_copy(now: datetime | None) -> Path | None:
@@ -170,7 +170,7 @@ def _kept_routing_copy(now: datetime | None) -> Path | None:
 
     A kept copy that is present and cannot be used refuses (OMN-28334).
     """
-    root = _store_snapshot_root()
+    root = Path(delegation_routing_block()["store_snapshot_root"]).expanduser()
     try:
         held = read_fresh_snapshot_overlay(
             ROUTING_OVERLAY_STORE_ID,
@@ -330,6 +330,7 @@ __all__ = [
     "ROUTING_TIERS_OVERLAY_NODE",
     "ROUTING_TIERS_PACKAGED_DEFAULT_PATH",
     "ROUTING_TIERS_PATH_ENV_KEY",
+    "delegation_routing_block",
     "load_claude_api_credits",
     "load_delegation_routing_overlay",
     "load_harness_tiers",

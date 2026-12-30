@@ -6,7 +6,6 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC1
 - AC2
 requirements:
 - id: req-omn23369-commit-off-republish
@@ -60,6 +59,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly -k test_with_no_record_a_delivery_still_does_not_wait_and_publishes
+    cwd: .
+- id: dod-omn23369-oversize-view-read-once-per-write
+  description: With one aggregate view's row over the producer's record bound, one delivery reads each view once and publishes the other views, nothing is read again until the next write, a publish that fails for now is retried, and a per-row delta over the bound still raises. The first test fails on the base, which reads every view again with no write.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly -k TooBig
     cwd: .
 - id: dod-omn23369-coalescer-regression
   description: The OMN-22874 consume-loop coalescer tests still pass beside the runtime path. A regression check, not proof of a criterion.
