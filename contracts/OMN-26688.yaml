@@ -176,7 +176,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-zero-price-unknown
-  description: 'The whole test file behind AC17, on the entry of models.dev for the one model of Reflection AI, read on 2026-12-30, and on the shipped price list. At the merge base a run on a Reflection AI key was stored at $0 on this computer and in the cloud record, the model row showed $0.00, and the cloud record of a run without a price, at any provider, stored the whole comparison price as a saving, so this item fails there. The tests that also pass there are regression guards: a price above zero, a charge that the provider reports, a zero in the provider''s own list, a free model at another provider, and the saving of a run with a price still count. AC17 is not fully proved here: the savings table (savings_estimates) still books a saving for a cloud run without a price.'
+  description: 'The whole test file behind AC17, on the entry of models.dev for the one model of Reflection AI, read on 2026-12-30, and on the shipped price list. At the merge base a run on a Reflection AI key was stored at $0 on this computer and in the cloud record and the model row showed $0.00, so this item fails there. The tests that also pass there are regression guards: a price above zero, a charge that the provider reports, a zero in the provider''s own list and a free model at another provider still count. AC17 is not fully proved here: the cloud record and the savings table (savings_estimates) still count a saving for a cloud run without a price.'
   source: manual
   binds_ac:
   - AC17

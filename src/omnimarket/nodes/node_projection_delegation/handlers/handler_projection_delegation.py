@@ -3070,13 +3070,12 @@ def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:
     is zero. Every other row is returned unchanged, including a zero with any
     other source -- a free local model's measured zero stays zero. Applied at
     the one write to ``delegation_events``, after the preserve step, so a cost
-    already stored as non-zero is never replaced by NULL. An unknown cost has no
-    known saving either, so none is stored (OMN-26688 AC17).
+    already stored as non-zero is never replaced by NULL.
     """
     if row.get("cost_measurement_source") == "no_cost_model" and _is_zero(
         row.get("cost_usd")
     ):
-        return {**row, "cost_usd": None, "cost_savings_usd": 0.0}
+        return {**row, "cost_usd": None}
     return row
 
 
