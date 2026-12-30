@@ -18,37 +18,43 @@ context:
       - label: AC1
         criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
     dod-omn28741-run-folder-kept:
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
     dod-omn28741-run-folder-only:
       - label: AC3
         criterion_hash: "sha256:db249b2665149601a33c1f49ae5b6de861eaaafa1ae37f960b6c06e4f93423a9"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
     dod-omn28741-container-read:
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfolderdocker-1925
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
     dod-omn28741-end-lines:
       - label: AC1
         criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
         proposed_by: lane=q-rsd-endfoldertests-0410
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfoldertests-0410
-        accepted_by: lane=q-rsd-endfolderfour-0505
-        accepted_at: "2026-12-30T05:57:00Z"
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
+    dod-omn28741-archive-after-proof:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfoldersix-0630
+        accepted_by: lane=q-rsd-endfolderseven-0755
+        accepted_at: "2026-12-30T08:03:24Z"
 requirements:
   - id: req-omn28741-ended-run-folder
     statement: The run folder of an ended job is removed whole after a verified archive, or left untouched.
@@ -69,7 +75,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28741-run-folder-ends
-    description: "The good end removes the run folder after its archive; every file not equal to HEAD and every unvouched commit comes back. Proposed binding, not yet accepted by a second worker."
+    description: "The good end removes the run folder after its archive; every file not equal to HEAD and every unvouched commit comes back."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
@@ -78,7 +84,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_ends --no-cov
         cwd: .
   - id: dod-omn28741-run-folder-kept
-    description: "Every case that must keep the folder keeps it unchanged, and each decision answers as its requirement says. Proposed binding, not yet accepted by a second worker."
+    description: "Every case that must keep the folder keeps it unchanged, and each decision answers as its requirement says."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
@@ -87,7 +93,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_kept --no-cov
         cwd: .
   - id: dod-omn28741-run-folder-only
-    description: "Nothing but the run folder changes: context folder, other folders and archives, refs and registrations. Proposed binding, not yet accepted by a second worker."
+    description: "Nothing but the run folder changes: context folder, other folders and archives, refs and registrations."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]
@@ -96,7 +102,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k run_folder_only --no-cov
         cwd: .
   - id: dod-omn28741-container-read
-    description: "Every answer of the installed docker node that is no clean answer keeps the folder. Proposed binding, not yet accepted by a second worker."
+    description: "Every answer of the installed docker node that is no clean answer keeps the folder."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
@@ -105,7 +111,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k "run_folder_kept_on_every_answer or run_folder_kept_when_no_copy" --no-cov
         cwd: .
   - id: dod-omn28741-end-lines
-    description: "A failed reading, another lane's or run's closing row, an unsynced archive folder and a change during the archive proof each keep the folder or turn the check red. Proposed binding, not yet accepted by a second worker."
+    description: "A failed reading, another lane's or run's closing row, an unsynced archive folder and a change during the archive proof each keep the folder or turn the check red."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1, AC2]
@@ -114,7 +120,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_run_folder_end_lines.py -q --no-cov
         cwd: .
   - id: dod-omn28741-archive-after-proof
-    description: "An archived file deleted, cut, resized, retimed or replaced by another kind after its proof keeps the folder, and so does a second walk that fails. Proposed binding, not yet accepted by a second worker."
+    description: "An archived file deleted, cut, resized, retimed or replaced by another kind after its proof keeps the folder, and so does a second walk that fails."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
