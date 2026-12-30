@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC156: a unit is not placed on a host while a landing's lease on it stands, and a test run of the
+  cluster manifests is placed only on a host that has the standalone kustomize binary.
+delivers: ["AC156"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-placer-lease-and-kustomize"
+    statement: "The placer keeps units off a leased host and sends manifest tests only where kustomize is."
+    acceptance:
+      - id: "AC156"
+        statement: "AC156: isolated: a test unit is not placed on a host under a landing lease, and tests of the cluster manifests are placed only on a host with the standalone kustomize binary -- falsifier: uv run pytest tests -q -k placer_lease_and_kustomize fails when either unit is placed"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +501,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-placer-lease-and-kustomize"
+    description: >-
+      The real pool placement with given ledger rows and advertisements: a unit of another lane stays off a leased host,
+      the holder's runs there, and a released or expired lease takes nothing out. A run of the manifest tests goes only
+      to a host that advertises kustomize. The lab-work command sends its lane and command words. The file fails at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC156"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_placement_compute/test_placer_lease_and_kustomize_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

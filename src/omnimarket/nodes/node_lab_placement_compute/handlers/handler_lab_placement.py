@@ -24,7 +24,7 @@ the hosts arrive in the request, and the rules are the contract's.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from typing import Literal
 
@@ -41,6 +41,7 @@ from omnimarket.models.overlay_keys import (
 )
 from omnimarket.nodes.node_lab_placement_compute.models.model_lab_placement import (
     CAPABILITY_COLUMNS,
+    ModelCommandNeed,
     ModelLabPlacementRequest,
     ModelLabPlacementResult,
     ModelPlacementRules,
@@ -84,6 +85,66 @@ def load_placement_rules() -> ModelPlacementRules:
 def repo_name(repo: str) -> str:
     """The repository name without its owner (``OmniNode-ai/omnibase_core`` -> ``omnibase_core``)."""
     return repo.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+
+def _clean_path(word: str) -> str:
+    """A command word as a repository path: no quote, separator, ``./`` or closing slash."""
+    path = word.strip("\"';").removeprefix("./")
+    return path.rstrip("/") or "."
+
+
+def _pytest_words(command: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(paths named, paths left out) after the first ``pytest`` word; both empty for a command that runs none.
+
+    Words before ``pytest`` belong to the launcher (the lane guard passes ``--kind tests``), so they are not paths."""
+    words = [word for part in command for word in part.split()]
+    start = next(
+        (
+            index
+            for index, word in enumerate(words)
+            if word.strip("\"'").rsplit("/", 1)[-1] == "pytest"
+        ),
+        None,
+    )
+    if start is None:
+        return [], []
+    paths = ["pytest"]
+    left_out: list[str] = []
+    rest = iter(words[start + 1 :])
+    for word in rest:
+        flag, joined, value = word.partition("=")
+        if flag in ("--ignore", "--deselect"):
+            left_out.append(_clean_path(value if joined else next(rest, "")))
+        elif not word.startswith("-"):
+            paths.append(_clean_path(word))
+    return paths, left_out
+
+
+def command_needs_of(
+    command: Sequence[str],
+    rules: Sequence[ModelCommandNeed],
+    held_folders: frozenset[str],
+) -> dict[str, str]:
+    """The tools a command's test run needs, each with why. ``held_folders`` are the rule folders the unit's
+    repository holds, so a run of a parent folder or of no test path takes them in."""
+    paths, left_out = _pytest_words(command)
+    needs: dict[str, str] = {}
+    for rule in rules:
+        folder = rule.folder
+        named = any(p == folder or p.startswith(folder + "/") for p in paths)
+        parts = folder.split("/")
+        parents = {".", *("/".join(parts[:end]) for end in range(1, len(parts)))}
+        whole = (
+            bool(paths)
+            and folder in held_folders
+            and not any(folder == x or folder.startswith(x + "/") for x in left_out)
+            and (
+                any(p in parents for p in paths) or not any("tests" in p for p in paths)
+            )
+        )
+        if named or whole:
+            needs[rule.tool] = f"{rule.tool}: {rule.reason}"
+    return needs
 
 
 class HandlerLabPlacement:
@@ -222,6 +283,7 @@ class HandlerLabPlacement:
 __all__ = [
     "HandlerLabPlacement",
     "HostTableError",
+    "command_needs_of",
     "load_host_table",
     "load_placement_rules",
     "repo_name",

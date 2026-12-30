@@ -15,6 +15,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
 LAB_WORK_WEIGHT_ENV = "ONEX_LAB_WORK_WEIGHT"
+#: ``test-folder:<repo>:<folder>``, advertised by a host whose clone of the repository holds a test folder that needs a
+#: tool of its own (OMN-28167).
+TEST_FOLDER_TOOL_PREFIX = "test-folder:"
 
 
 class EnumPlacementDecision(StrEnum):
@@ -103,6 +106,10 @@ class ModelLabPoolPlaceRequest(BaseModel):
     evaluated_at: datetime
     repo: str = ""
     kind: str = "other"
+    #: The lane sending the unit: a host under a lease takes only the units of the lane that holds it (OMN-28167).
+    lane: str = ""
+    #: The unit's command words, read for the tools its test run needs (OMN-28167).
+    command: tuple[str, ...] = ()
     weight: str | None = None
     #: The caller's own load bar. Unset: the shared admission limits judge load and pressure (OMN-28225).
     max_load_per_core: float | None = None

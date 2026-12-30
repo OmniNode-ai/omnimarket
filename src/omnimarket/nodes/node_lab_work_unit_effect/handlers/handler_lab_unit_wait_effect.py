@@ -15,6 +15,7 @@ import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
@@ -117,7 +118,7 @@ class HandlerLabUnitWaitEffect:
     _bus: _HeardBus | None = None
     _caller: LabWorkCaller | None = None
     _rule: Callable[[ModelNodeLabUnitWaitRequest], ModelNodeLabUnitWaitResult] | None
-    _place: Callable[[], ModelPlacement] | None
+    _place: Callable[..., ModelPlacement] | None
     _echo: Callable[[str], None]
     _unit: Callable[..., ModelLabWorkUnitRequest] | None = None
     _token: Callable[
@@ -135,7 +136,7 @@ class HandlerLabUnitWaitEffect:
         caller: LabWorkCaller,
         rule: Callable[[ModelNodeLabUnitWaitRequest], ModelNodeLabUnitWaitResult],
         echo: Callable[[str], None],
-        place: Callable[[], ModelPlacement],
+        place: Callable[..., ModelPlacement],
         *,
         unit: Callable[..., ModelLabWorkUnitRequest],
         token: Callable[
@@ -158,6 +159,13 @@ class HandlerLabUnitWaitEffect:
         if caller is None or bus is None or self._rule is None or self._place is None:
             raise RuntimeError("the wait needs its bus and what it serves")
         rule, echo, place = self._rule, self._echo, self._place
+        # OMN-28167: placement is told which lane sends the unit and what the unit runs, both read from the unit.
+        if isinstance(self._unit, partial):
+            place = partial(
+                place,
+                lane=self._unit.keywords.get("lane", ""),
+                command=tuple(self._unit.keywords.get("argv", ())),
+            )
         placement = place()
         echo(placement.describe())
         seen: tuple[ModelLabUnitReading, ...] = ()

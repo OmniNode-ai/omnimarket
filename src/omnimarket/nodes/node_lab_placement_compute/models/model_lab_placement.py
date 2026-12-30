@@ -30,6 +30,25 @@ class ModelHostDefaults(BaseModel):
     speed: float = Field(..., gt=0)
 
 
+class ModelLabLeaseRule(BaseModel):
+    """How a landing's lease on a host is written in the ledger, and how it is read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    marker: str = Field(..., min_length=1)
+    reader: str = Field(..., min_length=1)
+
+
+class ModelCommandNeed(BaseModel):
+    """A test folder whose pytest run needs a tool on the host."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    folder: str = Field(..., min_length=1)
+    tool: str = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1)
+
+
 class ModelPlacementRules(BaseModel):
     """The ``placement`` block of the node contract."""
 
@@ -39,6 +58,8 @@ class ModelPlacementRules(BaseModel):
     weight_by_kind: dict[str, str]
     host_defaults: ModelHostDefaults
     unit_needs: tuple[ModelUnitNeedsRule, ...] = ()
+    lab_lease: ModelLabLeaseRule | None = None
+    command_needs: tuple[ModelCommandNeed, ...] = ()
 
     def check_needs(self, rules: tuple[ModelUnitNeedsRule, ...]) -> None:
         """Raise ``ValueError`` for a rule naming anything that is not a host capability column."""

@@ -5,16 +5,33 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterable, Mapping
-from datetime import timedelta
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+from omnimarket.events.model_ledger_row_event import (
+    ModelLedgerHoldEvent,
+    ModelLedgerReleaseEvent,
+    ModelLedgerRowEventBase,
+)
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.handlers.admit_bars_overlay import load_admit_bars
+from omnimarket.handlers.ledger_row_parser import parse_ledger_row
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.declared_source import resolve_lane_overlay_store
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.landing_priority.model_landing_priority import (
+    ModelLandingPriority,
+)
 from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.models.model_lab_pool_place import TEST_FOLDER_TOOL_PREFIX
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     GH_LOGIN_TOOL,
@@ -29,6 +46,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
 from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
     DEFAULT_MEM_BYTES,
 )
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 from ..models import (
     LAB_WORK_WEIGHT_ENV,
@@ -42,7 +60,9 @@ from ..models import (
 from .handler_lab_placement import (
     HandlerLabPlacement,
     HostTableError,
+    command_needs_of,
     load_host_table,
+    load_placement_rules,
     repo_name,
 )
 
@@ -60,6 +80,61 @@ def newest_per_host(
 
 
 _GIB = 1024**3
+
+
+def _lease_end(until: str) -> datetime | None:
+    """The ``until=`` cell as a time; None for one that states none, which stands until released."""
+    try:
+        end = datetime.fromisoformat(until)
+    except ValueError:
+        return None
+    return end if end.tzinfo else end.replace(tzinfo=UTC)
+
+
+def _stamped(rows: Sequence[str]) -> Iterable[tuple[datetime, ModelLedgerRowEventBase]]:
+    """Each row the shared parser can type, with its time; a line that is no ledger row is left out."""
+    for row in rows:
+        try:
+            event = parse_ledger_row(row)
+            stamp = datetime.fromisoformat(event.row_timestamp)
+        except ValueError:
+            continue
+        yield stamp, event
+
+
+def leased_hosts(
+    rows: Sequence[str], now: datetime, marker: str
+) -> dict[str, frozenset[str]]:
+    """Host name -> the lanes whose lease on it stands at ``now``.
+
+    A lease is a HOLD row with an ``id=``, a ``surface=`` cell and ``marker`` followed by the host's name, stamped
+    no later than ``now``, not named by a RELEASE row's ``re=`` and not past its ``until=``."""
+    named = re.compile(re.escape(marker) + r"\s+([\w.-]+)")
+    events = [event for stamp, event in _stamped(rows) if stamp <= now]
+    released = {
+        hold.strip()
+        for event in events
+        if isinstance(event, ModelLedgerReleaseEvent)
+        for hold in (event.re or "").split(",")
+    }
+    leases: dict[str, set[str]] = {}
+    for event in events:
+        if not isinstance(event, ModelLedgerHoldEvent):
+            continue
+        match = named.search(event.free_text)
+        end = _lease_end(event.until or "")
+        if (
+            match
+            and event.scope_surface is not None
+            and event.hold_id
+            and event.hold_id not in released
+            and (end is None or end > now)
+        ):
+            host = match.group(1).rstrip(".")
+            leases.setdefault(host, set()).add(event.row_lane or "")
+    return {host: frozenset(lanes) for host, lanes in leases.items()}
+
+
 #: A serve process advertises this beside its page mark when no marked volume holds a folder its units write (OMN-28167);
 #: the value names the needs and kinds that stay refused.
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
@@ -127,12 +202,14 @@ class HandlerLabPoolPlace:
         bars_source: Callable[
             [Mapping[str, str] | None], ModelAdmitBars
         ] = load_admit_bars,
+        lease_rows: Callable[[], Sequence[str]] | None = None,
     ) -> None:
         self._table_source = table_source
         self._judge = judge
         self._environ = environ
         self._down_hosts = down_hosts or self._down_node_hosts
         self._bars_source = bars_source
+        self._lease_rows = lease_rows or self._ledger_lease_rows
 
     def _down_node_hosts(self) -> tuple[str, ...]:
         from omnimarket.nodes.node_host_down_reading_effect.runtime_host_down import (
@@ -140,6 +217,30 @@ class HandlerLabPoolPlace:
         )
 
         return read_down_hosts(self._environ)
+
+    def _ledger_lease_rows(self) -> Sequence[str]:
+        """The HOLD and RELEASE rows, as far back as the stored setting reads a HOLD."""
+        rule = load_placement_rules().lab_lease
+        if rule is None:
+            return ()
+        env = process_environment() if self._environ is None else self._environ
+        try:
+            lane = resolve_lane_overlay_store(env)
+            priority = load_store_setting(
+                "landing_priority",
+                ModelLandingPriority,
+                env,
+                store=None if lane is None else lane.store,
+            )
+        except Exception as exc:  # any settings failure leaves the window unknown
+            raise LedgerReadError(
+                f"how far back a HOLD is read could not be loaded: {type(exc).__name__}"
+            ) from exc
+        return SubprocessLedgerRowsReader(env).rows(
+            reader=rule.reader,
+            window_hours=priority.hold_window_hours,
+            kinds=("HOLD", "RELEASE"),
+        )
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -199,6 +300,7 @@ class HandlerLabPoolPlace:
             environ = os.environ if self._environ is None else self._environ
             weight = request.weight or environ.get(LAB_WORK_WEIGHT_ENV)
             judge = self._judge or HandlerLabPlacement()
+            rules = judge.rules
             judged = judge.handle(
                 ModelLabPlacementRequest(
                     repo=request.repo,
@@ -226,6 +328,30 @@ class HandlerLabPoolPlace:
             document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
         )
         need = frozenset(request.need_tools) | frozenset(repo_tools)
+        heard_tools = {tool for ad in request.advertisements for tool in ad.tools}
+        held_folders = frozenset(
+            rule.folder
+            for rule in rules.command_needs
+            if request.repo
+            and f"{TEST_FOLDER_TOOL_PREFIX}{repo_name(request.repo)}:{rule.folder}"
+            in heard_tools
+        )
+        command_needs = command_needs_of(
+            request.command, rules.command_needs, held_folders
+        )
+        need |= frozenset(command_needs)
+        leases: dict[str, frozenset[str]] = {}
+        if rules.lab_lease is not None:
+            try:
+                leases = leased_hosts(
+                    self._lease_rows(), request.evaluated_at, rules.lab_lease.marker
+                )
+            except LedgerReadError as exc:
+                unread = (
+                    f"landing leases could not be read ({exc}): "
+                    "placement went on without them"
+                )
+                down_detail = "; ".join(p for p in (down_detail, unread) if p)
         environment_repo = (
             repo_name(request.test_environment_repo)
             if request.test_environment_repo
@@ -259,6 +385,10 @@ class HandlerLabPoolPlace:
                 fresh_seen = True
                 fresh_hosts.add(ad.host_name)
                 until = draining_until_from_tools(ad.tools)
+                # A unit that names no lane holds no lease.
+                others = leases.get(ad.host_name, frozenset()) - (
+                    {request.lane} if request.lane else set()
+                )
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
                 ):
@@ -271,6 +401,11 @@ class HandlerLabPoolPlace:
                             else f" until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
                         )
                     )
+                elif others:
+                    # A lease ends by itself, so it reads as capacity: a caller that waits for a place waits it out.
+                    requested_overflowed = only_host is not None
+                    capacity_refused = True
+                    reason = f"landing lease: held by {', '.join(sorted(others))}"
                 elif disk_watermark_paged(ad.tools) and not (
                     (request.read_only and only_host == ad.host_name)
                     or _spares(ad, need | {request.kind})
@@ -320,6 +455,11 @@ class HandlerLabPoolPlace:
                         f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
                         if set(missing) & set(repo_tools)
                         else ""
+                    )
+                    reason += "".join(
+                        f" ({command_needs[tool]})"
+                        for tool in missing
+                        if tool in command_needs
                     )
                 else:
                     if table.min_free_gb is not None:
@@ -467,4 +607,4 @@ class HandlerLabPoolPlace:
         )
 
 
-__all__ = ["HandlerLabPoolPlace", "newest_per_host"]
+__all__ = ["HandlerLabPoolPlace", "leased_hosts", "newest_per_host"]
