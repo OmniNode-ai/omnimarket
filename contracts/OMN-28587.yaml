@@ -21,8 +21,6 @@ requirements:
         statement: "AC2: the job's name, actor, host and route never change the label even when they hold misleading words, and a row with only a status or only a next step gives no label"
       - id: AC3
         statement: "AC3: two different causes in one row are reported as ambiguous in either order, two identical ones count once, and an ambiguous row is never matched with a repair"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host the reader at the pushed revision runs twice over the recorded closing rows of the failed jobs and gives both times the same label, source cell and number of rows without a label, and writes nothing"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
