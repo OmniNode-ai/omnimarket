@@ -195,6 +195,77 @@ def test_run_folder_kept_when_a_file_is_missing_from_the_archive(world: World) -
     _kept(world, "archive-differs")
 
 
+# -- the archive changed after its proof ----------------------------------------
+
+
+def _at_second_walk(world: World, body: str) -> Path:
+    """Run ``body`` as the second reading starts to walk the run folder.
+
+    The proof of the archive is over by then, and no removal note stands yet.
+    """
+    seen = world.base / "second-walk"
+    indented = "".join(f"        {line}\n" for line in body.splitlines())
+    world.hook.write_text(
+        "import __main__, os, pathlib\n"
+        "_H = __main__.HandlerRetentionEffects\n"
+        "_real = _H._walk\n_walks = []\n"
+        "def _wrapped(*a):\n"
+        "    _walks.append(1)\n"
+        "    if len(_walks) == 2:\n"
+        f"        pathlib.Path({str(seen)!r}).write_text('reached')\n"
+        f"{indented}"
+        "    return _real(*a)\n"
+        "_H._walk = _wrapped\n"
+    )
+    return seen
+
+
+_OLD_TIME = "os.utime(p, ns=(t.st_atime_ns, t.st_mtime_ns), follow_symlinks=False)"
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "p.unlink()",
+        f"os.truncate(p, 3)\n{_OLD_TIME}",
+        f"p.write_bytes(b'another file, longer\\n')\n{_OLD_TIME}",
+        "os.utime(p, ns=(t.st_atime_ns, t.st_mtime_ns + 1_000_000_000))",
+        # A link of the same length and time: only the kind differs.
+        f"p.unlink()\np.symlink_to('x' * t.st_size)\n{_OLD_TIME}",
+    ],
+    ids=["deleted", "cut-shorter", "other-size", "other-time", "other-kind"],
+)
+def test_run_folder_kept_when_an_archived_file_changes_after_the_proof(
+    world: World, damage: str
+) -> None:
+    (world.run / "only.db").write_bytes(b"only copy\n")
+    copy = world.archive / "files" / "runs" / RUN / "only.db"
+    seen = _at_second_walk(
+        world, f"p = pathlib.Path({str(copy)!r})\nt = p.stat()\n{damage}"
+    )
+    before = tree_state(world.run)
+    done, answer = world.end()
+    assert seen.is_file(), done.stdout + done.stderr[-2000:]
+    assert answer is not None, done.stdout + done.stderr[-2000:]
+    assert answer["removed"] == [], answer
+    assert answer["kept"][RUN] == "archive-differs"
+    assert answer["archive"] == str(world.archive)
+    assert tree_state(world.run) == before
+    assert not world.note.exists()
+
+
+def test_run_folder_kept_when_the_second_walk_fails(world: World) -> None:
+    seen = _at_second_walk(world, "raise PermissionError(13, 'no', 'run')")
+    before = tree_state(world.run)
+    done, answer = world.end()
+    assert seen.is_file(), done.stdout + done.stderr[-2000:]
+    assert answer is not None, done.stdout + done.stderr[-2000:]
+    assert answer["removed"] == [], answer
+    assert answer["kept"][RUN] == "unreadable-nested"
+    assert tree_state(world.run) == before
+    assert not world.note.exists()
+
+
 # -- a disposable entry rewritten between the readings --------------------------
 
 

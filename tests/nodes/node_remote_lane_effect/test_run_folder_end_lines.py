@@ -178,7 +178,7 @@ def _during_the_proof(world: World, body: str) -> Path:
         "_real = _H._prove_archive\n"
         "def _wrapped(*a):\n"
         "    found = _real(*a)\n"
-        f"    open({str(proven)!r}, 'w').write(found)\n"
+        f"    open({str(proven)!r}, 'w').write(found[0])\n"
         f"{indented}"
         "    return found\n"
         "_H._prove_archive = _wrapped\n"

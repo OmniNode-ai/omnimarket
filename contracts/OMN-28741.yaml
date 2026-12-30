@@ -113,6 +113,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_run_folder_end_lines.py -q --no-cov
         cwd: .
+  - id: dod-omn28741-archive-after-proof
+    description: "An archived file deleted, cut, resized, retimed or replaced by another kind after its proof keeps the folder, and so does a second walk that fails. Proposed binding, not yet accepted by a second worker."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k "after_the_proof or second_walk" --no-cov
+        cwd: .
   - id: dod-omn28741-integration-proof
     description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual

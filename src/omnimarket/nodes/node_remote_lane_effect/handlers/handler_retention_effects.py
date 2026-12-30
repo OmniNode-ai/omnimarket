@@ -114,6 +114,12 @@ def _stamp_of(info: os.stat_result) -> str:
     return f"{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{changed}"
 
 
+def _look_of(path: Path) -> tuple[int, int, int]:
+    """Kind, size and modification time of an entry, without reading it."""
+    info = os.lstat(path)
+    return stat.S_IFMT(info.st_mode), info.st_size, info.st_mtime_ns
+
+
 def _digest_of(path: Path) -> str:
     """The digest of a file's raw bytes, or of a link's own target text."""
     if path.is_symlink():
@@ -321,10 +327,12 @@ class HandlerRetentionEffects:
             reason = verdict.reason or "delete-disabled"
             return cls._answer(request, archive, ctx, reason, first)
         cls._keep_archive(request, root, archive, first)
-        proven = cls._prove_archive(decide, request, archive, first)
+        proven, looked = cls._prove_archive(decide, request, archive, first)
         # Read again only now: the proof takes long, and whatever entered or
         # changed the folder during it must be in the reading that is compared.
         second = cls._pass(decide, request, run, ctx, archive)
+        # The second reading takes long too: look at the proven files once more.
+        proven = proven or cls._look_again(archive, looked)
         recheck: str | None = None
         if first["state"] is not None and second["state"] is not None:
             recheck = decide.readings_differ(first["state"], second["state"])
@@ -1312,13 +1320,15 @@ class HandlerRetentionEffects:
         request: EndedRun,
         archive: Path,
         reading: dict[str, Any],
-    ) -> str:
+    ) -> tuple[str, dict[str, tuple[int, int, int]]]:
         """Read the whole archive under its final name against this reading.
 
         Every file is compared by digest with what an archive of the reading
         holds, and the standing bundle gives back every commit the reading needs.
-        Anything else, a failed reading too, is "archive-differs".
+        Anything else, a failed reading too, is "archive-differs". Also answers
+        how each file looked just before its digest was taken.
         """
+        looked: dict[str, tuple[int, int, int]] = {}
         try:
             files = dict(reading["state"].sources)
             bundle = archive / "commits.bundle" if reading["needed"] else None
@@ -1327,11 +1337,14 @@ class HandlerRetentionEffects:
                 expected[name] = hashlib.sha256(text.encode()).hexdigest()
             if bundle is not None:
                 expected[bundle.name] = _digest_of(bundle)
-            found = {name: _digest_of(archive / name) for name in _files_below(archive)}
+            found: dict[str, str] = {}
+            for name in _files_below(archive):
+                looked[name] = _look_of(archive / name)
+                found[name] = _digest_of(archive / name)
             if decide.readings_differ(
                 cls._archive_state(expected), cls._archive_state(found)
             ):
-                return "archive-differs"
+                return "archive-differs", looked
             if bundle is not None:
                 cls._prove_bundle(
                     _seconds(request),
@@ -1340,6 +1353,22 @@ class HandlerRetentionEffects:
                     reading["needed"],
                     reading["tip"],
                 )
+        except _FAILURES:
+            return "archive-differs", looked
+        return "", looked
+
+    @classmethod
+    def _look_again(cls, archive: Path, looked: dict[str, tuple[int, int, int]]) -> str:
+        """ "archive-differs" unless every proven file still looks as the proof saw it.
+
+        No digest: reading a history again takes seconds, in which a new file of
+        the run folder would be lost.
+        """
+        # Not seen here: a change of content that keeps both size and time.
+        try:
+            for name, look in looked.items():
+                if _look_of(archive / name) != look:
+                    return "archive-differs"
         except _FAILURES:
             return "archive-differs"
         return ""
