@@ -77,7 +77,6 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobLogTailResult,
     ModelJobStep,
     ModelMergeCommitShaResult,
-    ModelMergedPrResult,
     ModelOpenPrFact,
     ModelOpenPrFactsResult,
     ModelOpenPrsResult,
@@ -1186,18 +1185,6 @@ def read_repo_file(
     )
 
 
-def read_merged_pr(
-    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
-) -> ModelMergedPrResult:
-    """PR state, merge details and, when asked, its original commits."""
-    # The gateway handler imports this module, so it is imported when asked.
-    from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
-        merged_pr_read,
-    )
-
-    return merged_pr_read(transport, request)
-
-
 def read_pr_review_threads(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelPrReviewThreadsResult:
@@ -1318,7 +1305,6 @@ __all__: list[str] = [
     "read_job_log_fill",
     "read_job_log_tail",
     "read_merge_commit_sha",
-    "read_merged_pr",
     "read_open_pr_facts",
     "read_open_prs_list",
     "read_pr_heads",

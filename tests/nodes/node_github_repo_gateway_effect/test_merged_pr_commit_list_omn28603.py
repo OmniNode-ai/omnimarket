@@ -22,7 +22,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelMergedPrResult,
 )
-from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
+from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
     read_merged_pr,
 )
 
@@ -317,7 +317,8 @@ def test_plain_merged_read_is_unchanged() -> None:
     assert len(asked_transport.sent) == 3
     assert plain.model_dump(mode="json") == plain_answer
     asked_answer = asked.model_dump(mode="json")
-    assert asked_answer.pop("commit_list")["complete"] is True
+    commit_list = asked_answer.pop("commit_list")
+    assert commit_list["complete"] is True
     assert asked_answer == plain_answer
 
 
