@@ -84,6 +84,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlacesRequest,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderOutcome,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_places import (
     ProtocolQueuePlaces,
 )
@@ -160,6 +163,8 @@ class ModelLaneQueuePlan(BaseModel):
 
     placer: str
     take: tuple[str, ...] = ()
+    #: Parallel starts by rank. Plans written before grouping carry only take.
+    start_groups: tuple[tuple[str, ...], ...] = ()
     #: The ceiling on running lanes less those running: what this run may place. Never capped by a per-run count.
     room: int = Field(ge=0)
     #: How many lines this run holds a lease on (``len(take)``), so a reader sees leased against room and pending.
@@ -184,6 +189,8 @@ class ModelLaneQueuePlan(BaseModel):
     umbrella_tickets: tuple[str, ...] | None = None
     #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
     owed_readings_unread: tuple[str, ...] = ()
+    #: What this pass did with the changes that asked for a second reader; None when no plan pass read them.
+    second_readers: ModelSecondReaderOutcome | None = None
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -240,7 +247,7 @@ class ModelLaneQueueBounds(BaseModel):
     #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
     max_host_state_ends: int = Field(default=6, ge=1)
     host_state_delay_seconds: int = Field(default=1800, ge=1)
-    #: Places of each run for the oldest free lines not marked P0, ahead of the P0 ones; None is none. From the store.
+    #: Ordinary lines allowed alongside P0 on independent pinned hosts. From the store.
     ordinary_places: int | None = Field(default=None, ge=0)
 
 
@@ -455,8 +462,15 @@ def queue_age(brief: str, placed: datetime) -> str | None:
     )
 
 
-#: Every code job carries this: what to do when its change is a draft that only waits for a ready place.
+#: Every job carries this. Its change stays a draft until a second reader accepted it, and only the orchestrator marks it
+#: ready; the words ending the first part are the ones the second-reader source reads to queue the reading (OMN-27838).
+#: The second part says what to do when a change is a draft that only waits for a ready place.
 DRAFT_HELD_LINE = (
+    "second-reader: a change of this job is a draft (pr-create --draft) and stays one. A second reader who wrote none of "
+    "the change accepts it first, and ONLY the orchestrator marks a change ready: no line marks a change ready or hands "
+    "one off with needs=land itself, even where a step of this brief or of the runner says to hand off. While no second "
+    "reader has accepted the head of a draft you finished, end outcome=done with an end row that carries "
+    "pr=<repo>#<n> and head=<sha> cells and the words: wants a second reader from another lane.\n"
     "held-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. "
     "Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end "
     "outcome=done saying 'done, waits for the ready list', never blocked or partial."
@@ -471,7 +485,8 @@ def task_text(
     """The brief, with the line's own pull request continued and every other one it names cited.
 
     A job with an OMN ticket then carries one ``rsd-version:`` line, which the runner copies onto its CLAIM and TERMINAL,
-    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). With ``placed`` it ends
+    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). Every job is then told that
+    its change stays a draft (``DRAFT_HELD_LINE``). With ``placed`` it ends
     with the age of the brief's ``Read at`` time."""
     text = re.sub(rf"(?m)^{VERSION_LINE_PREFIX.strip()}.*(?:\n|$)", "", line.brief)
     if added := delivers_line(line.brief):
@@ -493,8 +508,7 @@ def task_text(
             )
         )
         text += "".join(f"\n{each}" for each in decided.launch_lines)
-        if not is_read_only(line.brief):
-            text += f"\n{DRAFT_HELD_LINE}"
+    text += f"\n{DRAFT_HELD_LINE}"
     age = None if placed is None else queue_age(line.brief, placed)
     return text + "\n" + (age + "\n" if age else "")
 
@@ -762,6 +776,7 @@ def plan_tick(
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
+    holders: Mapping[str, str] | None = None,
     draft_pr: DraftPrReader | None = None,
     places: ProtocolQueuePlaces,
 ) -> ModelLaneQueuePlan:
@@ -774,7 +789,7 @@ def plan_tick(
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
     maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
-    row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
+    row (``no-host`` among them) or of the host lane cap's refusal; a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
     verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
@@ -782,9 +797,10 @@ def plan_tick(
     held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
     continuing it that is leased or on its way. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
-    until the change is ready again (OMN-27100). ``bounds.ordinary_places`` of this run's lines go to the oldest free
-    lines not marked P0, ahead of the P0 ones. A line held by its ticket or pull request carries that reason on its row,
-    with no attempt counted.
+    until the change is ready again (OMN-27100). ``bounds.ordinary_places`` allows ordinary lines to start alongside P0
+    only on independent pinned hosts. A line held by its ticket or pull request carries that reason on its row,
+    with no attempt counted. ``holders`` names the running lane that holds each busy ticket and pull request, so the
+    reason names it; a holding line or a line taken earlier in the plan is named the same way.
     """
     crashed = crashed or {}
     every_claim = set(claimed)
@@ -908,36 +924,24 @@ def plan_tick(
 
     for lane in changed:
         rows[lane] = queue.row(lane) or {}
-    take = list(queue.held_by(placer, rows))
-    holding = [_line_of(queue, lane) for lane in take] + _lines_in_flight(
+    resumed = set(queue.held_by(placer, rows))
+    # Only a send already in progress reserves room and a ticket before the ranked pass.
+    started_lines = [
+        _line_of(queue, lane) for lane in resumed if rows[lane].get("started_at")
+    ]
+    hosts = {line.lane: line.host for line in started_lines}
+    holding = started_lines + _lines_in_flight(
         queue, rows, placer, every_claim, now, settle=settle, grace=grace
     )
-    tickets = {line.ticket for line in holding} | set(busy_tickets)
-    tickets -= {NO_TICKET, ""}
-    prs = set(busy_prs).union(*(named_prs(line.pr, line.brief) for line in holding))
+    owners = places.owners((*busy_tickets, *busy_prs), holders, holding)
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
     held_draft: list[str] = []
-    waiting = queue.pending(rows)
-    marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
-    order = places.handle(
-        ModelQueuePlacesRequest(
-            waiting=waiting,
-            marked=marked,
-            take=take,
-            places=bounds.ordinary_places,
-        )
-    )
-    ahead, judged = set(order.ahead), set[str]()
-    for lane, reserved in order.turns:
-        if (
-            lane in take
-            or lane in judged
-            or (reserved and len(ahead) >= (bounds.ordinary_places or 0))
-        ):
+    waiting = queue.pending_ranks(rows)
+    for lane in waiting:
+        if lane in hosts:
             continue
-        judged.add(lane)
         row = rows.get(lane) or {}
         if lane in claimed:
             if queue.lease(lane, placer) and queue.complete(lane, placer):
@@ -959,7 +963,7 @@ def plan_tick(
         if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
             held_draft.append(lane)
             continue
-        full = len(take) >= room
+        full = len(hosts) >= room
         try:
             line = _line_of(queue, lane)
         except LaneQueueError as exc:
@@ -972,33 +976,38 @@ def plan_tick(
                 malformed.append(lane)
             continue
         second = second_lane_prs(line.brief)
-        if not prs.isdisjoint(second) if second else line.ticket in tickets:
-            places.say(
-                queue,
-                placer,
-                lane,
-                row,
-                places.held_pr if second else places.held_ticket,
-            )
-            continue
-        if full:
-            if row.get("reason") in (places.held_ticket, places.held_pr):
-                places.say(queue, placer, lane, row, "")
-            continue
-        if not queue.lease(lane, placer):
+        keys = second or (line.ticket,)
+        if not places.admit(
+            queue,
+            placer,
+            lane,
+            row,
+            resumed=lane in resumed,
+            busy=not owners.keys().isdisjoint(keys),
+            by_pr=bool(second),
+            full_reason=RUN_FULL if full else "",
+            holder=places.holder(owners, lane, keys),
+        ):
             continue
         if started is not None:
             queue.clear_started(lane, placer)
-        take.append(lane)
-        if reserved:
-            ahead.add(lane)
-        tickets.add(line.ticket)
-        prs.update(named_prs(line.pr, line.brief), second)
-    # A resumed lease of an ordinary line never starts ahead of a P0 one.
-    # The ordinary places start first.
-    take.sort(key=lambda lane: (lane not in ahead, lane not in marked))
+        hosts[lane] = line.host
+        places.take(
+            owners, lane, (line.ticket, *named_prs(line.pr, line.brief), *second)
+        )
+    # Resumed leases use the same rank and age as freshly leased lines.
+    order = places.handle(
+        ModelQueuePlacesRequest(
+            waiting=waiting,
+            hosts=hosts,
+            pool_host=bounds.pool_host,
+            places=bounds.ordinary_places,
+        )
+    )
     # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
+    take = order.take
     finished = {*take, *already, *pr_merged}
+    marked = [lane for lane in gave_up if queue.is_p0(lane)]
     p0_unplaced = tuple(
         ModelLaneQueueUnplaced(
             lane=lane,
@@ -1011,26 +1020,19 @@ def plan_tick(
                 full=len(take) >= room,
                 room=room,
                 now=now,
+                owners=owners,
             ),
         )
-        for lane in marked
+        for lane in (*marked, *order.marked)
         if lane not in finished
     )
     return ModelLaneQueuePlan(
         placer=placer,
-        take=tuple(take),
+        take=take,
+        start_groups=order.groups,
         room=room,
         leased=len(take),
-        pending=len(
-            [
-                lane
-                for lane in waiting
-                if lane not in already
-                and lane not in malformed
-                and lane not in pr_merged
-                and lane not in pr_closed
-            ]
-        ),
+        pending=len(set(waiting).difference(already, malformed, pr_merged, pr_closed)),
         already_claimed=tuple(already),
         never_started=tuple(never_started),
         gave_up=tuple(gave_up),
@@ -1039,7 +1041,7 @@ def plan_tick(
         held_draft=tuple(held_draft),
         pr_merged=tuple(pr_merged),
         pr_closed=tuple(pr_closed),
-        p0_taken=tuple(lane for lane in take if lane in marked),
+        p0_taken=order.p0_taken,
         p0_unplaced=p0_unplaced,
     )
 
@@ -1259,8 +1261,19 @@ def launch_tick(
             _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 
+    # The tick leases past its target. Do not let a later rank take room still needed by a pending placement.
+    # The fill tick can remove held lines after planning, so only launch members of the final take.
+    selected = set(plan.take)
+    groups = plan.start_groups or (
+        plan.p0_taken,
+        tuple(lane for lane in plan.take if lane not in plan.p0_taken),
+    )
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
-        placements = tuple(pool.map(one, plan.take))
+        placements = tuple(
+            result
+            for group in groups
+            for result in pool.map(one, (lane for lane in group if lane in selected))
+        )
     placed = sum(1 for p in placements if p.outcome == "placed")
     # A line that was already met, or refused (empty endings, a blocked resend), waits for no placement.
     waiting = plan.pending - sum(

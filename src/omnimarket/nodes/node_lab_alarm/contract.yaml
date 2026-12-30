@@ -138,6 +138,11 @@ description: >
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
 
+  The rollout-no-room condition (HandlerRolloutNoRoom, verb rollout-no-room, OMN-28116) lists the pods of every namespace
+  (kubectl through the overlay's argv prefix). It is ALARM for each Deployment with a pod the scheduler has reported
+  Unschedulable for longer than the overlay's bound, subject <namespace>/<deployment>, naming the resource reported short;
+  the episode ends when a later read finds the pod placed. A pod list that cannot be read is INDETERMINATE, never OK.
+
   The deployment-not-ready condition (HandlerDeploymentNotReady, verb deployment-not-ready, OMN-28596) lists the Deployments
   of every namespace the overlay names. It is ALARM, one subject per <namespace>/<deployment>, when a Deployment has had fewer
   ready copies than it wants for longer than max_not_ready_seconds of the settings store's record
@@ -255,6 +260,10 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: rollout_no_room
+    handler:
+      name: HandlerRolloutNoRoom
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room
   - operation: deployment_not_ready
     handler:
       name: HandlerDeploymentNotReady
@@ -404,6 +413,10 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  rollout_no_room_requested: onex.cmd.omnimarket.lab-alarm-rollout-no-room-requested.v1
+  rollout_no_room_run_started: onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  rollout_no_room_run_completed: onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  rollout_no_room_run_failed: onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   deployment_not_ready_requested: onex.cmd.omnimarket.lab-alarm-deployment-not-ready-requested.v1
   deployment_not_ready_run_started: onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   deployment_not_ready_run_completed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
@@ -461,6 +474,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
@@ -608,6 +624,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: rollout_no_room, severity: page, review_name: "none (a rollout that finds no room on any node)", basis: default, posts_via: router, operation: rollout_no_room,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_rollout_no_room.py:1}
   - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
@@ -631,6 +649,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:200}
   - {condition: delegation_check_flap, severity: page, review_name: "a delegation check flapped twice in 24 hours (red then green inside one interval)", basis: named, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:306}
+  - {condition: consumer_no_progress, severity: page, review_name: "none (a consumer group stands still with records waiting)", basis: default, posts_via: deliver-effect,
+     raised_at: omnimarket/src/omnimarket/nodes/node_consumer_group_guard_effect/handlers/handler_consumer_group_guard.py:59}
   # --- post to the channel by their own path, not through this node: declared, not routed by this table ---
   - {condition: capture_source_stale, severity: page, review_name: hook capture feed dead (CAPTURE SOURCE STALE), basis: named, posts_via: direct,
      raised_at: omnimarket/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/build_slack_command.py:37}
@@ -718,6 +738,10 @@ delegation_consumer_live:
 
 # How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
 node_unreachable_bounds:
+  detail_limit: 300
+
+# How many characters of the scheduler's message one rollout-no-room alarm keeps (OMN-28116).
+rollout_no_room_bounds:
   detail_limit: 300
 
 # How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each

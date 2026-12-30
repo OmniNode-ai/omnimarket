@@ -258,65 +258,163 @@ ASK=1 PHASE=load LOAD_ALL=9000000 LOAD_THERE=1000000 LOAD_SPEED=1000000 LOAD_LEF
 while :; do follow_program "$TMP_DIR/progress"; screen_running; done""",
     "a menu": """
 ASK=1
-stty -echo -icanon min 0 time 0 </dev/tty
-while :; do read_key; done""",
+take_terminal
+menu : "esc cancel" "Install|" "Cancel|"
+printf 'went on'""",
 }
 _TRIES = 60
 
 
-@pytest.mark.parametrize("what", _AGAIN)
-def test_ac228_ctrl_c_is_never_lost(tmp_path: Path, what: str) -> None:
-    """F27."""
+def _again(folder: Path, what: str) -> Path:
+    """The installer's own functions, with ``what`` in the place of an installation."""
     request = ModelOnexInstallerRequest.model_validate_json(_REQUEST.read_text())
     text, called, _ = (
         HandlerOnexInstallerRender().handle(request).script.rpartition('\nmain "$@"')
     )
     assert called
-    script = tmp_path / "again.sh"
+    script = folder / "again.sh"
     script.write_text(
         f"{text}\nset_look\nmake_tmp\ntrap cleanup EXIT\ntrap on_interrupt INT TERM HUP\n"
-        f'start_log\n: >"$TMP_DIR/progress"\nprintf "ready"{_AGAIN[what]}\n'
+        f'start_log\n: >"$TMP_DIR/progress"\nprintf "ready"{what}\n'
     )
+    return script
 
-    def pressed(number: int) -> int | None:
-        screen, inside = pty.openpty()
-        run = subprocess.Popen(
-            [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", str(script)],
-            env={
-                "HOME": str(tmp_path),
-                "PATH": "/usr/bin:/bin",
-                "TERM": "xterm-256color",
-                "LANG": "C.UTF-8",
-            },
-            stdin=inside,
-            stdout=inside,
-            stderr=inside,
-            start_new_session=True,
-        )
-        os.close(inside)
-        drawn, press_at, until = b"", 0.0, time.monotonic() + 20
-        try:
-            while run.poll() is None and time.monotonic() < until:
-                if select.select([screen], [], [], 0.01)[0]:
-                    drawn += os.read(screen, 65536)
-                if not press_at and b"ready" in drawn:
-                    press_at = time.monotonic() + number / 400
-                if press_at and time.monotonic() > press_at:
-                    os.write(screen, b"\x03")
-                    press_at, until = float("inf"), time.monotonic() + 5
-        except OSError:  # Linux says so when the last program has left
+
+def _pressed(script: Path, *keys: tuple[bytes, float, bytes]) -> tuple[int | None, str]:
+    """Press each of ``keys``: after which words, how much later, what. The exit code, or None
+    when 5 s after the last one the script still runs; and what was drawn."""
+    screen, inside = pty.openpty()
+    run = subprocess.Popen(
+        [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", str(script)],
+        env={
+            "HOME": str(script.parent),
+            "PATH": "/usr/bin:/bin",
+            "TERM": "xterm-256color",
+            "LANG": "C.UTF-8",
+        },
+        stdin=inside,
+        stdout=inside,
+        stderr=inside,
+        start_new_session=True,
+    )
+    os.close(inside)
+    drawn, left, press_at, until = b"", list(keys), 0.0, time.monotonic() + 20
+    try:
+        while time.monotonic() < until:
+            over = run.poll() is not None  # first, so that its last words are read too
+            waits = select.select([screen], [], [], 0.01)[0]
+            new = os.read(screen, 65536) if waits else b""
+            if over and not new:
+                break
+            drawn += new
+            if left and not press_at and left[0][0] in drawn:
+                press_at = time.monotonic() + left[0][1]
+            if left and press_at and time.monotonic() > press_at:
+                os.write(screen, left.pop(0)[2])
+                press_at, until = 0.0, time.monotonic() + 5
+    except OSError:  # Linux says so when the last program has left
+        run.wait(5)
+    finally:
+        if run.poll() is None:
+            os.killpg(run.pid, signal.SIGKILL)
             run.wait(5)
-        finally:
-            if run.poll() is None:
-                os.killpg(run.pid, signal.SIGKILL)
-                run.wait(5)
-                run.returncode = None
-            os.close(screen)
-        return run.returncode
+            run.returncode = None
+        os.close(screen)
+    return run.returncode, drawn.decode("utf-8", "replace")
 
+
+@pytest.mark.parametrize("what", _AGAIN)
+def test_ac228_ctrl_c_is_never_lost(tmp_path: Path, what: str) -> None:
+    """F27."""
+    script = _again(tmp_path, _AGAIN[what])
+    # Until its last line is drawn, a menu only opens: it does that once, not again and again.
+    there = b"esc cancel" if what == "a menu" else b"ready"
     with ThreadPoolExecutor(6) as together:
-        ends = list(together.map(pressed, range(_TRIES)))
+        ends = list(
+            together.map(
+                lambda number: _pressed(script, (there, number / 400, b"\x03"))[0],
+                range(_TRIES),
+            )
+        )
     assert ends == [130] * _TRIES, f"{ends.count(None)} of {_TRIES} were lost"
+
+
+#: A menu that takes its time to draw itself again, and to give the terminal back.
+_SLOW_MENU = """
+ASK=1
+take_terminal
+slowly() { printf '%s' "$1"; command sleep 1; }
+stty() {
+    case "$1" in *:*) slowly closing ;; esac
+    command stty "$@"
+}
+screen() { [ -z "$KEY" ] || slowly drawing; }
+menu screen "esc cancel" "Install|" "Cancel|"
+printf 'went on'
+while :; do pause; done"""
+_DOWN, _ENTER, _CTRL_C = b"\x1b[B", b"\r", b"\x03"
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [(b"esc cancel", 0.1, _CTRL_C)],
+        [(b"esc cancel", 0.1, _ENTER + _CTRL_C)],
+        [(b"esc cancel", 0.1, _DOWN + _CTRL_C)],
+        [(b"esc cancel", 0.1, b"\x1b" + _CTRL_C)],
+        [(b"esc cancel", 0.1, _ENTER + b"x" * 3000 + _CTRL_C)],
+        [(b"esc cancel", 0.1, _DOWN), (b"drawing", 0.1, _CTRL_C)],
+        [(b"esc cancel", 0.1, _ENTER), (b"closing", 0.1, _CTRL_C)],
+        [(b"esc cancel", 0.1, _ENTER), (b"went on", 0.1, _CTRL_C)],
+    ],
+    ids=[
+        "alone",
+        "behind enter",
+        "behind an arrow",
+        "behind esc",
+        "behind enter and a long text",
+        "while it draws",
+        "while it closes",
+        "after it",
+    ],
+)
+def test_ac228_ctrl_c_stops_a_menu_also_before_its_program_ends(
+    tmp_path: Path, keys: list[tuple[bytes, float, bytes]]
+) -> None:
+    """F74. In a menu ctrl+c is a key: it waits in the terminal, so it cannot be lost there.
+    The programs that read the keys have ended when it is acted on, so none lives on (F75)."""
+    code, drawn = _pressed(_again(tmp_path, _SLOW_MENU), *keys)
+    assert code == 130, drawn
+    assert "Stopped. Nothing was changed." in drawn
+    assert ("went on" in drawn) == (keys[-1][0] == b"went on"), drawn
+
+
+@pytest.mark.parametrize(
+    ("fails", "keys"),
+    [
+        # Then the menu waits for a whole line, before it is drawn.
+        ("-g", [(b"ready", 1, _CTRL_C)]),
+        ("-echo", [(b"ready", 1, _CTRL_C)]),
+        ("*:*", [(b"esc cancel", 0.1, _ENTER)]),
+    ],
+    ids=["reading the terminal", "changing the terminal", "giving ctrl+c back"],
+)
+def test_ac228_ctrl_c_never_stays_a_key_when_stty_fails(
+    tmp_path: Path, fails: str, keys: list[tuple[bytes, float, bytes]]
+) -> None:
+    """F74. When stty fails once, ctrl+c still stops the installer, or the installer stops."""
+    once = f"""
+stty() {{
+    case "$1" in
+        {fails}) if [ ! -e "$TMP_DIR/failed" ]; then : >"$TMP_DIR/failed"; return 1; fi ;;
+    esac
+    command stty "$@"
+}}"""
+    code, drawn = _pressed(
+        _again(tmp_path, once + _SLOW_MENU.replace("stty() {", "unused() {")), *keys
+    )
+    assert code == 130, drawn
+    assert "went on" not in drawn
 
 
 def test_ac228_a_first_install_that_is_stopped_leaves_nothing(

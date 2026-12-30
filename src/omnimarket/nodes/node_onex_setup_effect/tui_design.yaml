@@ -1213,6 +1213,12 @@ words:
   went_to_two: "sent to {provider} and {other}"
   went_to_more: "sent to {provider} and {count} more"
   went_to_cloud: "sent to OmniNode Cloud{where}"
+  # The same on the one line of a small window, where the words above leave no room for the
+  # tokens (OMN-26620 AC251).
+  line_to: "to {provider}"
+  line_to_two: "to {provider}, {other}"
+  line_to_more: "to {provider}, {count} more"
+  line_to_cloud: "to Cloud{where}"
   cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
@@ -1863,6 +1869,8 @@ words:
   privacy_not_kept: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.omninode, then try again."
   settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
   settings_read_failed_again: Your settings still cannot be read. Press esc, type /quit, then run onex settings in your terminal to see why.
+  # OMN-27629 AC13: while a task keeps the header on the environment it was sent to.
+  settings_waits_for_task: Changed in another window. This window follows when the task ends.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   # AC7/AC97: saved models, routing eligibility and completed Claude Code reads on Home.
@@ -2055,6 +2063,7 @@ words:
   run_saved: "saved {saved}"
   # A finished task in a small window is one line (AC199).
   line_saved: "saved {saved}"
+  line_cost_unmeasured: "cost ?"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   # Copying (OMN-26620 AC219): the bottom line after a task, and what is said then.

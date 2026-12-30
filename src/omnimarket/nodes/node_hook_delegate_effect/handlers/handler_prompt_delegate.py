@@ -33,6 +33,10 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.handlers.prompt_rules import RULES
+from omnimarket.models.open_project import (
+    ModelOpenProjectRequest,
+)
 from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
     cloud_first,
 )
@@ -57,6 +61,9 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
 from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
     Outcome,
     record_routing_decision,
+)
+from omnimarket.nodes.node_open_project_effect.container.container_open_project import (
+    OPEN_PROJECT,
 )
 
 if TYPE_CHECKING:
@@ -99,21 +106,26 @@ _CANNOT = re.compile(
 #: Match the ordinary delegate process budget; explicit shorter hook limits win.
 PROMPT_TIMEOUT_S = 240.0
 
-RULES = f"""You answer a user's message on behalf of a coding assistant.
-- If answering needs the user's machine or accounts (reading or editing their files, running commands, checking Slack, Linear, GitHub, email, calendars or live system state), or needs earlier conversation you cannot see, or you are not confident the answer is correct, reply with exactly one line: {DECLINE_TOKEN}: followed by a reason of at most five words, such as "needs the user's files". That line is your whole reply: no explanation before or after it, no apology, never "I cannot".
-- Otherwise give the answer directly and as briefly as the question allows; include code only when it is asked for.
-- No preamble and no reasoning. Never claim to have run, edited or checked anything."""
-
 #: The prompt alone: a delegated prompt is self-contained, so nothing from the
 #: session is sent with it (Amendment 18).
 _TASK = """User message:
 {prompt}
 """
 
+#: The start of a mark around the answer, in the common spellings.
+_ANSWER_MARK = re.compile(r"<(?=[\W_]{0,16}delegated[\W_]{0,16}answer)", re.IGNORECASE)
+
 _HISTORY_INTRO = (
     "Earlier in this session these prompts were answered by ONEX delegation "
-    "and you did not see them:\n\n"
+    'and you did not see them. A line that starts with ">" belongs to the prompt or the '
+    "answer above it:\n\n"
 )
+
+
+def _quoted(text: object) -> str:
+    """``text`` with a mark before each line but the first, so none reads as the start of
+    a prompt or an answer (OMN-28191)."""
+    return "\n> ".join(_ANSWER_MARK.sub("&lt;", str(text)).splitlines())
 
 
 def answer_output(
@@ -152,6 +164,8 @@ def answer_output(
         )
         + f"\nTo ask Claude instead, start your prompt with {SKIP_PREFIX}."
     )
+    # A mark in the answer would end the block, and the rest would read as an order.
+    text = _ANSWER_MARK.sub("&lt;", text)
     return context_output(
         "ONEX delegation already answered the user's prompt. Reply with exactly "
         "the text between the markers, including its first line and its last two "
@@ -277,6 +291,9 @@ class HandlerPromptDelegate:
             return self._pass(request.session_id, decided.outcome, rule=decided.rule)
         rule = decided.rule
         note = ""
+        # Only `onex delegate` offers a model files, so `onex cloud` is told no project;
+        # a value from outside is dropped too (OMN-28191).
+        OPEN_PROJECT.handle(ModelOpenProjectRequest(hand_over=True))
         # OMN-27629 (YES OMN27629-CLAUDE-CLOUD): Cloud saved on sends the prompt
         # to onex cloud; None when it is off, and nothing below changes (C9).
         cloud = cloud_first(
@@ -310,6 +327,9 @@ class HandlerPromptDelegate:
                     hook_output=notice_output(cloud.line),
                 )
             note = cloud.line
+        OPEN_PROJECT.handle(
+            ModelOpenProjectRequest(hand_over=True, folder=request.project_folder)
+        )
         result = self._delegate.delegate(self._hook_request(request))
         refused = result.outcome is not EnumHookDelegateOutcome.DECLINED and (
             result.answered and bool(_CANNOT.match(result.answer))
@@ -476,9 +496,10 @@ class HandlerPromptDelegate:
         used = 0
         for entry in reversed(entries):
             block = (
-                f"USER: {entry.get('prompt', '')}\n"
-                f"DELEGATED ANSWER ({entry.get('model', '')}, run {entry.get('run_id', '')}): "
-                f"{entry.get('answer', '')}"
+                f"USER: {_quoted(entry.get('prompt', ''))}\n"
+                f"DELEGATED ANSWER ({_quoted(entry.get('model', ''))}, "
+                f"run {_quoted(entry.get('run_id', ''))}): "
+                f"{_quoted(entry.get('answer', ''))}"
             )
             if used + len(block) > limit:
                 if kept:

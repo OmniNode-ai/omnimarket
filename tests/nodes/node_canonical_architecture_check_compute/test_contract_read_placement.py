@@ -175,6 +175,8 @@ def test_the_named_placement_passes_all_four_checks(
         source = source.rstrip("\n") + ")\n"
     refusals = _refusals({PLANTS[plant]: source}, kind)
     assert len(refusals) == 1
+    # One placement: the shared-handler alternative is not offered for a read.
+    assert "Or use" not in refusals[0]
 
     assert _four_checks(tmp_path, _moved_as_named(refusals[0]), kind) == []
 

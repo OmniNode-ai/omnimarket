@@ -1,0 +1,405 @@
+{
+  "another_state": {
+    "answer": {
+      "correlation_id": "00000000-0000-0000-0000-000000000001",
+      "idempotency_key": "k-1",
+      "operation": "transition",
+      "outcome": "completed",
+      "replayed": false,
+      "requested_by_lane": "lane-a",
+      "requested_by_run": null,
+      "result": {
+        "assignee": "",
+        "assignee_id": "",
+        "attachment_urls": null,
+        "batch": [],
+        "candidate_ids": [],
+        "chain_read": false,
+        "children": null,
+        "cleared_ids": [],
+        "comment_id": "",
+        "contract": null,
+        "contract_completeness": "stub",
+        "description_body": "",
+        "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+        "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+        "dry_run": false,
+        "finding_codes": [],
+        "fingerprint": null,
+        "guard_path": "stand-in",
+        "interfaces_touched": [],
+        "is_seam_ticket": false,
+        "lines_added": [],
+        "matches": [],
+        "ok": true,
+        "operation": "transition",
+        "parent_id": "",
+        "project_cleared": false,
+        "project_id": "",
+        "project_name": "",
+        "refusal": "",
+        "relations_read": false,
+        "route": null,
+        "skipped": [],
+        "state_history": null,
+        "state_history_read": false,
+        "state_history_unread_reason": "",
+        "status": "transitioned",
+        "team": "Omninode",
+        "ticket_id": "OMN-91001",
+        "ticket_status": "Paused",
+        "ticket_url": "https://linear.invalid/OMN-91001",
+        "title": "",
+        "updated_at": null,
+        "validation_errors": [],
+        "writer_id": ""
+      }
+    },
+    "calls": [
+      [
+        "GetIssue",
+        {
+          "id": "OMN-91001"
+        }
+      ],
+      [
+        "GetIssueTeamState",
+        {
+          "identifier": "OMN-91001",
+          "name": "Paused"
+        }
+      ],
+      [
+        "GetIssueTeamState",
+        {
+          "identifier": "OMN-91001",
+          "name": "Paused"
+        }
+      ],
+      [
+        "GetWorkflowState",
+        {
+          "id": "st-paused"
+        }
+      ],
+      [
+        "UpdateIssue",
+        {
+          "id": "OMN-91001",
+          "input": {
+            "stateId": "st-paused"
+          }
+        }
+      ]
+    ]
+  },
+  "comment": {
+    "answer": {
+      "correlation_id": "00000000-0000-0000-0000-000000000001",
+      "idempotency_key": "k-1",
+      "operation": "comment",
+      "outcome": "completed",
+      "replayed": false,
+      "requested_by_lane": "lane-a",
+      "requested_by_run": null,
+      "result": {
+        "assignee": "",
+        "assignee_id": "",
+        "attachment_urls": null,
+        "batch": [],
+        "candidate_ids": [],
+        "chain_read": false,
+        "children": null,
+        "cleared_ids": [],
+        "comment_id": "c-1",
+        "contract": null,
+        "contract_completeness": "stub",
+        "description_body": "",
+        "description_sha256_after": "",
+        "description_sha256_before": "",
+        "dry_run": false,
+        "finding_codes": [],
+        "fingerprint": null,
+        "guard_path": "",
+        "interfaces_touched": [],
+        "is_seam_ticket": false,
+        "lines_added": [],
+        "matches": [],
+        "ok": true,
+        "operation": "comment",
+        "parent_id": "",
+        "project_cleared": false,
+        "project_id": "",
+        "project_name": "",
+        "refusal": "",
+        "relations_read": false,
+        "route": null,
+        "skipped": [],
+        "state_history": null,
+        "state_history_read": false,
+        "state_history_unread_reason": "",
+        "status": "commented",
+        "team": "Omninode",
+        "ticket_id": "OMN-91001",
+        "ticket_status": "",
+        "ticket_url": "",
+        "title": "",
+        "updated_at": null,
+        "validation_errors": [],
+        "writer_id": ""
+      }
+    },
+    "calls": [
+      [
+        "AddComment",
+        {
+          "input": {
+            "body": "one note",
+            "issueId": "OMN-91001"
+          }
+        }
+      ]
+    ]
+  },
+  "create": {
+    "answer": {
+      "correlation_id": "00000000-0000-0000-0000-000000000001",
+      "idempotency_key": "k-1",
+      "operation": "create",
+      "outcome": "completed",
+      "replayed": false,
+      "requested_by_lane": "lane-a",
+      "requested_by_run": null,
+      "result": {
+        "assignee": "",
+        "assignee_id": "",
+        "attachment_urls": null,
+        "batch": [],
+        "candidate_ids": [],
+        "chain_read": false,
+        "children": null,
+        "cleared_ids": [],
+        "comment_id": "",
+        "contract": null,
+        "contract_completeness": "stub",
+        "description_body": "",
+        "description_sha256_after": "51d5d547f49c0f7229fa7000645a3793919e8e24dc49a562ce3cd634750e03f4",
+        "description_sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dry_run": false,
+        "finding_codes": [],
+        "fingerprint": null,
+        "guard_path": "stand-in",
+        "interfaces_touched": [],
+        "is_seam_ticket": false,
+        "lines_added": [
+          "created-by-lane: lane-a",
+          "",
+          "one description"
+        ],
+        "matches": [],
+        "ok": true,
+        "operation": "create",
+        "parent_id": "",
+        "project_cleared": false,
+        "project_id": "",
+        "project_name": "",
+        "refusal": "",
+        "relations_read": false,
+        "requirement_report": {
+          "closer_holds": [],
+          "counts": null,
+          "report_version": "1.0.0",
+          "requirement_count": null,
+          "requirements": [],
+          "skipped_labels": [],
+          "status": "reader_unavailable",
+          "unavailable_reason": "stand-in"
+        },
+        "route": "free_text",
+        "skipped": [],
+        "state_history": null,
+        "state_history_read": false,
+        "state_history_unread_reason": "",
+        "status": "created",
+        "team": "Omninode",
+        "ticket_id": "OMN-91002",
+        "ticket_status": "",
+        "ticket_url": "https://linear.invalid/OMN-91002",
+        "title": "one title",
+        "updated_at": null,
+        "validation_errors": [],
+        "writer_id": ""
+      }
+    },
+    "calls": [
+      [
+        "GetTeamByName",
+        {
+          "name": "Omninode"
+        }
+      ],
+      [
+        "GetBacklogState",
+        {
+          "teamId": "team-1"
+        }
+      ],
+      [
+        "GetViewer",
+        {}
+      ],
+      [
+        "GetLabel",
+        {
+          "name": "lane-created"
+        }
+      ],
+      [
+        "CreateIssue",
+        {
+          "assigneeId": "user-writer",
+          "description": "created-by-lane: lane-a\n\none description",
+          "labelIds": [
+            "label-1"
+          ],
+          "stateId": "st-backlog",
+          "teamId": "team-1",
+          "title": "one title"
+        }
+      ],
+      [
+        "GetIssueProject",
+        {
+          "id": "OMN-91002"
+        }
+      ]
+    ]
+  },
+  "done": {
+    "answer": {
+      "correlation_id": "00000000-0000-0000-0000-000000000001",
+      "idempotency_key": "k-1",
+      "operation": "transition",
+      "outcome": "completed",
+      "replayed": false,
+      "requested_by_lane": "lane-a",
+      "requested_by_run": null,
+      "result": {
+        "assignee": "",
+        "assignee_id": "",
+        "attachment_urls": null,
+        "batch": [],
+        "candidate_ids": [],
+        "chain_read": false,
+        "children": null,
+        "cleared_ids": [],
+        "comment_id": "",
+        "contract": null,
+        "contract_completeness": "stub",
+        "description_body": "",
+        "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+        "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+        "dry_run": false,
+        "finding_codes": [],
+        "fingerprint": null,
+        "guard_path": "stand-in",
+        "interfaces_touched": [],
+        "is_seam_ticket": false,
+        "lines_added": [],
+        "matches": [],
+        "ok": true,
+        "operation": "transition",
+        "parent_id": "",
+        "project_cleared": false,
+        "project_id": "",
+        "project_name": "",
+        "refusal": "",
+        "relations_read": false,
+        "route": null,
+        "skipped": [],
+        "state_history": null,
+        "state_history_read": false,
+        "state_history_unread_reason": "",
+        "status": "transitioned",
+        "team": "Omninode",
+        "ticket_id": "OMN-91001",
+        "ticket_status": "Done",
+        "ticket_url": "https://linear.invalid/OMN-91001",
+        "title": "",
+        "updated_at": null,
+        "validation_errors": [],
+        "writer_id": ""
+      }
+    },
+    "calls": [
+      [
+        "GetIssue",
+        {
+          "id": "OMN-91001"
+        }
+      ],
+      [
+        "GetIssueTeamState",
+        {
+          "identifier": "OMN-91001",
+          "name": "Done"
+        }
+      ],
+      [
+        "GetIssueTeamState",
+        {
+          "identifier": "OMN-91001",
+          "name": "Done"
+        }
+      ],
+      [
+        "GetIssueStateHistory",
+        {
+          "after": null,
+          "identifier": "OMN-91001"
+        }
+      ],
+      [
+        "GetIssueTeamState",
+        {
+          "identifier": "OMN-91001",
+          "name": "In Review"
+        }
+      ],
+      [
+        "GetWorkflowState",
+        {
+          "id": "st-done"
+        }
+      ],
+      [
+        "GetIssue",
+        {
+          "id": "OMN-91001"
+        }
+      ],
+      [
+        "UpdateIssue",
+        {
+          "id": "OMN-91001",
+          "input": {
+            "stateId": "st-done"
+          }
+        }
+      ],
+      [
+        "GetIssue",
+        {
+          "id": "OMN-91001"
+        }
+      ],
+      [
+        "GetIssueStateHistory",
+        {
+          "after": null,
+          "identifier": "OMN-91001"
+        }
+      ]
+    ]
+  }
+}

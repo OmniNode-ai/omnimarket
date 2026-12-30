@@ -76,6 +76,28 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
+  # the store; the watch ends its run failed without it.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
+  # OMN-28247: whether the watch looks up a listed host unseen inside its window at any age. Absent reads as off.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: look_beyond_window
+    path: look_beyond_window
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
+  # OMN-27211: the lab provers the landing controller runs side by side for one repository; with no record it runs one.
+  - overlay_id: node_pr_landing_lab_prover_effect
+    loader_asserted: false
+    key: provers_per_repo
+    path: provers_per_repo
+    document_model: "omnimarket.models.overlay_documents.model_landing_lab_prover_overlay:ModelLandingLabProverOverlay"
+    first_document: {}
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false
@@ -123,6 +145,14 @@ settable_settings:
     key: question_max_bytes
     path: question_max_bytes
     document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
+  # OMN-28612: whether the lander writes the goal binding of a winning dispatch. Read by
+  # node_pr_landing_orchestrator; unset reads as off.
+  - overlay_id: node_pr_landing_orchestrator_goal_binding
+    loader_asserted: false
+    key: write_goal_binding
+    path: write_goal_binding
+    document_model: "omnimarket.models.overlay_documents.model_pr_landing_goal_binding_overlay:ModelPrLandingGoalBindingOverlay"
     first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
@@ -1477,6 +1507,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
+  # OMN-25856: seconds one dod_verify check command may run, for every run of the verifier (the Done write's included).
+  # With no record the verifier keeps the ceiling the record replaces. The dispatch budget still clamps each check.
+  - overlay_id: dod_verify_check_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyCheckLimits"
+    first_document: {}
+    whole_document: true
   # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
   # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
   - overlay_id: integration_publish_limits
@@ -1704,9 +1743,20 @@ settable_settings:
     key: hosts.{name}.lab_tmp_root
     path: hosts/[name={name}]/lab_tmp_root
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the directory the registry root's omni_worktrees resolves to on a lab host's data drive; the serve unit installer reads it from the host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_worktree_root
+    path: hosts/[name={name}]/lab_worktree_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_cache_root
     path: hosts/[name={name}]/lab_cache_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the size in GiB a lab host's system volume is wanted at. The host installer's system-volume step reads it from the host
+  # row and grows the volume to it; it never shrinks one, so a smaller size than the volume has is refused there.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.system_volume_gib
+    path: hosts/[name={name}]/system_volume_gib
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.

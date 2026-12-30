@@ -18,7 +18,16 @@ download that is run although its sha256 differs; a launcher another tool owns
 being overwritten; and (opt-in, real network) a clean install, reinstall or
 upgrade that leaves anything but onex on PATH, or an
 ``onex update`` that does not move a real install, loses a setting or leaves
-the older dashboard serving.
+the older dashboard serving, or an update and a second ``onex setup`` after which
+
+  L1  a saved key is gone or is another one, or is no longer sent to its server;
+  L2  the models are tried in another order;
+  L3  the dashboard no longer serves the tasks, their steps or the usage of before;
+  L4  the settings that an older release wrote are not read (ONEX_TEST_UPDATE_FROM);
+  L5  the test itself starts from another version than people have today;
+  L6  a settings file or the sign-in is gone or is another one.
+
+An update that stops part way is in tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py.
 
 Amended 2026-12-25 (OMN-26620 AC235): the last lines are "To start:  onex" and the address of the docs.
 """
@@ -29,16 +38,28 @@ import json
 import os
 import re
 import shutil
+import signal
+import sqlite3
 import subprocess
 import tarfile
 import threading
 import tomllib
+import urllib.request
 import zipfile
+from collections.abc import Callable
+from contextlib import suppress
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import (
+    BaseHTTPRequestHandler,
+    SimpleHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 from pathlib import Path
+from typing import Any
+from urllib.parse import quote
 
 import pytest
+from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = REPO_ROOT / "packages" / "omninode-onex"
@@ -557,15 +578,20 @@ def _build_customer_wheel(
     package = root / f"package-{version}"
     package.mkdir()
     (package / "pyproject.toml").write_text(text, encoding="utf-8")
+    _build_wheel(package, wheels, root)
+    return list(tomllib.loads(text)["project"]["dependencies"])
+
+
+def _build_wheel(package: Path, wheels: Path, scratch: Path) -> None:
     built = subprocess.run(
         ["uv", "build", "--wheel", "--out-dir", str(wheels), str(package)],
+        env=os.environ | {"TMPDIR": str(scratch)},
         capture_output=True,
         text=True,
         check=False,
         timeout=600,
     )
     assert built.returncode == 0, built.stderr
-    return list(tomllib.loads(text)["project"]["dependencies"])
 
 
 class _QuietIndex(SimpleHTTPRequestHandler):
@@ -628,13 +654,307 @@ def _store_test_sign_in(tool_python: Path, home: Path, env: dict[str, str]) -> N
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+#: Made up. The server of the test takes any key and writes down which one it got.
+_CONNECTION_KEY = "made-up-key-of-the-connection"
+_PROVIDER_KEY = "made-up-key-of-the-provider"
+#: Neither by name nor as the server lists them, so an order made anew is another one.
+_MODELS = ["zebra-model", "apple-model"]
+#: The tasks that ran, their steps and the usage of the day. The dashboard also serves other
+#: topics about past tasks, such as metering, savings and quality. This test does not read them.
+_DAY_TOTALS = "onex.snapshot.projection.usage-by-model-day.v1"
+#: Each sums the calls of the day. A cost is null when no call had one.
+_TOTALS = (
+    "call_count",
+    "unmeasured_call_count",
+    "input_tokens",
+    "output_tokens",
+    "cost_usd",
+    "measured_cost_usd",
+)
+_DASHBOARD_TOPICS = (
+    "onex.snapshot.projection.delegation.decisions.v1",
+    "onex.snapshot.projection.run-trace.v1",
+    _DAY_TOTALS,
+)
+_ANSWER = (
+    "### ANSWER\nNamed connections bind each endpoint to its own credential and selected "
+    "models. A key is resolved only for its configured server. Separate identities "
+    "prevent one endpoint from overwriting another server's configuration."
+)
+
+_Setup = dict[str, dict[str, Any]]
+
+
+class _ModelServer(BaseHTTPRequestHandler):
+    """A server that speaks the OpenAI API, for a real key check and a real task."""
+
+    asked: list[tuple[str | None, str]]
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+    def _say(self, body: dict[str, Any]) -> None:
+        raw = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:
+        self._say({"object": "list", "data": [{"id": m} for m in sorted(_MODELS)]})
+
+    def do_POST(self) -> None:
+        model = json.loads(self.rfile.read(int(self.headers["Content-Length"])))[
+            "model"
+        ]
+        self.asked.append((self.headers.get("Authorization"), model))
+        message = {"role": "assistant", "content": _ANSWER}
+        self._say(
+            {
+                "id": "made-up",
+                "object": "chat.completion",
+                "model": model,
+                "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 17,
+                    "completion_tokens": 40,
+                    "total_tokens": 57,
+                },
+            }
+        )
+
+
+# Runs in the installed onex's Python: its own store reads the keys, as a task does.
+_READ_KEYS = """
+import asyncio, hashlib, json
+from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+
+async def main():
+    store = LocalByokCredentialStore()
+    keys = {
+        name: hashlib.sha256((await store.get_secret(name)).encode()).hexdigest()
+        for name in await store.list_keys()
+        if name.startswith("cred_")
+    }
+    token = await store.get_secret("setup.dashboard.session")
+    print(json.dumps({"keys": keys, "token": token}))
+
+asyncio.run(main())
+"""
+
+
+def _setup_of(
+    onex_run: Callable[..., subprocess.CompletedProcess[str]],
+    tool_python: Path,
+    env: dict[str, str],
+) -> _Setup:
+    """The saved keys, the model order and the dashboard data, as onex itself gives them."""
+    home = Path(env["HOME"])
+    read = subprocess.run(
+        [str(tool_python), "-c", _READ_KEYS],
+        env=env,
+        cwd=home,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert read.returncode == 0, read.stderr
+    stored = json.loads(read.stdout)
+    listed = onex_run("models", "list", "--json")
+    assert listed.returncode == 0, listed.stderr
+    connected = onex_run("models", "connections", "--json")
+    assert connected.returncode == 0, connected.stderr
+    order = {
+        row["provider"]: row["models"]
+        for row in map(json.loads, listed.stdout.splitlines())
+        if row["models"]
+    } | {
+        row["connection_id"]: row["models"]
+        for row in json.loads(connected.stdout)["connections"]
+    }
+    url = json.loads((home / ".onex" / "dashboard.json").read_text())["url"]
+    rows = {}
+    for topic in _DASHBOARD_TOPICS:
+        request = urllib.request.Request(
+            f"{url}/projection/{quote(topic, safe='')}",
+            headers={"Authorization": f"Bearer {stored['token']}"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            rows[topic] = json.load(answer)["rows"]
+    return {"saved keys": stored["keys"], "model order": order, "dashboard data": rows}
+
+
+def _kept(topic: str, row: dict[str, Any], now: dict[str, Any]) -> bool:
+    """Whether ``now`` still says what ``row`` said. The totals of a day only grow."""
+    if topic != _DAY_TOTALS:
+        return row.items() <= now.items()
+    key = ("tenant_id", "usage_day", "model_id", "cost_tier_name")
+    return all(row[name] == now[name] for name in key) and all(
+        row[name] is None
+        or (now.get(name) is not None and float(row[name]) <= float(now[name]))
+        for name in _TOTALS
+    )
+
+
+def _lost(before: _Setup, after: _Setup) -> list[str]:
+    """What is not as it was. A newer onex may add a row or a field to the dashboard."""
+    lost = [
+        what for what in ("saved keys", "model order") if before[what] != after[what]
+    ]
+    if not all(
+        any(_kept(topic, row, now) for now in after["dashboard data"][topic])
+        for topic, rows in before["dashboard data"].items()
+        for row in rows
+    ):
+        lost.append("dashboard data")
+    return lost
+
+
+#: What each loss looks like in the store of a computer.
+_LOSSES = {
+    "saved keys": "UPDATE local_inference_credentials SET secret_value = 'another key' "
+    "WHERE secret_ref LIKE 'cred_%'",
+    "model order": "UPDATE local_byok_credential_models SET position = -position",
+    "dashboard data": "DELETE FROM delegation_events",
+}
+
+
+def _plant_loss(home: Path, what: str) -> None:
+    store = sqlite3.connect(
+        home / ".omninode" / "delegation" / "delegation.sqlite", timeout=30
+    )
+    with store:
+        assert store.execute(_LOSSES[what]).rowcount > 0, what
+    store.close()
+
+
+def _newest_release(answer: dict[str, Any]) -> str:
+    """The newest release in what PyPI says of a package that people can install today."""
+    offered: list[str] = [
+        version
+        for version, files in answer["releases"].items()
+        if not Version(version).is_prerelease
+        and any(f["packagetype"] == "bdist_wheel" and not f["yanked"] for f in files)
+    ]
+    assert offered, "PyPI names no release that is not yanked"
+    return max(offered, key=Version)
+
+
+def _real_home() -> dict[Path, int | None]:
+    """When the settings of whoever runs this test were last written. None is read."""
+    names = (
+        ".onex/config.yaml",
+        ".onex/credentials.json",
+        ".onex/setup.json",
+        ".omninode/delegation/bifrost_overrides.yaml",
+    )
+    paths = [Path.home() / name for name in names]
+    return {path: path.stat().st_mtime_ns if path.exists() else None for path in paths}
+
+
+def _day_total(calls: int, **other: float | None) -> dict[str, Any]:
+    key = {"tenant_id": "t", "usage_day": "2026-12-29", "model_id": "zebra-model"}
+    tokens = {"input_tokens": 17 * calls, "output_tokens": 40 * calls}
+    costs = {"cost_usd": 0.1 * calls, "measured_cost_usd": 0.1 * (calls - 1)}
+    counts = {"call_count": calls, "unmeasured_call_count": 1}
+    return key | {"cost_tier_name": "cheap_cloud"} | counts | tokens | costs | other
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("what", "now", "lost"),
+    [
+        ("saved keys", {"a": "1", "b": "2"}, []),
+        ("saved keys", {"a": "1", "b": "9"}, ["saved keys"]),
+        ("saved keys", {"a": "1"}, ["saved keys"]),
+        ("model order", {"p": ["y", "x"]}, ["model order"]),
+        ("model order", {}, ["model order"]),
+        ("dashboard data", {"t": [{"id": 2}, {"id": 1, "cost": 5, "new": 0}]}, []),
+        ("dashboard data", {"t": [{"id": 1, "cost": 0}]}, ["dashboard data"]),
+        ("dashboard data", {"t": []}, ["dashboard data"]),
+        # onex setup may test a model again, and that call adds to the day's totals.
+        ("dashboard data", {_DAY_TOTALS: [_day_total(calls=4)]}, []),
+        ("dashboard data", {_DAY_TOTALS: [_day_total(calls=2)]}, ["dashboard data"]),
+        ("dashboard data", {_DAY_TOTALS: []}, ["dashboard data"]),
+        *(
+            (
+                "dashboard data",
+                {_DAY_TOTALS: [_day_total(calls=3, **{name: fell})]},
+                ["dashboard data"],
+            )
+            for name, fell in (
+                ("call_count", 2),
+                ("unmeasured_call_count", 0),
+                ("input_tokens", 50),
+                ("output_tokens", 119),
+                ("cost_usd", 0.2),
+                ("cost_usd", None),
+                ("measured_cost_usd", 0.1),
+                ("measured_cost_usd", None),
+            )
+        ),
+    ],
+)
+def test_the_comparison_of_two_setups_names_each_loss(
+    what: str, now: dict[str, Any], lost: list[str]
+) -> None:
+    """The control of the real update below: a comparison that sees no loss proves none."""
+    before: _Setup = {
+        "saved keys": {"a": "1", "b": "2"},
+        "model order": {"p": ["x", "y"]},
+        "dashboard data": {
+            "t": [{"id": 1, "cost": 5}],
+            _DAY_TOTALS: [_day_total(calls=3)],
+        },
+    }
+    if what == "dashboard data":
+        now = before[what] | now
+    assert _lost(before, before | {what: now}) == lost
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("releases", "newest"),
+    [
+        ({"0.0.9": [False], "0.0.10": [False], "0.0.2": [False]}, "0.0.10"),
+        ({"0.0.9": [False], "0.0.10": [True]}, "0.0.9"),
+        ({"0.0.9": [False], "0.0.10": []}, "0.0.9"),
+        ({"0.0.9": [False], "0.0.10rc1": [False]}, "0.0.9"),
+        ({"0.0.1": [False], "0.0.1.post2": [False]}, "0.0.1.post2"),
+        ({"0.0.9": [True]}, None),
+        ({}, None),
+    ],
+)
+def test_the_real_update_starts_from_the_newest_release_that_is_not_yanked(
+    releases: dict[str, list[bool]], newest: str | None
+) -> None:
+    """L5: a text order, a yanked release or an empty answer would pick a wrong start."""
+    answer = {
+        "releases": {
+            version: [{"packagetype": "bdist_wheel", "yanked": y} for y in yanked]
+            for version, yanked in releases.items()
+        }
+    }
+    if newest is None:
+        with pytest.raises(AssertionError, match="names no release"):
+            _newest_release(answer)
+    else:
+        assert _newest_release(answer) == newest
+
+
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_onex_update_for_real(tmp_path: Path) -> None:
     """Install, then update with the installed ``onex``: real uv, real packages.
 
     Needs ONEX_TEST_ONEX_WHEEL with the omnimarket wheel of this commit beside
-    it. Both customer versions are built here, so nothing collides with PyPI.
+    it, or ``build``, and then the test builds that wheel. ONEX_TEST_UPDATE_FROM names
+    the release on PyPI to start from; ``newest`` reads which one that is from PyPI. A
+    run that must be complete and names none starts from ``newest``. Any other run
+    without it builds the older version here too, on the same omnimarket as the newer
+    one, and shows how onex updates but not that the data of a release is kept.
     ONEX_TEST_EVIDENCE names a file to write what was observed to.
     """
     supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
@@ -642,21 +962,36 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
             pytest.fail("Installer e2e requires ONEX_TEST_ONEX_WHEEL")
         pytest.skip("Installer e2e requires ONEX_TEST_ONEX_WHEEL")
-    (market_wheel,) = Path(supplied).resolve().parent.glob("omnimarket-*.whl")
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    if supplied == "build":
+        _build_wheel(REPO_ROOT, wheels, tmp_path)
+    else:
+        for built in Path(supplied).resolve().parent.glob("omnimarket-*.whl"):
+            shutil.copy2(built, wheels / built.name)
+    (market_wheel,) = wheels.glob("omnimarket-*.whl")
     with zipfile.ZipFile(market_wheel) as archive:
         assert any("node_onex_update_effect/cli.py" in n for n in archive.namelist())
     market = market_wheel.name.split("-")[1]
-    old, new = "0.0.900", "0.0.901"
-    wheels = tmp_path / "wheels"
-    wheels.mkdir()
-    shutil.copy2(market_wheel, wheels / market_wheel.name)
-    _build_customer_wheel(tmp_path, wheels, old, market)
+    released = os.environ.get("ONEX_TEST_UPDATE_FROM")
+    if not released and os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+        released = "newest"
+    if released == "newest":
+        address = "https://pypi.org/pypi/omninode-onex/json"
+        with urllib.request.urlopen(address, timeout=60) as answer:
+            released = _newest_release(json.load(answer))
+    old, new = released or "0.0.900", "0.0.901"
+    real_home = _real_home()
+    if not released:
+        _build_customer_wheel(tmp_path, wheels, old, market)
 
     home = tmp_path / "home"
     home.mkdir()
     # No uv either, so the installer keeps a private one, and under a custom
     # data directory, which the update has to find again.
     data = home / "custom" / "data"
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
     path = os.pathsep.join(
         entry
         for entry in _path_without_onex().split(os.pathsep)
@@ -664,7 +999,9 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
     )
     env = {
         "HOME": str(home),
+        "TMPDIR": str(scratch),
         "XDG_DATA_HOME": str(data),
+        "ONEX_STATE_DIR": str(home / "state"),
         "PATH": path,
         "SHELL": "/bin/bash",
         "ONEX_INSTALL_FIND_LINKS": str(wheels),
@@ -677,12 +1014,12 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
     assert onex.exists(), installed.stderr
     env["PATH"] = f"{onex.parent}{os.pathsep}{path}"
 
-    def onex_run(*args: str) -> subprocess.CompletedProcess[str]:
+    def onex_run(*args: str, key: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(onex), *args],
             env=env,
             cwd=home,
-            stdin=subprocess.DEVNULL,
+            input=key,
             capture_output=True,
             text=True,
             check=False,
@@ -693,22 +1030,53 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         record = home / ".onex" / "dashboard.json"
         return int(json.loads(record.read_text(encoding="utf-8"))["pid"])
 
+    def settings_files() -> dict[str, bytes]:
+        """L6: the settings files and the sign-in, byte for byte."""
+        folder = home / ".onex"
+        files = [*folder.glob("*.y*ml"), folder / "credentials.json"]
+        return {file.name: file.read_bytes() for file in files if file.is_file()}
+
     before_version = onex_run("--version").stdout.strip()
     # Every onex command needs a sign-in (amendment 8), so a stored test
     # sign-in goes into this HOME first, the way onex login stores one.
-    _store_test_sign_in(
-        data / "uv" / "tools" / "omninode-onex" / "bin" / "python", home, env
+    tool_python = data / "uv" / "tools" / "omninode-onex" / "bin" / "python"
+    _store_test_sign_in(tool_python, home, env)
+    asked: list[tuple[str | None, str]] = []
+    models = ThreadingHTTPServer(
+        ("127.0.0.1", 0), type("Models", (_ModelServer,), {"asked": asked})
     )
-    for args in (("local", "init"), ("dashboard", "start")):
-        done = onex_run(*args)
-        assert done.returncode == 0, (args, done.stdout, done.stderr)
+    threading.Thread(target=models.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{models.server_address[1]}"
+    setup: tuple[str, ...] = ("setup", "--no-interactive", "--yes", "--json")
+    setup += ("--workspace", str(home / "work"))
+    choices: tuple[str, ...] = ("--component", "delegation", "--component", "dashboard")
+    choices += ("--connection", "made-up-server", "--provider", "openai_compatible")
+    choices += ("--model", ",".join(_MODELS), "--url", address)
+    added: tuple[str, ...] = ("models", "add", "openai_compatible", "--url", address)
+    added += ("--model", _MODELS[0], "--model", _MODELS[1])
+    task = ("delegate", "Explain why named connections keep endpoints independent.")
     try:
+        for args, key in (
+            (("local", "init"), ""),
+            (("dashboard", "start"), ""),
+            ((*setup, *choices), _CONNECTION_KEY),
+            (added, _PROVIDER_KEY),
+            (task, ""),
+        ):
+            done = onex_run(*args, key=key)
+            assert done.returncode == 0, (args, done.stdout, done.stderr)
+        before = _setup_of(onex_run, tool_python, env)
+        assert len(set(before["saved keys"].values())) == 2, before["saved keys"]
+        assert before["model order"] == {
+            "openai_compatible": _MODELS,
+            "made-up-server": _MODELS,
+        }
+        assert all(before["dashboard data"].values()), before["dashboard data"]
         old_pid = dashboard_pid()
         settings = home / ".onex" / "w1-setting.yaml"
         settings.write_text("kept: true\n", encoding="utf-8")
-        kept = {
-            path_.name: path_.read_bytes() for path_ in (home / ".onex").glob("*.y*ml")
-        }
+        kept = settings_files()
+        assert {"config.yaml", "credentials.json", settings.name} <= set(kept)
 
         requires = _build_customer_wheel(tmp_path, wheels, new, market)
         package = tmp_path / "index" / "omninode-onex"
@@ -746,11 +1114,34 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         new_pid = dashboard_pid()
         assert new_pid != old_pid
         assert onex_run("dashboard", "status").returncode == 0
-        assert {
-            path_.name: path_.read_bytes() for path_ in (home / ".onex").glob("*.y*ml")
-        } == kept
+        assert settings_files() == kept
+
+        repeated = onex_run(*setup)
+        assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+        after = _setup_of(onex_run, tool_python, env)
+        assert _lost(before, after) == []
+        assert settings_files() == kept
+        # Each of the two keys still goes to its server.
+        for args, key in (
+            (task, _CONNECTION_KEY),
+            (("models", "test", "openai_compatible", "--json"), _PROVIDER_KEY),
+        ):
+            done = onex_run(*args)
+            assert done.returncode == 0, (args, done.stdout, done.stderr)
+            assert asked[-1] == (f"Bearer {key}", _MODELS[0])
+        # The control: each loss, planted in this same setup, is seen.
+        for number, what in enumerate(_LOSSES, start=1):
+            _plant_loss(home, what)
+            seen = _lost(before, _setup_of(onex_run, tool_python, env))
+            assert seen == list(_LOSSES)[:number]
+        assert _real_home() == real_home
     finally:
-        onex_run("dashboard", "stop")
+        models.shutdown()
+        models.server_close()
+        if onex_run("dashboard", "stop").returncode:
+            with suppress(OSError, ValueError):
+                os.kill(dashboard_pid(), signal.SIGTERM)
+        shutil.rmtree(wheels)
 
     evidence = os.environ.get("ONEX_TEST_EVIDENCE")
     if evidence:
@@ -762,6 +1153,13 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
                     "dashboard_pid_before": old_pid,
                     "dashboard_pid_after": new_pid,
                     "settings_files_unchanged": sorted(kept),
+                    "saved_keys_unchanged": sorted(after["saved keys"]),
+                    "model_order_unchanged": after["model order"],
+                    "dashboard_rows_unchanged": {
+                        topic: len(rows)
+                        for topic, rows in before["dashboard data"].items()
+                    },
+                    "planted_losses_seen": list(_LOSSES),
                     "update_output": updated.stdout.splitlines(),
                     "second_run_output": again.stdout.splitlines(),
                     "omnimarket_wheel": market_wheel.name,
