@@ -59,6 +59,13 @@ path_triggered_selected_paths:
       - src/omnimarket/nodes/*/contract.yaml
     selected_paths:
       - tests/test_market_node_runtime_dogfood.py
+  # OMN-28559: a node writer must carry its source coordinates; a changed node contract or handler
+  # can add one. Its own entry: the inventory test above is picked by contracts alone.
+  - changed_globs:
+      - src/omnimarket/nodes/*/contract.yaml
+      - src/omnimarket/nodes/*/handlers/*.py
+    selected_paths:
+      - tests/test_omn18905_writers_carry_source_coordinates.py
   - changed_globs:
       - src/omnimarket/nodes/node_test_selection_selector_compute/policy.yaml
     selected_paths:
