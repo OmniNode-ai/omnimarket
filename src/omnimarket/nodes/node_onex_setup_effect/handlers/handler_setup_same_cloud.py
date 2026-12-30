@@ -36,7 +36,7 @@ class HandlerSetupSameCloud:
         tenant: str | None = None,
     ) -> tuple[str, SecretStr, Any] | None:
         """The signed-in gateway that gets the key, as ``read`` finds it; None for the
-        bus, which ``--host`` and ``--store central`` keep to and which needs a tenant.
+        bus, which ``--host`` and ``--store central`` keep to.
         ``refuse`` ends the command for a ``provider`` that onex does not offer: first,
         so that the person hears that reason and not one about the sign-in.
 
@@ -47,11 +47,6 @@ class HandlerSetupSameCloud:
         too."""
         refuse(f"llm.{provider}.api_key")
         signed_in = read() if host is None and store_choice == "local" else None
-        if expected is None and signed_in is None and tenant is None:
-            raise click.ClickException(
-                "--tenant is required unless this machine is signed in to a gateway "
-                "(run 'onex cloud login'); nothing was stored."
-            )
         if expected is None and (tenant is None or signed_in is None):
             return signed_in
         try:

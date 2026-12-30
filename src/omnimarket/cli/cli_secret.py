@@ -461,9 +461,12 @@ def register_tenant_key(
     signed_in = _key_cloud(
         provider, _signed_in_gateway, host, store_choice, expect_cloud, tenant
     )
+    if signed_in is None and tenant is None:
+        raise click.ClickException(
+            "--tenant is required unless this machine is signed in to a gateway (run 'onex cloud login'); nothing was stored."
+        )
     bound_host = _resolve_bound_host(host)
-    value = _read_value(f"llm.{provider}.api_key")
-    if not value:
+    if not (value := _read_value(f"llm.{provider}.api_key")):
         raise click.ClickException("no value was read from stdin; nothing was stored.")
     if signed_in is not None:
         with refusals_as_click_messages():
@@ -484,7 +487,8 @@ def register_tenant_key(
                 )
             )
         return
-    assert tenant is not None  # refused above when not signed in
+    if tenant is None:  # unreachable: refused above when not signed in
+        raise click.ClickException("--tenant is required; nothing was stored.")
     with refusals_as_click_messages():
         request = ModelInferenceCredentialCreateRequest(
             name=name if name is not None else provider,
@@ -802,9 +806,7 @@ def check_captured(reference: str, accessor: str) -> None:
 # ``onex secret`` above: the key is stored by store_secret_value, and status and
 # the pinned test delegation are node_model_setup_effect's.
 # ---------------------------------------------------------------------------
-
 _MODEL_LABELS = provider_labels.MODEL_LABELS
-_LABEL_WIDTH = provider_labels.LABEL_WIDTH
 
 
 def _model_handler() -> HandlerModelSetup:
@@ -975,7 +977,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
         if as_json:
             click.echo(row.model_dump_json())
             continue
-        label = f"{_MODEL_LABELS[row.provider]:<{_LABEL_WIDTH}}"
+        label = f"{_MODEL_LABELS[row.provider]:<{provider_labels.LABEL_WIDTH}}"
         if row.provider in provider_labels.RETIRED_PROVIDERS:
             click.echo(f"{label} no longer offered{models_text(row)}")
             continue
