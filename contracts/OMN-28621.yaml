@@ -169,6 +169,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_record_can_start_from_nothing.py -q --no-cov -n 0 -p no:randomly -k record_can_start_from_nothing
         cwd: .
+  - id: dod-omn28621-record-is-only-begun
+    description: >-
+      A whole-document row added for a first write never replaces a record: the settings command refuses it, names the
+      key rows and changes nothing, also for a record left by removals and for the second of two first writes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_record_can_start_from_nothing.py -q --no-cov -n 0 -p no:randomly -k "never_replaces_one or only_begin or cleared_record or two_start_together or exactly_once"
+        cwd: .
   - id: dod-omn28621-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
