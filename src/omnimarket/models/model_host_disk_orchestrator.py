@@ -124,6 +124,18 @@ class EnumHostDiskRunOutcome(StrEnum):
     POLICY_REFUSED = "policy_refused"
 
 
+class ModelHostDiskPassOutcome(_Frozen):
+    """One host's pass under the fill rule (OMN-28167): folders attempted, done and failed, and what was freed."""
+
+    host_name: NonEmptyStr
+    used_fraction: float = Field(ge=0)
+    attempted: int = Field(ge=0)
+    done: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    freed_bytes: int = Field(ge=0)
+    status: Literal["done", "failed"]
+
+
 class ModelHostDiskRunCompleted(_Frozen):
     """The run record the projection keeps: reading, decision, command and result."""
 
@@ -138,6 +150,7 @@ class ModelHostDiskRunCompleted(_Frozen):
     commands: tuple[ModelHostDiskEvictRequested, ...] = ()
     results: tuple[ModelHostDiskCommandOutcome, ...] = ()
     alarms_sent: tuple[ModelHostDiskAlarm, ...] = ()
+    passes: tuple[ModelHostDiskPassOutcome, ...] = ()
     detail: str = ""
 
 
@@ -164,6 +177,7 @@ __all__: list[str] = [
     "ModelHostDiskEvictRequested",
     "ModelHostDiskLowReported",
     "ModelHostDiskOrchestratorOverlay",
+    "ModelHostDiskPassOutcome",
     "ModelHostDiskReadingSummary",
     "ModelHostDiskRunCompleted",
     "run_outcome",

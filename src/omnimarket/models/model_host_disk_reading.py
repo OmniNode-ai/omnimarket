@@ -63,6 +63,9 @@ class ModelDiskGroup(_Frozen):
     oldest_use_age_seconds: int | None = Field(ge=0, default=None)
     held_copies: int = Field(ge=0)
     owners: tuple[str, ...] = ()
+    #: True: the folder holds uncommitted or unpushed own work. False: it was checked and holds none. None: not
+    #: checked, and the fill rule never takes a folder that was not checked (OMN-28167). Left off the wire when None.
+    own_work: bool | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ModelDiskClassReading(_Frozen):
@@ -112,6 +115,8 @@ class ModelHostDiskRead(_Frozen):
     read_at: datetime
     volumes: tuple[ModelHostDiskVolume, ...] = Field(min_length=1)
     classes: tuple[ModelDiskClassReading, ...] = Field(min_length=1)
+    #: Job names and run ids the reader knows to have ended. A job not named here has not ended (OMN-28167).
+    ended_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class ModelHostDiskReadFailed(_Frozen):

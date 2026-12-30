@@ -15,17 +15,20 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 description: >
   Pure decision of host disk hygiene: for each host's newest reading and the policy, one typed eviction command per
   host and class (naming its reason: age past keep days, class over its cap, host under its floor, each target
   carrying its own) and one alarm per host under its floor, with a stale reading, or with none. Never evicts the
-  newest revision of a package or a revision a live lane holds. Deterministic in any input order.
+  newest revision of a package or a revision a live lane holds. With the policy's fill rule set, the folder classes it
+  names are decided by how full the volume is: an ended job's folders at any fill, then the oldest others while over the
+  start mark, never one in use, with own work or unchecked, kept, or of a job not reported ended. Deterministic in any
+  input order.
 input_model:
   name: "ModelHostDiskDecisionRequest"
   module: "omnimarket.models.model_host_disk_decision"
