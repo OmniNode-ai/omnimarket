@@ -24,10 +24,10 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
-    _gh_json,
     _required_check_names_from_classic,
     _required_check_names_from_rules,
 )
+from tests.ci.ruleset_gh_read import gh_json
 
 pytestmark = pytest.mark.unit
 
@@ -63,7 +63,7 @@ def _read(path: str) -> Any:
     every pull request red, so there the same evaluators run over the payloads
     recorded in ``SNAPSHOT_PATH``. Any other failure of a live read fails.
     """
-    data, detail = _gh_json(["gh", "api", path], GH_TIMEOUT_S)
+    data, detail = gh_json(["gh", "api", path], GH_TIMEOUT_S)
     if data is not None:
         return data
     if not any(marker in detail for marker in UNAUTHENTICATED_MARKERS):

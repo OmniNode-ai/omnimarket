@@ -68,6 +68,9 @@ from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
 from tests.nodes.node_github_repo_gateway_effect.test_github_repo_gateway_scm_reads import (
     SCM_READ_RESULT_MODELS,
 )
+from tests.nodes.node_github_repo_gateway_effect.test_omn_21146_close_path_reads import (
+    CLOSE_PATH_READ_RESULT_MODELS,
+)
 
 _REPO = "OmniNode-ai/omnimarket"
 _PR = 1683
@@ -246,7 +249,11 @@ def test_protocol_a_covers_every_operation() -> None:
     The OMN-20912 reads are proven on the recorded fake in
     test_github_repo_gateway_scm_reads.py; their map joins this one here.
     """
-    covered = set(_EXPECTED_MODEL) | set(SCM_READ_RESULT_MODELS)
+    covered = (
+        set(_EXPECTED_MODEL)
+        | set(SCM_READ_RESULT_MODELS)
+        | set(CLOSE_PATH_READ_RESULT_MODELS)
+    )
     assert covered == set(EnumGithubGatewayOperation)
     assert not set(_EXPECTED_MODEL) & set(SCM_READ_RESULT_MODELS)
 

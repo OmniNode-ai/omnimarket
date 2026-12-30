@@ -1012,21 +1012,6 @@ entries:
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
     rule: subprocess_execution
     text: import of subprocess
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py
     rule: clock
     text: datetime.now(...)

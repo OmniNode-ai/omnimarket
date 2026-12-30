@@ -645,7 +645,7 @@ src/omnimarket/nodes/node_dod_closeout_sweep_compute/runtime_dod_closeout_sweep.
 src/omnimarket/nodes/node_dod_criteria_check_effect/handlers/handler_dod_criteria_check.py 4
 src/omnimarket/nodes/node_dod_sweep_orchestrator/handlers/handler_dod_sweep_orchestrator.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py 2
-src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 8
+src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 7
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify_on_merge.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py 5

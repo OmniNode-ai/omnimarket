@@ -42,7 +42,9 @@ description: >
   operation (pr_status, ci_checks, open_prs_list, branch_protection,
   review_gate, merge_commit_sha, ticket_ref, workflow_runs, run_jobs,
   job_log_tail, job_log_fill, artifacts, pr_text, releases, pr_heads, commit_check_runs,
-  merged_pr, pr_review_threads, open_pr_facts, code_scanning_alerts) and returns a small typed object
+  merged_pr, pr_review_threads, open_pr_facts, code_scanning_alerts, pr_head_facts,
+  pr_files, commit_parents, merged_pr_search, required_contexts, commit_check_rollup,
+  check_run_annotations) and returns a small typed object
   so callers replace raw `gh pr checks/view --json`, `gh run list/view`, job
   log reads, `gh run download`, `gh release list`, commit check-run reads,
   PR state/head/merge detail reads, and a PR's review threads with their
@@ -132,6 +134,22 @@ operations:
     description: "Request ModelGithubGatewayRequest with head_sha, result ModelCommitStatusesResult (id, context, state, target_url per status, newest first); replaces gh api repos/<r>/commits/<sha>/statuses."
   - name: merged_pr
     description: "Request ModelGithubGatewayRequest, result ModelMergedPrResult; replaces gh pr view --json state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName."
+
+  # OMN-21146: the ticket node's close-path reads (node_dod_verify).
+  - name: pr_head_facts
+    description: "Request ModelGithubGatewayRequest, result ModelPrHeadFactsResult; replaces gh api repos/<r>/pulls/<n> for head, author, labels and title."
+  - name: pr_files
+    description: "Request ModelGithubGatewayRequest, result ModelPrFilesResult; replaces gh api repos/<r>/pulls/<n>/files."
+  - name: commit_parents
+    description: "Request ModelGithubGatewayRequest with head_sha, result ModelCommitParentsResult; replaces gh api repos/<r>/commits/<sha> for parents."
+  - name: merged_pr_search
+    description: "Request ModelGithubGatewayRequest with ticket_id, result ModelMergedPrSearchResult; replaces gh pr list --search <ticket> --state merged."
+  - name: required_contexts
+    description: "Request ModelGithubGatewayRequest with branch, result ModelRequiredContextsResult; replaces gh api branches/<b>/protection/required_status_checks and rules/branches/<b>."
+  - name: commit_check_rollup
+    description: "Request ModelGithubGatewayRequest with head_sha, result ModelCommitCheckRollupResult; replaces gh api commits/<sha>/check-suites and check-runs."
+  - name: check_run_annotations
+    description: "Request ModelGithubGatewayRequest with check_run_id, result ModelCheckRunAnnotationsResult; replaces gh api check-runs/<id>/annotations."
 
   # A PR's review threads: ids, path, line and resolved state, which only
   # GraphQL reports. The id a reply to a thread names is root_comment_id.
