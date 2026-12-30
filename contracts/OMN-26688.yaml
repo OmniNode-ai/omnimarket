@@ -12,6 +12,7 @@ delivers:
 - AC7
 - AC8
 - AC10
+- AC11
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,6 +36,8 @@ requirements:
     statement: 'AC8: each request, from this computer and in the cloud, has only the fields that the provider''s page allows for that model. Falsifier: tests/unit/delegation/test_provider_request_fields_omn26688.py on the recorded requests, red on the code before the change'
   - id: AC10
     statement: 'AC10: a Claude task in the cloud is sent in the format of Anthropic, and its answer is read. Falsifier: tests/unit/delegation/test_claude_in_the_cloud_omn26688.py on a server that answers as Anthropic does, red on the code before the change'
+  - id: AC11
+    statement: 'AC11: an answer that was cut, refused or broken off is never given as finished, in the cloud and on this computer. Falsifier: tests/unit/delegation/test_cut_and_failed_answers_omn26688.py on the end words of the providers, red on the code before the change'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
@@ -93,6 +96,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac11-half-answers
+  description: 'Real cloud and local runs against a server on the same machine that breaks off, cuts or refuses its answer. At the merge base half a text is given as the answer, so this item fails there.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'

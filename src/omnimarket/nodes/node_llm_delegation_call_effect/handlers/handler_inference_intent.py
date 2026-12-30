@@ -45,7 +45,11 @@ from omnibase_core.models.delegation.wire import (
 )
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
@@ -493,7 +497,9 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
     return {} if charge is None else {"provider_reported_cost_usd": charge}
 
 
-def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
+def _finish_reason_fields(
+    reason: EnumProviderFinishReason, word: str
+) -> dict[str, Any]:
     """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
 
     OMN-27474 AC39: this boundary reads the provider's ``finish_reason`` (to refuse a
@@ -506,6 +512,10 @@ def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
         return {}
     if reason is EnumProviderFinishReason.ABSENT:
         return {}
+    if reason is EnumProviderFinishReason.UNRECOGNISED:
+        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it.
+        logger.warning("unknown end word from a provider: %s", word)
+        return {"finish_reason": word or reason.value}
     return {"finish_reason": reason.value}
 
 
@@ -680,7 +690,9 @@ def _native_answer_as_chat(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
     reading = anthropic_messages.parse_messages_response({**body, "content": content})
     if reading is None:
         return body, "content"
-    finish_reason = reading.stop_reason.to_finish_reason().value
+    end = reading.stop_reason.to_finish_reason()
+    known = end is not EnumProviderFinishReason.UNRECOGNISED
+    finish_reason = end.value if known else body.get("stop_reason")
     chat = {
         "id": body.get("id"),
         "model": reading.served_model,
@@ -1557,7 +1569,10 @@ class HandlerInferenceIntent:
         # non-retryable marker set carries the second one's exact wording, so
         # reporting the second for the first turns a transient outage into a
         # terminal refusal (live: correlation c1838c39, 2026-09-12T19:11:59Z).
-        provider_error = provider_error_from_body(data)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        provider_error = provider_error_from_body(data) or provider_error_from_body(
+            next(iter(data.get("choices") or ()), None)
+        )
         if provider_error is not None:
             raise InferenceUsageError(
                 # OMN-28736: a server can repeat the key, whatever form it has.
@@ -1579,6 +1594,17 @@ class HandlerInferenceIntent:
 
         choice = choices[0]
         finish_reason = finish_reason_from_choice(choice)
+        broken = finish_reason is EnumProviderFinishReason.ERROR or choice.get("error")
+        if broken or finish_reason is EnumProviderFinishReason.CONTENT_FILTER:
+            raise InferenceUsageError(
+                BROKEN_OFF_MESSAGE if broken else REFUSED_BY_PROVIDER_MESSAGE,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                failure_class=EnumDelegationFailureClass.MODEL_UNAVAILABLE
+                if broken
+                else None,
+            )
         # OMN-18278: the comparison and the refusal message both live in
         # ``omnimarket.inference.provider_finish_reason`` now. This handler and
         # ``HandlerLlmDelegationCall`` are the two effect boundaries that read a
@@ -1643,7 +1669,10 @@ class HandlerInferenceIntent:
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
             **_reported_charge_fields(data),
-            **_finish_reason_fields(finish_reason),
+            **_finish_reason_fields(
+                finish_reason,
+                scrub_secrets(str(choice.get("finish_reason")), sent_keys)[:64],
+            ),
         )
 
 

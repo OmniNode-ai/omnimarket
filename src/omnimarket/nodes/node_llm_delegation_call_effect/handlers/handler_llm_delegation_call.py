@@ -43,7 +43,11 @@ from omnimarket.delegation.reasoning_preamble import strip_leading_inline_reason
 from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
@@ -82,7 +86,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
     record_local_byok_model,
     resolve_local_byok_model_chooser,
 )
-from omnimarket.inference.provider_finish_reason import finish_reason_from_choice
+from omnimarket.inference.provider_finish_reason import (
+    finish_reason_from_choice,
+)
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
     observe_failed_call,
@@ -702,6 +708,47 @@ def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
         if row.get("backend_id") == request.provider:
             return str(row.get("provider") or "") or None
     return None
+
+
+def _as_it_ended(
+    request: ModelLlmDelegationCallRequest,
+    result: ModelLlmDelegationCallResult,
+    choice: dict[str, Any],
+    sent_keys: tuple[str, ...],
+) -> ModelLlmDelegationCallResult:
+    """``result``, or a failure when the provider broke off or refused (OMN-26688 AC11).
+
+    The tokens and the cost stay, because the call was paid. A cut answer is left to the
+    quality gate, as before. An end word that is not known changes nothing and is logged.
+    A review (OMN-20910) gets a refusal typed and judges it itself.
+    """
+    end = result.finish_reason
+    if end is EnumProviderFinishReason.UNRECOGNISED:
+        word = choice.get("finish_reason") or choice.get("stop_reason")
+        logger.warning(
+            "unknown end word from %s for %s: %s",
+            request.provider,
+            request.model_id,
+            scrub_secrets(str(word), sent_keys)[:64],
+        )
+    if end is EnumProviderFinishReason.ERROR or choice.get("error"):
+        failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        message = BROKEN_OFF_MESSAGE
+    elif end is EnumProviderFinishReason.CONTENT_FILTER and request.review is None:
+        failure = EnumDelegationFailureClass.UNKNOWN
+        message = REFUSED_BY_PROVIDER_MESSAGE
+    else:
+        return result
+    return result.model_copy(
+        update={
+            "success": False,
+            "failure_class": failure,
+            "error_message": message,
+            "content": "",
+            "raw_response": None,
+            "quality_gate_passed": False,
+        }
+    )
 
 
 class HandlerLlmDelegationCall:
@@ -1702,7 +1749,11 @@ class HandlerLlmDelegationCall:
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
         # OMN-28736: a server can repeat the key, whatever form it has.
         sent_keys = secrets_from_headers(outbound_headers)
-        provider_error = provider_error_from_body(response_json)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        first = next(iter(response_json.get("choices") or ()), None)
+        provider_error = provider_error_from_body(
+            response_json
+        ) or provider_error_from_body(first)
         if provider_error is not None:
             error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
@@ -1740,8 +1791,13 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
             )
-            return native_result.model_copy(
-                update={"inference_posts": inference_posts[0]}
+            return _as_it_ended(
+                request,
+                native_result.model_copy(
+                    update={"inference_posts": inference_posts[0]}
+                ),
+                response_json,
+                sent_keys,
             )
 
         choices = response_json.get("choices") or []
@@ -1858,7 +1914,7 @@ class HandlerLlmDelegationCall:
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
-        return result
+        return _as_it_ended(request, result, choices[0], sent_keys)
 
     def _finish_native_call(
         self,
