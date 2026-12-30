@@ -321,14 +321,19 @@ class HandlerRetentionEffects:
             reason = verdict.reason or "delete-disabled"
             return cls._answer(request, archive, ctx, reason, first)
         cls._keep_archive(request, root, archive, first)
+        proven = cls._prove_archive(decide, request, archive, first)
+        # Read again only now: the proof takes long, and whatever entered or
+        # changed the folder during it must be in the reading that is compared.
         second = cls._pass(decide, request, run, ctx, archive)
         recheck: str | None = None
         if first["state"] is not None and second["state"] is not None:
             recheck = decide.readings_differ(first["state"], second["state"])
+        if set(second.get("needed", ())) - set(first.get("needed", ())):
+            # The proven archive does not hold a commit this reading needs.
+            recheck = "changed-between-readings"
         findings = second["findings"]._replace(recheck=recheck)
         verdict = decide.handle(findings)
         if verdict.goes:
-            proven = cls._prove_archive(decide, request, archive, second)
             verdict = decide.handle(findings._replace(archive=proven))
         if not verdict.goes:
             return cls._answer(request, archive, ctx, verdict.reason, second)

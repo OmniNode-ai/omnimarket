@@ -67,6 +67,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect -q -k "run_folder_kept_on_every_answer or run_folder_kept_when_no_copy" --no-cov
         cwd: .
+  - id: dod-omn28741-end-lines
+    description: "A failed reading, another lane's or run's closing row, an unsynced archive folder and a change during the archive proof each keep the folder or turn the check red. Proposed binding, not yet accepted by a second worker."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_run_folder_end_lines.py -q --no-cov
+        cwd: .
   - id: dod-omn28741-integration-proof
     description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
