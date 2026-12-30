@@ -51,6 +51,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27684-pass-calls-heal"
+    description: >-
+      Runs the tests of the landing pass calling the heal node: the pass's contract names the heal step after the
+      controller tick; the step starts one repair run at a time, which pushes nothing while the push switch is off,
+      picks only our own green conflicted changes that no hold, live lane, PR claim or worker lease covers, and reads
+      all of that again right before a push. At the merge base the step does not exist and the tests fail.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_landing_contract_heal_step.py tests/nodes/node_pr_landing_heal_effect/test_cheal_pass_step.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27684-act-inventory-row"
     description: >-
       Runs the act inventory test, which fails when the contract_heal row does not read ported with its node, or a

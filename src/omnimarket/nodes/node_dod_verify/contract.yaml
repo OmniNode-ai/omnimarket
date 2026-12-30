@@ -63,6 +63,20 @@ check_ceiling:
     module: omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling
     class: HandlerCheckCeiling
 
+# OMN-25856: a command check over a tree mounted read-only runs in a writable throwaway
+# clone of it at its HEAD, removed afterwards. Such a tree whose HEAD is not on the
+# repository's default branch is refused by name and its command is not run.
+check_tree:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_check_tree
+    class: HandlerCheckTree
+
+# The merged-change replay (OMN-20917). Its tree materialising also makes the copy above.
+occ_replay:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay
+    class: HandlerOccReplay
+
 # OMN-28460: a command check that needs one of these programs on a host that has
 # none is recorded as not run (cause tool_not_available), not failed. The names are
 # the external programs seen as the first word of a command check in the

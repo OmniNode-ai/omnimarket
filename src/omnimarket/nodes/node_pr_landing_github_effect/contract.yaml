@@ -45,7 +45,10 @@ name: node_pr_landing_github_effect
 #
 # 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
 # landing_gate_facts and state_io blocks, including on recovered commands.
-contract_version: {major: 1, minor: 7, patch: 0}
+# 1.8.0 (OMN-28609): an arm may carry window_number, dispatch_id and grant_revision;
+# the stored setting landing_window closes every other write. The grant is its part
+# `grant`, named by the document's revision. No grant rows are read.
+contract_version: {major: 1, minor: 8, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -137,6 +140,46 @@ modes:
 check_run_evidence:
   publish_started_at: false
 
+# The one-target window (OMN-28609). Off unless the settings store holds an
+# active record; no value of it lives here. While active or unreadable, an
+# enforced write without a window number is refused.
+settings:
+  landing_window:
+    overlay_id: landing_window
+    fields:
+      active: {type: boolean, unit: none}
+      store_connect_timeout_seconds: {type: integer, unit: seconds}
+      grant: {type: object, unit: none}
+
+# Which merges this node sends, read from this contract alone. It governs every
+# operation that merges or lets GitHub merge later (arm_auto_merge, enqueue, and
+# any operation added later until it is listed as not). windowed: only a
+# numbered window command with an active, strictly read record whose grant names
+# it, asked at the entry and again after the guarded write that notes the
+# request may be sent; any other word, or none, counts as windowed. ordinary:
+# an active window still binds. Between the last look and the request itself
+# a rest remains that no program here can close.
+landing_config:
+  merge_lane: windowed
+  last_look:
+    description: >-
+      The effect calls this pure handler with the two admissions, the workflow versions, the sending identity's
+      quota and the final window read. Its first refusal withholds the squash.
+    handler:
+      name: HandlerPrLandingLastLook
+      module: omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github
+    input_model: omnimarket.nodes.node_pr_landing_github_effect.models.model_pr_landing_last_look.ModelPrLandingLastLookRequest
+    output_model: omnimarket.nodes.node_pr_landing_github_effect.models.model_pr_landing_last_look.ModelPrLandingLastLookResult
+
+# The window row, its kept copies and dispatch records live in the conditional-row
+# table omnibase_infra already ships; the "may be sent" mark is one transaction
+# with the version of the landing workflow's own row.
+window_store:
+  schema: public
+  table: floor_fill_state
+  workflow_table: pr_landing_workflow_state
+  workflow_key_column: landing_key
+
 quota_floor:
   # Quota is read only from response headers (x-ratelimit-*), never from the
   # rate_limit endpoint. A call whose resource's last remaining count is under
@@ -168,7 +211,7 @@ runtime_lanes:
 env_dependencies:
   OMNIBASE_INFRA_DB_URL:
     required: true
-    description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue."
+    description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue; with landing_window active, also read and conditionally write the window's rows."
   OMNINODE_INTERNAL_DB_URL:
     required: true
     description: "Read-only projection connection for HOLD rows and lab proof. Without it the effect withholds arm, merge and enqueue."

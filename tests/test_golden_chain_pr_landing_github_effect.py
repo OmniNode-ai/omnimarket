@@ -38,6 +38,9 @@ from omnimarket.events.topics import (
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
 )
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github as handler_module,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
     EnumPrLandingGithubMode,
@@ -49,6 +52,13 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
 )
+
+
+@pytest.fixture(autouse=True)
+def _ordinary_merge_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These arm and enqueue on the ordinary road; the contract ships ``windowed``."""
+    monkeypatch.setattr(handler_module, "read_merge_lane", lambda: "ordinary")
+
 
 pytestmark = pytest.mark.unit
 

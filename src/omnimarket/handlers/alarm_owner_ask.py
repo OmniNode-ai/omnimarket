@@ -53,6 +53,7 @@ class AlarmOwners:
     conditions: frozenset[str]
     owner_required_after_hours: float
     redispatch_after_hours: float
+    once_per_window: frozenset[str] = frozenset()
 
     def owner(
         self,
