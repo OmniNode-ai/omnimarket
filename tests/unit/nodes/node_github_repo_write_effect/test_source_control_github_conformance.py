@@ -266,7 +266,7 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
                     head="branch-4000",
                     base="dev",
                     body="b",
-                    draft=False,
+                    draft=True,
                 ),
                 _ok(created, status=201),
             ),

@@ -158,7 +158,7 @@ class _Github:
             head="lane",
             base="dev",
             body="",
-            draft=False,
+            draft=True,
         )
         self.created += 1
         return _ok({"number": 42}, 201)
