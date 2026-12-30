@@ -221,7 +221,7 @@ _LETTERS = re.compile(r"[rbfuRBFU]{1,2}(?=[\"'])")
 _BROKEN = re.compile(r"[^\s\\]\\$")
 #: Before a quote that opens a piece of the value, or a text that holds it.
 _OPENS_A_PIECE = re.compile(
-    r"(?:^|[=:(\[{+?|.]|\breturn|^\s{0,40}-)\s{0,40}[rbfuRBFU]{0,2}$"
+    r"(?:\A|[=:(\[{+?|.]|\breturn|\A\s{0,40}-)\s{0,40}[rbfuRBFU]{0,2}$"
 )
 #: An apostrophe, as in ``it's``. A letter alone may also be the mark of a text.
 _IN_A_WORD = re.compile(r"(?<=\w)(?<!\b[rbfuRBFU])(?<!\b[rbfuRBFU]{2})'")
