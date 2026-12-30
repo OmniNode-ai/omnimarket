@@ -65,6 +65,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
 from tests.helpers.isolated_schema_sql import for_isolated_schema
+from tests.nodes.scratch_identity_postgres import server_or_scratch_dsn
 
 _MIGRATIONS_DIR = (
     Path(__file__).resolve().parents[1]
@@ -111,7 +112,14 @@ HOUSE_TENANT = "9c2e7d3f-1a5b-4d64-9a1f-4c9a2c0b8d12"
 LOCAL_INSTALL_TENANT = "b3a8e4d0-2c6d-4e75-8b20-5dab3d1c9e23"
 
 
+_resolved_dsn: str | None = None
+
+
 def _base_dsn() -> str:
+    return _resolved_dsn or _server_dsn()
+
+
+def _server_dsn() -> str:
     password = os.environ.get(
         "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD", "")
     )
@@ -122,26 +130,21 @@ def _base_dsn() -> str:
     return f"postgresql://{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{db}"
 
 
-async def _connect_or_skip() -> asyncpg.Connection:
-    password = os.environ.get(
+async def _connect() -> asyncpg.Connection:
+    """The provisioned server, else a throwaway one; with neither the run is not run, never passed."""
+    global _resolved_dsn
+    provisioned = os.environ.get(
         "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD", "")
     )
-    if not password:
-        pytest.skip(
-            "POSTGRES_PASSWORD not set -- skipping OMN-16316 real-Postgres "
-            "tenant-credentials write-path proof"
-        )
-    try:
-        return await asyncpg.connect(_base_dsn())
-    except (OSError, asyncpg.PostgresError) as exc:  # pragma: no cover - infra
-        pytest.skip(f"no reachable Postgres for OMN-16316 write-path proof: {exc}")
+    _resolved_dsn = await server_or_scratch_dsn(_server_dsn() if provisioned else None)
+    return await asyncpg.connect(_resolved_dsn)
 
 
 @asynccontextmanager
 async def _provisioned_runner() -> AsyncIterator[
     tuple[HandlerTenantCredentialsProjectionRunner, asyncpg.Connection, str]
 ]:
-    admin_conn = await _connect_or_skip()
+    admin_conn = await _connect()
     schema = f"omn16316_{uuid4().hex[:16]}"
     pool: asyncpg.Pool | None = None
     try:
