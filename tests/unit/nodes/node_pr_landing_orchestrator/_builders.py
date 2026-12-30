@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -17,9 +17,6 @@ from omnimarket.events.pr_arm_gate import (
     ModelArmGateRequest,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
-from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
-    ModelPrLandingGoalBinding,
-)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     LoadLanding,
 )
@@ -59,18 +56,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workf
     ModelPrLandingInFlight,
     ModelPrLandingWorkflowRow,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
-    HandlerPrLandingGoalBinding,
-    judgment_identity,
-)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
     encode_row,
-)
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
-    PendingAnswer,
-    PendingRead,
-    not_authorized,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
@@ -78,6 +66,14 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_ve
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_head_check_verdict import (
     ModelHeadCheckVerdict,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        HandlerPrLandingGoalBinding,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+        PendingAnswer,
+    )
 
 REPO = "OmniNode-ai/omnimarket"
 PR = 4242
@@ -353,6 +349,14 @@ def bound(
     )
     if command.operation not in writes or command.head_sha is None:
         return command
+    # Imported here: the goal-binding replay loads this file over an older tree.
+    from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+        ModelPrLandingGoalBinding,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        judgment_identity,
+    )
+
     binding = ModelPrLandingGoalBinding(
         generation=1,
         judgment_id=judgment_identity(_judged(command, judged_at)),
@@ -372,6 +376,12 @@ def pending_command(
 
     Both reads give the same row: the judgment the command is bound to, in flight.
     """
+    # Imported here: the goal-binding replay loads this file over an older tree.
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+        PendingAnswer,
+        PendingRead,
+        not_authorized,
+    )
 
     async def matches(
         command: ModelPrLandingGithubRequest, policy_read: ModelGithubPrStateFact
@@ -423,14 +433,18 @@ def pending_command(
     return matches
 
 
-class _BindingOn(HandlerPrLandingGoalBinding):
+def binding_on() -> HandlerPrLandingGoalBinding:
     """The shipped binding handler with its stored setting read as true."""
+    # Imported here: the goal-binding replay loads this file over an older tree.
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        HandlerPrLandingGoalBinding,
+    )
 
-    def writes_goal_binding(self) -> bool:
-        return True
+    class _BindingOn(HandlerPrLandingGoalBinding):
+        def writes_goal_binding(self) -> bool:
+            return True
 
-
-BINDING_ON = _BindingOn(store=None)
+    return _BindingOn(store=None)
 
 
 def passing_gate_facts(*heads: str) -> FixedGateFacts:
@@ -462,7 +476,7 @@ class GoalAdmittedHandler(HandlerPrLandingOrchestrator):
     """
 
     def __init__(self, **kwargs: Any) -> None:
-        kwargs.setdefault("goal_binding_switch", BINDING_ON)
+        kwargs.setdefault("goal_binding_switch", binding_on())
         super().__init__(**kwargs)
 
     async def handle(self, message: Any) -> Any:
