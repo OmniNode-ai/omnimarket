@@ -44,6 +44,7 @@ event_bus:
     - onex.evt.omnimarket.function-generation-state-reduced.v1
     - onex.evt.omnimarket.function-generation-check-due.v1
     - onex.evt.omnimarket.function-generation-page-due.v1
+    - onex.evt.omnimarket.function-generation-earlier-run-due.v1
 # No terminal_event: the node consumes its own state event, to keep the row of open runs.
 published_events:
   - event_type: "GenerationStateReduced"
@@ -55,6 +56,9 @@ published_events:
   - event_type: "GenerationPageDue"
     topic: onex.evt.omnimarket.function-generation-page-due.v1
     description: "A tick's request for the next page of stored runs."
+  - event_type: "GenerationEarlierRunDue"
+    topic: onex.evt.omnimarket.function-generation-earlier-run-due.v1
+    description: "Request the row of a named earlier pass."
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
@@ -73,7 +77,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-due.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-due.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-reply-arrived.v1, operation: READ}

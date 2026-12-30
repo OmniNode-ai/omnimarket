@@ -482,16 +482,6 @@ _STATE_GROUPS: tuple[tuple[str, ...], ...] = (("models",), ("delegation",), ("ho
 _SWITCH_GROUPS: tuple[tuple[str, ...], ...] = (("delegation",), ("hooks",))
 
 
-# ModelTuiStatus lives in models/model_tui_status.py (CodeQL cyclic import).
-def _header_account(status: ModelTuiStatus) -> str | None:
-    """Who is signed in, by name: the email before its @; the signed-out words, or nothing unread."""
-    if status.signed_in is None:
-        return None
-    if status.signed_in and status.account:
-        return status.account.partition("@")[0] or status.account
-    return _say("header_signed_out")
-
-
 #: The status read's profile for a developer's own plugin (OMN-26620).
 PROFILE_DEVELOPER = "developer"
 
@@ -1368,11 +1358,6 @@ _NAME_CELLS = 32
 _SIGN_IN_CODE_LINE = re.compile(
     r"If the link does not open automatically, please visit https?://\S+"
     r" and enter code .+ to complete sign-in\."
-)
-# `onex logout` exits 0 with this when only this machine is known to be signed out.
-_UNCONFIRMED_LOGOUT_LINE = (
-    "The sign-out was done on this machine, but the server-side sign-out "
-    "could not be confirmed:"
 )
 #: How much of a failed command's output is kept for the DEBUG log.
 _LOGGED_LINES = 20

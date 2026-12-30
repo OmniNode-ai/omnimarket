@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28589
+title: "A refused dry pass of the lane queue's fill tick sends no message and changes no queue document"
+summary: >-
+  Every refused pass is built by one builder that carries the dry-run flag of the request. The waiting report takes the
+  flag when it is made and decides from it. A dry pass reads the kept slot digests and writes none. AC3 was run on a lab
+  host; no second worker has checked that reading yet.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28589-refused-dry-pass:
+      - label: "AC1"
+        criterion_hash: "889d3727867338b8cf8b5648b0b0df3d021de779e9ba4f6dba5121989b095648"
+        proposed_by: "lane=q-rsd-filldry-0435"
+        accepted_by: "lane=q-rsd-filldryreader-0625"
+        accepted_at: "2026-12-27T07:15:44Z"
+    dod-omn28589-report-reads-request:
+      - label: "AC2"
+        criterion_hash: "85d7d0191f333b3e7a21c7acf9b260450ba36d691a0979226817347df703740e"
+        proposed_by: "lane=q-rsd-filldry-0435"
+        accepted_by: "lane=q-rsd-filldryreader-0625"
+        accepted_at: "2026-12-27T07:15:44Z"
+    dod-omn28589-ac3-lab-dry-pass:
+      - label: "AC3"
+        criterion_hash: "e1ace0d46da9236fc5508bc1757ef11f66f4f56edd1ca5ffb9f7052f92f531fc"
+        proposed_by: "lane=q-rsd-filldrylab-0800"
+        accepted_by: "lane=q-rd9354-1050"
+        accepted_at: "2026-12-29T00:54:47Z"
+requirements:
+  - id: req-omn28589-refused-dry-pass
+    statement: A refused dry pass writes nothing.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a dry pass that is refused for any reason (settings unreadable, runner absent, store unavailable, an error raised in the pass) returns a result that says it was dry, sends no message and changes no queue document, while the same refused pass without the dry flag reports as today"
+      - id: AC2
+        statement: "AC2: the report decides from the request that started the pass and not only from the result it is given, so a new way to refuse that forgets the flag cannot send"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host one dry pass with the runner missing and one waiting P0 line, against a queue store and a record sink made for the test, ends refused and leaves both unchanged"
+evidence_requirements:
+  - kind: tests
+    description: Run the refused dry pass tests.
+    command: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28589-refused-dry-pass
+    description: >-
+      Every kind of refusal, run dry, sends no message, raises no alarm and writes no queue document, and its result
+      says it was dry; the same refusal without the flag reports.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k refused_dry_pass_writes_nothing
+        cwd: .
+  - id: dod-omn28589-report-reads-request
+    description: A dry report neither reads nor writes its document nor sends, whatever the result it is given says.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k report_reads_the_request
+        cwd: .
+  - id: dod-omn28589-ac3-lab-dry-pass
+    description: >-
+      The hosted half of AC3: a refused dry pass with the runner missing, a waiting P0 line and the real lane row read
+      writes no queue document and sends nothing. The lab half was observed once on a lab host at revision
+      5175f67ba781ea7494d505b0b3cfb679ff9dda90, through the node's command line against a throwaway PostgreSQL holding
+      the queue table from its migration, a throwaway broker with a stand-in ledger reader on invented rows, and a record
+      sink in its own process: exit 69, refused runner-absent, result marked dry, the digest of every table identical
+      before and after, no message in the sink. The same set-up without the dry flag, and the dry pass at merge base
+      bf0899f60c196161cc29a7030003e238a6580592, each sent one message and changed queue documents. No second worker
+      has checked this reading yet.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k refused_dry_pass_writes_nothing_with_the_real_lane_row_read
+        cwd: .
+  - id: dod-omn28589-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      one builder of a refused pass.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lane_fill_tick_effect/models/model_lane_fill_tick.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def refused_pass(' > /dev/null"
+        cwd: .
+  - id: dod-omn28589-integration-proof
+    description: Run the fill tick's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

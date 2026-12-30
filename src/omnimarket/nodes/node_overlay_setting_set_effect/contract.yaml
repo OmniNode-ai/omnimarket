@@ -84,6 +84,14 @@ settable_settings:
     document_model: "omnimarket.models.pr_landing_window.model_pr_landing_window_setting:ModelPrLandingWindowSetting"
     first_document: {}
     whole_document: true
+  # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
+  # the store; the watch ends its run failed without it.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false
@@ -1493,6 +1501,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
+  # OMN-25856: seconds one dod_verify check command may run, for every run of the verifier (the Done write's included).
+  # With no record the verifier keeps the ceiling the record replaces. The dispatch budget still clamps each check.
+  - overlay_id: dod_verify_check_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyCheckLimits"
+    first_document: {}
+    whole_document: true
   # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
   # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
   - overlay_id: integration_publish_limits
@@ -1723,6 +1740,12 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_cache_root
     path: hosts/[name={name}]/lab_cache_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the size in GiB a lab host's system volume is wanted at. The host installer's system-volume step reads it from the host
+  # row and grows the volume to it; it never shrinks one, so a smaller size than the volume has is refused there.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.system_volume_gib
+    path: hosts/[name={name}]/system_volume_gib
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.
