@@ -15,6 +15,7 @@ from tests.nodes.node_node_frame_compute.join_support import (
     ROOT,
     join_declared,
     join_request,
+    layout_request,
     redigest,
 )
 
@@ -236,3 +237,41 @@ def test_joined_frames_are_refused_for_a_header_of_two_lines(key: str) -> None:
     request["documents"][key] = ["one\ntwo: injected"]
 
     _refused(request, f"documents.{key}", "a header line must be one printable line")
+
+
+def test_joined_frames_are_refused_for_a_decision_written_on_one_line() -> None:
+    request = join_request()
+    layout = request["members"][2]["layout"]
+    layout["frame"]["bodies"][0]["source"] = (
+        "def apply_plan(plan: ModelBedPlan, tank_litres: int) -> ModelBedPlan: "
+        "return ModelBedPlan(litres=min(plan.litres, tank_litres), reason=plan.reason)"
+    )
+    redigest(layout)
+    request["decisions_with_protocol_docstring"] = ["bed_apply"]
+
+    _refused(request, "apply_plan", "a decision written on one line (member 2)")
+
+
+def test_joined_frames_are_refused_for_two_one_line_imports_of_one_module() -> None:
+    handler = f"{ROOT}/handlers/handler_bed_admit_compute.py"
+    both = layout_request(
+        1,
+        imports=[
+            "from typing import cast",
+            "from itertools import chain as joined",
+            "from itertools import repeat as again",
+        ],
+        answer=(
+            "taken = set(joined(open_beds))\n"
+            "spare = tuple(again(open_beds[0], 1))\n"
+            "name = cast(str, reading.bed)\n"
+            "if name in taken or spare:\n"
+            "    return ModelBedAdmission(admitted=False, reason=EnumWaterReason.BUSY)\n"
+            "return ModelBedAdmission(admitted=True, reason=EnumWaterReason.DRY)\n"
+        ),
+    )
+    request = join_request()
+    request["members"][1]["layout"] = both
+    request["one_name_per_line_imports"] = [{"path": handler, "module": "itertools"}]
+
+    _refused(request, f"{handler}: itertools", "no one-line import of this module")

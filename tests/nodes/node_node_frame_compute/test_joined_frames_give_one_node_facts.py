@@ -12,9 +12,11 @@ import yaml
 
 from tests.nodes.node_node_frame_compute.join_support import (
     ANSWERS,
+    ENUMS,
     ENUMS_MODULE,
     HANDLER_MODULES,
     METHODS,
+    MODELS,
     MODELS_MODULE,
     NODE,
     NODE_NAMES,
@@ -24,6 +26,7 @@ from tests.nodes.node_node_frame_compute.join_support import (
     body_of,
     join_declared,
     join_request,
+    layout_request,
     redigest,
     statements_of,
     stem,
@@ -372,3 +375,123 @@ def test_joined_frames_give_one_node_twice_from_one_request_with_every_fact() ->
     request["bare_protocol_classes"] = ["ProtocolBedPlanner"]
 
     assert _files(request) == _files(request)
+
+
+def test_joined_frames_give_one_node_with_the_rule_of_a_later_members_protocol() -> (
+    None
+):
+    request = join_request()
+    _bare_body(request, 2)
+    _rule(request, 2, "Say how much fits.\n\n        litres: the smaller.")
+    bare = _files(request)[HANDLERS[2]]
+    assert _docstring(bare, METHODS[2]) is None
+    request["decisions_with_protocol_docstring"] = ["bed_apply"]
+
+    written = _files(request)[HANDLERS[2]]
+
+    signature = (
+        f"def {METHODS[2]}(plan: ModelBedPlan, tank_litres: int) -> ModelBedPlan:\n"
+    )
+    rule = '    """Say how much fits.\n\n    litres: the smaller.\n    """\n'
+    assert written == bare.replace(signature, f"{signature}{rule}")
+
+
+def test_joined_frames_give_one_node_with_an_alias_kept_one_name_per_line() -> None:
+    aliased = layout_request(
+        1,
+        imports=["from typing import cast", "from itertools import chain as joined"],
+        answer=ANSWERS["admit_bed"].replace("itertools.chain", "joined"),
+    )
+    request = join_request()
+    request["members"][1]["layout"] = aliased
+    plain = _files(request)
+    line = "from itertools import chain as joined"
+    request["one_name_per_line_imports"] = [
+        {"path": HANDLERS[1], "module": "itertools"}
+    ]
+
+    written = _files(request)
+
+    assert written[HANDLERS[1]] == plain[HANDLERS[1]].replace(
+        line, "from itertools import (\n    chain as joined,\n)"
+    )
+    assert {key: text for key, text in written.items() if key != HANDLERS[1]} == {
+        key: text for key, text in plain.items() if key != HANDLERS[1]
+    }
+
+
+def test_joined_frames_give_one_node_without_an_import_of_the_file_itself() -> None:
+    reason = (
+        "class EnumWaterReason(StrEnum):\n"
+        '    DRY = "dry"\n    CAPPED = "capped"\n    BUSY = "busy"\n'
+    )
+    dose = (
+        "class ModelBedDose(BaseModel):\n    litres: int\n    reason: EnumWaterReason\n"
+    )
+    own_enum = layout_request(
+        2,
+        parameters="dose: ModelBedDose",
+        returns="ModelBedDose",
+        answer="return ModelBedDose(litres=dose.litres, reason=dose.reason)\n",
+        classes=((reason, "EnumWaterReason"), (dose, "ModelBedDose")),
+        files={
+            ENUMS: ["ModelBedDose"],
+            MODELS: [
+                "ModelBedApplyComputeRequest",
+                "ModelBedApplyComputeResult",
+            ],
+        },
+        existing=[("EnumWaterReason", ENUMS_MODULE)],
+    )
+    request = join_request()
+    request["members"][2]["layout"] = own_enum
+
+    written = _files(request)[ENUMS]
+
+    assert written == (
+        "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n"
+        "# SPDX-License-Identifier: MIT\n"
+        '"""The words the watering node answers with."""\n'
+        "\n"
+        "from __future__ import annotations\n"
+        "\n"
+        "from enum import StrEnum\n"
+        "\n"
+        "from pydantic import BaseModel, ConfigDict\n"
+        "\n"
+        "\n"
+        "class EnumCrop(StrEnum):\n"
+        '    """One closed set of the protocol."""\n'
+        "\n"
+        '    KALE = "kale"\n'
+        '    BEAN = "bean"\n'
+        "\n"
+        "\n"
+        "class EnumWaterReason(StrEnum):\n"
+        '    """One closed set of the protocol."""\n'
+        "\n"
+        '    DRY = "dry"\n'
+        '    CAPPED = "capped"\n'
+        '    BUSY = "busy"\n'
+        "\n"
+        "\n"
+        "class ModelBedDose(BaseModel):\n"
+        '    """A record of the protocol."""\n'
+        "\n"
+        '    model_config = ConfigDict(frozen=True, extra="forbid")\n'
+        "\n"
+        "    litres: int\n"
+        "    reason: EnumWaterReason\n"
+    )
+
+
+def test_joined_frames_give_one_node_with_two_imports_nobody_uses() -> None:
+    request = join_request()
+    request["members"][0]["layout"] = layout_request(
+        0, imports=["from decimal import ROUND_DOWN as load"]
+    )
+    request["members"][2]["layout"] = layout_request(
+        2, imports=["from json import loads as load"]
+    )
+
+    assert _files(request) == _files(join_request())
