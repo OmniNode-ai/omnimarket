@@ -71,6 +71,7 @@ def test_m2_every_model_that_can_chat_is_offered() -> None:
     [
         "gpt-7-nova",  # a new name
         "o1-pro-max",  # a longer name than a listed one, not its snapshot
+        "o3-2025-06-10-pro",  # a date in the middle is not a snapshot of o3-pro
         "gpt-7-oliver",  # "live" inside a word is not the kind "live"
         "ft:gpt-6-luna:acme::a1b2c3d4",
         "ft:gpt-6-luna:acme:image-live-tts:a1b2c3d4",  # its owner's words
@@ -85,12 +86,16 @@ def test_m4_the_same_names_at_another_provider_stay(provider: str) -> None:
     assert _menu(provider, NOT_SUPPORTED) == set(NOT_SUPPORTED)
 
 
-def _tested_by_setup(
-    monkeypatch: pytest.MonkeyPatch, provider: str, url: str | None = None
-) -> set[str]:
-    """The models ``onex setup`` goes on to test, and then to offer, when the
-    list names every id: its own questions, with the real reader of the list."""
-    body = {"data": [{"id": i} for i in SUPPORTED + NOT_SUPPORTED]}
+def _setup(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    ids: list[str],
+    url: str | None = None,
+) -> tuple[set[str], str]:
+    """What ``onex setup`` does when the list names ``ids``: the models it goes on
+    to test, and then to offer, and what it says. Its own questions, with the
+    real reader of the list."""
+    body = {"data": [{"id": i} for i in ids]}
     monkeypatch.setattr(handler_endpoint_models, "get_models_json", lambda **_: body)
     tested: set[str] = set()
 
@@ -109,15 +114,13 @@ def _tested_by_setup(
             read_key=lambda *_: SecretStr("unused-fixture"),
         )
 
-    result = CliRunner().invoke(setup, input="y\n")
-    assert tested, result.output
-    return tested
+    return tested, CliRunner().invoke(setup, input="y\n").output
 
 
 def test_m5_setup_offers_no_model_that_cannot_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    tested = _tested_by_setup(monkeypatch, "openai")
+    tested, _ = _setup(monkeypatch, "openai", SUPPORTED + NOT_SUPPORTED)
     assert sorted(tested & set(NOT_SUPPORTED)) == []
     assert sorted(set(SUPPORTED) - tested) == []
 
@@ -129,5 +132,25 @@ def test_m5_setup_offers_no_model_that_cannot_chat(
 def test_m5_setup_keeps_the_same_names_elsewhere(
     monkeypatch: pytest.MonkeyPatch, provider: str, url: str | None
 ) -> None:
-    tested = _tested_by_setup(monkeypatch, provider, url)
+    tested, _ = _setup(monkeypatch, provider, SUPPORTED + NOT_SUPPORTED, url)
     assert tested == {*SUPPORTED, *NOT_SUPPORTED}
+
+
+def test_m6_a_list_of_only_hidden_models_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = {"data": [{"id": i} for i in NOT_SUPPORTED]}
+    listing = list_byok_models("openai", "unused-fixture", get=lambda **_: body)
+    assert (listing.outcome, listing.models) == ("listed", ())
+    assert "only models that cannot chat" in str(listing.message)
+    tested, said = _setup(monkeypatch, "openai", NOT_SUPPORTED)
+    assert tested == set()
+    assert "only models that cannot chat" in said
+    assert "your server" not in said
+
+
+def test_m6_an_empty_list_keeps_its_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = list_byok_models("openai", "unused-fixture", get=lambda **_: {"data": []})
+    assert listing.message == "the provider listed no models for this key"
+    _, said = _setup(monkeypatch, "openai", [])
+    assert "The endpoint exposes no models." in said

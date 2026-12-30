@@ -450,14 +450,14 @@ def list_byok_models(
             outcome="inconclusive",
             message=f"could not read the model list ({type(exc).__name__}); try again",
         )
+    found = [m for body in bodies for e in _entries(body) if (m := _listed(e))]
     unique: dict[str, ModelByokListedModel] = {}
-    for entry in (e for body in bodies for e in _entries(body)):
-        listed = _listed(entry)
-        if listed is not None and not cannot_chat(backend, listed.id):
-            unique.setdefault(listed.id, listed)
+    for model in (m for m in found if not cannot_chat(backend, m.id)):
+        unique.setdefault(model.id, model)
+    nothing = "only models that cannot chat" if found else "no models"
     return ModelByokModelListing(
         provider=provider,
         outcome="listed",
         models=tuple(sorted(unique.values(), key=lambda m: m.id.lower())),
-        message=None if unique else "the provider listed no models for this key",
+        message=None if unique else f"the provider listed {nothing} for this key",
     )
