@@ -889,6 +889,14 @@ settable_settings:
     document_model: "omnimarket.models.delegation.model_delegate_skill_time_budget:ModelDelegateSkillTimeBudget"
     first_document: {}
     whole_document: true
+  # OMN-18925: how long a model server that gave no answer to a load read is not asked again, in seconds. A set takes
+  # effect at the next unanswered read; with no record nothing is remembered and every routing pick asks every server.
+  - overlay_id: delegation_load_read_memory
+    loader_asserted: false
+    key: unanswered_read_memory_seconds
+    path: unanswered_read_memory_seconds
+    document_model: "omnimarket.models.delegation.model_load_read_memory:ModelLoadReadMemory"
+    first_document: {}
   # OMN-23885: the shortest answer worth asking a local model server for, in tokens. Routing and dispatch read it when a server's
   # window does not hold the backend's whole output limit; with no record only a prompt that leaves no room at all is refused.
   - overlay_id: delegation_smallest_answer

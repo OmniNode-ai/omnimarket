@@ -607,6 +607,18 @@ provider_quota_reset:
     name: "HandlerProviderQuotaReset"
     module: "omnimarket.handlers.handler_provider_quota_reset"
 
+# OMN-18925: the load-read fetch a routing decision takes, which does not ask a URL again for the stored time after it
+# gave no answer. Resolved from factory and called in-process by handlers/routing/endpoint_load_reader.py, never from
+# the bus. It is not in handler_routing because a routed handler needs a subscribed topic and an event_type.
+unanswered_load_read:
+  factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_unanswered_load_read:HandlerUnansweredLoadRead"
+  request_model:
+    name: "ModelLoadScrapeRequest"
+    module: "omnimarket.models.delegation.model_load_read_memory"
+  handler:
+    name: "HandlerUnansweredLoadRead"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_unanswered_load_read"
+
 # OMN-28180: what the read-only file tools never give a model. Letter case is ignored. A name is a glob on the
 # file's own name; a folder is one or two parts, refused wherever it stands in the path. readable_names are the
 # templates people commit, which a name glob would otherwise refuse. Read by handlers/read_only_file_tools.py.
