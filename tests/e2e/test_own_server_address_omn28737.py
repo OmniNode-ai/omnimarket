@@ -458,11 +458,11 @@ def test_the_cloud_asks_no_own_server_for_its_models(
 # --- onex on the person's own computer ------------------------------------------
 
 
-@pytest.mark.parametrize("provider", ["local", "openai_compatible"])
-def test_onex_still_takes_an_address_of_this_network(
-    provider: str, net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``onex models add`` for Local Provider and OpenAI-Compatible, as a person runs it."""
+def models_add(
+    argv: tuple[str, ...], url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    """Run ``onex models add ...`` for ``url``: what it said, and the address it stored."""
+    provider = argv[2]
     setup = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
     credentials = "omnimarket.inference.local_byok_credential_adapter"
     state = tmp_path / "state"
@@ -476,34 +476,41 @@ def test_onex_still_takes_an_address_of_this_network(
             f"{module}.default_evidence_db_path", lambda: state / "delegation.sqlite"
         )
     monkeypatch.setattr(byok_model_discovery, "get_models_json", _real_list)
+
+    def answered(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
+        receipt = tmp_path / "receipt.json"
+        said = {
+            "status": "success",
+            "backend_id": backend_id,
+            "model": model or MODEL,
+            "endpoint": f"{url}/v1/chat/completions",
+        }
+        receipt.write_text(json.dumps(said), encoding="utf-8")
+        return 0, "hello\n", f"receipt: {receipt}\n"
+
+    monkeypatch.setattr(f"{setup}.run_pinned_delegation", answered)
+    done = CliRunner().invoke(
+        models_group, list(argv[1:]), input=None if provider == "local" else KEY
+    )
+    assert done.exit_code == 0, done.output
+    return done.output, (
+        overlay.read_text(encoding="utf-8")
+        if provider == "local"
+        else str(stored_base_url(provider))
+    )
+
+
+@pytest.mark.parametrize("provider", ["local", "openai_compatible"])
+def test_onex_still_takes_an_address_of_this_network(
+    provider: str, net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``onex models add`` for Local Provider and OpenAI-Compatible, as a person runs it."""
     with server() as (port, seen):
         url = f"http://{HOME}:{port}"
-
-        def answered(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
-            receipt = tmp_path / "receipt.json"
-            said = {
-                "status": "success",
-                "backend_id": backend_id,
-                "model": model or MODEL,
-                "endpoint": f"{url}/v1/chat/completions",
-            }
-            receipt.write_text(json.dumps(said), encoding="utf-8")
-            return 0, "hello\n", f"receipt: {receipt}\n"
-
-        monkeypatch.setattr(f"{setup}.run_pinned_delegation", answered)
-        done = CliRunner().invoke(
-            models_group,
-            ["add", provider, "--url", url, "--model", MODEL],
-            input=None if provider == "local" else KEY,
-        )
-        assert done.exit_code == 0, done.output
-        stored = (
-            overlay.read_text(encoding="utf-8")
-            if provider == "local"
-            else str(stored_base_url(provider))
-        )
+        argv = ("models", "add", provider, "--url", url, "--model", MODEL)
+        said, stored = models_add(argv, url, tmp_path, monkeypatch)
     assert url in stored
-    assert SENTENCE not in done.output
+    assert SENTENCE not in said
     assert set(net.dialled) == {HOME}
     assert {one["path"] for one in seen} == {"/v1/models"}
 
