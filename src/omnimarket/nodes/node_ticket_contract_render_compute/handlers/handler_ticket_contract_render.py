@@ -23,6 +23,9 @@ block, whose ``acceptance:`` key it would otherwise read as a criteria heading.
   never compared.
 
 ``render`` refuses to emit text that does not parse back with the same fingerprint and no finding.
+
+Linear stores the fence with the language word alone.
+Such a block counts only under the Contract heading and when it states the standard form.
 """
 
 from __future__ import annotations
@@ -31,7 +34,10 @@ import re
 from collections.abc import Sequence
 
 import yaml
-from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
+from omnibase_core.models.ticket.model_ticket_contract import (
+    STANDARD_FORM_SCHEMA_VERSION,
+    ModelTicketContract,
+)
 from omnibase_core.utils.util_safe_yaml_loader import load_yaml_mapping_no_duplicates
 from pydantic import ValidationError
 
@@ -157,13 +163,38 @@ def _refused(
     )
 
 
+def _plain_yaml_block_states_standard_form(
+    lines: list[str], start: int, fence: str
+) -> bool:
+    """Whether the block opening at ``start`` states the standard form, itself."""
+    expected = f"schema_version: {STANDARD_FORM_SCHEMA_VERSION}"
+    for line in lines[start + 1 :]:
+        if line.strip() == fence:
+            return False
+        if line.rstrip() == expected:
+            return True
+    return False
+
+
 def _find_block(lines: list[str]) -> tuple[int, int] | ModelTicketContractRenderFinding:
     """The line range of the one contract block, or the finding that says why there is none."""
     opens = []
+    last_text = ""
     for index, line in enumerate(lines):
         match = _FENCE_OPEN.match(line)
-        if match and match.group(2) == BLOCK_INFO_STRING:
+        # Linear stores the fence with the language word alone, so a plain
+        # ``yaml`` fence right under the contract heading is the block too,
+        # when it states the standard form at column 0.
+        if match and (
+            match.group(2) == BLOCK_INFO_STRING
+            or (
+                match.group(2) == BLOCK_INFO_STRING.split()[0]
+                and last_text == CONTRACT_HEADING
+                and _plain_yaml_block_states_standard_form(lines, index, match.group(1))
+            )
+        ):
             opens.append((index, match.group(1)))
+        last_text = line.strip() or last_text
     if not opens:
         return _finding(
             _Finding.CONTRACT_BLOCK_MISSING,

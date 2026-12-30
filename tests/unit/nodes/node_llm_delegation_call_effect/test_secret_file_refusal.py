@@ -43,12 +43,10 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection impo
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
-    read_only_file_tools,
-)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
 )
+from omnimarket.nodes.node_open_project_effect.handlers import handler_open_project
 from tests.test_omn19998_read_only_file_tools import _ask, _body, _request
 
 pytestmark = pytest.mark.unit
@@ -333,7 +331,7 @@ def volumes(monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path) -> Path
         assert os.path.samestat(os.fstat(opened), home.stat())
         return inside.ljust(len(room), b"\0")
 
-    monkeypatch.setattr(read_only_file_tools, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(handler_open_project, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(fcntl, "fcntl", macos)
     return volumes
 

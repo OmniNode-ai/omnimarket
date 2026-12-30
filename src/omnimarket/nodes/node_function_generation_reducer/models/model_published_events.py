@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from omnimarket.models.function_generation import (
     ModelGenerationCheckDue,
+    ModelGenerationEarlierRunDue,
     ModelGenerationPageDue,
     ModelGenerationStateReduced,
 )
@@ -22,12 +23,17 @@ class GenerationCheckDue(ModelGenerationCheckDue):
     """A tick's time for one open run."""
 
 
+class GenerationEarlierRunDue(ModelGenerationEarlierRunDue):
+    """A continuation requests a snapshot of the named pass."""
+
+
 class GenerationPageDue(ModelGenerationPageDue):
     """A tick's request for the next page of stored runs."""
 
 
 __all__ = [
     "GenerationCheckDue",
+    "GenerationEarlierRunDue",
     "GenerationPageDue",
     "GenerationStateReduced",
 ]

@@ -165,7 +165,10 @@ def inbox_row(
     reason: str,
     question: str | None,
 ) -> str:
-    """A MSG to the orchestrator lane with the words verbatim; never consent-shaped."""
+    """A MSG to the orchestrator lane with the words verbatim; never consent-shaped.
+
+    The row names effect=informs because the ledger takes a MSG carrying verbatim only with an effect and a target.
+    """
     stamp = request.stamp.strftime(STAMP_FORMAT)
     quoted, normalized = _quoted(items)
     cells = [
@@ -174,6 +177,7 @@ def inbox_row(
         f"from={request.sender_lane}",
         f"id={stamp}-{request.sender_lane}",
         f"to={request.lane}",
+        "effect=informs",
         f"kind={','.join(sorted({item.kind.value for item in items}))}",
         *_link_cells(request, items),
         *normalized,

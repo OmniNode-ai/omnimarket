@@ -60,7 +60,10 @@ import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
     AdapterLinearGraphQLProjectTracker,
 )
-from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
+from omnibase_infra.handlers.done_write_receipt_guard import (
+    DoneWriteReceiptGuard,
+    DoneWriteRefusedError,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.config.service_endpoints import service_endpoint_url
@@ -808,8 +811,9 @@ class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
         ticket_id: str,
         read_body: Callable[[Any, bool], str | None],
         last_read: Callable[[_JudgedDoneTracker], Awaitable[str]],
+        done_write_guard: DoneWriteReceiptGuard | None = None,
     ) -> None:
-        super().__init__(api_key)
+        super().__init__(api_key, done_write_guard=done_write_guard)
         self._issue_id = issue_id
         self._ticket_id = ticket_id
         self._read_body = read_body
@@ -958,8 +962,40 @@ class _BatchStop:
     hit: bool = False
 
 
+# A Linear error extensions code: short, upper case, digits and underscores.
+_GRAPHQL_CODE_RE = re.compile(r"[A-Z0-9_]{1,64}")
+
+
 class _LinearGraphQLError(RuntimeError):
-    """Linear responded with GraphQL errors."""
+    """Linear responded with GraphQL errors.
+
+    ``errors`` keeps the error entries of the response's ``errors`` list, so
+    ``graphql_codes`` can name their machine-readable extensions codes. Only
+    the codes are safe to log or put on a terminal; the raw error text is not.
+    """
+
+    def __init__(self, errors: object) -> None:
+        super().__init__(f"Linear GraphQL error: {errors}")
+        self.errors: list[dict[str, Any]] = (
+            [entry for entry in errors if isinstance(entry, dict)]
+            if isinstance(errors, list)
+            else []
+        )
+
+    @property
+    def graphql_codes(self) -> list[str]:
+        """The extensions codes of the error entries, deduplicated, in order."""
+        codes: list[str] = []
+        for entry in self.errors:
+            extensions = entry.get("extensions")
+            code = extensions.get("code") if isinstance(extensions, dict) else None
+            if (
+                isinstance(code, str)
+                and _GRAPHQL_CODE_RE.fullmatch(code)
+                and code not in codes
+            ):
+                codes.append(code)
+        return codes
 
 
 class LinearTicketHttpGateway:
@@ -1005,7 +1041,7 @@ class LinearTicketHttpGateway:
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read())
         if data.get("errors"):
-            raise _LinearGraphQLError(f"Linear GraphQL error: {data['errors']}")
+            raise _LinearGraphQLError(data["errors"])
         return data
 
     def read_document(self, query: str, variables: dict[str, object]) -> Any:
@@ -1078,7 +1114,16 @@ class LinearTicketHttpGateway:
             ) from exc
 
     def read_draft_issue(self, issue_id: UUID) -> ModelLinearDraftIssue | None:
-        response = self._post(_DRAFT_READ_QUERY, {"id": str(issue_id)})
+        try:
+            response = self._post(_DRAFT_READ_QUERY, {"id": str(issue_id)})
+        except _LinearGraphQLError as exc:
+            # Linear answers a lookup of an unknown id with exactly this one
+            # error beside null data; any other error shape is a real failure.
+            if len(exc.errors) == 1 and (
+                exc.errors[0].get("message") == "Entity not found: Issue"
+            ):
+                return None
+            raise
         issue = response["data"]["issue"]
         return None if issue is None else ModelLinearDraftIssue.model_validate(issue)
 
@@ -1338,6 +1383,8 @@ class HandlerCreateTicket:
           raises. There is no stub fallback.
         - ``linear_client``, ``tracker`` and ``ticket_guard`` are injection
           seams for tests; when given, they are used directly.
+        - ``done_write_guard`` is the Done-write gate both adapters run; without
+          one the adapter builds its own, under the process's limits.
     """
 
     def __init__(
@@ -1355,7 +1402,9 @@ class HandlerCreateTicket:
         require_description_stamp: bool = False,
         read_copies: TicketReadCopies | None = None,
         requirement_reporter: Callable[[str], ModelRequirementReport] | None = None,
+        done_write_guard: DoneWriteReceiptGuard | None = None,
     ) -> None:
+        self._done_write_guard = done_write_guard
         self._injectable_requirement_reporter = requirement_reporter
         self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
@@ -1380,7 +1429,9 @@ class HandlerCreateTicket:
     def _get_tracker(self) -> TicketTrackerProtocol:
         if self._injectable_tracker is not None:
             return self._injectable_tracker
-        return AdapterLinearGraphQLProjectTracker(api_key=self._linear_api_key())
+        return AdapterLinearGraphQLProjectTracker(
+            api_key=self._linear_api_key(), done_write_guard=self._done_write_guard
+        )
 
     def _get_open_lister(self) -> OpenIssueListerProtocol:
         if self._injectable_client is not None and hasattr(
@@ -2154,6 +2205,7 @@ class HandlerCreateTicket:
                 response, written=written
             ),
             last_read=last_read,
+            done_write_guard=self._done_write_guard,
         )
         unresolved = answer(EnumGuardedAnswer.UNRESOLVED, "done_unresolved")
         try:

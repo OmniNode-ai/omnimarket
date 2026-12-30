@@ -5413,6 +5413,16 @@ class HandlerDelegationWorkflow:
             if pre_filter_rejected
             else ()
         )
+        # OMN-18925: a rule a re-ask states is recorded whichever band graded
+        # it. The sentence and word limits are heuristics, so the floor set
+        # above never holds them.
+        stated_failure_rules = {
+            evaluation.rule
+            for evaluation in result.rule_evaluations
+            if not evaluation.passed
+            and evaluation.enforcement == "blocking"
+            and evaluation.rule in _REASK_DIRECTIVES
+        }
         floor_repeated = (
             bool(deterministic_failure_rules)
             and result.finish_reason is not EnumProviderFinishReason.LENGTH
@@ -5421,7 +5431,12 @@ class HandlerDelegationWorkflow:
                 attempt.acceptance_reason
                 is EnumDelegationAcceptanceReason.DETERMINISTIC_FLOOR_FAILED
                 and not attempt.truncated
-                and attempt.deterministic_failure_rules == deterministic_failure_rules
+                and tuple(
+                    rule
+                    for rule in attempt.deterministic_failure_rules
+                    if rule in workflow.routing_decision.dod_deterministic
+                )
+                == deterministic_failure_rules
                 for attempt in workflow.escalation_history
             )
         )
@@ -5580,7 +5595,9 @@ class HandlerDelegationWorkflow:
                 authority_source=required_bar_authority.authority_source,
                 score_source=required_bar_authority.score_source,
                 failure_reasons=tuple(result.failure_reasons),
-                deterministic_failure_rules=deterministic_failure_rules,
+                deterministic_failure_rules=tuple(
+                    sorted(stated_failure_rules.union(deterministic_failure_rules))
+                ),
                 latency_ms=elapsed_ms,
                 fallback_recommended=True,
                 acceptance_decision=acceptance_decision,

@@ -88,11 +88,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
     _inherit_timing_and_turn_count,
+    _is_sparse_task_type,
     _judge_verdict_projection_row,
     _measure_actual_cost,
     _merge_stored_columns,
     _refusal_holds_date,
     _refusal_keeps_stored_outcome,
+    _reserve_untested_detail,
     _settle_first_write,
     _stamp_accepting_attempt,
     _stamp_declared_failure_cause,
@@ -590,6 +592,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         exposure the clause is empty and this is byte-for-byte the previous
         statement plus its attestation columns.
         """
+        if _is_sparse_task_type(row.get("task_type")):
+            insert_only_columns = insert_only_columns | {"task_type"}
         written = await self._dynamic_upsert(
             table=self._table_delegation,
             conflict_key=_DELEGATION_ROW_KEY,
@@ -1534,7 +1538,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
 
         Keeps terminal evidence when a sparse compatibility event arrives
         later (OMN-13596/OMN-15503 sticky-evidence family). Reuses the pure
-        (no-I/O) helpers ``_is_blank``/``_is_zero``/``_preserve_terminal_failure``
+        (no-I/O) helpers ``_is_blank``/``_is_zero``/``_settle_stored_write``
         imported from the sync handler so the merge RULES cannot drift between
         the two write paths -- only the row lookup differs (async SELECT vs.
         sync ``db.query()``).
@@ -1826,6 +1830,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 meta,
             )
         payload = dict(data)
+        _reserve_untested_detail(payload)
         if not payload.get("correlation_id"):
             payload["correlation_id"] = meta.fallback_id
         try:
