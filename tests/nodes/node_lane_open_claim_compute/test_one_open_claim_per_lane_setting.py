@@ -215,3 +215,29 @@ def test_one_open_claim_per_lane_setting_an_interrupt_goes_up(
     with pytest.raises(signal):
         _send(handler, claim_row(new_lane(), "rlane-a-1", _stamp(0)))
     assert "rlane-a-1" not in text()
+
+
+def test_one_open_claim_per_lane_setting_manual_file_never_reads() -> None:
+    handler, text = _serve("file")
+    reads: list[str] = []
+
+    def read() -> str:
+        reads.append("read")
+        return "refuse"
+
+    _bind(handler, read)
+    _accepted(_send_claim(handler, _MANUAL_ACTOR, "rlane-a-1", 0))
+    assert "rlane-a-1" in text()
+    assert reads == []
+
+
+def test_one_open_claim_per_lane_setting_warning_has_only_error_class(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handler, _ = _serve("database")
+    _bind(handler, _raising(RuntimeError(_SECRET)))
+    with caplog.at_level(logging.WARNING, logger=_HANDLER):
+        _accepted(_send_claim(handler, _RUNNER_ACTOR, "rlane-a-1", 0))
+    assert [r.getMessage() for r in caplog.records if r.name == _HANDLER] == [
+        "work-ledger: lane_open_claims could not be read: RuntimeError"
+    ]

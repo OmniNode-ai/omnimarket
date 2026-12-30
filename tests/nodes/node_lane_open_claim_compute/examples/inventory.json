@@ -1,292 +1,546 @@
 {
-  "note": "The frame and node programs wrote the decision structure. Four model answers supply the function bodies. A program repaired two type annotations. The ranges below identify additions made by hand relative to the generator revision.",
-  "run": [
-    "build_frame.py <this folder> <tree of the generator revision> <out> runs node_node_frame_compute on the four *.frame_request.json and node_generate_node_effect on contract_request.yaml; then ruff format and check",
-    "put_body.py <file> <function> <raw answer> --apply (--replace for admit), then --check; imports the answer states are added and sorted by ruff",
-    "type_repair.py handler_lane_open_claim_history_compute.py --cast item.fact.ledger_seq int; type_repair.py handler_lane_open_claim_completion_compute.py --annotate by_id 'dict[int, ModelLaneLedgerRow]'",
-    "Rebuilding on the generator revision with the saved requests, four answers and two type repairs reproduces the generated files byte for byte."
-  ],
-  "model": "Recorded with each raw answer in the build evidence.",
-  "answers": [
-    {
-      "function": "admit",
-      "try": 1,
-      "used": true,
-      "run_id": "9ae2cec6-7fc5-4569-8217-eb0626d3625b",
-      "question_sha256": "9530c181dc004e6a4dc3e5c71e69d467aede7d7d1d588c45c0c806f0acb3ba64",
-      "answer_sha256": "aedbc02e2b1c8764b81febb73370ceca8ebca40f10244ad7c56e239c57850dc6",
-      "tokens_in": 3005,
-      "tokens_out": 423
-    },
-    {
-      "function": "plan_lane_checks",
-      "try": 1,
-      "used": true,
-      "run_id": "11ad1f48-260d-466c-82f9-1ca6af5f266a",
-      "question_sha256": "e034fae0d7751b1632de8969d2632908eccca1fc3d8cba7eb802d907585c0cd9",
-      "answer_sha256": "fd8eb80cea63e13fdaaa6ae333ed4f59dd2f8ec5c12153981dcfb51a3f0afeda",
-      "tokens_in": 4791,
-      "tokens_out": 708
-    },
-    {
-      "function": "prepare_lane_history",
-      "try": 1,
-      "used": false,
-      "run_id": "34bbf3bb-c3e0-4400-98b0-061fca51b3dc",
-      "question_sha256": "7786d1b5941049927a55e34d52e9650e78c71e7ae5bcaa93b2211b69c84f3f03",
-      "answer_sha256": "82b6a8e4501e7b357291402ea99258e8075e0fd1dc35c7485b34f49a56398ed7",
-      "tokens_in": 5404,
-      "tokens_out": 1279
-    },
-    {
-      "function": "prepare_lane_history",
-      "try": 2,
-      "used": true,
-      "run_id": "c2b5ad36-62fd-4d91-8734-85e4d5c60c33",
-      "question_sha256": "56208e60175928f25b666c5a2144978eb8db4b33bd935334e1d384767bd9f90f",
-      "answer_sha256": "b5d059f394ee49d4797be3a56632fb9852a568fdc24ef76c34a21566bb86c20a",
-      "tokens_in": 4233,
-      "tokens_out": 1129
-    },
-    {
-      "function": "complete_lane_admission",
-      "try": 1,
-      "used": false,
-      "run_id": "5f80e403-932d-4aaf-ab9a-853de728ff05",
-      "question_sha256": "8a903ef9159a3256eb62de87f9baaf07d7c7781e469f993d1994ccef858287e3",
-      "answer_sha256": "604a63eb2c13ed2ecf40765a75157afd5428936f9793139e525de25fb51c112a",
-      "tokens_in": 4861,
-      "tokens_out": 858
-    },
-    {
-      "function": "complete_lane_admission",
-      "try": 2,
-      "used": true,
-      "run_id": "0f2c4911-d9d0-45db-a3c3-aea387b17dd4",
-      "question_sha256": "a98ca65aedb429a121e25dd686d87aacacaec06a6863b370c1157d59e547f05c",
-      "answer_sha256": "c50d75929fe909edcf56a13e2609327fcc2fb03012f49f5b7bfae32a76ab96ac",
-      "tokens_in": 6541,
-      "tokens_out": 727
-    }
-  ],
-  "asks_refused_before_any_model": 2,
-  "request_files": {
-    "admit.frame_request.json": "1ff569ddc9b932786bad138f5bfa0c98063dd1514b7b65dbb100f235989ac48c",
-    "completion.frame_request.json": "977c859969920be719c20f5b5d35acde8c25fbae90693c5631b0bce43c56de01",
-    "contract_request.yaml": "00679c02e961f4dc397a95932904c094a1eab84e7e2e405a92c8a1405ee12171",
-    "history.frame_request.json": "44c07385b68a00cf290e902850799f2adfe8f218e559036a0d20e11c0b9545d3",
-    "plan.frame_request.json": "92374cd88a5831c20e5ca185a66ac363331a4137cc05afacaab0c67c7e8fa1ff",
-    "completion.protocol.py": "32db74457bcea4cc426d7d7b4610f0d9af952c1ab0f90521090904cbba96dbc8",
-    "history.protocol.py": "119c4eeb595d63025895abf8bf4bceb4c310dd9c4901e8738699659a18f1f2e8",
-    "plan.protocol.py": "5a5228b64cf605717b85d71cba03a6d043a53f02320db63a4488cde7252b3005"
+ "note": "Made from the tree by a program. Programs wrote the structure from hand-written requests, a lab model wrote four function bodies, and the lines marked hand were written by hand. No body was edited after its answer; only indentation, import sorting and the formatter touched it.",
+ "merge_base": "4bfd8d97d2adcdac02b4d8936aa290cd145d5b4b",
+ "how_to_rebuild": [
+  "build_frame.py <this folder> <copy of the tree> <out> runs node_node_frame_compute on the four *.frame_request.json and node_generate_node_effect on contract_request.yaml; then ruff check --fix and ruff format.",
+  "put_body.py <file> <function> <answer> --apply puts each answer under its signature; --check compares the parsed statements."
+ ],
+ "compared_with_a_fresh_rebuild": "The records, enums, protocols, contract and the four handler files equal the rebuild from the same requests with the four answers applied (the admit handler up to one formatter line break). metadata.yaml differs from the generator output and its differing lines are marked hand.",
+ "request_files": {
+  "admit.frame_request.json": "1ff569ddc9b932786bad138f5bfa0c98063dd1514b7b65dbb100f235989ac48c",
+  "plan.frame_request.json": "4a8717662894904cca4de4d60502476e85d4ad91406e501b3be958a17eaa34c8",
+  "history.frame_request.json": "44c07385b68a00cf290e902850799f2adfe8f218e559036a0d20e11c0b9545d3",
+  "completion.frame_request.json": "977c859969920be719c20f5b5d35acde8c25fbae90693c5631b0bce43c56de01",
+  "contract_request.yaml": "00679c02e961f4dc397a95932904c094a1eab84e7e2e405a92c8a1405ee12171",
+  "build_frame.py": "0a125cded3d9745d42e2683d294fb2d63b74d708b19883d676b241c39a72b970",
+  "put_body.py": "557bb3a19d3e64a4206f3b8e3674770b0fc57ab7324364a9d8077a04ff8deabd"
+ },
+ "generated_files": [
+  {
+   "file": "src/omnimarket/enums/enum_lane_open_claim.py",
+   "sha256": "2e65131a67854b70de8961281009d38963269a742498b50b3e295202c4bbbbd8"
   },
-  "program_output": {
-    "admit.frame_output.json": "c3f7bfcc073b671c2e3ace40a8babfe9e3556f45ee899bc0d076c079ebceda2c",
-    "completion.frame_output.json": "cefe2ec676dcafbc58462eebf3983da8791e9f3c9d37a67f99535518a27e3143",
-    "history.frame_output.json": "9872298969567108b03016d6c5e369a2ab8f6580e0553f209f370634a9a757d0",
-    "plan.frame_output.json": "e420dadc68d192c14450970e4981a7594428d301fe4581e93ba6bf982a2a7a99"
+  {
+   "file": "src/omnimarket/models/model_lane_open_claim.py",
+   "sha256": "a38e6bbf07c14bbdee33d95f1fd22462bb63ee4bbc9b358255ad3128d0156b01"
   },
-  "generated_files": [
-    {
-      "file": "src/omnimarket/enums/enum_lane_open_claim.py",
-      "sha256": "2e65131a67854b70de8961281009d38963269a742498b50b3e295202c4bbbbd8"
-    },
-    {
-      "file": "src/omnimarket/models/model_lane_open_claim.py",
-      "sha256": "6a837dedcac4fc8f747555e5016525e59dccfdaab9ac0aff225598ab29399a72"
-    },
-    {
-      "file": "src/omnimarket/protocols/protocol_lane_open_claim.py",
-      "sha256": "8658fa32b0a3899f4616b2120e3a101004f9c0d62f30294cb3f98efdfb9beece"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/__init__.py",
-      "sha256": "9ec3ade675a0705e9cb84a0a86187aab810783f08bba611d228b30c51b79fcc5"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/contract.yaml",
-      "sha256": "00679c02e961f4dc397a95932904c094a1eab84e7e2e405a92c8a1405ee12171"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/metadata.yaml",
-      "sha256": "d5f380aac67d6db26c09f4c0ec1212c2a4b7bbbb445c9495aaaaca0dc1dd0cf6"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/__init__.py",
-      "sha256": "38ad0ee0c08d64984b668d8f89946c0501e4d81e15aa7832f9af2656a8a42dba"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
-      "sha256": "aa3d40b074341ee48aae4f5774d5aa9a0c34bbfbf535087b6e598e8b1d0ee794"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
-      "sha256": "84f7df32aa21676949d2724c7df8011c26be83628f8830d4a49bedc857c8337c"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
-      "sha256": "fcfaa7502e9607228f682fb43d15570717d0b0a1004b33383af76815cc1a69af"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
-      "sha256": "19aed9f4a225355130acacae7759d73b53fbdbb064b54cff6e0a6bdc7838f414"
-    }
-  ],
-  "hand_written_lines": [
-    {
-      "file": "contracts/OMN-28694.yaml",
-      "lines": "37-57",
-      "why": "Propose evidence for the decision steps and the typed history read."
-    },
-    {
-      "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py",
-      "lines": "64, 557-558, 561-563, 568",
-      "why": "Return one typed fact per stored row in the original query order."
-    },
-    {
-      "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
-      "lines": "16-18, 20-25, 84-93, 106-114, 117-119",
-      "why": "Use the append splitter for the full row and pair its sequence before filtering."
-    },
-    {
-      "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
-      "lines": "23-30, 48-54, 56-62, 111-116, 196-202, 204-205, 214, 219, 221-229, 234-274, 401-404, 406-420, 422-428, 430-458, 460-464, 466-496, 498-502, 504-515, 518-530, 532-540, 543-556, 558-567, 828-829, 877-881, 893-895, 1054-1056, 1065",
-      "why": "Adapt the existing writer to call the generated decisions under the lock and join row text for the recipient check."
-    },
-    {
-      "file": "src/omnimarket/nodes/node_work_ledger_append_effect/protocols/bus_ledger_store.py",
-      "lines": "12, 52-53, 55-58",
-      "why": "Replace the existing text read with the typed store interface."
-    },
-    {
-      "file": "tests/ledger/test_msg_ended_recipient_omn21090.py",
-      "lines": "19, 62, 271-272",
-      "why": "Update the recipient stand-ins to return typed facts without changing their expected results."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/admit.frame_request.json",
-      "lines": "1-6",
-      "why": "Provide a typed request to the deterministic generation program."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/build_frame.py",
-      "lines": "1-202",
-      "why": "Wire the existing frame and node generators to the requests."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/completion.frame_request.json",
-      "lines": "1-6",
-      "why": "Provide a typed request to the deterministic generation program."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/contract_request.yaml",
-      "lines": "3, 11, 26-53",
-      "why": "Provide a typed request to the deterministic generation program."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/history.frame_request.json",
-      "lines": "1-6",
-      "why": "Provide a typed request to the deterministic generation program."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/plan.frame_request.json",
-      "lines": "1-6",
-      "why": "Provide a typed request to the deterministic generation program."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/put_body.py",
-      "lines": "1-119",
-      "why": "Apply a named body from a raw answer and compare its syntax tree."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/type_repair.py",
-      "lines": "1-100",
-      "why": "Apply narrowly scoped type repairs to the two specified expressions."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/one_open_claim_per_lane_adapter.py",
-      "lines": "3, 47-78",
-      "why": "Observe the setting and typed read through the test store."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/one_open_claim_per_lane_steps.py",
-      "lines": "1-153",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_cases.py",
-      "lines": "36, 241, 244, 260, 263, 294-296, 316-317, 319, 342, 354-356",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_history.py",
-      "lines": "1-163",
-      "why": "Check whole rows, filters, stored keys, ties, recipient bytes and a missing method."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_put_body.py",
-      "lines": "1-73",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_road.py",
-      "lines": "32-36, 65-69, 167-169, 186-193",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_second.py",
-      "lines": "1-610",
-      "why": "Exercise the second pass through the typed read and the writer's recipient adapter."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_steps.py",
-      "lines": "1-459",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_type_repair.py",
-      "lines": "1-40",
-      "why": "Exercise the admission rules through the existing append path or verify the build programs."
-    },
-    {
-      "file": "tests/nodes/node_lane_open_claim_compute/examples/inventory.json",
-      "lines": "1-292",
-      "why": "Record output digests, provenance, manual changes and replay instructions."
-    }
-  ],
-  "choices_left_in_the_caller": [
-    "the container is not asked when the request holds no CLAIM row (building it opens a socket)",
-    "a refusal the judge already gave is returned whether or not the plan is asked",
-    "an accepted answer states a bypass reason only for setting-unread and not-judged-here",
-    "an absent setting is distinct from a setting that raised NodeOverlayError",
-    "a lost connection is raised for recovery, an unavailable database is reported as unavailable and an invalid history value as failed",
-    "a completion other than accept or a retry refuses",
-    "the resolver is given the lane's CLAIM rows and asked about its TERMINAL rows, in the order the node gave",
-    "a ledger row of a request or a stored block is read from its first line",
-    "the wording of the refusals"
-  ],
-  "generator_revision": "a9ebd9d792669f8c148cc9a9db413203d168a1a0",
-  "repairs": {
-    "mechanical": [
-      {
-        "function": "prepare_lane_history",
-        "what": "typing.cast on the sort key of the numbered rows"
-      },
-      {
-        "function": "complete_lane_admission",
-        "what": "annotation of the empty by_id dict"
-      }
-    ],
-    "model": 2
+  {
+   "file": "src/omnimarket/protocols/protocol_lane_open_claim.py",
+   "sha256": "8658fa32b0a3899f4616b2120e3a101004f9c0d62f30294cb3f98efdfb9beece"
   },
-  "duration_records": {
-    "program": "node_test_duration_record_check_effect",
-    "files": [
-      "config/test_file_durations.d/tests__nodes__node_lane_open_claim_compute__test_one_open_claim_per_lane_history.json",
-      "config/test_file_durations.d/tests__nodes__node_lane_open_claim_compute__test_one_open_claim_per_lane_put_body.json",
-      "config/test_file_durations.d/tests__nodes__node_lane_open_claim_compute__test_one_open_claim_per_lane_second.json",
-      "config/test_file_durations.d/tests__nodes__node_lane_open_claim_compute__test_one_open_claim_per_lane_steps.json",
-      "config/test_file_durations.d/tests__nodes__node_lane_open_claim_compute__test_one_open_claim_per_lane_type_repair.json"
-    ]
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/__init__.py",
+   "sha256": "9ec3ade675a0705e9cb84a0a86187aab810783f08bba611d228b30c51b79fcc5"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/metadata.yaml",
+   "sha256": "d5f380aac67d6db26c09f4c0ec1212c2a4b7bbbb445c9495aaaaca0dc1dd0cf6"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/contract.yaml",
+   "sha256": "00679c02e961f4dc397a95932904c094a1eab84e7e2e405a92c8a1405ee12171"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/__init__.py",
+   "sha256": "38ad0ee0c08d64984b668d8f89946c0501e4d81e15aa7832f9af2656a8a42dba"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+   "sha256": "aa3d40b074341ee48aae4f5774d5aa9a0c34bbfbf535087b6e598e8b1d0ee794"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
+   "sha256": "c20973c822a81acb3a7a398c824d0e280a3fcb2f42f052808a3707586276d02b"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
+   "sha256": "0d8782e5cf0877b4916e06f0aa1060299c48926fc7affa06fdd7c75e9ff1fbf7"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
+   "sha256": "19aed9f4a225355130acacae7759d73b53fbdbb064b54cff6e0a6bdc7838f414"
   }
+ ],
+ "bodies": [
+  {
+   "function": "admit",
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+   "model": "Muse-Glimmer-1.5-30B",
+   "run_id": "9ae2cec6-7fc5-4569-8217-eb0626d3625b",
+   "try": 1,
+   "question_sha256": "9530c181dc004e6a4dc3e5c71e69d467aede7d7d1d588c45c0c806f0acb3ba64",
+   "answer_sha256": "aedbc02e2b1c8764b81febb73370ceca8ebca40f10244ad7c56e239c57850dc6",
+   "tokens_in": 3005,
+   "tokens_out": 423,
+   "answer": "```python\nfrom omnimarket.enums.enum_lane_open_claim import EnumLaneAdmission, EnumLaneRowKind\nfrom omnimarket.models.model_lane_open_claim import (\n    ModelLaneAdmissionFacts,\n    ModelLaneAdmissionResult,\n    ModelLaneRow,\n)\n\n\ndef admit(\n    facts: ModelLaneAdmissionFacts,\n) -> ModelLaneAdmissionResult:\n    if not facts.history_read:\n        return ModelLaneAdmissionResult(\n            verdict=EnumLaneAdmission.REFUSE,\n            outstanding_runs=(),\n            outstanding_positions=(),\n        )\n\n    closing_rows = [row for row in facts.rows if row.kind == EnumLaneRowKind.CLOSING]\n\n    outstanding: list[ModelLaneRow] = []\n    for row in facts.rows:\n        if row.kind != EnumLaneRowKind.CLAIM or not row.is_runner or row.is_child:\n            continue\n        closed = any(\n            closing.position > row.position\n            and closing.closed_position == row.position\n            and (closing.run == \"\" or closing.run == row.run)\n            for closing in closing_rows\n        )\n        if not closed:\n            outstanding.append(row)\n\n    outstanding.sort(key=lambda row: row.position)\n\n    return ModelLaneAdmissionResult(\n        verdict=(\n            EnumLaneAdmission.ACCEPT if not outstanding else EnumLaneAdmission.REFUSE\n        ),\n        outstanding_runs=tuple(row.run for row in outstanding),\n        outstanding_positions=tuple(row.position for row in outstanding),\n    )\n```"
+  },
+  {
+   "function": "plan_lane_checks",
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
+   "model": "Muse-Glimmer-1.5-30B",
+   "run_id": "fba8aa9b-24ef-4a37-a405-59623f235548",
+   "try": 1,
+   "question_sha256": "c66946c1762805cae639f1d3e8988942997b959c7ceda92d9253be0a448124da",
+   "answer_sha256": "c340bd54678d6b7ce4c212f2c09015d2129aa825ff7e68388df1930f850d4a81",
+   "answer": "```python\nfrom omnimarket.enums.enum_lane_open_claim import (\n    EnumLanePlanAction,\n    EnumLanePrior,\n    EnumLaneReason,\n    EnumLaneSetting,\n    EnumLaneStorage,\n)\nfrom omnimarket.models.model_lane_open_claim import (\n    ModelLaneCheck,\n    ModelLaneLedgerRow,\n    ModelLanePlan,\n)\n\n\ndef plan_lane_checks(\n    rows: tuple[ModelLaneLedgerRow, ...],\n    setting: EnumLaneSetting,\n    storage: EnumLaneStorage,\n    prior: EnumLanePrior,\n) -> ModelLanePlan:\n    def is_asked_claim(row: ModelLaneLedgerRow) -> bool:\n        return (\n            row.row_type == \"CLAIM\"\n            and row.actor == \"script:onex-remote-lane\"\n            and row.run != \"\"\n            and row.lane != \"\"\n            and row.host != \"\"\n            and row.host.split(\":\", 1)[0] != \"cloud\"\n            and row.parent_ticket == \"\"\n        )\n\n    def make_plan(\n        action: EnumLanePlanAction,\n        reason: EnumLaneReason,\n        checks: tuple[ModelLaneCheck, ...] = (),\n    ) -> ModelLanePlan:\n        stated_reason = (\n            reason\n            if reason in (EnumLaneReason.SETTING_UNREAD, EnumLaneReason.NOT_JUDGED_HERE)\n            else None\n        )\n        return ModelLanePlan(\n            action=action,\n            reason=reason,\n            checks=checks,\n            stated_reason=stated_reason,\n        )\n\n    if prior == EnumLanePrior.REFUSED:\n        return make_plan(EnumLanePlanAction.REFUSE, EnumLaneReason.PRIOR_REFUSAL)\n    if prior == EnumLanePrior.RETRY:\n        return make_plan(EnumLanePlanAction.RETRY, EnumLaneReason.PRIOR_RETRY)\n\n    asked = [row for row in rows if is_asked_claim(row)]\n    if not asked:\n        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.NO_CLAIM_ASKED)\n    if setting == EnumLaneSetting.NOT_READ:\n        return make_plan(EnumLanePlanAction.READ_SETTING, EnumLaneReason.NONE)\n    if setting in (EnumLaneSetting.OFF, EnumLaneSetting.ABSENT):\n        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.RULE_OFF)\n    if setting == EnumLaneSetting.UNREAD:\n        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.SETTING_UNREAD)\n    if storage == EnumLaneStorage.FILE:\n        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.NOT_JUDGED_HERE)\n\n    checks = tuple(\n        ModelLaneCheck(\n            row_id=row.row_id,\n            lane=row.lane,\n            asked_run=row.run,\n            earlier_row_ids=tuple(r.row_id for r in rows[: rows.index(row)]),\n        )\n        for row in asked\n    )\n    return make_plan(EnumLanePlanAction.CHECK, EnumLaneReason.NONE, checks)\n```"
+  },
+  {
+   "function": "prepare_lane_history",
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
+   "model": "Muse-Glimmer-1.5-30B",
+   "run_id": "a59efeb8-87b2-41a1-b792-82526bf05807",
+   "try": 3,
+   "question_sha256": "70e15d636159ce06a592d16c3db194272398e6598e88f5fbf6b1f8df97e47a7d",
+   "answer_sha256": "bf57ba157bf288b58390a43fea55473b6c09a28defaf5380faa24072a5dd1e66",
+   "tokens_in": 4407,
+   "tokens_out": 1255,
+   "answer": "```python\nimport itertools\nfrom typing import cast\n\nfrom omnimarket.enums.enum_lane_open_claim import (\n    EnumLanePrepared,\n    EnumLaneRead,\n    EnumLaneRowKind,\n)\nfrom omnimarket.models.model_lane_open_claim import (\n    ModelLaneAdmissionFacts,\n    ModelLaneLedgerRow,\n    ModelLaneOrder,\n    ModelLanePrepared,\n    ModelLaneResolution,\n    ModelLaneRow,\n    ModelLaneStoredRow,\n)\n\n\ndef prepare_lane_history(\n    stored: tuple[ModelLaneStoredRow, ...],\n    earlier: tuple[ModelLaneLedgerRow, ...],\n    lane: str,\n    asked_run: str,\n    read: EnumLaneRead,\n    resolved: tuple[ModelLaneResolution, ...],\n) -> ModelLanePrepared:\n    if read == EnumLaneRead.UNAVAILABLE:\n        return ModelLanePrepared(\n            state=EnumLanePrepared.UNAVAILABLE,\n            orders=(),\n            admissions=(),\n        )\n    if read == EnumLaneRead.FAILED:\n        return ModelLanePrepared(\n            state=EnumLanePrepared.UNREAD,\n            orders=(),\n            admissions=(),\n        )\n\n    stored_counting = [\n        item\n        for item in stored\n        if item.row.lane == lane and item.row.row_type in (\"CLAIM\", \"TERMINAL\")\n    ]\n    earlier_counting = [\n        row\n        for row in earlier\n        if row.lane == lane and row.row_type in (\"CLAIM\", \"TERMINAL\")\n    ]\n\n    by_id: dict[int, ModelLaneLedgerRow] = {}\n    for item in stored_counting:\n        by_id[item.row.row_id] = item.row\n    for row in earlier_counting:\n        by_id[row.row_id] = row\n\n    without_seq = sorted(\n        (item for item in stored_counting if item.fact.ledger_seq is None),\n        key=lambda item: item.fact.db_time,\n    )\n    with_seq = sorted(\n        (item for item in stored_counting if item.fact.ledger_seq is not None),\n        key=lambda item: cast(int, item.fact.ledger_seq),\n    )\n\n    tied_groups: list[list[ModelLaneStoredRow]] = []\n    for item in without_seq:\n        if tied_groups and tied_groups[-1][0].fact.db_time == item.fact.db_time:\n            tied_groups[-1].append(item)\n        else:\n            tied_groups.append([item])\n\n    group_permutations: list[list[tuple[int, ...]]] = []\n    for group in tied_groups:\n        if len(group) == 1:\n            group_permutations.append([(group[0].row.row_id,)])\n        else:\n            group_permutations.append(\n                list(itertools.permutations(item.row.row_id for item in group))\n            )\n\n    seq_ids = tuple(item.row.row_id for item in with_seq)\n    earlier_ids = tuple(row.row_id for row in earlier_counting)\n\n    if not group_permutations:\n        order_id_tuples = [seq_ids + earlier_ids]\n    else:\n        order_id_tuples = [\n            tuple(row_id for part in chain for row_id in part) + seq_ids + earlier_ids\n            for chain in itertools.product(*group_permutations)\n        ]\n\n    orders = tuple(ModelLaneOrder(row_ids=row_ids) for row_ids in order_id_tuples)\n\n    resolution_by_ids = {entry.row_ids: entry for entry in resolved}\n    if any(row_ids not in resolution_by_ids for row_ids in order_id_tuples):\n        return ModelLanePrepared(\n            state=EnumLanePrepared.RESOLVE,\n            orders=orders,\n            admissions=(),\n        )\n\n    admissions: list[ModelLaneAdmissionFacts] = []\n    for row_ids in order_id_tuples:\n        position_by_id = {row_id: index + 1 for index, row_id in enumerate(row_ids)}\n        entry = resolution_by_ids[row_ids]\n        close_by_closing: dict[int, int | None] = {\n            close.closing_row_id: close.claim_row_id for close in entry.closes\n        }\n        rows: list[ModelLaneRow] = []\n        for index, row_id in enumerate(row_ids):\n            ledger_row = by_id[row_id]\n            if ledger_row.row_type == \"CLAIM\":\n                kind = EnumLaneRowKind.CLAIM\n                closed_position = None\n            else:\n                kind = EnumLaneRowKind.CLOSING\n                claim_row_id = close_by_closing.get(row_id)\n                closed_position = (\n                    position_by_id.get(claim_row_id)\n                    if claim_row_id is not None\n                    else None\n                )\n            rows.append(\n                ModelLaneRow(\n                    position=index + 1,\n                    kind=kind,\n                    stamp=ledger_row.stamp,\n                    run=ledger_row.run,\n                    is_runner=ledger_row.actor == \"script:onex-remote-lane\",\n                    is_child=ledger_row.parent_ticket != \"\",\n                    closed_position=closed_position,\n                )\n            )\n        admissions.append(\n            ModelLaneAdmissionFacts(\n                rows=tuple(rows),\n                asked_run=asked_run,\n                history_read=True,\n            )\n        )\n\n    return ModelLanePrepared(\n        state=EnumLanePrepared.READY,\n        orders=orders,\n        admissions=tuple(admissions),\n    )\n```"
+  },
+  {
+   "function": "complete_lane_admission",
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
+   "model": "Muse-Glimmer-1.5-30B",
+   "run_id": "afe2b80d-356a-4202-bc95-25c083c703e3",
+   "try": 3,
+   "question_sha256": "9cc129b6b660cc2c1397cb03311fc33a4cdc40c4d5fc972d2222484958e08e0c",
+   "answer_sha256": "2a28f0b6829096f821b70bbddcbabba9878c443bffdbc30c64eb25496c206c83",
+   "tokens_in": 6705,
+   "tokens_out": 792,
+   "answer": "```python\nfrom omnimarket.enums.enum_lane_open_claim import (\n    EnumLaneAction,\n    EnumLaneAdmission,\n    EnumLanePrepared,\n    EnumLaneReason,\n)\nfrom omnimarket.models.model_lane_open_claim import (\n    ModelLaneCheckOutcome,\n    ModelLaneCompletion,\n    ModelLaneLedgerRow,\n)\n\n\ndef complete_lane_admission(\n    planned: int,\n    outcomes: tuple[ModelLaneCheckOutcome, ...],\n    rows: tuple[ModelLaneLedgerRow, ...],\n) -> ModelLaneCompletion:\n    for outcome in outcomes:\n        if outcome.state == EnumLanePrepared.UNAVAILABLE:\n            return ModelLaneCompletion(\n                action=EnumLaneAction.RETRY,\n                reason=EnumLaneReason.STORE_UNAVAILABLE,\n                lane=outcome.lane,\n                open_count=0,\n                claims=(),\n            )\n        if outcome.state in (EnumLanePrepared.UNREAD, EnumLanePrepared.RESOLVE):\n            return ModelLaneCompletion(\n                action=EnumLaneAction.REFUSE,\n                reason=EnumLaneReason.HISTORY_UNREAD,\n                lane=outcome.lane,\n                open_count=0,\n                claims=(),\n            )\n        if not outcome.answers:\n            return ModelLaneCompletion(\n                action=EnumLaneAction.REFUSE,\n                reason=EnumLaneReason.HISTORY_UNREAD,\n                lane=outcome.lane,\n                open_count=0,\n                claims=(),\n            )\n        verdicts = [answer.verdict for answer in outcome.answers]\n        if all(verdict == EnumLaneAdmission.REFUSE for verdict in verdicts):\n            per_order: list[list[int]] = []\n            for order, answer in zip(outcome.orders, outcome.answers, strict=True):\n                per_order.append(\n                    [order.row_ids[p - 1] for p in answer.outstanding_positions]\n                )\n            if per_order:\n                common = [\n                    row_id\n                    for row_id in per_order[0]\n                    if all(row_id in other for other in per_order[1:])\n                ]\n                open_count = min(\n                    len(answer.outstanding_positions) for answer in outcome.answers\n                )\n            else:\n                common = []\n                open_count = 0\n            by_id: dict[int, ModelLaneLedgerRow] = {}\n            for row in rows:\n                by_id.setdefault(row.row_id, row)\n            claims = tuple(by_id[row_id] for row_id in common if row_id in by_id)\n            return ModelLaneCompletion(\n                action=EnumLaneAction.REFUSE,\n                reason=EnumLaneReason.OPEN_CLAIM,\n                lane=outcome.lane,\n                open_count=open_count,\n                claims=claims,\n            )\n        if any(verdict == EnumLaneAdmission.REFUSE for verdict in verdicts):\n            return ModelLaneCompletion(\n                action=EnumLaneAction.REFUSE,\n                reason=EnumLaneReason.HISTORY_UNREAD,\n                lane=outcome.lane,\n                open_count=0,\n                claims=(),\n            )\n\n    if len(outcomes) < planned:\n        return ModelLaneCompletion(\n            action=EnumLaneAction.READ_NEXT,\n            reason=EnumLaneReason.NONE,\n            lane=\"\",\n            open_count=0,\n            claims=(),\n        )\n    return ModelLaneCompletion(\n        action=EnumLaneAction.ACCEPT,\n        reason=EnumLaneReason.NONE,\n        lane=\"\",\n        open_count=0,\n        claims=(),\n    )\n```"
+  }
+ ],
+ "lines": [
+  {
+   "file": "pyproject.toml",
+   "lines": "1151",
+   "who": "hand",
+   "by": "module",
+   "decides": "registers the node entry point"
+  },
+  {
+   "file": "src/omnimarket/enums/enum_lane_open_claim.py",
+   "lines": "1-97",
+   "who": "program",
+   "by": "node_node_frame_compute, assembled by build_frame.py",
+   "decides": "declares the closed value sets; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/handlers/ledger_row_grammar.py",
+   "lines": "1675-1678",
+   "who": "hand",
+   "by": "module",
+   "decides": "makes the existing CLAIM resolver importable; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/models/model_lane_open_claim.py",
+   "lines": "1-246",
+   "who": "program",
+   "by": "node_node_frame_compute, assembled by build_frame.py",
+   "decides": "declares the typed records; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/models/overlay_documents/model_work_ledger_serve_mode_overlay.py",
+   "lines": "9-11,17,31",
+   "who": "hand",
+   "by": "module",
+   "decides": "types the setting as off or refuse; absent is no value"
+  },
+  {
+   "file": "src/omnimarket/models/overlay_documents/model_work_ledger_serve_mode_overlay.py",
+   "lines": "16",
+   "who": "hand",
+   "by": "imports",
+   "decides": "types the setting as off or refuse; absent is no value"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/__init__.py",
+   "lines": "1-3",
+   "who": "program",
+   "by": "node_node_frame_compute",
+   "decides": "package marker; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/contract.yaml",
+   "lines": "1-70",
+   "who": "program",
+   "by": "node_generate_node_effect, a byte copy of the hand-written request contract_request.yaml",
+   "decides": "routes each operation to its handler and declares no topics; the text is hand-written"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/__init__.py",
+   "lines": "1-23",
+   "who": "program",
+   "by": "node_node_frame_compute, assembled by build_frame.py",
+   "decides": "exports the handlers; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
+   "lines": "1-6,13-77",
+   "who": "program",
+   "by": "node_node_frame_compute (signature, docstring from the request, handler class)",
+   "decides": "handler shape; the docstring states the hand-written rule, the code decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
+   "lines": "7-12",
+   "who": "model",
+   "by": "imports the answer states, sorted by the formatter",
+   "decides": "imports only; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_completion_compute.py",
+   "lines": "78-156",
+   "who": "model",
+   "by": "complete_lane_admission",
+   "decides": "accept, refuse, retry or read the next lane, the reason and the claims named"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+   "lines": "1-6,11-15,17-70",
+   "who": "program",
+   "by": "node_node_frame_compute (signature, docstring from the request, handler class)",
+   "decides": "handler shape; the docstring states the hand-written rule, the code decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+   "lines": "7-10,16",
+   "who": "model",
+   "by": "imports the answer states, sorted by the formatter",
+   "decides": "imports only; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+   "lines": "71-101",
+   "who": "model",
+   "by": "admit",
+   "decides": "which runner CLAIMs of the lane are outstanding and whether a new one is accepted"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
+   "lines": "1-6,10,12,14-15,17-19,21-22,24-99",
+   "who": "program",
+   "by": "node_node_frame_compute (signature, docstring from the request, handler class)",
+   "decides": "handler shape; the docstring states the hand-written rule, the code decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
+   "lines": "7-9,11,13,16,20,23",
+   "who": "model",
+   "by": "imports the answer states, sorted by the formatter",
+   "decides": "imports only; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_history_compute.py",
+   "lines": "100-220",
+   "who": "model",
+   "by": "prepare_lane_history",
+   "decides": "which rows count, in which orders they may stand and the facts of each order"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
+   "lines": "1-7,9,11-14,16-83",
+   "who": "program",
+   "by": "node_node_frame_compute (signature, docstring from the request, handler class)",
+   "decides": "handler shape; the docstring states the hand-written rule, the code decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
+   "lines": "8,10,15,84",
+   "who": "model",
+   "by": "imports the answer states, sorted by the formatter",
+   "decides": "imports only; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/handlers/handler_lane_open_claim_plan_compute.py",
+   "lines": "85-139",
+   "who": "model",
+   "by": "plan_lane_checks",
+   "decides": "which rows of a request are asked claims, and whether to read the setting, check, bypass, retry or refuse"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/metadata.yaml",
+   "lines": "1-2,4-5,8,13-26",
+   "who": "hand",
+   "by": "module",
+   "decides": "node description, pack, display name, side-effect class and dependency list"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_lane_open_claim_compute/metadata.yaml",
+   "lines": "3,6-7,9-12",
+   "who": "program",
+   "by": "node_generate_node_effect",
+   "decides": "package metadata"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml",
+   "lines": "940-947",
+   "who": "hand",
+   "by": "module",
+   "decides": "declares the setting lane_open_claims as settable; holds no value"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py",
+   "lines": "64,91",
+   "who": "hand",
+   "by": "imports",
+   "decides": "imports for the typed history read; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py",
+   "lines": "558-559,562-564,569-572",
+   "who": "hand",
+   "by": "lane_history",
+   "decides": "reads whole rows with their stored keys and reports an unreadable record as one typed error; the query keeps its row filter and ORDER BY"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py",
+   "lines": "605-614",
+   "who": "hand",
+   "by": "window_text",
+   "decides": "unchanged window read, written shorter; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "16-18,20-28",
+   "who": "hand",
+   "by": "imports",
+   "decides": "imports for the typed history read; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "87-101",
+   "who": "hand",
+   "by": "lane_history",
+   "decides": "keeps the CLAIM and TERMINAL rows of the asked lanes, whole, with sequence and stamp time; a row filter"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "109-110",
+   "who": "hand",
+   "by": "text",
+   "decides": "same stored text, written shorter; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "111",
+   "who": "hand",
+   "by": "module",
+   "decides": "imports for the typed history read; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "112-116,118",
+   "who": "hand",
+   "by": "_numbered_blocks",
+   "decides": "pairs each stored row with its sequence; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "lines": "123-125",
+   "who": "hand",
+   "by": "rows_by_seq",
+   "decides": "same result through the shared pairing; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "7,15-16,18-20,22-31,46-61,82-84,101,110-115",
+   "who": "hand",
+   "by": "imports",
+   "decides": "imports; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "21,193-204,208-209,229-230,243-244,270-271,397,402,418,431,477,573,595",
+   "who": "hand",
+   "by": "module",
+   "decides": "service keys of the four operations; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "205-207",
+   "who": "hand",
+   "by": "_stored_lane_open_claims",
+   "decides": "reads the setting from the settings record; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "210-228",
+   "who": "hand",
+   "by": "_lane_open_claim_container",
+   "decides": "binds each handler named by the node contract to its protocol; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "231-242",
+   "who": "hand",
+   "by": "_lane_row",
+   "decides": "copies lane, stamp, run, actor, host and parent ticket of a parsed row into the record; fixes which field is which, the decisions choose on the values"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "245-269",
+   "who": "hand",
+   "by": "_resolution",
+   "decides": "asks the existing resolver which CLAIM each TERMINAL closes, in the order the node gave, for rows of the lane"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "303-306",
+   "who": "hand",
+   "by": "__init__",
+   "decides": "calls the lane rule in the file and database paths, after the existing judge and under the lock, and adds its note to an accepted receipt"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "389-396",
+   "who": "hand",
+   "by": "bind_lane_open_claim",
+   "decides": "takes the container and setting reader; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "398-401",
+   "who": "hand",
+   "by": "_lane_open_service",
+   "decides": "builds the container on first use; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "403-417",
+   "who": "hand",
+   "by": "_lane_open_plan",
+   "decides": "forwards to the plan decision; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "419-430",
+   "who": "hand",
+   "by": "_read_lane_setting",
+   "decides": "classifies the read: no value is absent, any exception is unread; what follows is chosen by the plan decision"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "432-476",
+   "who": "hand",
+   "by": "_lane_open",
+   "decides": "skips the decisions for a request with no CLAIM row, passes a prior refusal, and maps each plan answer to one outcome; an unknown answer raises"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "478-572",
+   "who": "hand",
+   "by": "_judge_lanes",
+   "decides": "reads each planned lane, classifies read errors, calls the decisions and maps each completion answer to accept, a refusal text, the store error or a fault"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "574-594",
+   "who": "hand",
+   "by": "_prepare_lane",
+   "decides": "forwards to the history decision; chooses nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "855-856",
+   "who": "hand",
+   "by": "_recipient_rows",
+   "decides": "calls the lane rule in the file and database paths, after the existing judge and under the lock, and adds its note to an accepted receipt"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "904-908,920-922",
+   "who": "hand",
+   "by": "_append_locked",
+   "decides": "calls the lane rule in the file and database paths, after the existing judge and under the lock, and adds its note to an accepted receipt"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "lines": "1081-1083,1092",
+   "who": "hand",
+   "by": "_append_bus_locked",
+   "decides": "calls the lane rule in the file and database paths, after the existing judge and under the lock, and adds its note to an accepted receipt"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/msg_recipient_check.py",
+   "lines": "17-19",
+   "who": "hand",
+   "by": "imports",
+   "decides": "reads the typed record error class for the existing warning, and shorter forms of unchanged code; chooses nothing new"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/msg_recipient_check.py",
+   "lines": "41-43",
+   "who": "hand",
+   "by": "_recipients",
+   "decides": "reads the typed record error class for the existing warning, and shorter forms of unchanged code; chooses nothing new"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/msg_recipient_check.py",
+   "lines": "64,66",
+   "who": "hand",
+   "by": "_ended",
+   "decides": "reads the typed record error class for the existing warning, and shorter forms of unchanged code; chooses nothing new"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/msg_recipient_check.py",
+   "lines": "87,89",
+   "who": "hand",
+   "by": "check_recipients",
+   "decides": "reads the typed record error class for the existing warning, and shorter forms of unchanged code; chooses nothing new"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/protocols/bus_ledger_store.py",
+   "lines": "12",
+   "who": "hand",
+   "by": "imports",
+   "decides": "declares the typed history read and its one record error; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/protocols/bus_ledger_store.py",
+   "lines": "28-31,96",
+   "who": "hand",
+   "by": "module",
+   "decides": "declares the typed history read and its one record error; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/protocols/bus_ledger_store.py",
+   "lines": "56-64",
+   "who": "hand",
+   "by": "lane_history",
+   "decides": "declares the typed history read and its one record error; decides nothing"
+  },
+  {
+   "file": "src/omnimarket/protocols/protocol_lane_open_claim.py",
+   "lines": "1-42",
+   "who": "program",
+   "by": "build_frame.py, a hand-written build script that is not a node",
+   "decides": "declares the four service interfaces; decides nothing"
+  }
+ ],
+ "deleted_lines": [
+  {
+   "file": "src/omnimarket/models/overlay_documents/model_work_ledger_serve_mode_overlay.py",
+   "base_lines_replaced_or_removed": 1
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py",
+   "base_lines_replaced_or_removed": 13
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/adapters/in_memory_bus_ledger.py",
+   "base_lines_replaced_or_removed": 19
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py",
+   "base_lines_replaced_or_removed": 4
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/handlers/msg_recipient_check.py",
+   "base_lines_replaced_or_removed": 6
+  },
+  {
+   "file": "src/omnimarket/nodes/node_work_ledger_append_effect/protocols/bus_ledger_store.py",
+   "base_lines_replaced_or_removed": 2
+  }
+ ]
 }

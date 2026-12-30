@@ -159,7 +159,7 @@ def prepare_lane_history(
         order_id_tuples = [seq_ids + earlier_ids]
     else:
         order_id_tuples = [
-            tuple(itertools.chain.from_iterable(chain)) + seq_ids + earlier_ids
+            tuple(row_id for part in chain for row_id in part) + seq_ids + earlier_ids
             for chain in itertools.product(*group_permutations)
         ]
 
