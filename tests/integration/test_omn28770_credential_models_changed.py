@@ -16,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -420,3 +422,29 @@ def test_contract_routes_the_change_topic_to_the_runtime_writer() -> None:
     assert TOPIC_CHANGED in [
         item["topic"] for item in contract["externally_produced_topics"]
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "first_import",
+    [
+        "omnimarket.handlers.tenant_identity_forms",
+        "omnimarket.projection.sqlite_database",
+        "omnimarket.nodes.node_projection_tenant_credentials",
+    ],
+)
+def test_node_package_export_makes_no_import_cycle(first_import: str) -> None:
+    """The package exports the handler, whichever module is imported first."""
+    code = (
+        f"import {first_import}\n"
+        "from omnimarket.nodes.node_projection_tenant_credentials import "
+        "HandlerCredentialModelsChange"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr

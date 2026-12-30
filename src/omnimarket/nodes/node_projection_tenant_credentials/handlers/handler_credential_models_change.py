@@ -16,7 +16,6 @@ from collections.abc import Callable
 from types import MappingProxyType
 from typing import Any
 
-from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.models.model_credential_models_changed import (
     ModelCredentialModelsChangedEvent,
 )
@@ -98,6 +97,12 @@ class HandlerCredentialModelsChange:
         Raises ``ValueError`` for a malformed event. The key is looked up under
         each stored form of the tenant.
         """
+        # Imported here: that module loads the sync stores, which import this
+        # node's package, which exports this handler.
+        from omnimarket.handlers.tenant_identity_forms import (
+            sync_tenant_identity_forms,
+        )
+
         event = ModelCredentialModelsChangedEvent.model_validate(data)
         if not isinstance(db, ProtocolCredentialRouteWrite):
             raise TypeError("Credential store does not support an atomic models change")
