@@ -69,3 +69,19 @@ dod_evidence:
     cwd: ${OMNI_HOME}/omnimarket
   binds_ac:
   - AC4
+- id: dod-omn-13967-retire-ac4
+  description: AC4 is no longer a criterion on the ticket, which carries AC1 to AC3. This item withdraws the accepted binding of the label-reply item and runs the committed OMN-13967, OMN-19016 and OMN-18278 fixture tests that AC3 names.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn13967_short_complete_answer_passes.py tests/unit/delegation/test_omn13967_label_reply_declares_short_answer.py tests/unit/delegation/test_omn19016_veto_zeroes_score_and_stops_climb.py tests/unit/delegation/test_omn18278_truncated_response_vetoes_gate.py tests/unit/delegation/test_omn18278_bus_path_strips_reasoning_preamble.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+  binds_ac:
+  - AC3
+  supersedes_ac_binding:
+  - item: dod-omn-13967-label-reply
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: The live ticket carries AC1 to AC3 only, so AC4 is no longer a criterion it asks for.
+    retired_by: q-closer-0332
+    retired_at: "2026-12-30T04:00:00Z"

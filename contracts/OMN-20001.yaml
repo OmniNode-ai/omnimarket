@@ -186,3 +186,30 @@ dod_evidence:
           print("OMN-20001 installed CLI readback: accepted bump and four unchanged refusals")
           '
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20001-retire-deleted-criteria"
+    description: "AC6 to AC8 are no longer criteria on the ticket, which carries AC1 to AC5. This item withdraws the accepted bindings of the three release-notice items and runs the sibling pins step tests for AC5."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pins_omn20001.py tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-bump-refuses"
+        label: "AC8"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC8 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
+      - item: "dod-omn20001-workflow-receives-notice"
+        label: "AC6"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC6 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
+      - item: "dod-omn20001-notice-wired"
+        label: "AC7"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC7 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
