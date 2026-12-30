@@ -39,7 +39,13 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   The grant is a part of the ``landing_window`` document and is named by that
   document's revision; it says which change, and the gates read now say whether
   now. It reads the document again, marks "may be sent" in one transaction
-  with the workflow row's version, and sends one squash at most once. Merged is
+  with the workflow row's version, and sends one squash at most once. After
+  the mark the reads run in one order: the admission again, the workflow row
+  version, the grant's document with the window row, then one read of the bound
+  goal; then only judgments on what was read, by the clock taken after that
+  read, and the request. Two intervals stay open and are measured by test: a
+  grant taken back after the window row read, and a goal or grant changed after
+  the goal read, still send that one request. Merged is
   claimed only with the merge commit; anything else is uncertain. What it does
   not do: prove authority at the very moment of sending (the source host
   compares the head alone, as for every merge today), and reopen or recover a
@@ -77,6 +83,9 @@ from uuid import uuid4
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.config.settings import get_settings
+from omnimarket.enums.enum_pr_landing_refusal_detail import (
+    EnumPrLandingRefusalDetail,
+)
 from omnimarket.events.pr_landing.model_pr_landing_observation import landing_key
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
     required_contexts_from_branch_body,
@@ -205,6 +214,10 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
     PendingAnswer,
+    PendingRead,
+    judge_write,
+    not_authorized,
+    unreadable,
 )
 
 _log = logging.getLogger(__name__)
@@ -482,6 +495,34 @@ def _merge_commit_of_answer(body: object, pr_number: int) -> str | None:
     commit = pr.get("mergeCommit")
     oid = commit.get("oid") if isinstance(commit, dict) else None
     return oid if isinstance(oid, str) and _FULL_OID.fullmatch(oid) else None
+
+
+async def _read_goal_row(answers: list[PendingAnswer]) -> PendingRead | None:
+    """The one read of the workflow row the goal is judged on, after the mark."""
+    read_again = answers[-1].read_again
+    if read_again is None:
+        raise ValueError("the dispatch answer cannot be read again")
+    return await read_again()
+
+
+def _judge_goal_row(
+    answers: list[PendingAnswer], second: PendingRead | None, moment: float
+) -> str | None:
+    """The full goal check of the direct road (AC9 of OMN-20866) as of ``moment``."""
+    answer = answers[-1]
+    max_age = load_contract_config().goal_fact_max_age
+    if max_age is None:
+        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD)
+    if answer.first is None or answer.still_owns is None:
+        return not_authorized()
+    return judge_write(
+        answer.command,
+        answer.first,
+        second,
+        answer.still_owns,
+        now=datetime.fromtimestamp(moment, UTC),
+        max_age=max_age,
+    )
 
 
 class _RefusedError(Exception):
@@ -1005,7 +1046,8 @@ class HandlerPrLandingGithubEffect:
         """One grant, one change, at most one squash, and an ending that is true.
 
         After the guarded mark, repeat admission. Only the owner can withhold
-        the unsent request. The final window read and send have no intervening await.
+        the unsent request. The goal is read after the window read, and no
+        await comes between that read and the send.
         """
         command = exchange.command
         number = command.window_number
@@ -1256,6 +1298,7 @@ class HandlerPrLandingGithubEffect:
         setting: ModelPrLandingWindowStoredSetting,
         *,
         after_mark: bool = False,
+        answers: list[PendingAnswer] | None = None,
     ) -> tuple[ModelGithubPrMergeStateFact, int]:
         """Read the same target and admission predicates on both sides of the mark."""
         command = exchange.command
@@ -1389,6 +1432,8 @@ class HandlerPrLandingGithubEffect:
             answer = await self._command_pending(command, state)
             if after_mark and not isinstance(answer, PendingAnswer):
                 raise ValueError("the dispatch answer is unreadable")
+            if answers is not None:
+                answers.append(answer)
             return answer
 
         refusal_code, holds = await mutation_refusal(
@@ -1437,9 +1482,10 @@ class HandlerPrLandingGithubEffect:
         second = None
         second_version = None
         final_version = None
+        answers: list[PendingAnswer] = []
         try:
             second, second_version = await self._window_admit(
-                exchange, setting, after_mark=True
+                exchange, setting, after_mark=True, answers=answers
             )
         except _RefusedError as stop:
             failure = stop
@@ -1467,6 +1513,16 @@ class HandlerPrLandingGithubEffect:
             window = self._marked_window_refusal(
                 store, window_key, marked_version, marked, setting
             )
+        # The goal is asked last: one read of the workflow row, then only
+        # judgments on what was read, by the clock taken after it.
+        goal_row = None
+        goal_unread: str | None = None
+        if failure is None and window is None:
+            try:
+                goal_row = await _read_goal_row(answers)
+            except Exception:
+                _log.exception("the goal cannot be read")
+                goal_unread = unreadable(EnumPrLandingRefusalDetail.READ_FAILED)
         finished_at = self._clock()
         facts = ModelLastLookFacts(
             admission_refusal=failure.failed.detail if failure else None,
@@ -1494,6 +1550,13 @@ class HandlerPrLandingGithubEffect:
             if failure is not None and reason == failure.failed.detail:
                 raise failure
             raise _RefusedError(self._window_refused(command, reasons(reason)))
+        goal_refusal = goal_unread or _judge_goal_row(answers, goal_row, finished_at)
+        if goal_refusal is not None:
+            raise exchange.failed(
+                EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+                goal_refusal,
+                pr_state=second,
+            )
 
     def _marked_window_refusal(
         self,

@@ -89,6 +89,7 @@ class Lab(World):
         self.landing_error = False
         self.pending_error = False
         self.goal_gone = False
+        self.goal_replaced = False
         self.read_errors: set[str] = set()
         self.node_id: str | None = None
         self.base_ref = "dev"
@@ -224,6 +225,12 @@ class Lab(World):
         if self.goal_gone and self.marked:
             stored = ModelPrLandingWorkflowRow.model_validate_json(payload)
             payload = stored.model_copy(update={"goal": None}).model_dump_json()
+        if self.goal_replaced and self.marked:
+            stored = ModelPrLandingWorkflowRow.model_validate_json(payload)
+            assert stored.goal is not None
+            newer = stored.goal.observed_at + timedelta(seconds=1)
+            goal = stored.goal.model_copy(update={"observed_at": newer})
+            payload = stored.model_copy(update={"goal": goal}).model_dump_json()
         version = self.store.workflow_version
         await self.point("after_landing_row")
         return payload, version

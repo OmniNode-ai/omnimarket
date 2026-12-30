@@ -555,3 +555,113 @@ async def test_target_or_admission_changes_before_send_after_mark_first_admissio
     assert isinstance(result, ModelPrLandingGithubFailed), result
     assert (result.reason.value, result.detail) == (returned, detail)
     assert row(world.store).reason == stored
+
+
+# --- the goal is the last read ------------------------------------------------
+# ``final_load`` is the read of the window row. A hook set on the second read of
+# the pending answer from there on lands on the one bound goal read after it.
+
+
+def after_window_row(world: Lab, change: Callable[[Lab], None]) -> None:
+    world.hooks["final_load"] = lambda: change(world)
+
+
+def during_goal_read(world: Lab, change: Callable[[Lab], None]) -> None:
+    def arm(armed: Lab) -> None:
+        armed.hooks["after_last_pending"] = lambda: change(armed)
+
+    after_window_row(world, arm)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [setting("goal", "held"), setting("goal_gone", True)],
+    ids=["held", "gone"],
+)
+async def test_target_or_admission_changes_before_send_goal_withdrawn_after_window_row(
+    lab: Lab, change: Callable[[Lab], None]
+) -> None:
+    after_window_row(lab, change)
+    result = await lab.run()
+    assert_withheld(lab, result, ("goal",))
+
+
+async def test_target_or_admission_changes_before_send_goal_replaced_after_window_row(
+    lab: Lab,
+) -> None:
+    """Admitted again, but not the judgment this command was made from."""
+    after_window_row(lab, setting("goal_replaced", True))
+    result = await lab.run()
+    assert_withheld(lab, result, ("goal_replaced",))
+
+
+async def test_target_or_admission_changes_before_send_window_ended_before_its_read(
+    lab: Lab,
+) -> None:
+    lab.hooks["after_last_pending"] = lambda: setattr(lab, "setting", None)
+    result = await lab.run()
+    assert_withheld(lab, result, ("window", "grant"))
+
+
+async def test_target_or_admission_changes_before_send_expiry_during_goal_read(
+    lab: Lab,
+) -> None:
+    during_goal_read(lab, lambda world: setting_pinned(world, grant_expiry(world))())
+    result = await lab.run()
+    assert_withheld(lab, result, ("expired",))
+
+
+async def test_target_or_admission_changes_before_send_goal_ages_during_goal_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The age is judged by the clock taken after the read."""
+    world = Lab(monkeypatch)
+    world.setting = world.grant_for(FAR)
+    during_goal_read(world, old_judgment)
+    result = await world.run()
+    assert_withheld(world, result, ("goal",))
+
+
+@pytest.mark.parametrize(
+    ("interval", "change"),
+    [
+        # the grant taken back after the window row was read
+        (after_window_row, setting("setting", None)),
+        # the goal withdrawn after the goal was read
+        (during_goal_read, setting("goal", "held")),
+    ],
+    ids=["grant_after_window_row", "goal_after_goal_read"],
+)
+async def test_target_or_admission_changes_before_send_open_intervals(
+    lab: Lab,
+    interval: Callable[[Lab, Callable[[Lab], None]], None],
+    change: Callable[[Lab], None],
+) -> None:
+    """Measured, not closed: a change in either interval still sends the one request."""
+    interval(lab, change)
+    result = await lab.run()
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert lab.merged_entries == 1
+
+
+async def test_target_or_admission_changes_before_send_one_goal_read_after_window_row(
+    lab: Lab,
+) -> None:
+    """After the window row: one read of the workflow row, then the request."""
+    seen: list[str] = []
+    part = lab.writing_part()
+    load = part._load_landing
+
+    async def counted(key: str) -> Any:
+        seen.append("row")
+        return await load(key)
+
+    def start(world: Lab) -> None:
+        part._load_landing = counted
+        world.loader = counted
+        world.hooks["merge"] = lambda: seen.append("merge")
+
+    after_window_row(lab, start)
+    result = await lab.run()
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert seen == ["row", "merge"]
