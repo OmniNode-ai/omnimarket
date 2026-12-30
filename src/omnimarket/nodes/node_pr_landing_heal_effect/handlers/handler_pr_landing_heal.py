@@ -979,7 +979,7 @@ def _live_claims(
     return tuple(live)
 
 
-class ControllerHealPassHost:
+class TickHostHealPass:
     """``ProtocolHealPassHost`` on the host that runs the landing pass."""
 
     def __init__(
@@ -1144,7 +1144,7 @@ def wire_pass(
             heal_container(Path(root), before_push=before_push, after_push=after_push)
         )
         runner = HandlerPrLandingHeal(ports)
-    host = ControllerHealPassHost(environ, HandlerPrLandingHealPass.pass_settings())
+    host = TickHostHealPass(environ, HandlerPrLandingHealPass.pass_settings())
     register_pass_services(container, host=host, runner=runner)
 
 

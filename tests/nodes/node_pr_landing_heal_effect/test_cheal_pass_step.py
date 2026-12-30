@@ -618,7 +618,7 @@ def test_cheal_command_line_step_starts_a_detached_run_that_records(
 def test_cheal_host_without_an_installed_controller_starts_nothing(
     tmp_path: Path,
 ) -> None:
-    host = runtime.ControllerHealPassHost(
+    host = runtime.TickHostHealPass(
         {"HOME": str(tmp_path)}, HandlerPrLandingHealPass.pass_settings()
     )
     with pytest.raises((OSError, ValueError)):
@@ -641,11 +641,11 @@ def test_cheal_host_reads_the_files_of_the_tick_environment(tmp_path: Path) -> N
         "ONEX_PR_WATCHER_STATE": str(tmp_path / "watcher.json"),
     }
     settings = HandlerPrLandingHealPass.pass_settings()
-    host = runtime.ControllerHealPassHost(environ, settings)
+    host = runtime.TickHostHealPass(environ, settings)
     assert host.watcher_state() == "W"
     assert host.lease_state() == '{"leases": []}'
     assert host.claim_records() == ('{"pr_key": "o/alpha#1"}',)
-    bare = runtime.ControllerHealPassHost({"HOME": str(tmp_path)}, settings)
+    bare = runtime.TickHostHealPass({"HOME": str(tmp_path)}, settings)
     for read in (bare.watcher_state, bare.lease_state, bare.claim_records):
         with pytest.raises((OSError, ValueError)):
             read()
@@ -663,7 +663,7 @@ def test_cheal_host_comments_through_the_scm_write_command(
         assert kwargs["timeout"] > 0
         return SimpleNamespace(returncode=code, stdout="", stderr="no answer")
 
-    host = runtime.ControllerHealPassHost(
+    host = runtime.TickHostHealPass(
         {"HOME": str(tmp_path)}, HandlerPrLandingHealPass.pass_settings()
     )
     monkeypatch.setattr(host, "priority", _priority)
@@ -701,9 +701,7 @@ def test_cheal_wiring_gives_the_heal_the_steps_guard_and_note(
     )
     expected = [(Path(root), step.before_push, step.after_push)] if root else []
     assert built == expected
-    assert isinstance(
-        container.get_service(HOST_PROTOCOL), runtime.ControllerHealPassHost
-    )
+    assert isinstance(container.get_service(HOST_PROTOCOL), runtime.TickHostHealPass)
 
 
 def test_cheal_shadow_pass_writes_a_leased_change_as_held(tmp_path: Path) -> None:
