@@ -33,8 +33,10 @@ from omnimarket.handlers.lab_dev_build_reads import (
     make_fetch,
 )
 from omnimarket.handlers.overlay_store.customer_path_settings import (
-    declared_store_from_inputs,
     load_store_setting,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_process_overlay_store,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image import (
     ModelSprintCloserRunningImage,
@@ -54,22 +56,22 @@ class RunningImageSettingUnreadError(ValueError):
 
 
 def read_running_image_settings() -> ModelSprintCloserRunningImage:
-    """The stored record, from the declared settings store only: no host copy, no earlier value."""
+    """The stored record, read now: no host copy, no earlier value (OMN-28663).
+
+    The declared store is the only source when the process declares one. With none declared it is the lane's settings
+    topic, the way the run limits are read, by a reader of its own so that an earlier read does not answer.
+    """
     fields = ", ".join(ModelSprintCloserRunningImage.model_fields)
     try:
-        store = declared_store_from_inputs(SETTING_ID)
+        store, _inputs = resolve_process_overlay_store(own_reader=True)
         if store is None:
-            raise RunningImageSettingUnreadError(
-                f"{SETTING_ID} not read: no settings store is declared (fields {fields})"
-            )
+            raise LookupError(f"no settings store is declared (fields {fields})")
         return load_store_setting(
             SETTING_ID,
             ModelSprintCloserRunningImage,
             store=store,
             missing_message=f"the settings store holds no record (fields {fields})",
         )
-    except RunningImageSettingUnreadError:
-        raise
     except Exception as exc:  # every failure is one answer: not read
         raise RunningImageSettingUnreadError(
             f"{SETTING_ID} not read: {exc}"[:500]

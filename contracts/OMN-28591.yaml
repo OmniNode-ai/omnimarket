@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28591
+title: "An older attempt of the same lab fill run can no longer change or launch a queue line a newer attempt has taken over"
+summary: >-
+  A Temporal queue step writes the queue through a store that records its attempt on every row it changes and changes no
+  row a newer attempt of the same run has written; a row with no attempt is the oldest. A line marked started by one
+  attempt is not released or unmarked by another. The same worker's queue steps take no line while the cluster job fill-tick exists or cannot be
+  read. The integrated lab reading of two concurrent plan steps (AC3) is not delivered here.
+delivers: [AC1, AC2, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28591-older-attempt
+    statement: An older attempt of a run changes nothing a newer attempt has taken over.
+    acceptance:
+      - id: AC1
+        statement: "AC1: when a newer attempt of the same run has taken a queue line over, the older attempt can no longer release, refuse, complete, renew, mark or clear it, each call answers no and leaves the row as it was, and a row written before this change stays readable and counts as the oldest attempt"
+      - id: AC2
+        statement: "AC2: a lane is launched only by the attempt whose own conditional write marked the line as started, and a line that an earlier attempt marked as started is held visibly and never launched again by a later one until an end or a receipt of that lane is read"
+      - id: AC4
+        statement: "AC4: the worker that still listens for the unused Temporal fill of the queue is either removed or refuses by name to take a line while the cluster job that fills the queue exists, and an unreadable answer about that job counts as \"exists\""
+evidence_requirements:
+  - kind: tests
+    description: Run the attempt, launch and second-filler tests.
+    command: uv run --frozen pytest tests/nodes/node_floor_fill_orchestrator/test_older_attempt_changes_nothing.py tests/nodes/node_lab_fill_temporal_effect/test_only_the_marking_attempt_launches.py tests/nodes/node_lab_fill_temporal_effect/test_second_filler_refuses.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28591-older-attempt
+    description: Every change by an older attempt answers no and leaves the row; a row with no attempt on it is the oldest.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_floor_fill_orchestrator/test_older_attempt_changes_nothing.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28591-marking-attempt
+    description: A later launch attempt neither releases, unmarks nor sends again a line an earlier one marked started.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_only_the_marking_attempt_launches.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28591-second-filler
+    description: A Temporal queue step is refused by name while the job read lists the cluster job or cannot answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_filler_refuses.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28591-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the step admission.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_step_admission.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerQueueStepAdmission' > /dev/null"
+        cwd: .
+  - id: dod-omn28591-integration-proof
+    description: Run the tests of the two queue packages at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28591 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_floor_fill_orchestrator tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 4 -p no:randomly'
+        cwd: .
