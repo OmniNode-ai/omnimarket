@@ -112,6 +112,116 @@ rows:
         - "o3-deep-research"
         - "o3-pro"
         - "o4-mini-deep-research"
+  # OMN-26688 AC18. Every text model with a price on Z.AI's price page, in USD per 1M
+  # tokens. The free glm-4.5-flash is the row's own `pricing`. A model the page does not
+  # name gets no price here. The page also has a lower price for cached input, and the
+  # price field cannot state it, so cached tokens are booked at the input price. The
+  # first one is the model that a key resolves first.
+  - provider: glm
+    plan: general_api
+    model_prices:
+      - model_name: "glm-5.3-flash"
+        input_per_1m_usd: 0.15
+        output_per_1m_usd: 0.50
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.15 input, $0.50 output, cached input $0.03.
+      - model_name: "glm-5.4"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.3"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.3-flashx"
+        input_per_1m_usd: 0.37
+        output_per_1m_usd: 1.25
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.37 input, $1.25 output, cached input $0.075.
+      - model_name: "glm-5.3-flashx-legal"
+        input_per_1m_usd: 0.37
+        output_per_1m_usd: 1.25
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.37 input, $1.25 output, cached input $0.075.
+      - model_name: "glm-5.2"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.1"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5"
+        input_per_1m_usd: 1.00
+        output_per_1m_usd: 3.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.00 input, $3.20 output, cached input $0.2.
+      - model_name: "glm-4.7"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.6"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.7-flashx"
+        input_per_1m_usd: 0.07
+        output_per_1m_usd: 0.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.07 input, $0.40 output, cached input $0.01.
+      - model_name: "glm-4.5"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.5-x"
+        input_per_1m_usd: 2.20
+        output_per_1m_usd: 8.90
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $2.20 input, $8.90 output, cached input $0.45.
+      - model_name: "glm-4.5-air"
+        input_per_1m_usd: 0.20
+        output_per_1m_usd: 1.10
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.20 input, $1.10 output, cached input $0.03.
+      - model_name: "glm-4.5-airx"
+        input_per_1m_usd: 1.10
+        output_per_1m_usd: 4.50
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.10 input, $4.50 output, cached input $0.22.
+      - model_name: "glm-4-32b-0414-128k"
+        input_per_1m_usd: 0.10
+        output_per_1m_usd: 0.10
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.10 input, $0.10 output.
+      - model_name: "glm-4.7-flash"
+        input_per_1m_usd: 0
+        output_per_1m_usd: 0
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          input, cached input and output all Free.
 
 # OMN-26688 AC8. Which fields of a chat request a provider or a model does not take, read by
 # HandlerProviderRequestFields as the last step before sending, in the cloud and on the user's
