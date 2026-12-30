@@ -285,6 +285,13 @@ secrets:
     description: "Linear API key the rebind-criteria CLI mode reads a ticket body with; resolved from the lab key store, never a repository secret."
     required: false
 
+# OMN-27905: the covered-verdict window this node reads through ModelDodVerifyCoveredSettings.
+env_dependencies:
+  DOD_VERIFY_COVERED_WINDOW_S:
+    required: false
+    default: ""
+    description: "Seconds a kept verdict answers repeat dod-verify-start records of the same ticket. Empty, not a number or not above zero means no window, and every record verifies. The value comes from the runtime's settings; no number is set here."
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.dod-verify-start.v1

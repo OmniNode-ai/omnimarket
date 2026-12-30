@@ -32,6 +32,12 @@ context:
   # Read at 638096ee04078559036fb8481f1d7251c5f642fb: AC3 and AC16 are accepted below. Follow-ups, not refusals:
   # no test fails when the frame check skips a builtin name that only the contract's imports bind, or when the digest
   # guard of a passing close is removed.
+  # Read at 513821123ba47fc6c68a5c072807d65b6f5ea942: AC18, AC19 and AC20 are accepted below. Follow-ups, not refusals:
+  # the whole-part test never gets the missing-import repair; a type a rule names that is reached only through an
+  # imported non-signature class is not added; a run stored under the earlier digest cannot be continued; a call
+  # with unknown usage adds nothing to the spent budget; a pass that ended before retesting loses the carried bodies;
+  # two continuations of one run each get the whole remaining budget; no test fails when a repaired function stays
+  # listed as kept.
   ac_binding_provenance:
     dod-omn28423-refusals-close:
       - label: AC3
@@ -165,7 +171,42 @@ context:
         proposed_by: "lane=q-rsd-loopready-0230"
         accepted_by: "lane=q-rsd-loopreader6-1250"
         accepted_at: "2026-12-27T14:16:31Z"
-delivers: [AC3, AC16]
+    dod-omn28423-contract-digest:
+      - label: AC18
+        criterion_hash: "b7c038fd859c72c06459a0793a3bdf8b9196ccb6f40b43588e1f72d50302c5d3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-declared-import:
+      - label: AC19
+        criterion_hash: "a7f56a5d733b678a17f9af4abe1d1289333f4e7b7ca66034851d75e237df49c4"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-next-pass:
+      - label: AC20
+        criterion_hash: "bec9053c3dcac317d3b2040fbdcc1d17ed8eac8464a76104cd3316d76aed6de3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-continuation-replay:
+      - label: AC20
+        criterion_hash: "bec9053c3dcac317d3b2040fbdcc1d17ed8eac8464a76104cd3316d76aed6de3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-data-shape-logic-shrink:
+      - label: AC18
+        criterion_hash: "b7c038fd859c72c06459a0793a3bdf8b9196ccb6f40b43588e1f72d50302c5d3"
+        proposed_by: "lane=q-rsd-looptwofix-1345"
+        accepted_by: "lane=q-rsd-looplastreader-1735"
+        accepted_at: "2026-12-29T18:51:37Z"
+      - label: AC20
+        criterion_hash: "bec9053c3dcac317d3b2040fbdcc1d17ed8eac8464a76104cd3316d76aed6de3"
+        proposed_by: "lane=q-rsd-looptwofix-1345"
+        accepted_by: "lane=q-rsd-looplastreader-1735"
+        accepted_at: "2026-12-29T18:51:37Z"
+delivers: [AC18, AC19, AC20]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -174,23 +215,29 @@ requirements:
     statement: A part is written one function at a time and repeated until its tests pass.
     acceptance:
       - id: AC1
-        statement: "AC1: one delegation command per function, and an answer that arrives twice or late changes nothing"
+        statement: >-
+          AC1: from one request that holds the signatures, the rule of each function and the tests, the reducer returns one delegation command per function, and an answer that arrives twice or late changes nothing
       - id: AC2
         statement: >-
           AC2: after each test verdict the reducer keeps an answer only when more required tests pass than before, or when as many pass, the test it was asked to repair is among them and this set of passing tests was not seen before in the run, asks again for one function with the failing test and its error, and closes the run as tests_passed only when every required test passes -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q -k keeps_only_progress` fails at the merge base
       - id: AC3
-        statement: "AC3: the try limit is read from the settings store, an unread value refuses the run, and a stuck run names the function and the test"
+        statement: >-
+          AC3: the largest number of tries without progress is read from the settings store, an unread value refuses the run, and a run that reaches it closes as stuck and names the function and the test
       - id: AC4
-        statement: "AC4: the orchestrator only passes events to the reducer and sends its commands, one event per task, verdict and end"
+        statement: >-
+          AC4: the orchestrator only passes events to the reducer and sends the commands it returns, publishes one event per task, verdict and end, and starts the next part of the request after the one before it ended
       - id: AC6
         statement: >-
           AC6: nothing moves up a level before its own tests pass: a function is joined only after its own tests pass, the joined part is tested before it goes into its workflow, and the workflow is tested as a whole before it goes to a runtime. On an attributable failure above function level, return one named item with a reproducing check proven against a wrong body. Without attribution, record unassigned with level, check and evidence. Change no item on that basis. Continue only with an independently justified, budgeted step or stop with a named outcome
       - id: AC7
-        statement: "AC7: the whole job is one typed contract that every step reads, and a gap in it refuses the run"
+        statement: >-
+          AC7: the whole job is one typed contract that every step reads: per function its name, typed inputs, typed result, declared errors, rule, the functions it calls and a definition of done, and per level above it its own definition of done; a function or level with no check, a requirement no check names, or an untyped value refuses the run before any model call
       - id: AC8
-        statement: "AC8: each check states the calls a right body makes, a stated call without a value refuses the run before any model call, and an unstated call is a wrong try that names it"
+        statement: >-
+          AC8: each check of a function that calls another function of the contract states the calls a right body makes (function, typed input), a stated call without a value in the called function's own checks refuses the run before any model call and names it, and a call the check does not state is a wrong try that names the call, never the end of the run
       - id: AC9
-        statement: "AC9: a parameter, result or value may be an imported record type, checked by that type before any model call, and a result of another type fails"
+        statement: >-
+          AC9: a parameter, a result and a value may be a record type that the contract imports by name, a value is checked by that type itself before any model call, and a result of another type than the declared one fails its check even when it compares equal
       - id: AC10
         statement: >-
           AC10: a check counts as proven only when a correct body passes it and a wrong body fails at the assertion of that same check, or with the declared error it expects; a crash, a missing name or a timeout proves nothing, and a run with an unproven check never ends as tests_passed
@@ -215,6 +262,15 @@ requirements:
       - id: AC17
         statement: >-
           AC17: a stored state whose version, contract digest or phase does not fit the running code ends its run once with a named reason and sends no request, and a second delivery changes nothing
+      - id: AC18
+        statement: >-
+          AC18: a stored contract has the same digest whatever order its store gives the keys back in, so a contract written, stored and read again starts its run, and a contract with one changed value is still refused
+      - id: AC19
+        statement: >-
+          AC19: when an answer fails only because the frame does not import a type that the contract or its rule names, a program adds that import to the frame and tests the same answer again, without a model call and without counting a try; a name that no contract part declares stays the model's failure
+      - id: AC20
+        statement: >-
+          AC20: a run that ended with some functions unfinished is continued as a new pass that names the earlier run, keeps every function that passed byte for byte, tests the kept ones again in the joined part and asks a model only for the missing or failing ones, until the visible tests pass or the token budget is used up
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -455,4 +511,56 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28423 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28423-contract-digest
+    description: >-
+      A contract read back with its keys in another order keeps its digest; a changed value is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC18]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k contract_digest_survives_the_store
+        cwd: .
+  - id: dod-omn28423-declared-import
+    description: >-
+      A declared type the frame does not import is imported by a program and the same body tested again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC19]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k missing_declared_import_is_added
+        cwd: .
+  - id: dod-omn28423-next-pass
+    description: >-
+      A new pass names the earlier run, keeps what passed and asks only for the rest.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k next_pass_keeps_what_passed
+        cwd: .
+  - id: dod-omn28423-continuation-replay
+    description: >-
+      Continue a five-function job through the stored run reader, retest three carried bodies
+      and account for both outstanding answers and the tokens spent in each pass.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_restart.py -q --no-cov -n 0 -p no:randomly -k five_functions_continue_after_budget_drains_open_answers
+        cwd: .
+  - id: dod-omn28423-data-shape-logic-shrink
+    description: >-
+      After the digest and the run key moved onto shared code, a stored contract keeps its digest and a next pass
+      keeps what passed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC18, AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k 'contract_digest_survives_the_store or next_pass_keeps_what_passed'
         cwd: .

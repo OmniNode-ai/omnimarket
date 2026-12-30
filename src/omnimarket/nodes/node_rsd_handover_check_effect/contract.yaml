@@ -10,7 +10,8 @@ description: >
   runs side by side, within one time limit, the part of CI that returned most changes: the
   contract's static checks, the contract's criteria against the live ticket (node_dod_verify's
   criteria-drift judge), the hooks and commands only CI runs, the tests of the evidence items the
-  change adds, the tests the CI selector runs for every change, the changed tests and the tests that
+  change adds, the tests the CI selector runs for every change, the tests listed for a changed path (the handler
+  routing test for a changed node contract), the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
@@ -98,7 +99,8 @@ metadata:
 #   ticket_bus_lane      the bus lane of the ticket node that reads the live ticket for criteria drift.
 #   ticket_read_timeout_s  seconds one such read may wait, within the check's time limit.
 #   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
-#                        commands, and the tests run for every change. Listed are the ones that
+#                        commands, the tests run for every change, and the tests run for a change that
+#                        touches a listed path. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
 handover_check:
   time_limit_s: 540
@@ -139,6 +141,11 @@ handover_check:
           - "--scan-freestanding"
       tests:
         - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+      tests_on_change:
+        - changed_globs:
+            - src/omnimarket/nodes/*/contract.yaml
+          tests:
+            - tests/test_handler_routing_boot_resolvable.py
       pytest_args:
         - "--no-cov"
         - "-m"

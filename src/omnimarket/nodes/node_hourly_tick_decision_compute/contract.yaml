@@ -10,7 +10,9 @@ description: >-
   checkpoint file, the sweep pointer and the ledger contents (read by the caller) into the
   window state, the checkpoint line and the sweep request; record turns the state and the
   sweep result into the completion line, the phase, the degraded class and the fire-result
-  payload. Reads no files, has no clock (the caller supplies now), mutates nothing. Every
+  payload. unread names each reading the tick could not take, with its refusal as the cause,
+  and queues one repair line for them unless a repair lane is already open. Reads no files,
+  has no clock (the caller supplies now), mutates nothing. Every
   refusal the retired tick made before a write is a refusal here, so a caller that gets one
   has written nothing. Behaviour-preserving port of the retired tick, pinned by 60 captured
   cases.
@@ -53,7 +55,7 @@ descriptor:
   idempotent: true
   timeout_ms: 1000
 inputs:
-  kind: {type: str, required: true, enum: [probe, record]}
+  kind: {type: str, required: true, enum: [probe, record, unread]}
   now: {type: str, required: false, description: ISO-Z time of the tick, for probe.}
   checkpoint_text: {type: str, required: false, description: Contents of the checkpoint file, for probe.}
   sweep_pointer_text: {type: str, required: false, description: Contents of the sweep pointer file, for probe.}
@@ -66,6 +68,9 @@ inputs:
   sweep: {type: object, required: false, description: The sweep result, for record.}
   runId: {type: str, required: false}
   fireId: {type: str, required: false}
+  unreadReadings: {type: array, required: false, description: Readings the tick could not take, for unread.}
+  openLanes: {type: array, required: false, description: Open lane names, for unread.}
+  unreadRepair: {type: object, required: false, description: "config.hourly_tick_decision.unread_repair, for unread."}
 outputs:
   kind: {type: str}
   state: {type: object}
@@ -77,6 +82,9 @@ outputs:
   degraded: {type: bool}
   class: {type: str}
   result_payload: {type: object}
+  unread_readings: {type: array, description: Readings the tick could not take, for unread.}
+  unread_lines: {type: array, description: One line per unread reading, for unread.}
+  repair_line: {type: object, description: The queue line repairing unread readings, or null.}
 config:
   hourly_tick_decision:
     # OMN-20867: the tick's cadence, the launchd timer's (15 past each hour).
@@ -84,6 +92,11 @@ config:
       workflow: hourly-tick
       interval_seconds: 3600
       offset_seconds: 900
+    # OMN-20867: the repair queue line for readings the tick could not take.
+    unread_repair:
+      lane_prefix: q-tickunread
+      ticket: OMN-20867
+      repo: omnimarket
 terminal_event: onex.evt.omnimarket.hourly-tick-decision-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.hourly-tick-decision-requested.v1

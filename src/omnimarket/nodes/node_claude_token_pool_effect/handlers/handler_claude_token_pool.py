@@ -18,6 +18,9 @@ This effect keeps several tokens per host instead:
   whether the login was revoked or only answered a 403 challenge page
   (``challenged``: out of rotation like a revoke, and the pool tick re-tests
   it and clears the mark when it answers);
+* ``record_usage`` keeps what a lane's stream reported for the label it ran
+  on (share used, reset, read time), and ``status`` answers one reading and
+  one line per label from it;
 * every operation rewrites a one-line status mirror (labels and limit times,
   never a value) that the placement probe reads, so the pool status line shows
   the tokens per host, how many are limited and the next reset, with an alarm
@@ -46,6 +49,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.models.model_pool_label_reading import ModelPoolLabelReading
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
     PoolTokenStoreReader,
 )
@@ -93,6 +97,10 @@ MARK_VERBS = frozenset(
         "apply_revoke_rechecks",
     }
 )
+#: The operations whose answer carries each label's usage reading.
+USAGE_VERBS = frozenset({"status", "record_usage"})
+#: The two usage windows a lane's stream reports, and the word each line names them by.
+USAGE_WINDOWS = (("seven_day", "weekly"), ("five_hour", "five_hour"))
 #: Why a mark changed, by the operation that changed it; ``mark_limited`` and ``mark_revoked`` name theirs from the request.
 _MARK_CAUSES = {
     "add": "token_added",
@@ -226,6 +234,8 @@ class HandlerClaudeTokenPool:
                 self._reorder(pool, request)
             elif request.operation == "record_use":
                 self._record_use(pool, request)
+            elif request.operation == "record_usage":
+                self._record_usage(pool, request)
             elif request.operation == "pin":
                 self._pin(pool, request)
             elif request.operation == "release":
@@ -253,6 +263,7 @@ class HandlerClaudeTokenPool:
                 request.operation, pool, chosen, token, alert, synced, cleared
             ).model_copy(
                 update={
+                    **(self._usage(pool) if request.operation in USAGE_VERBS else {}),
                     "refusal": refusal,
                     "drained_fallback": fallback,
                     "limits_cleared": limit_effect[0],
@@ -436,7 +447,7 @@ class HandlerClaudeTokenPool:
                 "Nothing was stored."
             )
         asyncio.run(self._store.set_secret(SECRET_REF_PREFIX + label, token))
-        entry = {
+        entry: dict[str, Any] = {
             "label": label,
             "fingerprint": digest,
             "added_at": _stamp(self._now()),
@@ -445,6 +456,8 @@ class HandlerClaudeTokenPool:
             "limited_at": None,
             "revoke_cause": None,
             "revoked_here": False,
+            # a replaced token may be another login: the old one's reading is not its own
+            "usage": {},
         }
         if known is not None:
             known.update(entry)
@@ -480,6 +493,97 @@ class HandlerClaudeTokenPool:
         if entry is None:
             raise ClaudeTokenPoolRefusedError(f"{label} is not in this host's pool")
         self._count_use(entry)
+
+    def _record_usage(
+        self, pool: dict[str, Any], request: ModelClaudeTokenPoolRequest
+    ) -> None:
+        """Keep what a lane's stream reported for ``label``'s window.
+
+        A report that states no share keeps the share an earlier one stated for the same reset,
+        dated by that earlier one; a report naming another reset drops it.
+        """
+        label = self._label(request)
+        entry = next((t for t in pool["tokens"] if t["label"] == label), None)
+        if entry is None:
+            raise ClaudeTokenPoolRefusedError(f"{label} is not in this host's pool")
+        if request.window is None:
+            raise ClaudeTokenPoolRefusedError(
+                "record_usage needs the window the report names"
+            )
+        now = _stamp(self._now())
+        usage = entry.get("usage") or {}
+        held = usage.get(request.window) or {}
+        resets_at = _stamp(request.resets_at) if request.resets_at else None
+        share, share_read_at = request.utilization, now
+        if share is None and resets_at in (None, held.get("resets_at")):
+            share = held.get("utilization")
+            share_read_at = held.get("share_read_at") or now
+            resets_at = resets_at or held.get("resets_at")
+        usage[request.window] = {
+            "utilization": share,
+            "share_read_at": share_read_at if share is not None else None,
+            "resets_at": resets_at,
+            "read_at": now,
+        }
+        entry["usage"] = usage
+
+    def _usage(self, pool: dict[str, Any]) -> dict[str, Any]:
+        """Each label's reading in the verdict compute's shape, and its one line."""
+        now = self._now()
+        readings: list[ModelPoolLabelReading] = []
+        lines: list[str] = []
+        for entry in pool["tokens"]:
+            usage = entry.get("usage") or {}
+            fields: dict[str, Any] = {}
+            shown: list[str] = []
+            share_times: list[str] = []
+            report_times: list[str] = []
+            for window, name in USAGE_WINDOWS:
+                held = usage.get(window) or {}
+                share, reset = held.get("utilization"), held.get("resets_at")
+                passed = reset is not None and reset <= _stamp(now)
+                fields[f"{window}_utilization"] = share
+                fields[f"{window}_resets_at"] = reset
+                if held.get("read_at"):
+                    report_times.append(held["read_at"])
+                if share is not None and not passed:
+                    share_times.append(held["share_read_at"])
+                used = (
+                    "reset_passed"
+                    if passed
+                    else "unread"
+                    if share is None
+                    else f"{round(share * 100)}%"
+                )
+                shown.append(f"{name}_used={used} {name}_reset={reset or 'none'}")
+            # one read time covers both windows: the oldest counted share's, so none is shown younger than it is
+            read_at = (
+                min(share_times) if share_times else max(report_times, default=None)
+            )
+            until = entry.get("until") or ""
+            readings.append(
+                ModelPoolLabelReading(
+                    label=entry["label"],
+                    read_at=read_at,
+                    limited_until=until if until > _stamp(now) else None,
+                    revoked=bool(entry.get("revoked_at")),
+                    **fields,
+                )
+            )
+            age = (
+                str(int((now - datetime.fromisoformat(read_at)).total_seconds()))
+                if read_at
+                else "none"
+            )
+            login_days = (now - datetime.fromisoformat(entry["added_at"])).days
+            line = (
+                f"claude-pool-usage host={self._host} label={entry['label']} "
+                f"{' '.join(shown)} read_age_s={age} login_age_days={login_days}"
+            )
+            if entry.get("uses") and not report_times:
+                line += f" reading=missing lanes_started={entry['uses']}"
+            lines.append(line)
+        return {"readings": tuple(readings), "usage_lines": tuple(lines)}
 
     def _count_use(self, entry: dict[str, Any]) -> None:
         entry["uses"] = entry.get("uses", 0) + 1
