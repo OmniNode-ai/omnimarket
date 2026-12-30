@@ -7,7 +7,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.models.model_pr_duplicate_guard import ModelOpenPr
 
 
 class ModelQueueTicketRefusalsRequest(BaseModel):
@@ -19,6 +21,11 @@ class ModelQueueTicketRefusalsRequest(BaseModel):
     read_ticket: Callable[[str], Any]
     #: The load's environment, which names the settings store and may name the admitted assignees.
     env: dict[str, str]
+    #: The queue's declared config, the ``lane_queue`` section of the node contract.
+    config: dict[str, Any] = Field(default_factory=dict)
+    #: ``(repository, ticket)`` to that ticket's open drafts there with the files each changes (``touch`` None when
+    #: not read), or None when the open changes could not be read; the handler's own reader when not given.
+    read_open_drafts: Callable[[str, str], tuple[ModelOpenPr, ...] | None] | None = None
 
 
 class ModelQueueTicketRefusal(BaseModel):
@@ -38,6 +45,8 @@ class ModelQueueTicketRefusals(BaseModel):
     labels_unread: tuple[str, ...]
     #: Kept code lines whose ticket's assignee, or the admission to judge it by, was not read.
     assignees_unread: tuple[str, ...]
+    #: Kept lines whose fix site could not be judged against the ticket's open drafts.
+    drafts_unread: tuple[str, ...] = ()
 
 
 __all__ = [
