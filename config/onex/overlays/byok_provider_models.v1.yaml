@@ -73,3 +73,95 @@ rows:
         source: >-
           platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
           Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
+
+# OMN-26688 AC8. Which fields of a chat request a provider or a model does not take, read by
+# HandlerProviderRequestFields as the last step before sending, in the cloud and on the user's
+# computer. A pattern matches the whole model id in small letters. A field no rule names is sent.
+request_field_rules:
+  # Leave a field out when the provider's own list OR the model maker's page says that the
+  # model does not take it (OMN-26688).
+  leave_out:
+    - fields: [temperature, top_p]
+      providers: [openai, opencode, opencode-go]
+      models:
+        - 'gpt-5(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-5\.5(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-5\.6-(luna|sol|terra)(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-6(\.\d+)?-(luna|sol|terra|astra)(-\d{4}-\d{2}-\d{2})?'
+      page: https://developers.openai.com/api/docs/models
+      read: "2026-12-30"
+      says: >-
+        Each model page names a default effort other than none, or offers no none. The chat
+        reference says to omit temperature when model and effort require the default of 1.
+    - fields: [temperature, top_p]
+      providers: [openai, opencode, opencode-go]
+      models:
+        - 'gpt-5-(mini|nano)(-\d{4}-\d{2}-\d{2})?'
+        - 'o1(-mini|-preview)?(-\d{4}-\d{2}-\d{2})?'
+        - 'o3(-mini)?(-\d{4}-\d{2}-\d{2})?'
+        - 'o4-mini(-\d{4}-\d{2}-\d{2})?'
+      page: https://developers.openai.com/api/docs/models
+      read: "2026-12-30"
+      our_reading: true
+      says: >-
+        Reasoning models whose page names NO default effort. That they do not take a
+        temperature is our reading, not a sentence of the page.
+    - fields: [temperature, top_p]
+      providers: [opencode]
+      models:
+        - 'claude-fable-5(-[12])?'
+        - 'claude-haiku-5-5'
+        - 'claude-opus-(4-7|4-8|5|5-5|5-6)'
+        - 'claude-sonnet-5(-[56])?'
+        - 'gemini-4-(argon|carbon|hydrogen|neon)'
+        - 'gemini-helium'
+        - 'gpt-5-codex'
+        - 'gpt-5\.1-codex(-max|-mini)?'
+        - 'gpt-5\.2-codex'
+        - 'gpt-5\.3-codex-spark'
+        - 'gpt-5\.[45]-pro'
+        - 'kimi-k3'
+        - 'kimi-k3\.1-pro(-fast)?'
+        - 'amazon-ergo-1\.0'
+      page: https://opencode.ai/inference/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false and capabilities.top_p is false'
+    - fields: [temperature, top_p]
+      providers: [opencode-go]
+      models:
+        - 'claude-haiku-5-5'
+        - 'gemini-4-argon'
+        - 'kimi-k3'
+        - 'kimi-k3\.1-pro(-fast)?'
+        - 'kimi-k3\.2-flash'
+        - 'minimax-m4'
+      page: https://opencode.ai/inference/go/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false and capabilities.top_p is false'
+    - fields: [temperature]
+      providers: [opencode-go]
+      models: ['longcat-2\.5', 'subq-savant-1\.[45]']
+      page: https://opencode.ai/inference/go/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false, capabilities.top_p is true'
+
+  # Never told to stop thinking: a `thinking` field that says disabled is left out.
+  cannot_stop_thinking:
+    - models: ['glm-5\.[34](-.+)?']
+      page: https://docs.z.ai/api-reference/llm/chat-completion
+      read: "2026-12-30"
+      says: 'The GLM-5.4, GLM-5.3 and GLM-5.3-FLASH series can only be enabled.'
+
+  only_to:
+    - fields: [reasoning]
+      providers: [openrouter]
+      page: https://openrouter.ai/docs/use-cases/reasoning-tokens
+      read: "2026-12-30"
+    # The switches of a vLLM server. With them goes the line that we put before the task.
+    # `provider: vllm` on a backend's row marks a server at any other address.
+    - fields: [chat_template_kwargs, thinking_token_budget, thinking_budget_tokens]
+      own_computer_or_network: true
+      providers: [vllm]
+      task_prefix: "/no_think\n"
+      page: https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/
+      read: "2026-12-30"

@@ -9,6 +9,7 @@ delivers:
 - AC2
 - AC4
 - AC7
+- AC8
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -28,6 +29,8 @@ requirements:
     statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
   - id: AC7
     statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused'
+  - id: AC8
+    statement: 'AC8: each request, from this computer and in the cloud, has only the fields that the provider''s page allows for that model. Falsifier: tests/unit/delegation/test_provider_request_fields_omn26688.py on the recorded requests, red on the code before the change'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider tests and the OMN-17353 parity suite pass.
@@ -50,6 +53,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac8-request-fields
+  description: 'Real cloud and local runs of one task against a server on the same machine, with every other address blocked. At the merge base the requests hold a temperature that the model does not take, thinking disabled for a GLM model that cannot stop, and the switches of a vLLM server or of OpenRouter at another provider. The guards for the unchanged providers, for an own server and for a pinned request pass before and after. No real provider is asked, so this does not prove AC12.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'

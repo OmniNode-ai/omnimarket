@@ -60,6 +60,7 @@ from omnimarket.handlers.model_catalog import (
     runtime_catalog_entry,
 )
 from omnimarket.handlers.provider_secret_scrubbing import masked_forms_of
+from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -120,6 +121,9 @@ from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
     ModelLocalCredentialRefusal,
 )
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
+)
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.contract_topics import (
@@ -165,6 +169,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -712,6 +719,20 @@ def cut_sent_keys(value: Any, secrets: tuple[str, ...]) -> Any:
         text = _written_forms_of(secret).sub("[redacted]", text)
         text = masked_forms_of(secret).sub("[redacted]", text)
     return value if text == str(value) else text
+
+
+def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
+    """The provider the row of this backend names (OMN-26688 AC8).
+
+    The request carries only the backend's id. The row is read when there are options
+    whose sending depends on it, and not for every call.
+    """
+    if not request.provider_request_options:
+        return None
+    for row in delegation_backend_resolution.load_bifrost_backends(announce=False):
+        if row.get("backend_id") == request.provider:
+            return str(row.get("provider") or "") or None
+    return None
 
 
 class HandlerLlmDelegationCall:
@@ -1335,6 +1356,15 @@ class HandlerLlmDelegationCall:
                     tenant_id=None,
                     correlation_id=request.correlation_id,
                 )
+            if not native and request.expected_payload_sha256 is None:
+                payload = PROVIDER_REQUEST_FIELDS.handle(
+                    ModelProviderRequestFieldsRequest(
+                        endpoint_url=endpoint_url,
+                        model_id=request.model_id,
+                        provider=_provider_of_row(request),
+                        fields=payload,
+                    )
+                ).fields
 
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —

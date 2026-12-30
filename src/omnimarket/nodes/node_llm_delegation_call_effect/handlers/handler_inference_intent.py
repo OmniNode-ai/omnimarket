@@ -96,6 +96,9 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key,
 )
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
+)
 from omnimarket.models.model_call_correlation import (
     SELF_HOSTED_CORRELATION_HEADER,
     SELF_HOSTED_CORRELATION_QUERY_PARAM,
@@ -123,6 +126,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings impor
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -1322,6 +1328,14 @@ class HandlerInferenceIntent:
             tenant_id=intent.tenant_id,
             correlation_id=str(intent.correlation_id),
         )
+        payload = PROVIDER_REQUEST_FIELDS.handle(
+            ModelProviderRequestFieldsRequest(
+                endpoint_url=base_url,
+                model_id=intent.model,
+                provider=intent.provider,
+                fields=payload,
+            )
+        ).fields
 
         ceiling_seconds = _ceiling_seconds_for(intent)
         timeout = _resolve_effective_timeout(intent)
