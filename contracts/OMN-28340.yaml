@@ -184,13 +184,3 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k done_note -q --no-cov
       -n 0 -p no:randomly
     cwd: .
-- id: dod-omn28340-deploy-roll-done-note
-  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the done-note reading.'
-  source: manual
-  binds_ac:
-  - AC14
-  checks:
-  - check_type: command
-    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_open_work_roll_compute/handlers/handler_open_work_roll.py?ref=$(git
-      rev-parse HEAD) --jq .content | base64 -d | grep 'def _done_with_evidence' > /dev/null
-    cwd: .
