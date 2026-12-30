@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -92,3 +95,41 @@ async def test_pass_runs_the_heal_step_and_its_failure_never_fails_the_pass(
     result = ModelLandingPassResult.model_validate_json(str(raw))
     assert result.contract_heal.startswith(answer)
     assert result.decision.status == "OK"
+
+
+async def test_pass_cancelled_during_the_heal_step_ends_cancelled(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    started = tmp_path / "started"
+    decide = _script(tmp_path, "decide.py", 'print(\'{"status": "OK", "tick": 7}\')\n')
+    heal = _script(
+        tmp_path,
+        "heal.py",
+        f"import pathlib, time\npathlib.Path({str(started)!r}).touch()\ntime.sleep(5)\n",
+    )
+    plan = ModelLandingPassPlan.model_validate(
+        {
+            "steps": {"decide": decide, "act": decide, "contract_heal": heal},
+            "step_max_attempts": 1,
+        }
+    )
+    queue = f"heal-{uuid.uuid4()}"
+    activity = LandingPassStepActivity({})
+    async with Worker(
+        env.client,
+        task_queue=queue,
+        workflows=[LandingPassWorkflow],
+        activities=[activity.landing_pass_step],
+    ):
+        handle = await env.client.start_workflow(
+            WORKFLOW_NAME, plan.model_dump_json(), id=queue, task_queue=queue
+        )
+        for _ in range(200):
+            if started.exists():
+                break
+            await asyncio.sleep(0.1)
+        assert started.exists()
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as failed:
+            await handle.result()
+    assert isinstance(failed.value.cause, CancelledError)

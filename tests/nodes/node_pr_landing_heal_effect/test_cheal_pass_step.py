@@ -704,3 +704,44 @@ def test_cheal_wiring_gives_the_heal_the_steps_guard_and_note(
     assert isinstance(
         container.get_service(HOST_PROTOCOL), runtime.ControllerHealPassHost
     )
+
+
+def test_cheal_shadow_pass_writes_a_leased_change_as_held(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+    host.leases = json.dumps({"leases": [{"pr": "alpha#1"}]})
+    record = _run(_pass(host, _Runner()), host, push=False)
+    assert record.rows[0] == ("alpha#1", "held", "a landing worker holds its lease")
+
+
+def test_cheal_a_heal_that_reports_a_failure_writes_an_error_record(
+    tmp_path: Path,
+) -> None:
+    class Failed(_Runner):
+        def handle(
+            self, request: ModelPrLandingHealRequest
+        ) -> ModelPrLandingHealResult:
+            return (
+                super()
+                .handle(request)
+                .model_copy(update={"terminal_failure_cause": "heal port unresolved"})
+            )
+
+    host = _Host(tmp_path)
+    record = _run(_pass(host, Failed()), host)
+    assert (record.status, record.detail) == ("error", "heal port unresolved")
+
+
+def test_cheal_a_second_run_during_a_run_is_refused(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+    seen: list[str] = []
+
+    class Reentering(_Runner):
+        def handle(
+            self, request: ModelPrLandingHealRequest
+        ) -> ModelPrLandingHealResult:
+            other = _pass(host, _Runner())
+            seen.append(other.heal_run(host, _settings(False), tick=8).status)
+            return super().handle(request)
+
+    _run(_pass(host, Reentering()), host)
+    assert seen == ["running"]

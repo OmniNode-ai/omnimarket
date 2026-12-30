@@ -219,6 +219,51 @@ def test_cheal_a_push_reports_the_old_and_the_new_head(
     assert told == [("repo#1", head, new)]
 
 
+def test_cheal_branch_rewound_during_the_commit_is_not_pushed_back(
+    repo: tuple[Path, Path, str],
+) -> None:
+    """A plain push would fast-forward a rewound branch and bring the removed commit back."""
+    root, work, head = repo
+    before = git(work, "rev-parse", f"{head}^")
+    hook = root / "repo" / ".git" / "hooks" / "pre-commit"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"cd {work} && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR "
+        f"git push --quiet --force origin {before}:refs/heads/pr\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    outcome, detail = guarded_port(root).heal("repo#1", "pr", head, "dev")
+    assert outcome == "head-moved", detail
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == before
+
+
+def test_cheal_container_with_both_hooks_asks_before_it_pushes(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    container = asyncio.run(
+        heal_container(
+            root,
+            before_push=lambda _subject, _head: "a ledger HOLD names it",
+            after_push=lambda _subject, _old, _new: "",
+        )
+    )
+    result = HandlerPrLandingHeal(container).handle(
+        ModelPrLandingHealRequest(
+            operation="contract_heal",
+            tick=16465,
+            targets={"repo#1": head},
+            head_refs={"repo#1": "pr"},
+            bases={"repo#1": "dev"},
+        )
+    )
+    assert [o.outcome for o in result.outcomes] == ["held"]
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == head
+
+
 def test_cheal_real_git_heal_without_a_clone_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="no canonical clone"):
         LocalCloneContractGit(tmp_path, **LIMITS).conflicts(
