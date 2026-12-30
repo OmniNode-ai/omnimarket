@@ -215,6 +215,8 @@ handover_check:
         - onex-validate-patterns
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
+      not_run:
+        - "tests/ci: every file of the folder that is not named here; the whole folder is not run by this check"
       pytest_args:
         - "--no-cov"
         - "-m"

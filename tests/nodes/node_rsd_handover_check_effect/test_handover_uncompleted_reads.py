@@ -736,6 +736,13 @@ def test_handover_declared_folder_entry_of_the_contract() -> None:
     assert entry.not_run, "what is left of the folder is said as not run"
 
 
+def test_handover_declared_folder_entry_of_the_deployment_repository() -> None:
+    entry = load_policy().repositories["omnibase_infra"]
+
+    assert entry.tests, "what runs is named"
+    assert entry.not_run, "what is left of the folder is said as not run"
+
+
 # --- the same red on both trees --------------------------------------------------------------
 
 
