@@ -649,6 +649,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:200}
   - {condition: delegation_check_flap, severity: page, review_name: "a delegation check flapped twice in 24 hours (red then green inside one interval)", basis: named, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:306}
+  - {condition: consumer_no_progress, severity: page, review_name: "none (a consumer group stands still with records waiting)", basis: default, posts_via: deliver-effect,
+     raised_at: omnimarket/src/omnimarket/nodes/node_consumer_group_guard_effect/handlers/handler_consumer_group_guard.py:59}
   # --- post to the channel by their own path, not through this node: declared, not routed by this table ---
   - {condition: capture_source_stale, severity: page, review_name: hook capture feed dead (CAPTURE SOURCE STALE), basis: named, posts_via: direct,
      raised_at: omnimarket/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/build_slack_command.py:37}
