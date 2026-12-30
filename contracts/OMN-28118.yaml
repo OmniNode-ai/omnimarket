@@ -1,6 +1,6 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28118
-delivers: [AC20]
+delivers: [AC22]
 title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
 summary: >-
   The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
@@ -21,6 +21,11 @@ requirements:
         statement: 'AC4: the pre-commit hook runs the contract-surface command over the touched node directories -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py -q'
       - id: AC5
         statement: 'AC5: the contract-surface command refuses a node whose command topic has no publisher, schedule, unit or loaded workflow step that names it, unless the contract declares caller_owed with the ticket criterion that will add the caller -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_no_caller.py -q'
+  - id: req-omn28118-focused-proof
+    statement: The judge records a declared node's substitute receipt from the pool run's own focused tests.
+    acceptance:
+      - id: AC22
+        statement: 'AC22: the judge''s pool-run verb, handed the run''s focused test result, records and counts a substitute receipt at the exact head for a declared node whose contract says its focused tests are the proof owed before landing, keeps a declared reading after deploy owed and names it in the answer, and counts none for a failed run, a run with no test of that node, a host class the declaration does not accept or a declaration without that key -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_pool_run_focused_tests_proof.py -q'
   - id: req-omn28118-model-server-alarm
     statement: A declared model server that stops answering raises the lab state alarm.
     acceptance:
@@ -118,6 +123,15 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28118 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28118-focused-tests-receipt
+    description: The pool-run verb records and counts the receipt from a passing focused run of the node's own tests, keeps a declared reading after deploy owed, and records nothing for a run or a declaration that does not prove the node.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC22]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_pool_run_focused_tests_proof.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28118-model-server-alarm
     description: The scheduled alarm run, built as the runtime builds it, raises one alarm for a declared server that times out, refuses or answers 5xx, keeps it while silent and clears it on an answer.

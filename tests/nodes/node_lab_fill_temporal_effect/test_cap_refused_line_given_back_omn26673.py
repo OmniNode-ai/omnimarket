@@ -83,7 +83,7 @@ def _refused_start(at: datetime) -> list[dict[str, str]]:
 
 
 class _Lab:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, text: str = QUEUE) -> None:
         self.now = T0
         self.ledger: list[dict[str, str]] = []
         self._reader = tmp_path / "reader.py"
@@ -93,9 +93,11 @@ class _Lab:
             now=lambda: self.now,
             lease_ttl_seconds=600,
         )
-        self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
+        self.queue.enqueue_documents(lane_queue.read_lines(text))
 
-    def plan(self, run: str, room: int = 1) -> lane_queue.ModelLaneQueuePlan:
+    def plan(
+        self, run: str, room: int = 1, *, ordinary_places: int | None = None
+    ) -> lane_queue.ModelLaneQueuePlan:
         """The plan step's own reading of the ledger, handed to the plan as the runtime hands it."""
         answer = {"status": "ok", "truncated": False, "rows": self.ledger}
         self._reader.write_text(f"print({json.dumps(answer)!r})\n")
@@ -112,7 +114,7 @@ class _Lab:
             why=lanes.why,
             notes=lanes.notes,
             now=self.now,
-            bounds=BOUNDS,
+            bounds=BOUNDS.model_copy(update={"ordinary_places": ordinary_places}),
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
             places=HandlerQueuePlaces(),
@@ -212,3 +214,33 @@ def test_a_cap_refusal_that_is_not_the_lanes_last_word_gives_nothing_back(
     lab.after(1800)
     plan = lab.plan("run-2")
     assert (plan.never_started, plan.take, lab.row()["state"]) == ((), (), "done")
+
+
+@pytest.mark.parametrize("first_room", [0, 1])
+def test_cap_refused_p0_keeps_the_first_place_without_spending_a_send(
+    tmp_path: Path,
+    first_room: int,
+) -> None:
+    """An older unranked line and a newly arrived P0 compete for one place on the retry."""
+    older = QUEUE.replace("q-a", "q-older").replace("OMN-1", "OMN-2")
+    urgent = QUEUE.replace("fix a", "fix a\\npriority: P0")
+    lab = _Lab(tmp_path, older + urgent)
+    first = lab.plan("run-1")
+    assert first.take == ("q-a",)
+    lab.send(first)
+    lab.ledger += _refused_start(T0 + timedelta(seconds=5))
+    newer = urgent.replace("q-a", "q-newer").replace("OMN-1", "OMN-3")
+    lab.queue.enqueue_documents(lane_queue.read_lines(newer))
+
+    lab.after(300)
+    retry = lab.plan("run-2", room=first_room, ordinary_places=1)
+    assert retry.never_started == ("q-a",)
+    assert lab.queue.pending() == ("q-a", "q-newer", "q-older")
+    if not first_room:
+        assert retry.take == ()
+        lab.after(600)
+        retry = lab.plan("run-3", ordinary_places=1)
+    assert retry.take == retry.p0_taken == ("q-a",)
+    assert (lab.row()["attempts"], lab.row()["restarts"]) == (0, 0)
+    lab.send(retry)
+    assert lab.queue.pending() == ("q-newer", "q-older")

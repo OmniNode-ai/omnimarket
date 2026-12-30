@@ -49,8 +49,14 @@ METERING_SHARED_STORE_COLUMNS = (
     "cost_tier_type",
 )
 #: OMN-27474 AC2: the local read takes the same columns where the store has them, so a
-#: run on the free_local route reaches priced_spend with its route.
-METERING_LOCAL_OPTIONAL_COLUMNS = METERING_SHARED_STORE_COLUMNS
+#: run on the free_local route reaches priced_spend with its route. OMN-26688 AC3: and
+#: the backend id, which names the provider and prices nothing. The shared read does not
+#: take it.
+METERING_BACKEND_COLUMN = "backend_id"
+METERING_LOCAL_OPTIONAL_COLUMNS = (
+    *METERING_SHARED_STORE_COLUMNS,
+    METERING_BACKEND_COLUMN,
+)
 RETURNED_TO_CALLER = "returned_to_caller"
 #: OMN-24615 AC1, AC5: the run's provider usage over its calls, where the reader
 #: has it. No call record (NULL) means its tokens are unknown, as usage-by-model-day
@@ -148,16 +154,17 @@ def metering_record_from_row(row: Mapping[str, Any]) -> ModelMeteringRecord | No
     # module docstring: a completed delegation consuming no tokens in either
     # direction does not happen; an unpopulated pair of columns does.
     usage = row.get(METERING_USAGE_COLUMN, "measured")
-    unrecorded_tokens = (tokens_in == 0 and tokens_out == 0) or usage is None
+    unrecorded_tokens = not (tokens_in or tokens_out) or usage is None
 
     # OMN-24615 AC6: group by the model that ran; the routing alias is its own field.
-    model = str(row["model_name"] or row["delegated_to"] or "")
     alias = str(row["delegated_to"] or "")
+    model = str(row["model_name"] or alias)
     return ModelMeteringRecord(
         correlation_id=str(row["correlation_id"]),
         occurred_at=occurred_at,
         model=model,
         backend=alias if alias and alias != model else None,
+        called_provider=row.get("called_provider"),
         task_type=str(row["task_type"] or ""),
         tokens_in=None if unrecorded_tokens else tokens_in,
         tokens_out=None if unrecorded_tokens else tokens_out,
@@ -172,6 +179,7 @@ def metering_record_from_row(row: Mapping[str, Any]) -> ModelMeteringRecord | No
 
 
 __all__ = [
+    "METERING_BACKEND_COLUMN",
     "METERING_CALLS_PRESENT",
     "METERING_CAUSE_COLUMN",
     "METERING_COLUMNS",

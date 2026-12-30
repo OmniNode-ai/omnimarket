@@ -37,9 +37,6 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
 )
-from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
-    HandlerCreateTicket,
-)
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
 )
@@ -305,7 +302,7 @@ class World:
         build = getattr(runtime_sprint_closer, "live_sources", live_sources_from_env)
         built: LiveSprintCloserSources = build(self.home)
         node = HandlerLinearTicketWriteEffect(
-            handler_factory=lambda _lane: HandlerCreateTicket(
+            handler_factory=lambda _lane: closer_seam.JudgedAnswers(
                 linear_client=cast(Any, linear),
                 tracker=cast(Any, linear),
                 state_resolver=_Resolver(),

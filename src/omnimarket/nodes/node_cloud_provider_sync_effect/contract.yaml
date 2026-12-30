@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - the providers of one cloud environment (OMN-28737)
+#
+# The onex CLI and the onex TUI will both use this node, so they cannot differ: it reads which
+# providers the environment in use has, saves one key after the person's yes, and changes the
+# models of a key that is there. Dev, staging and prod are never copied to each other.
+name: node_cloud_provider_sync_effect
+contract_name: node_cloud_provider_sync_effect
+node_name: node_cloud_provider_sync_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Reads the provider list of the cloud environment this onex uses, saves one provider key there after the person's yes
+  to that very key in place of the one the question named, and changes the models of a saved key from the version they
+  were read at. Nothing is sent signed out,
+  without a cloud key of that environment, or when every task stays on the person's own models. A write without an
+  answer is looked up in the list and never sent again.
+
+handler:
+  module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+  class: HandlerCloudProviderList
+  input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
+  output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: list_cloud_providers
+      handler:
+        name: HandlerCloudProviderList
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+    - operation: save_cloud_provider_key
+      handler:
+        name: HandlerCloudProviderKeySave
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderKeySaveRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudSyncResult
+    - operation: change_cloud_provider_models
+      handler:
+        name: HandlerCloudProviderModelsChange
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderModelsChangeRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudSyncResult
+
+input_model:
+  name: ModelCloudProviderListRequest
+  module: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync
+  description: The environment in use and the providers set up on this computer.
+output_model:
+  name: ModelCloudProviderListResult
+  module: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync
+  description: Each provider, where it is, and its cloud models in order. Never a key.
+
+# The requests the handlers make, with the saved cloud key of the environment in use. Its address is the gateway that
+# node_onex_sign_in_effect/onex_environments.yaml gives that name. onex-api serves the routes.
+endpoints:
+  list_keys:
+    path: /v1/tenants/me/inference-credentials
+    method: GET
+    description: "The account's stored keys: provider, models in order and version, never the key."
+  save_key:
+    path: /v1/tenants/me/inference-credentials
+    method: POST
+    description: >-
+      Stores one provider key and retires the account's earlier key of that provider, if the cloud's list shows it by
+      then. If not, as after two saves close together, both keys stay active, and a disconnect of one leaves the other
+      in use. On the server of dev a later save does not retire such an earlier key either. Sent: name, provider,
+      key_value and models, and the id of the yes as Idempotency-Key. The name is the provider and eight characters of
+      that id, such as openai 3f9a12bc. A server of 8 December does not read Idempotency-Key, so one yes used twice can
+      leave the same key active twice there. That server also uses the newest key of each name, so it splits the tasks
+      between two active keys with different names. The names stay different: nothing else in its list proves that a
+      save without an answer arrived.
+  change_models:
+    path: /v1/tenants/me/inference-credentials/{api_key_ref}/models
+    method: PATCH
+    description: "Replaces a stored key's ordered models, checked against the version they were read at."
+
+# No bus topic: its caller will build it in the same process.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The onex CLI and the onex TUI will build the handlers in process; neither calls them yet (OMN-28737, step 2)."
+  # `onex node` cannot run it: the handlers need the container that the caller builds with its sign-in check.
+  on_demand:
+    command: "none yet: only this node's tests build the handlers; the onex CLI and the onex TUI are the planned callers, in process (OMN-28737, step 2)"
+    owner: OmniNode Platform Team
+
+dependency_ownership:
+  container: "Built by the caller with create_cloud_provider_container, which registers this contract's config, its routes and the caller's sign-in check; the shared runtime does not construct these handlers."
+
+config:
+  # false: nothing is read from the cloud, no key is saved there and no model order is changed.
+  enabled: true
+  timeout_seconds: 60
+  # A write without an answer is looked up this many times; the cloud's list lags a few seconds behind a write.
+  read_back_tries: 5
+  read_back_wait_seconds: 2
+  # An address the person gives. The cloud takes no address yet, so such a key is not sent.
+  address_providers: [local, openai_compatible]
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  # Longer than one list, one save and every look, each 60 seconds to connect and 60 to answer, with the waits: 850 s.
+  timeout_ms: 900000
+
+metadata:
+  # The node's entry is an in-process call (runtime_dispatch above), not a bus topic; the handlers reach the cloud over HTTP.
+  transport_type: local
+  author: OmniNode Team
+  description: The providers of the cloud environment in use, for the onex CLI and the onex TUI.
+  tags: [effect, providers, credentials]

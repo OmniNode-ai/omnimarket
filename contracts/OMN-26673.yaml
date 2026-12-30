@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26673"
 title: "A queued lane outlives the job that sent it, the running count is the hosts' live processes, and every ended lane gets its TERMINAL"
 summary: >-
-  This change delivers AC7: the queue plan gives a sent line back, without spending a send, when the host lane cap refused the
-  lane's start and the lane wrote no later CLAIM. The other criteria of the ticket are not claimed here; AC6 keeps the
-  evidence of the change that delivered it.
+  The queue orders declared priorities numerically and keeps arrival order within a rank.
+  When the host cap refuses a P0 start, AC7 returns the line to its original place without
+  spending a send. Only independent host pins can share an ordinary place with P0 work.
+  The earlier evidence for AC6 remains in this contract.
 delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
@@ -54,13 +55,33 @@ dod_evidence:
   - id: "dod-omn26673-cap-refused-given-back"
     description: >-
       A line whose start the host lane cap refused goes back once per refusal with no send spent; a lane that failed without
-      the cap, one with a later CLAIM and one with a newer STATUS row stay done. The given-back case fails at the merge base.
+      the cap, one with a later CLAIM and one with a newer STATUS row stay done. The P0 retry keeps its turn
+      ahead of older unranked work and newer urgent work. The plan preserves FIFO ties. Launch waits for
+      competing P0 placements before giving spare room to unranked lines.
     source: "manual"
     binds_ac: ["AC7"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_p0_line_first.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-queue-order-guards"
+    description: >-
+      The plan keeps rank order when a started line is replanned, a started line holds its ticket after the settle time
+      while its lease is renewed, and with no stored count no ordinary line shares the group of the P0 lines.
+      These tests cover ordering behaviour that is already merged; the control reverts that merged change.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly -k 'does_not_start_ahead_of_a_new_p0 or started_lease_still_holds_its_ticket or no_ordinary_line_shares_the_p0_group'"
         cwd: "."
   - id: "dod-omn26673-cap-refused-deploy"
     description: >-

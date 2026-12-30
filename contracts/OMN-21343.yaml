@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-21343
+title: Moving to a newer onex keeps the user's setup
+summary: The real update test now also saves two made-up keys, an order of models and the dashboard data of real tasks, updates onex, runs onex setup a second time and compares all three. No product code changes. The notice of a newer onex was there before and is bound to its existing test. AC4 and AC6 replace AC1 and AC3 of the ticket. AC5, the release steps, comes in the next change. The checks keep the ids that they had, so their numbers are those of the replaced criteria.
+delivers:
+- AC4
+- AC6
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn21343-setup-is-kept
+  statement: A move to a newer onex and a second onex setup change nothing that the user set up.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: after `onex update` moves an older onex to a newer one and `onex setup` runs again, the saved keys, the model order and the dashboard data are the same as before -- falsifier: tests/ci/test_omninode_onex_install_sh_omn25070.py::test_onex_update_for_real finds a key, the model order or dashboard data lost'
+- id: req-omn21343-newer-onex-notice
+  statement: onex on an older release says that a newer one exists and names the command that updates it.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the onex TUI on an older release tells the user that a newer one exists and names `/update` -- falsifier: tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py::test_tui_update_command_notice_once_a_day sees no such notice'
+evidence_requirements:
+- kind: tests
+  description: The comparison of two setups and the notice of a newer onex.
+  command: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py::test_the_comparison_of_two_setups_names_each_loss tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py::test_tui_update_command_notice_once_a_day -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn21343-ac1-comparison
+  description: The comparison that the real update test uses names a changed or missing key, another model order, and a dashboard row that is gone or changed, and passes a new row, a new field, and totals of a day that grew. A count, a token total or a cost that fell is a loss. It also passes at the merge base with this test laid over it, because the product already kept the setup. It does not update onex, so it does not prove AC4 by itself. AC4 rests on dod-omn21343-ac1-real-update, which needs minutes. The onex installer workflow runs the same real update.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py::test_the_comparison_of_two_setups_names_each_loss -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21343-ac1-real-update
+  description: AC4 rests on this check. It is the real update from the newest omninode-onex on PyPI that is not yanked, which the test reads from PyPI, to the wheels that it builds at this commit, in a home folder of its own and with made-up keys. It fails if PyPI cannot be read. It installs the release, sets it up, runs a task, updates, and runs onex setup again. Then it compares the keys, the model order, the dashboard data, the settings files and the sign-in, and sees each of the two keys arrive at its server. It then plants a lost key, order and dashboard, and sees each. It takes minutes, so it runs on a lab host, which gives it up to 900 seconds where a plain check gets 30. It needs a pushed commit and PyPI, so only the local Done gate runs it, and it binds no criterion. The test removes the wheels that it built.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21343 --kind test --timeout 870 -- env PYTHONDONTWRITEBYTECODE=1 ONEX_TEST_ONEX_WHEEL=build ONEX_E2E_REQUIRE_COMPLETE=1 ONEX_TEST_UPDATE_FROM=newest uv run --frozen pytest tests/ci/test_omninode_onex_install_sh_omn25070.py::test_onex_update_for_real -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21343-ac3-newer-onex-notice
+  description: The existing test of the notice compares the whole sentence with /update in it, and that it comes once a day. The notice was there before this change, so this item also passes at the merge base and guards it.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py::test_tui_update_command_notice_once_a_day -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
