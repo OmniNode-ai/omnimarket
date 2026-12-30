@@ -58,6 +58,12 @@ query GetTicketSnapshot($id: String!, $after: String) {{
 }}
 """
 
+# The same read with the time of last change, for a Done that is being judged (OMN-28761).
+# An ordinary read and the confirmation after a write do not ask for it.
+JUDGING_SNAPSHOT_QUERY = SNAPSHOT_QUERY.replace(
+    "id identifier title ", "id identifier updatedAt title "
+)
+
 HISTORY_PAGE_QUERY = f"""
 query GetIssueStateHistory($identifier: String!, $after: String) {{
   issue(id: $identifier) {{ {_HISTORY_PAGE} }}
@@ -96,7 +102,7 @@ GUARDED_LAST_QUERY = """
 query GetGuardedLastRead($id: String!, $name: String!) {
   viewer { id }
   issue(id: $id) {
-    id identifier
+    id identifier updatedAt
     state { id name type }
     assignee { id name }
     team {
