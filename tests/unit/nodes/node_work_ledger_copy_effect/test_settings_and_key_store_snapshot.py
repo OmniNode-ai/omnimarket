@@ -403,6 +403,16 @@ def test_store_copy_colocation_refuses_a_target_listed_by_the_name_it_reports(
     _assert_refused_without_a_copy(lab, result)
 
 
+def test_store_copy_colocation_reads_a_long_destination_name_as_the_listed_short_one(
+    lab: _Lab,
+) -> None:
+    result = lab.run(
+        ssh_target="copier@Store-Alias.example.invalid",
+        cluster_copy_hosts=["store-alias"],
+    )
+    _assert_refused_without_a_copy(lab, result)
+
+
 @pytest.mark.parametrize(("addresses", "code"), [("", "0"), ("192.0.2.20", "1")])
 def test_store_copy_colocation_makes_no_copy_when_the_addresses_are_unread(
     lab: _Lab, monkeypatch: pytest.MonkeyPatch, addresses: str, code: str
