@@ -189,9 +189,6 @@ records:
   - record: node_code_quarantine_effect
     read_by: nodes/node_code_quarantine_effect/overlay.py
     decides: no-row-yet
-  - record: node_codex_model_compute
-    read_by: nodes/node_codex_model_compute/handlers/handler_codex_model.py
-    decides: no-row-yet
   - record: node_commitment_check_runner_effect
     read_by: nodes/node_commitment_check_runner_effect/runtime_commitment_check.py
     decides: no-row-yet

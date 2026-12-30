@@ -4,7 +4,7 @@
 
 A lane asks for no model and gets none (no ``-m``; the account's default model runs), asks for a
 declared id and gets it, and asks for anything else and is refused with the declared ids named.
-The declared ids are the node's overlay (``codex_models``); the node holds none itself.
+The declared ids are the node's overlay (``codex_models``), from the settings store or its file; the node holds none itself.
 """
 
 from __future__ import annotations
@@ -13,7 +13,11 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store import declared_source
 
 from ..models.model_codex_model import (
     ModelCodexModelDeclaration,
@@ -32,8 +36,18 @@ CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 def load_declaration(
     environ: Mapping[str, str] | None = None,
 ) -> ModelCodexModelDeclaration:
-    """The overlay's declared ids; no overlay, or a broken one, refuses (there is no packaged fallback)."""
-    return load_structured_overlay(NODE, ModelCodexModelDeclaration, environ)
+    """The declared ids: the settings store's record, else the overlay file; with neither, or a broken one, refuses.
+
+    A lab host declares no store, so the lane's store is looked up as ``onex settings get`` does. A store that does not
+    answer refuses without reading a file.
+    """
+    store, _ = declared_source.resolve_declared_or_lane_store(NODE, environ)
+    return load_structured_overlay(
+        NODE,
+        ModelCodexModelDeclaration,
+        environ,
+        store=DECLARED_STORE if store is None else store,
+    )
 
 
 class HandlerCodexModel:

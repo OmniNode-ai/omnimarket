@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -24,7 +26,9 @@ class ModelCodexModelDeclaration(BaseModel):
     """The node's overlay: the declared Codex model ids."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-    codex_models: tuple[str, ...] = Field(min_length=1)
+    codex_models: tuple[Annotated[str, Field(pattern=r"^\S+$")], ...] = Field(
+        min_length=1
+    )
     # Selection by brief when a lane asks for no id; each must be one of ``codex_models``.
     initial_model: str | None = None
     escalation_model: str | None = None
