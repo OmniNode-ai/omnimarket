@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28284
+title: "A planner for repeated criterion labels that changes only same-sentence pairs"
+summary: >-
+  A compute handler of the ticket node names the criterion lines the ticket node may remove or replace and the labels it leaves. No
+  criterion of the ticket is bound here: a restatement written as a plain line stays beside its checkbox, so one
+  line per label is not reached on every ticket. DoD1 is this change's own criterion; AC1 and AC2 stay open.
+is_seam_ticket: false
+delivers: [DoD1]
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28284-planner
+    statement: The planner changes a label only where every copy states the same sentence.
+    acceptance:
+      - id: DoD1
+        statement: >-
+          A repair plan removes or replaces only lines of a label whose copies state the same sentence, and lists a
+          label whose copies differ without changing it.
+evidence_requirements:
+  - kind: tests
+    description: Run the planner's tests.
+    command: uv run --frozen pytest tests/test_repeated_label_repair.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28284-planner-tests
+    description: The planner's tests, which drive the remove and replace operations of the ticket node.
+    source: manual
+    binds_ac: [DoD1]
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_repeated_label_repair.py -q
+        cwd: .
+  - id: dod-omn28284-integration-proof-lab-pytest
+    description: >-
+      On a lab host, at the pushed commit, the planner's tests run through onex lab-work: they plan the repair of a
+      body and apply it through the ticket write node over a recording tracker. No live ticket is written.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28284 --kind test --
+          uv run --frozen pytest tests/test_repeated_label_repair.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28284-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head rather than from the working tree: the head carries the planner.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_label_repair.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerLabelRepair' > /dev/null"
+        cwd: .
