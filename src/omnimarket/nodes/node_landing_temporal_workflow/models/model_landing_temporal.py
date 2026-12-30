@@ -8,6 +8,7 @@ command of a node; the command reads one ``ModelLandingPassStepInput`` on stdin 
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,6 +44,8 @@ class ModelLandingPassSteps(_Frozen):
     act: tuple[str, ...] = Field(min_length=1)
     # Empty: the pass runs no sweep shadow.
     sweep_shadow: tuple[str, ...] = ()
+    # Empty: the pass starts no contract heal.
+    contract_heal: tuple[str, ...] = ()
 
 
 class ModelLandingPassPlan(_Frozen):
@@ -110,6 +113,24 @@ class ModelLandingPassResult(_Frozen):
     decision: ModelLandingPassDecision
     acted: tuple[ModelLandingPassActAnswer, ...] = ()
     sweep_shadow: ModelSupersededRunSweepShadowRecord | None = None
+    # The contract heal step's answer line, or why it failed.
+    contract_heal: str = ""
+
+
+class ModelLandingPassAfterRequest(_Frozen):
+    """The plan's steps that follow the decided tick, and the pass's step runner to run them with."""
+
+    plan: ModelLandingPassPlan
+    tick: int | None = None
+    step_key_prefix: str = Field(min_length=1)
+    step: Callable[..., Awaitable[str]]
+
+
+class ModelLandingPassAfterResult(_Frozen):
+    """What the after-tick steps answered."""
+
+    sweep_shadow: ModelSupersededRunSweepShadowRecord | None = None
+    contract_heal: str = ""
 
 
 class ModelLandingPassStart(_Frozen):

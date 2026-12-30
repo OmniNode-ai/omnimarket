@@ -17,15 +17,14 @@ from typing import Any
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
-from temporalio.exceptions import ActivityError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
-    from omnimarket.models.superseded_run.model_superseded_run_sweep_shadow import (
-        ModelSupersededRunSweepShadowRecord,
-    )
     from omnimarket.models.temporal_run_bounds import (
         ACTIVITY_SCHEDULE_TO_START,
         DEFAULT_EXECUTION_TIMEOUT,
+    )
+    from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_after_steps import (
+        HandlerLandingPassAfterSteps,
     )
     from omnimarket.nodes.node_landing_temporal_workflow.handlers.step_runner import (
         run_step_process,
@@ -40,6 +39,7 @@ with workflow.unsafe.imports_passed_through():
     from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal import (
         ModelLandingPassActAnswer,
         ModelLandingPassAction,
+        ModelLandingPassAfterRequest,
         ModelLandingPassDecision,
         ModelLandingPassPlan,
         ModelLandingPassResult,
@@ -145,8 +145,8 @@ class LandingShadowWorkflow:
 class LandingPassWorkflow:
     """decide (the bus tick node) -> one act step per action of a declared kind, when the plan acts.
 
-    A plan with a sweep shadow step then runs it for the decided controller tick; its failure is recorded in the
-    result and never fails the pass.
+    A plan with a sweep shadow step then runs it for the decided controller tick, and a plan with a contract heal
+    step runs that last; a failure of either is recorded in the result and never fails the pass.
     """
 
     @workflow.run
@@ -201,30 +201,17 @@ class LandingPassWorkflow:
                         await step(f"act/{n}", plan.steps.act, action)
                     )
                 )
-        shadow: ModelSupersededRunSweepShadowRecord | None = None
-        if plan.steps.sweep_shadow and decision.tick is not None:
-            try:
-                shadow = ModelSupersededRunSweepShadowRecord.model_validate_json(
-                    await step(
-                        "sweep_shadow",
-                        plan.steps.sweep_shadow,
-                        None,
-                        tick=decision.tick,
-                        timeout_seconds=plan.sweep_shadow_timeout_seconds,
-                        max_attempts=plan.sweep_shadow_max_attempts,
-                    )
-                )
-            except ActivityError as exc:
-                if isinstance(exc.cause, CancelledError):
-                    raise
-                shadow = ModelSupersededRunSweepShadowRecord(
-                    tick=decision.tick,
-                    step_key=f"{wf_id}/{run_id}/sweep_shadow",
-                    status="error",
-                    detail=str(exc.cause)[:300],
-                )
+        after = await HandlerLandingPassAfterSteps().handle(
+            ModelLandingPassAfterRequest(
+                plan=plan,
+                tick=decision.tick,
+                step_key_prefix=f"{wf_id}/{run_id}",
+                step=step,
+            )
+        )
         return ModelLandingPassResult(
-            sweep_shadow=shadow,
+            contract_heal=after.contract_heal,
+            sweep_shadow=after.sweep_shadow,
             workflow_id=wf_id,
             run_id=run_id,
             act_enabled=plan.act_enabled,
