@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -57,9 +57,10 @@ def _line(lane: str, ticket: int, mark: str = "") -> str:
 
 class _Queue:
     def __init__(self) -> None:
+        self.now = T0
         self.store = InMemoryFloorStateStore()
         self.queue = HandlerFloorFillWorkQueue(
-            store=self.store, now=lambda: T0, lease_ttl_seconds=600
+            store=self.store, now=lambda: self.now, lease_ttl_seconds=600
         )
 
     def load(self, text: str) -> None:
@@ -82,7 +83,7 @@ class _Queue:
             placer=placer,
             room=room,
             claimed=set(),
-            now=T0,
+            now=self.now,
             bounds=_bounds(**bounds),
             busy_tickets=busy_tickets,
             pr_holders=pr_holders,
@@ -150,7 +151,7 @@ def test_one_line_per_ticket_stays_with_an_ordinary_place() -> None:
     assert plan.take == ("q-p0",)
     row = planted.queue.row("q-a")
     assert row is not None
-    assert row["reason"] == HandlerQueuePlaces.held_ticket
+    assert row["reason"] == f"{HandlerQueuePlaces.held_ticket}: held by q-p0"
 
 
 @pytest.mark.parametrize("room", [0, 4])
@@ -184,7 +185,7 @@ def test_a_line_whose_pull_request_is_held_shows_its_reason() -> None:
     assert plan.take == ()
     row = planted.queue.row("q-pr")
     assert row is not None
-    assert row["reason"] == f"{HandlerQueuePlaces.held_pr} (q-live on omnimarket#5)"
+    assert row["reason"] == f"{HandlerQueuePlaces.held_pr}: held by q-live"
 
 
 def test_a_reason_of_a_hold_that_ended_is_cleared_when_the_line_still_waits() -> None:
@@ -302,7 +303,7 @@ def test_replan_selects_the_highest_ranked_unstarted_line_of_one_ticket() -> Non
     assert planted.plan("run-1", room=2).take == ("q-top",)
     assert (planted.queue.row("q-old") or {})[
         "reason"
-    ] == HandlerQueuePlaces.held_ticket
+    ] == f"{HandlerQueuePlaces.held_ticket}: held by q-top"
     assert planted.queue.held_by("run-1") == ("q-top",)
     assert (planted.queue.row("q-old") or {})["attempts"] == 0
 
@@ -316,3 +317,41 @@ def test_no_room_preserves_the_waiting_lines_existing_release_reason() -> None:
     assert planted.plan("run-2", room=0).take == ()
     assert planted.version("q-top") == before
     assert (planted.queue.row("q-top") or {}).get("reason") == "full host"
+
+
+def test_a_started_unranked_lease_does_not_start_ahead_of_a_new_p0() -> None:
+    planted = _Queue()
+    planted.load(_line("q-old", 1))
+    assert planted.plan("run-1", room=2).take == ("q-old",)
+    assert planted.queue.mark_started("q-old", "run-1")
+    planted.load(_line("q-top", 2, P0))
+    plan = planted.plan("run-1", room=2)
+    assert plan.take == ("q-top", "q-old")
+    assert plan.start_groups == (("q-top",), ("q-old",))
+
+
+def test_a_started_lease_still_holds_its_ticket() -> None:
+    planted = _Queue()
+    planted.load(_line("q-old", 1))
+    assert planted.plan("run-1", room=2).take == ("q-old",)
+    assert planted.queue.mark_started("q-old", "run-1")
+    # Renew past the 900 s settle time: the send no longer counts as a line in
+    # flight, so only its own started reservation holds the ticket.
+    for seconds in (500, 1000):
+        planted.now = T0 + timedelta(seconds=seconds)
+        assert planted.queue.renew("q-old", "run-1")
+    planted.load(_line("q-top", 1, P0))
+    assert planted.plan("run-1", room=2).take == ("q-old",)
+
+
+def test_with_no_stored_count_no_ordinary_line_shares_the_p0_group() -> None:
+    top = _line("q-top", 1, P0).replace("\tlab\t", "\tworker-a\t", 1)
+    old = _line("q-old", 2).replace("\tlab\t", "\tworker-b\t", 1)
+    planted = _Queue()
+    planted.load(top + old)
+    assert planted.plan("run-1", room=2).start_groups == (("q-top",), ("q-old",))
+    fresh = _Queue()
+    fresh.load(top + old)
+    assert fresh.plan("run-1", room=2, ordinary_places=1).start_groups == (
+        ("q-top", "q-old"),
+    )

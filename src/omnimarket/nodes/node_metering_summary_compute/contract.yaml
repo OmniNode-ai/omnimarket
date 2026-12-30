@@ -62,6 +62,16 @@ handler:
   class: HandlerMeteringSummary
   input_model: omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary.ModelMeteringSummaryRequest
 
+# Called in process by `onex metering`, which reads the stored summary (OMN-26688 AC3): no topic
+# carries it, so it sits outside handler_routing.
+in_process_handlers:
+  - operation: metering_tables
+    handler:
+      name: HandlerMeteringProviderLines
+      module: omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines
+    input_model: omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary.ModelMeteringTablesRequest
+    output_model: omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary.ModelMeteringTables
+
 descriptor:
   node_archetype: compute
   purity: pure
@@ -82,8 +92,9 @@ inputs:
     required: true
     description: >
       One per delegation run: correlation_id, occurred_at, model, task_type,
-      tokens_in, tokens_out, spend_usd, recorded_savings_usd. Null means NOT
-      RECORDED throughout and is never interchangeable with zero.
+      tokens_in, tokens_out, spend_usd, recorded_savings_usd, and called_provider
+      where the store's reader takes the backend id. Null means NOT RECORDED
+      throughout and is never interchangeable with zero.
   baseline:
     type: object
     required: false
@@ -139,6 +150,11 @@ outputs:
   by_model:
     type: list[object]
     description: "Per-model runs, measured runs, tokens, spend and savings"
+  by_provider:
+    type: list[object]
+    description: >
+      The same per provider and model, uncut, by the provider's id or else the backend id
+      the run stored. Absent when no record carries called_provider.
 
 terminal_event: onex.evt.omnimarket.metering-summary-computed.v1
 

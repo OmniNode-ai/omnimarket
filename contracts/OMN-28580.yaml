@@ -134,7 +134,7 @@ dod_evidence:
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_places.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def holder_of(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_places.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def start_guard(' > /dev/null"
         cwd: .
   - id: dod-omn28580-integration-proof
     description: Run the one-writer cases at the pushed revision on a lab worker. It binds no criterion.

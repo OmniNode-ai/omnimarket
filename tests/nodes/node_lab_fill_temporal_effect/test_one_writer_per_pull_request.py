@@ -23,6 +23,12 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    ModelResendRuling,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
     _reader,
@@ -50,6 +56,10 @@ def _line(
 
 def _second(lane: str) -> str:
     return _line(lane, f"{_BRIEF}\\nsecond-lane-pr={PR}")
+
+
+def _reading_second(lane: str) -> str:
+    return _line(lane, f"kind: analysis\\n{_BRIEF}\\nsecond-lane-pr={PR}")
 
 
 def _claim(
@@ -88,6 +98,15 @@ def _lanes(
     )
 
 
+def _bounds(tmp_path: Path) -> lane_queue.ModelLaneQueueBounds:
+    return lane_queue.ModelLaneQueueBounds.model_validate(
+        {
+            **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["bounds"],
+            "max_parallel": 2,
+        }
+    )
+
+
 def _plan(
     tmp_path: Path,
     rows: list[dict[str, str]],
@@ -108,12 +127,7 @@ def _plan(
         room=6,
         claimed=lanes.claimed,
         now=now,
-        bounds=lane_queue.ModelLaneQueueBounds.model_validate(
-            {
-                **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["bounds"],
-                "max_parallel": 2,
-            }
-        ),
+        bounds=_bounds(tmp_path),
         pr_holders=lanes.pr_holders,
         places=runtime_lane_queue_fill.HandlerQueuePlaces(),
     )
@@ -256,7 +270,7 @@ def test_checked_again_before_the_start(tmp_path: Path) -> None:
         bounds,
         start_by=QUEUED_AT + timedelta(minutes=5),
         now=lambda: QUEUED_AT,
-        held_now=runtime_lane_queue_fill.start_guard(
+        resend=runtime_lane_queue_fill.start_guard(
             config, queue, environ, lambda: QUEUED_AT
         ),
     )
@@ -267,3 +281,109 @@ def test_checked_again_before_the_start(tmp_path: Path) -> None:
     assert int(row.get("attempts", 0)) == 0
     assert "landing-L71165" in row["reason"]
     assert PR in launched.placements[0].reason
+
+
+def test_second_reader_beside_the_author_that_only_reads(
+    tmp_path: Path,
+) -> None:
+    reading = [_claim("q-reader", "ticket=OMN-2 | pr=omnimarket#9141")]
+    stored = _reading_second("q-reader")
+    for name in ("a", "b", "c", "d"):
+        (tmp_path / name).mkdir()
+    for name, line in (("a", _second("q-next")), ("b", _reading_second("q-next"))):
+        held = _plan(tmp_path / name, reading, line, stored=stored)
+        assert held.take == ()
+        assert held.pr_held == {"q-next": f"{PR} held by q-reader"}
+    assert _plan(tmp_path / "c", reading, _line("q-next"), stored=stored).take == (
+        "q-next",
+    )
+    # A read-only second reader waits for a second lane that writes.
+    writing = _plan(
+        tmp_path / "d", reading, _reading_second("q-next"), stored=_second("q-reader")
+    )
+    assert writing.take == ()
+
+
+def test_a_lanes_own_claim_does_not_hold_its_line(tmp_path: Path) -> None:
+    store = InMemoryFloorStateStore()
+    queue = _queue(store, _line("q-repair"))
+    holders = {PR: ModelPrHolder(writers=("q-repair",))}
+    plan = lane_queue.plan_tick(
+        queue,
+        placer="run-1",
+        room=6,
+        claimed=set(),
+        now=QUEUED_AT,
+        bounds=_bounds(tmp_path),
+        pr_holders=holders,
+        places=runtime_lane_queue_fill.HandlerQueuePlaces(),
+    )
+    assert plan.take == ("q-repair",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(_line("q-a"), id="writer"),
+        pytest.param(_second("q-a"), id="second-reader"),
+        pytest.param(_reading_second("q-a"), id="read-only-second-reader"),
+    ],
+)
+def test_checked_again_before_the_start_for_writers_and_second_readers(
+    line: str,
+) -> None:
+    queued = lane_queue.parse_line(line.rstrip("\n"))
+    places = runtime_lane_queue_fill.HandlerQueuePlaces()
+    held = {PR: ModelPrHolder(seconds=("q-live",))}
+    ruled = places.start_guard(lambda: held)(queued, QUEUED_AT)
+    assert ruled is not None
+    assert ruled.outcome == "held-claim"
+    assert ruled.reason == f"{places.held_pr}: held by q-live on {PR}"
+    assert places.start_guard(dict)(queued, QUEUED_AT) is None
+    # A line nobody holds is asked the next question before its start.
+    later = ModelResendRuling(outcome="refused-resend", reason="blocked")
+    assert places.start_guard(dict, lambda *_: later)(queued, QUEUED_AT) == later
+
+
+def test_checked_again_before_the_start_waits_when_claims_are_unread() -> None:
+    def unread() -> dict[str, ModelPrHolder]:
+        raise OSError("ledger away")
+
+    places = runtime_lane_queue_fill.HandlerQueuePlaces()
+    guard = places.start_guard(unread)
+    ruled = guard(lane_queue.parse_line(_line("q-a").rstrip("\n")), QUEUED_AT)
+    assert ruled is not None
+    assert ruled.reason == (
+        "not started: the claims could not be read before the start: "
+        "OSError: ledger away"
+    )
+    # A line that names no pull request needs no read.
+    assert (
+        guard(lane_queue.parse_line(_line("q-b", pr="-").rstrip("\n")), QUEUED_AT)
+        is None
+    )
+
+
+def test_a_second_reader_in_flight_holds_the_next_one_and_no_writer(
+    tmp_path: Path,
+) -> None:
+    for name, after, taken in (
+        ("second", _second("q-next"), ("q-first",)),
+        (
+            "writer",
+            _line("q-next", _BRIEF.replace("26961", "9"), ticket="OMN-9"),
+            ("q-first", "q-next"),
+        ),
+    ):
+        store = InMemoryFloorStateStore()
+        queue = _queue(store, _reading_second("q-first"), after)
+        plan = lane_queue.plan_tick(
+            queue,
+            placer="run-1",
+            room=6,
+            claimed=set(),
+            now=QUEUED_AT,
+            bounds=_bounds(tmp_path),
+            places=runtime_lane_queue_fill.HandlerQueuePlaces(),
+        )
+        assert plan.take == taken, name

@@ -290,7 +290,7 @@ def test_a_waiting_p0_line_says_which_of_the_two_holds_it() -> None:
     assert [(u.lane, u.reason) for u in plan.p0_unplaced] == [
         (
             "q-2",
-            "not taken: a live lane or line holds its pull request (q-live on omnimarket#7)",
+            "not taken: a live lane or line holds its pull request: held by q-live",
         )
     ]
     ordinary = p0(_line("q-o", _BRIEF.format(n="o") + "\\n" + _FENCED))

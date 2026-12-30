@@ -116,7 +116,8 @@ class HandlerChangedPathLive:
             request, probed.base, probed.contract_local_nodes, probed.declared
         )
         evidence = "; ".join([result.evidence, *probed.notes])
-        return result.model_copy(update={"evidence": evidence, "notes": probed.notes})
+        notes = (*probed.notes, *result.notes)
+        return result.model_copy(update={"evidence": evidence, "notes": notes})
 
     def _judge(
         self,
@@ -176,6 +177,7 @@ class HandlerChangedPathLive:
             )
 
         # 5. Every changed node is declared. Find substitute receipts.
+        proofs = {d.node: d.surface.substitute_proof for d in declared_surfaces}
         matched_entries: list[ModelMatchedEntry] = []
         substitute_proofs: list[ModelFoundProof] = []
         missing: list[str] = []
@@ -188,6 +190,8 @@ class HandlerChangedPathLive:
                     runs_by=entry.runs_by,
                     reason=entry.reason,
                     substitute_how=entry.substitute_proof.how,
+                    host_classes=entry.substitute_proof.host_classes,
+                    focused_tests=node in proofs and proofs[node].focused_tests,
                 )
             )
             found = None
@@ -240,6 +244,14 @@ class HandlerChangedPathLive:
                 ),
             )
 
+        # A reading only a deployed node gives is not taken by any receipt: it stays owed.
+        owed = tuple(
+            f"{node}: {proofs[node].after_deploy}"
+            for node in nodes_tuple
+            if node in proofs and proofs[node].after_deploy
+        )
+        owed_text = "".join(f" owed-after-deploy={o}" for o in owed)
+
         return ModelChangedPathLiveResult(
             verdict=EnumJudgeVerdict.NOT_APPLICABLE,
             ok=True,
@@ -248,8 +260,12 @@ class HandlerChangedPathLive:
             substitute_proofs=tuple(substitute_proofs),
             evidence=(
                 f"NOT-APPLICABLE class={class_id} entries={','.join(nodes_tuple)} "
-                f"substitute={','.join(receipt_ids)}"
+                f"substitute={','.join(receipt_ids)}{owed_text}"
             ),
+            notes=tuple(
+                f"reading owed after deploy, not read by this proof: {o}" for o in owed
+            ),
+            owed_after_deploy=owed,
             use=ModelNotApplicableUse(
                 repo=request.repo,
                 pr_number=request.pr_number,

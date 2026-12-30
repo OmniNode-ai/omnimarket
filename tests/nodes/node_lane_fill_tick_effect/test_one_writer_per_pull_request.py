@@ -15,10 +15,13 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
 )
-from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import T0, _issue
+from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import T0, _issue, _Lab
 from tests.nodes.node_lane_fill_tick_effect.test_open_change_lines_omn28003 import (
     FILE,
     _change,
@@ -73,3 +76,48 @@ def test_repair_skips_a_held_change(tmp_path: Path) -> None:
     assert lab.run() == 0
     assert _stored(lab) == [], lab.kept()["floor"]
     assert lab.kept()["floor"]["skipped"]["open-claimed"] == 1
+
+
+@pytest.mark.parametrize(
+    ("held", "stored"),
+    [
+        pytest.param(ModelPrHolder(readers=("q-reader",)), True, id="only-read"),
+        pytest.param(ModelPrHolder(seconds=("q-second",)), False, id="second-writes"),
+    ],
+)
+def test_the_repair_step_counts_only_a_holder_that_writes(
+    tmp_path: Path, held: ModelPrHolder, stored: bool
+) -> None:
+    home = tmp_path / "home"
+    clone = home / "omnimarket"
+    clone.mkdir(parents=True)
+    _git(clone, "init", "-q")
+    _write(clone, {FILE: "x = 1\n"})
+    _git(clone, "commit", "-q", "-m", "start")
+    _git(clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+    change = _change(1, _head(home, "OMN-9001"), ticket="OMN-9001")
+    lab = _lab(tmp_path, home, [_issue(9001)], [change])
+    ready_made = lab._read_lanes
+
+    def read(since: datetime, until: datetime, /) -> ModelLaneRows:
+        return ready_made(since, until)._replace(pr_holders={"omnimarket#1": held})
+
+    lab._read_lanes = read
+    assert lab.run() == 0
+    assert bool(_stored(lab)) is stored, lab.kept()["floor"]
+
+
+def test_a_held_change_leaves_the_floor_backfill_to_read_tickets(
+    tmp_path: Path,
+) -> None:
+    lab = _Lab(tmp_path, [_issue(9001)])
+    ready_made = lab._read_lanes
+
+    def read(since: datetime, until: datetime, /) -> ModelLaneRows:
+        return ready_made(since, until)._replace(
+            pr_holders={"omnimarket#1": ModelPrHolder(writers=("q-live",))}
+        )
+
+    lab._read_lanes = read
+    assert lab.run() == 0
+    assert sorted(lab.lanes()) == ["q-sprint-omn-9001"], lab.kept()["floor"]

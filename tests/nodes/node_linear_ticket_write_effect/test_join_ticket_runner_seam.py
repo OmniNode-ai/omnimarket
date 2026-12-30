@@ -109,6 +109,7 @@ REQUEST_KEYS: Final = frozenset(
         "requesting_principal",
         # OMN-28608: a transition to Done only; left off the wire when unset.
         "expected",
+        "judging",
         "criterion_line",
         "replacement_line",
         "project",

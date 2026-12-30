@@ -41,6 +41,8 @@ class ModelExpectedTicket(BaseModel):
     issue_id: str
     state_id: str
     assignee_id: str | None
+    updated_at: str
+    """The tracker's time of the ticket's last change, the exact text it answered."""
 
 
 class ModelFieldSeen(BaseModel):
@@ -60,3 +62,4 @@ class ModelJudgedTicketSeen(BaseModel):
     issue_id: ModelFieldSeen
     state_id: ModelFieldSeen
     assignee_id: ModelFieldSeen
+    updated_at: ModelFieldSeen

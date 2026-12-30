@@ -31,12 +31,15 @@ class ModelPrHoldersRequest(BaseModel):
 
 
 class ModelPrHolder(BaseModel):
-    """The lanes with a live CLAIM on one pull request: those that write to it, and its second lanes."""
+    """The lanes with a live CLAIM on one pull request: those that write to it, and its second lanes,
+    writing or only reading."""
 
     model_config = _FROZEN
 
     writers: tuple[str, ...] = ()
     seconds: tuple[str, ...] = ()
+    #: Second lanes that only read: they hold another second lane and no line that writes.
+    readers: tuple[str, ...] = ()
 
 
 class ModelPrHolders(BaseModel):

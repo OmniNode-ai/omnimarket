@@ -92,7 +92,7 @@ class FakeLinear:
     def comment(self, ticket_id: str, body: str) -> None:
         self.comments.append((ticket_id, body))
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.states.append(ticket_id)
 
 

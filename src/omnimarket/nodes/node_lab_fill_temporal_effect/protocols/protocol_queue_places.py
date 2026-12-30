@@ -12,10 +12,25 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders impo
     ModelPrHolder,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
-    ModelQueueBook,
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
 )
+
+
+class ProtocolHoldingLine(Protocol):
+    """The part of a line in flight that says what it holds."""
+
+    @property
+    def lane(self) -> str: ...
+
+    @property
+    def ticket(self) -> str: ...
+
+    @property
+    def pr(self) -> str: ...
+
+    @property
+    def brief(self) -> str: ...
 
 
 class ProtocolQueueRows(Protocol):
@@ -59,18 +74,24 @@ class ProtocolQueueLine(Protocol):
 class ProtocolQueuePlaces(Protocol):
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
-    def book(
+    def owners(
         self,
-        holding: Iterable[ProtocolQueueLine],
-        holders: Mapping[str, ModelPrHolder],
-        busy_tickets: Collection[str],
-    ) -> ModelQueueBook: ...
+        busy: Iterable[str],
+        holders: Mapping[str, str] | None,
+        holding: Iterable[ProtocolHoldingLine],
+        pr_holders: Mapping[str, ModelPrHolder] | None = None,
+    ) -> dict[str, list[str]]: ...
+
+    def take(self, owners: dict[str, list[str]], line: ProtocolHoldingLine) -> None: ...
 
     def held(
-        self, book: ModelQueueBook, line: ProtocolQueueLine
-    ) -> tuple[bool, bool, str]: ...
-
-    def took(self, book: ModelQueueBook, line: ProtocolQueueLine) -> None: ...
+        self,
+        owners: Mapping[str, list[str]],
+        lane: str,
+        ticket: str,
+        pr_cell: str,
+        brief: str,
+    ) -> tuple[bool, bool, str, str]: ...
 
     def admit(
         self,
@@ -97,4 +118,5 @@ class ProtocolQueuePlaces(Protocol):
         full: bool,
         room: int,
         now: datetime,
+        owners: Mapping[str, list[str]] | None = None,
     ) -> str: ...

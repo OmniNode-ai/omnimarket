@@ -6,7 +6,8 @@ The pool driver's own command (OMN-23642). Each answering verb reads ONE JSON re
 overlay, and prints the result model as one JSON object on stdout:
 
 ``pool-run``           the same rule, handed the pool driver's clone and probe phase text unread; the pull request and its
-                       changed paths are read from that text (OMN-23715).
+                       changed paths are read from that text (OMN-23715). With the run's focused tests in
+                       ``focused_run`` it also writes the substitute receipt they prove (OMN-28118).
 ``changed-path-live``  the declared not-applicable class for the changed-path-live rule; the substitute receipts at the
                        request's head are read from the store the overlay names.
 ``select-tests``       the repository's own marker selection, as the pool applies it.
@@ -121,7 +122,7 @@ def _changed_path_live(overlay: ModelLabProofJudgeOverlay) -> int:
 def _pool_run(overlay: ModelLabProofJudgeOverlay) -> int:
     request = ModelPoolRunRequest.model_validate_json(sys.stdin.read())
     judge = HandlerChangedPathLive(overlay)
-    return _answer(HandlerPoolRun(judge, _store(overlay).read_for_head).handle(request))
+    return _answer(HandlerPoolRun(judge, _store(overlay)).handle(request))
 
 
 def _record_substitute(

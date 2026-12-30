@@ -71,6 +71,8 @@ _RETIRED_HEAD = re.compile(
 #: A line not sent because its ticket's newest TERMINAL is blocked, and one kept back because that could not be read.
 RESEND_REFUSED = "refused-resend"
 RESEND_HELD = "held-resend-unread"
+#: A line not started because another lane's CLAIM holds its pull request, or the claims could not be read.
+CLAIM_HELD = "held-claim"
 BLOCKER_CHARS = 200
 # The line's own words that it answers a lane's block, or is another task than the one that lane was blocked on.
 _ANSWERS_BLOCK = re.compile(
@@ -83,7 +85,7 @@ class ModelResendRuling(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    outcome: Literal["refused-resend", "held-resend-unread"]
+    outcome: Literal["refused-resend", "held-resend-unread", "held-claim"]
     reason: str
 
 
@@ -309,6 +311,7 @@ def judge(
 
 
 __all__ = [
+    "CLAIM_HELD",
     "NO_HOST",
     "RESEND_HELD",
     "RESEND_REFUSED",

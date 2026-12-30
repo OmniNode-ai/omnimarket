@@ -45,7 +45,10 @@ from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summar
     EnumMeteringMeasurement,
     ModelCounterfactualBaseline,
     ModelMeteringModelRow,
+    ModelMeteringProvider,
+    ModelMeteringProviderRow,
     ModelMeteringReconciliation,
+    ModelMeteringRecord,
     ModelMeteringRunRow,
     ModelMeteringSummary,
     ModelMeteringSummaryRequest,
@@ -214,6 +217,9 @@ class HandlerMeteringSummary:
             by_model=self._top_models(
                 per_model, payload.top_models, baselined=baseline is not None
             ),
+            by_provider=self._providers(
+                payload.records, run_savings, baselined=baseline is not None
+            ),
             by_run=tuple(
                 ModelMeteringRunRow(
                     correlation_id=record.correlation_id,
@@ -252,4 +258,50 @@ class HandlerMeteringSummary:
                     savings_usd=acc.savings if (measured and baselined) else None,
                 )
             )
+        return tuple(rows)
+
+    @staticmethod
+    def _providers(
+        records: tuple[ModelMeteringRecord, ...],
+        run_savings: list[Decimal | None],
+        *,
+        baselined: bool,
+    ) -> tuple[ModelMeteringProviderRow, ...]:
+        """Every provider's runs of every model, busiest first (OMN-26688 AC3).
+
+        A record whose reader took no backend id is in no entry. Each run is counted
+        by the measurement class and the saving the totals above gave it, so the
+        entries add up to them.
+        """
+        per_provider: dict[tuple[ModelMeteringProvider, str], _ModelAccumulator] = (
+            defaultdict(_ModelAccumulator)
+        )
+        for record, saving in zip(records, run_savings, strict=True):
+            if record.called_provider is None:
+                continue
+            acc = per_provider[(record.called_provider, record.model or "(unrecorded)")]
+            acc.runs += 1
+            acc.tokens_in += record.tokens_in or 0
+            acc.tokens_out += record.tokens_out or 0
+            if record.measurement is EnumMeteringMeasurement.MEASURED:
+                acc.runs_measured += 1
+                acc.spend += record.spend_usd or Decimal("0")
+                acc.savings += saving or Decimal("0")
+        rows = [
+            ModelMeteringProviderRow(
+                provider=called.provider,
+                backend_id=called.backend_id,
+                model=model,
+                runs=acc.runs,
+                runs_measured=acc.runs_measured,
+                tokens_in=acc.tokens_in,
+                tokens_out=acc.tokens_out,
+                spend_usd=acc.spend if acc.runs_measured else None,
+                savings_usd=acc.savings if acc.runs_measured and baselined else None,
+            )
+            for (called, model), acc in per_provider.items()
+        ]
+        rows.sort(
+            key=lambda r: (-r.runs, r.provider or "", r.backend_id or "", r.model)
+        )
         return tuple(rows)

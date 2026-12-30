@@ -86,6 +86,10 @@ handler_routing:
       handler:
         name: HandlerLanePlacement
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement
+    - operation: admit_queue_step
+      handler:
+        name: HandlerQueueStepAdmission
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -170,6 +174,11 @@ lane_queue:
   resend_block:
     lookback_seconds: 2592000
     row_limit: 50
+  # The lab cluster job that fills the queue. A Temporal activity's queue step takes no line while the read below lists it,
+  # or answers anything but a clean "no such job" (exit 0 and no output); a kubectl with no cluster context is such an answer.
+  second_filler:
+    job: lab-mac-jobs/fill-tick
+    read_argv: [kubectl, get, cronjob, fill-tick, -n, lab-mac-jobs, --ignore-not-found, -o, name]
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
