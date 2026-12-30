@@ -26,7 +26,11 @@ description: >
   no copy of that rule (OMN-23715). A change that already passes is left unchanged; a change
   that touches a runtime node the overlay declares as not-applicable is judged
   NOT_APPLICABLE only when a matching substitute receipt (same repo, node and
-  head, exit 0, accepted host class) exists, otherwise it FAILS. A change that
+  head, exit 0, accepted host class) exists, otherwise it FAILS. The pool-run
+  verb records that receipt from the run's own focused tests when the request
+  carries them, the node's contract sets substitute_proof.focused_tests and a
+  test of that node ran and passed; a reading the contract names in
+  substitute_proof.after_deploy stays owed and is named in the answer. A change that
   touches a runtime node the declaration does not name FAILS. The focused-tests
   check never counts a not-run test as passed and never silently drops one.
 
