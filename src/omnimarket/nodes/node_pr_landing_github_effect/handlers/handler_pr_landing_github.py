@@ -71,7 +71,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import SecretStr, ValidationError
@@ -127,6 +127,9 @@ from omnimarket.models.pr_landing_window.enum_pr_landing_window_state import (
 )
 from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
     ModelPrLandingWindowAdmission,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
+    ModelPrLandingWindowGrant,
 )
 from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
     ModelPrLandingWindowRow,
@@ -324,66 +327,330 @@ def admission_refusal(
     return None
 
 
+def window_bound_facts(
+    command: ModelPrLandingGithubRequest, grant: ModelPrLandingWindowGrant
+) -> dict[str, object]:
+    """The facts of the admitted change the window row carries from its claim on.
+
+    Return exactly three entries: ``pr_number`` (the command's pr_number), ``head_sha``
+    (the command's full head) and ``base_ref`` (the grant's base_ref; the admission that
+    follows refuses a change on any other base). The node id is on the row already. The
+    entries are written by the same write that claims the row (state consumed), so a
+    sender that dies before the mark leaves them behind, and the mark keeps them."""
+    return {
+        "pr_number": command.pr_number,
+        "head_sha": command.required_head_sha(),
+        "base_ref": grant.base_ref,
+    }
+
+
 def window_step(
     state: EnumPrLandingWindowState, event: EnumPrLandingWindowEvent
 ) -> EnumPrLandingWindowState | None:
-    """Return the next landing-window state, or None if the event is refused."""
+    """The next window state, or None when the event is refused in that state.
+
+    Accepted, and nothing else:
+    closed + open = open; open + consume = consumed; consumed + mark = may_be_sent;
+    consumed + refuse = unsent (asked only by the living owner that knows positively that
+    it withheld the request); may_be_sent + withhold = unsent;
+    may_be_sent + answer_merged = reconciled; may_be_sent + answer_unknown = uncertain;
+    may_be_sent + recover = uncertain;
+    uncertain, may_be_sent or consumed + observed_merge = reconciled;
+    unsent or reconciled + close = closed.
+
+    consumed + recover is refused: a cleared flight proves nothing about a sender.
+    consumed + close is refused. Every other pair is refused."""
     if (
-        state == EnumPrLandingWindowState.CLOSED
-        and event == EnumPrLandingWindowEvent.OPEN
+        state is EnumPrLandingWindowState.CLOSED
+        and event is EnumPrLandingWindowEvent.OPEN
     ):
         return EnumPrLandingWindowState.OPEN
     if (
-        state == EnumPrLandingWindowState.OPEN
-        and event == EnumPrLandingWindowEvent.CONSUME
+        state is EnumPrLandingWindowState.OPEN
+        and event is EnumPrLandingWindowEvent.CONSUME
     ):
         return EnumPrLandingWindowState.CONSUMED
     if (
-        state == EnumPrLandingWindowState.CONSUMED
-        and event == EnumPrLandingWindowEvent.MARK
+        state is EnumPrLandingWindowState.CONSUMED
+        and event is EnumPrLandingWindowEvent.MARK
     ):
         return EnumPrLandingWindowState.MAY_BE_SENT
     if (
-        state == EnumPrLandingWindowState.CONSUMED
-        and event == EnumPrLandingWindowEvent.REFUSE
+        state is EnumPrLandingWindowState.CONSUMED
+        and event is EnumPrLandingWindowEvent.REFUSE
     ):
         return EnumPrLandingWindowState.UNSENT
     if (
-        state == EnumPrLandingWindowState.MAY_BE_SENT
-        and event == EnumPrLandingWindowEvent.WITHHOLD
+        state is EnumPrLandingWindowState.MAY_BE_SENT
+        and event is EnumPrLandingWindowEvent.WITHHOLD
     ):
         return EnumPrLandingWindowState.UNSENT
     if (
-        state == EnumPrLandingWindowState.CONSUMED
-        and event == EnumPrLandingWindowEvent.RECOVER
-    ):
-        return EnumPrLandingWindowState.UNSENT
-    if (
-        state == EnumPrLandingWindowState.MAY_BE_SENT
-        and event == EnumPrLandingWindowEvent.ANSWER_MERGED
+        state is EnumPrLandingWindowState.MAY_BE_SENT
+        and event is EnumPrLandingWindowEvent.ANSWER_MERGED
     ):
         return EnumPrLandingWindowState.RECONCILED
     if (
-        state == EnumPrLandingWindowState.MAY_BE_SENT
-        and event == EnumPrLandingWindowEvent.ANSWER_UNKNOWN
+        state is EnumPrLandingWindowState.MAY_BE_SENT
+        and event is EnumPrLandingWindowEvent.ANSWER_UNKNOWN
     ):
         return EnumPrLandingWindowState.UNCERTAIN
     if (
-        state == EnumPrLandingWindowState.MAY_BE_SENT
-        and event == EnumPrLandingWindowEvent.RECOVER
+        state is EnumPrLandingWindowState.MAY_BE_SENT
+        and event is EnumPrLandingWindowEvent.RECOVER
     ):
         return EnumPrLandingWindowState.UNCERTAIN
     if (
         state
         in (
+            EnumPrLandingWindowState.UNCERTAIN,
+            EnumPrLandingWindowState.MAY_BE_SENT,
             EnumPrLandingWindowState.CONSUMED,
+        )
+        and event is EnumPrLandingWindowEvent.OBSERVED_MERGE
+    ):
+        return EnumPrLandingWindowState.RECONCILED
+    if (
+        state
+        in (
             EnumPrLandingWindowState.UNSENT,
             EnumPrLandingWindowState.RECONCILED,
         )
-        and event == EnumPrLandingWindowEvent.CLOSE
+        and event is EnumPrLandingWindowEvent.CLOSE
     ):
         return EnumPrLandingWindowState.CLOSED
     return None
+
+
+def observed_merge_commit(
+    body: object, *, pr_number: int, pr_node_id: str, head_sha: str, base_ref: str
+) -> str | None:
+    """The full merge commit only when one read of a pull request shows the named change merged.
+
+    Return body["merge_commit_sha"] when all of these hold, else None: body is an object;
+    body["merged"] is the boolean True; body["number"] equals pr_number; body["node_id"]
+    equals pr_node_id; body["head"]["sha"] equals head_sha; body["base"]["ref"] equals
+    base_ref; body["merge_commit_sha"] is a string of exactly 40 lowercase hexadecimal
+    characters. A missing, null or differently typed field gives None. ``state`` is not
+    asked: a change that is open, or closed without a merge, proves nothing. The same
+    predicate serves the settlement read and the read after an unusable merge answer. It
+    never says that this execution caused the merge."""
+    if not isinstance(body, dict):
+        return None
+    if body.get("merged") is not True:
+        return None
+    number = body.get("number")
+    if type(number) is not int or number != pr_number:
+        return None
+    if body.get("node_id") != pr_node_id:
+        return None
+    head = body.get("head")
+    if not isinstance(head, dict) or head.get("sha") != head_sha:
+        return None
+    base = body.get("base")
+    if not isinstance(base, dict) or base.get("ref") != base_ref:
+        return None
+    merge_commit_sha = body.get("merge_commit_sha")
+    if not isinstance(merge_commit_sha, str):
+        return None
+    if _FULL_OID.fullmatch(merge_commit_sha) is None:
+        return None
+    return merge_commit_sha
+
+
+def window_row_may_settle(
+    row: ModelPrLandingWindowRow | None,
+    version: int,
+    command: ModelPrLandingGithubRequest,
+) -> bool:
+    """Whether the stored row is the one this settle command may observe.
+
+    True only when all hold: row is not None; version equals command.window_row_version
+    (a row written since is another version, and settles nothing); row.repository equals
+    command.repository; row.window_number equals command.window_number; row.state is
+    consumed, may_be_sent or uncertain; row.pr_number, row.head_sha and row.base_ref are
+    all present (a row missing any one of them is never settled by program).
+    command.pr_number and command.head_sha are the asking change's and are not compared."""
+    if row is None:
+        return False
+    if version != command.window_row_version:
+        return False
+    if row.repository != command.repository:
+        return False
+    if row.window_number != command.window_number:
+        return False
+    if row.state not in (
+        EnumPrLandingWindowState.CONSUMED,
+        EnumPrLandingWindowState.MAY_BE_SENT,
+        EnumPrLandingWindowState.UNCERTAIN,
+    ):
+        return False
+    if row.pr_number is None or row.head_sha is None or row.base_ref is None:
+        return False
+    return True
+
+
+def window_merge_word(
+    answered_commit: str | None, read_commit: str | None
+) -> tuple[str | None, Literal["answered", "observed"] | None]:
+    """Which commit and which word the sending road stores.
+
+    (answered_commit, "answered") when the merge request's own answer named a commit;
+    else (read_commit, "observed") when the independent read showed the merge; else
+    (None, None). "answered" and "observed" stay two different words, and neither says
+    that this execution caused the merge."""
+    if answered_commit is not None:
+        return answered_commit, "answered"
+    if read_commit is not None:
+        return read_commit, "observed"
+    return None, None
+
+
+def window_ended_row(
+    row: ModelPrLandingWindowRow,
+    event: EnumPrLandingWindowEvent,
+    *,
+    commit: str | None,
+    word: Literal["answered", "observed"] | None,
+) -> ModelPrLandingWindowRow:
+    """The row as an ending writes it.
+
+    state is window_step(row.state, event), merge_commit_sha is commit, merge_word is
+    word, and reason is None when a commit is given, else "outcome_uncertain". Every other
+    field (window number, repository, node id, execution id, dispatch id and the three
+    bound facts) is the row's, unchanged. Raise ValueError when window_step refuses the
+    event: a refused step writes nothing.
+
+    Calls: window_step"""
+    state = window_step(row.state, event)
+    if state is None:
+        raise ValueError(f"{event.value} is refused from {row.state.value}")
+    return row.model_copy(
+        update={
+            "state": state,
+            "merge_commit_sha": commit,
+            "merge_word": word,
+            "reason": None
+            if commit
+            else EnumPrLandingWindowRefusal.OUTCOME_UNCERTAIN.value,
+        }
+    )
+
+
+def late_sender_accepts(
+    row: ModelPrLandingWindowRow | None, marked: ModelPrLandingWindowRow
+) -> bool:
+    """Whether a sender that lost its conditional ending write may take ``row`` as its end.
+
+    ``row`` is the current row, or the kept copy of the sender's own number; ``marked`` is
+    the row the sender marked. True only when row is not None; its state is reconciled;
+    window_number, repository, dispatch_id, pr_number, pr_node_id and head_sha each equal
+    marked's; and merge_commit_sha is a string of exactly 40 lowercase hexadecimal
+    characters. Either merge_word is accepted. Anything else is the refusal of today."""
+    if row is None:
+        return False
+    if row.state is not EnumPrLandingWindowState.RECONCILED:
+        return False
+    if row.window_number != marked.window_number:
+        return False
+    if row.repository != marked.repository:
+        return False
+    if row.dispatch_id != marked.dispatch_id:
+        return False
+    if row.pr_number != marked.pr_number:
+        return False
+    if row.pr_node_id != marked.pr_node_id:
+        return False
+    if row.head_sha != marked.head_sha:
+        return False
+    if not isinstance(row.merge_commit_sha, str):
+        return False
+    return _FULL_OID.fullmatch(row.merge_commit_sha) is not None
+
+
+def sender_own_end(
+    store: ProtocolPrLandingWindowStore,
+    window_key: str,
+    marked: ModelPrLandingWindowRow,
+) -> bool:
+    """After the sender lost its conditional ending write, say whether its own end is stored.
+
+    Load the row at window_key. When its window_number is not marked.window_number (a
+    later window holds the key) or it cannot be parsed, load the kept copy at
+    ``<window_key>|<marked.window_number>`` instead. Return
+    late_sender_accepts(that row, marked). Write nothing, to either key, and send
+    nothing. A store that cannot be read gives False.
+
+    Calls: late_sender_accepts"""
+    try:
+        row = _parse_window_row(store.load(window_key).payload)
+        if row is None or row.window_number != marked.window_number:
+            kept = store.load(f"{window_key}|{marked.window_number}")
+            row = _parse_window_row(kept.payload)
+    except Exception:
+        _log.exception("the window's own ending cannot be read")
+        return False
+    return late_sender_accepts(row, marked)
+
+
+async def settle_window_row(
+    store: ProtocolPrLandingWindowStore,
+    command: ModelPrLandingGithubRequest,
+    read_pull: Callable[[int], Awaitable[object | None]],
+) -> None:
+    """The settlement of one earlier window: one load, at most one read, at most one write.
+
+    Load ``landing_window|row|<command.repository>`` and parse it. When
+    window_row_may_settle(row, the loaded version, command) is False, read nothing and
+    write nothing. Else await read_pull(row.pr_number) once: the row's own number, never
+    command.pr_number. read_pull gives the body of one unconditional read of that pull
+    request, or None when there is no usable answer. commit is
+    observed_merge_commit(body, pr_number=row.pr_number, pr_node_id=row.pr_node_id,
+    head_sha=row.head_sha, base_ref=row.base_ref). When it is None, write nothing. Else
+    write window_ended_row(row, observed_merge, commit=commit, word="observed") by one
+    compare_and_set from the loaded version to that version plus one. A lost or failed
+    write is left as it is: no second write and no other key is written, so a kept copy
+    and a successor row are never touched. From may_be_sent or consumed nothing else is
+    ever written: not uncertain and not unsent. A store that cannot be read or written
+    raises nothing out of this function.
+
+    Calls: window_row_may_settle, observed_merge_commit, window_ended_row"""
+    window_key = f"landing_window|row|{command.repository}"
+    try:
+        stored = store.load(window_key)
+        row = _parse_window_row(stored.payload)
+    except Exception:
+        _log.exception("the window row cannot be read for its settlement")
+        return
+    if row is None or not window_row_may_settle(row, stored.version, command):
+        return
+    if row.pr_number is None or row.head_sha is None or row.base_ref is None:
+        return
+    body = await read_pull(row.pr_number)
+    commit = observed_merge_commit(
+        body,
+        pr_number=row.pr_number,
+        pr_node_id=row.pr_node_id,
+        head_sha=row.head_sha,
+        base_ref=row.base_ref,
+    )
+    if commit is None:
+        return
+    settled = window_ended_row(
+        row,
+        EnumPrLandingWindowEvent.OBSERVED_MERGE,
+        commit=commit,
+        word="observed",
+    )
+    try:
+        store.compare_and_set(
+            window_key,
+            stored.version,
+            stored.version + 1,
+            settled.model_dump_json(),
+        )
+    except Exception:
+        _log.exception("the observed merge could not be written")
 
 
 def _settle_unsent_after_mark(
@@ -791,10 +1058,60 @@ class HandlerPrLandingGithubEffect:
             return None
         return reading
 
+    # --- the settlement of an earlier window ----------------------------------
+
+    async def run_window_settle(self, command: ModelPrLandingGithubRequest) -> None:
+        """The settle_window operation. It answers nothing and can send no change to GitHub.
+
+        Return None and raise nothing: the writing part publishes neither a completed nor a
+        failed event for this operation, and the store is the only way the result is seen. In
+        dry_run: no request and no store read or write. Otherwise read the landing_window
+        document through self._setting_for_merge()() and take the store from
+        self._window_store(document); an absent or unreadable document: nothing more.
+        Whether the window is active is not asked. The read goes out with self._transport,
+        or the live read transport when there is none, never with the writer App's identity,
+        through one _Exchange. read_pull(number) sends
+        pull_request_request(command.repository, number, etag=None), so no If-None-Match is
+        sent, and gives the response body when the status is 200, else None; a refusal under
+        the quota floor or a failed send gives None. Then await
+        settle_window_row(the store, command, read_pull). The merge road is never entered.
+
+        Calls: settle_window_row"""
+        if command.mode is EnumPrLandingGithubMode.DRY_RUN:
+            return
+        try:
+            document = await asyncio.to_thread(self._setting_for_merge())
+            if document is None:
+                return
+            store = self._window_store(document)
+            transport = self._transport or await self._live_transport()
+        except Exception:
+            _log.exception("the settlement of a window cannot start")
+            return
+        exchange = _Exchange(self, command, transport)
+
+        async def read_pull(number: int) -> object | None:
+            try:
+                response = await exchange.send(
+                    pull_request_request(command.repository, number, etag=None)
+                )
+            except Exception:
+                _log.exception("the earlier change cannot be read")
+                return None
+            return response.body if response.status == 200 else None
+
+        await settle_window_row(store, command, read_pull)
+
     # --- entry point ----------------------------------------------------------
 
-    async def handle(self, request: ModelPrLandingGithubRequest) -> Result:
-        """Run the command; dry_run records its planned requests and sends nothing."""
+    async def handle(self, request: ModelPrLandingGithubRequest) -> Result | None:
+        """Run the command; dry_run records its planned requests and sends nothing.
+
+        settle_window answers nothing: the store is the only return path.
+        """
+        if request.operation is EnumPrLandingGithubOperation.SETTLE_WINDOW:
+            await self.run_window_settle(request)
+            return None
         if request.mode is EnumPrLandingGithubMode.DRY_RUN:
             return ModelPrLandingGithubCompleted(
                 correlation_id=request.correlation_id,
@@ -1076,6 +1393,7 @@ class HandlerPrLandingGithubEffect:
                 "state": EnumPrLandingWindowState.CONSUMED,
                 "execution_id": execution,
                 "dispatch_id": command.dispatch_id,
+                **(window_bound_facts(command, grant) if grant else {}),
             }
         )
         try:
@@ -1158,7 +1476,7 @@ class HandlerPrLandingGithubEffect:
             raise
 
         try:
-            commit = await self._send_window_merge(exchange, state)
+            commit, word = await self._send_window_merge(exchange, state)
         except _RefusedError as stop:
             # Only the send's own pre-transport floor refusal escapes here.
             _settle_unsent_after_mark(
@@ -1170,20 +1488,18 @@ class HandlerPrLandingGithubEffect:
             if commit
             else EnumPrLandingWindowEvent.ANSWER_UNKNOWN
         )
-        ended = marked.model_copy(
-            update={
-                "state": window_step(marked.state, event),
-                "merge_commit_sha": commit,
-                "reason": None if commit else reasons.OUTCOME_UNCERTAIN.value,
-            }
-        )
+        ended = window_ended_row(marked, event, commit=commit, word=word)
+        lost = False
         try:
             written = store.compare_and_set(
                 window_key, version + 1, version + 2, ended.model_dump_json()
             )
+            lost = not written
         except Exception:
             _log.exception("the window's ending could not be written")
             written = False
+        if lost and sender_own_end(store, window_key, marked):
+            return exchange.completed(pr_state=state)
         if not written or commit is None:
             raise _RefusedError(refused(command, reasons.OUTCOME_UNCERTAIN))
         return exchange.completed(pr_state=state)
@@ -1607,8 +1923,8 @@ class HandlerPrLandingGithubEffect:
 
     async def _send_window_merge(
         self, exchange: _Exchange, state: ModelGithubPrMergeStateFact
-    ) -> str | None:
-        """Send the one squash; the merge commit only when the change is shown merged."""
+    ) -> tuple[str | None, Literal["answered", "observed"] | None]:
+        """Send the one squash; the merge commit, and how it was learned."""
         command = exchange.command
         head = command.required_head_sha()
         request = window_merge_at_head_request(state.pr_node_id, head)
@@ -1623,27 +1939,24 @@ class HandlerPrLandingGithubEffect:
         if response is not None:
             commit = _merge_commit_of_answer(response.body, command.pr_number)
             if commit is not None:
-                return commit
+                return window_merge_word(commit, None)
         # One independent read; it is never a second request to merge.
         try:
             read = await exchange.send(
                 pull_request_request(command.repository, command.pr_number, etag=None)
             )
         except Exception:
-            return None
-        body = read.body if isinstance(read.body, dict) else {}
-        pr_head = body.get("head")
-        oid = body.get("merge_commit_sha")
-        if (
-            body.get("number") == command.pr_number
-            and body.get("merged") is True
-            and isinstance(pr_head, dict)
-            and pr_head.get("sha") == head
-            and isinstance(oid, str)
-            and _FULL_OID.fullmatch(oid)
-        ):
-            return oid
-        return None
+            return window_merge_word(None, None)
+        return window_merge_word(
+            None,
+            observed_merge_commit(
+                read.body,
+                pr_number=command.pr_number,
+                pr_node_id=command.pr_node_id or "",
+                head_sha=head,
+                base_ref=state.base_ref,
+            ),
+        )
 
     async def _live_transport(self) -> UrllibGithubLandingTransport:
         ref = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)

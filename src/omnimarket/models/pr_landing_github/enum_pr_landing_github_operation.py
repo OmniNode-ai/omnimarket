@@ -30,3 +30,4 @@ class EnumPrLandingGithubOperation(StrEnum):
     RERUN_CANCELLED_JOB = "rerun_cancelled_job"
     RERUN_SUMMARY_JOB = "rerun_summary_job"
     RERUN_CHECK_COPY = "rerun_check_copy"
+    SETTLE_WINDOW = "settle_window"

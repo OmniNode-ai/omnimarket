@@ -791,10 +791,10 @@ async def test_dispatch_requires_one_exact_current_grant_owner_taken_over() -> N
         await world.run_effect(command)
     assert world.window_row().state.value == "consumed"
     world.recover_stale()
-    done = await world.deliver(reconcile())
-    assert world.window_row().state.value == "unsent"
-    assert outcome(world) == "unsent"
-    assert reasons(done) == ["window_unsent"]
+    await world.deliver(reconcile())
+    # A cleared flight proves nothing about a sender: nothing is called unsent.
+    assert world.window_row().state.value == "consumed"
+    assert outcome(world) == "uncertain"
     assert world.writes == []
 
 

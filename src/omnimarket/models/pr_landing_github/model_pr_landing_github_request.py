@@ -175,6 +175,16 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    window_row_version: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "settle_window only: the version of the earlier window's row when it was "
+            "read. Set with window_number."
+        ),
+    )
+
     comment_body: str | None = Field(
         default=None,
         min_length=1,
@@ -263,13 +273,26 @@ class ModelPrLandingGithubRequest(BaseModel):
                 f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
         window_fields = (self.window_number, self.dispatch_id, self.grant_revision)
-        if len({value is None for value in window_fields}) != 1:
+        if op is EnumPrLandingGithubOperation.SETTLE_WINDOW:
+            if self.window_number is None or self.window_row_version is None:
+                raise ValueError(
+                    "settle_window requires window_number and window_row_version"
+                )
+            if self.dispatch_id is not None or self.grant_revision is not None:
+                raise ValueError("settle_window carries no dispatch or grant")
+        elif self.window_row_version is not None:
+            raise ValueError(f"window_row_version is not used by {op.value}")
+        elif len({value is None for value in window_fields}) != 1:
             raise ValueError(
                 "window_number, dispatch_id and grant_revision are set together"
             )
-        if self.window_number is not None and (
-            op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
-            or self.merge_method != "SQUASH"
+        if (
+            self.window_number is not None
+            and op is not (EnumPrLandingGithubOperation.SETTLE_WINDOW)
+            and (
+                op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+                or self.merge_method != "SQUASH"
+            )
         ):
             raise ValueError("a window command is one squash arm_auto_merge")
         if self.etag is not None and op not in _CONDITIONAL_READS:
@@ -319,6 +342,9 @@ class ModelPrLandingGithubRequest(BaseModel):
         """
         repo = self.repository
         op = self.operation
+        if op is EnumPrLandingGithubOperation.SETTLE_WINDOW:
+            # The read is of the stored row's change, which the command does not name.
+            return ()
         if op in (
             EnumPrLandingGithubOperation.RERUN_RUNS,
             EnumPrLandingGithubOperation.RERUN_CHECK_COPY,

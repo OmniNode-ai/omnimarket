@@ -143,7 +143,7 @@ def test_only_the_effect_and_the_orchestrator_claim_the_topics() -> None:
     }
 
 
-def test_contract_declares_the_thirteen_operations_and_two_modes() -> None:
+def test_contract_declares_the_fourteen_operations_and_two_modes() -> None:
     contract = _load(_CONTRACT)
     assert [op["name"] for op in contract["operations"]] == [
         op.value for op in EnumPrLandingGithubOperation
@@ -163,6 +163,7 @@ def test_contract_declares_the_thirteen_operations_and_two_modes() -> None:
         "rerun_cancelled_job",
         "rerun_summary_job",
         "rerun_check_copy",
+        "settle_window",
     ]
 
 
@@ -175,9 +176,10 @@ def test_contract_version_is_bumped_for_the_wiring() -> None:
     1.6.0 (OMN-28008): an arm or enqueue refuses a moved frozen base.
     1.7.0 (OMN-20866): the final gate can withhold a pending mutation.
     1.8.0 (OMN-28609): the one-target window.
+    1.9.0 (OMN-28719): the settlement of an earlier window.
     """
     contract = _load(_CONTRACT)
-    assert contract["contract_version"] == {"major": 1, "minor": 8, "patch": 0}
+    assert contract["contract_version"] == {"major": 1, "minor": 9, "patch": 0}
 
 
 def test_contract_models_resolve_to_the_seam_models() -> None:

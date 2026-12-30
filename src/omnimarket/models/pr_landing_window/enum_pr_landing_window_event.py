@@ -19,3 +19,4 @@ class EnumPrLandingWindowEvent(StrEnum):
     ANSWER_UNKNOWN = "answer_unknown"
     RECOVER = "recover"
     CLOSE = "close"
+    OBSERVED_MERGE = "observed_merge"

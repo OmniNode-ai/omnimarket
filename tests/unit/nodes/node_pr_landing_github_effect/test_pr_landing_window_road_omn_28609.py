@@ -331,6 +331,8 @@ class World:
                 "number": 7,
                 "merged": self.reads_merged,
                 "head": {"sha": self.head},
+                "node_id": NODE,
+                "base": {"ref": "dev"},
                 "merge_commit_sha": COMMIT if self.reads_merged else None,
                 **(self.read_back_over or {}),
             }
@@ -983,6 +985,8 @@ async def test_grant_survives_race_crash_and_replay_read_back(store: Any) -> Non
         ({"merged": False}, False),
         ({"merge_commit_sha": "abc"}, False),
         ({"merge_commit_sha": None}, False),
+        ({"node_id": "PR_8"}, False),
+        ({"base": {"ref": "main"}}, False),
     ],
     ids=[
         "as_granted",
@@ -992,6 +996,8 @@ async def test_grant_survives_race_crash_and_replay_read_back(store: Any) -> Non
         "not_merged",
         "short_commit",
         "no_commit",
+        "another_node_id",
+        "another_base",
     ],
 )
 async def test_grant_survives_race_crash_and_replay_read_back_must_match(

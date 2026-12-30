@@ -113,7 +113,10 @@ async def test_every_scenario_replays_through_the_handler(
 
 def test_every_operation_has_a_success_scenario() -> None:
     covered = {s.operation for s in _SCENARIOS if s.expected.outcome == "completed"}
-    assert covered == set(EnumPrLandingGithubOperation)
+    # settle_window answers no event, so it has no completed scenario.
+    assert covered == set(EnumPrLandingGithubOperation) - {
+        EnumPrLandingGithubOperation.SETTLE_WINDOW
+    }
 
 
 @pytest.mark.parametrize(

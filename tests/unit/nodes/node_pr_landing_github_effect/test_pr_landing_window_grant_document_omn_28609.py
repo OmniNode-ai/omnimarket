@@ -421,8 +421,12 @@ async def test_grant_from_the_stored_window_document_never_replaces_an_unsettled
     before = lab.store.load(ROW_KEY)
     await lab.issue(grant(window_number=2))
     emitted = await to_the_arm(lab)
-    assert writes_of(emitted) == []
-    assert reasons(emitted) == ["window_not_granted: earlier_window_not_settled"]
+    # The only request beside the refusal asks to observe the earlier window.
+    assert [r.operation.value for r in writes_of(emitted)] == ["settle_window"]
+    assert reasons(emitted) == [
+        "window_not_granted: earlier_window_not_settled "
+        f"state={state} pr=unknown head=unknown"
+    ]
     assert lab.store.load(ROW_KEY) == before
     assert lab.row_now(KEPT_1) is None
 
@@ -745,10 +749,11 @@ async def test_grant_from_the_stored_window_document_ending_not_written_is_recov
     await lab.deliver(reconcile())
     row = lab.row_now()
     assert row is not None
-    assert row.state.value == ("unsent" if ending == "unsent" else "uncertain")
+    # A cleared flight proves nothing about a sender: consumed stays consumed.
+    assert row.state.value == ("consumed" if ending == "unsent" else "uncertain")
     member = lab.row().window
     assert member is not None
-    assert member.outcome == ("unsent" if ending == "unsent" else "uncertain")
+    assert member.outcome == "uncertain"
     assert len(lab.merges) == (0 if ending == "unsent" else 1)
 
 
@@ -757,11 +762,8 @@ async def test_grant_from_the_stored_window_document_recovery_take_that_raises()
 ):
     lab = await issued()
     command = await lab.command()
-
-    def die() -> None:
-        raise Crash
-
-    lab.on_facts = die
+    # Die at the send: a marked row is the one a recovery still writes.
+    lab.answer = "crash"
     with pytest.raises(Crash):
         await lab.run_effect(command)
     real = lab.store.compare_and_set
@@ -780,8 +782,11 @@ async def test_grant_from_the_stored_window_document_recovery_take_that_raises()
     await lab.deliver(reconcile())
     member = lab.row().window
     assert member is not None
-    assert member.outcome == "unsent"
-    assert lab.writes == []
+    assert member.outcome == "uncertain"
+    row = lab.row_now()
+    assert row is not None
+    assert row.state.value == "uncertain"
+    assert len(lab.merges) == 1
 
 
 async def test_grant_from_the_stored_window_document_lost_claim_sends_nothing() -> None:

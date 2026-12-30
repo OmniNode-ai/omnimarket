@@ -48,7 +48,7 @@ name: node_pr_landing_github_effect
 # 1.8.0 (OMN-28609): an arm may carry window_number, dispatch_id and grant_revision;
 # the stored setting landing_window closes every other write. The grant is its part
 # `grant`, named by the document's revision. No grant rows are read.
-contract_version: {major: 1, minor: 8, patch: 0}
+contract_version: {major: 1, minor: 9, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -129,6 +129,9 @@ operations:
     transport: rest
   - name: rerun_check_copy
     description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs for the one run that holds a named check-run copy."
+    transport: rest
+  - name: settle_window
+    description: "Observe whether the change of an earlier, unsettled window is merged: one unconditional GET of that pull request and at most one conditional write of the window row. No mutation; answered by no event."
     transport: rest
 
 modes:

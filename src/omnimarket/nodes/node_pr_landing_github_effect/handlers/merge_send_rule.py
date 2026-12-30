@@ -29,6 +29,7 @@ _UNGOVERNED_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.RERUN_CANCELLED_JOB,
         EnumPrLandingGithubOperation.RERUN_SUMMARY_JOB,
         EnumPrLandingGithubOperation.RERUN_CHECK_COPY,
+        EnumPrLandingGithubOperation.SETTLE_WINDOW,
     }
 )
 

@@ -171,11 +171,13 @@ _READ_OPERATIONS = frozenset(
     {
         EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
         EnumPrLandingGithubOperation.READ_PR_STATE,
+        # Changes nothing on the source host: never held back by the window.
+        EnumPrLandingGithubOperation.SETTLE_WINDOW,
     }
 )
 _UNSETTLED = (None, "uncertain")
 # One pass per write the settlement rule can ask for, then the last read.
-_SETTLE_STEPS = ("claim", "take_unsent", "take_uncertain", "read")
+_SETTLE_STEPS = ("claim", "take_uncertain", "read")
 _MERGED_SOURCE = "internal:pr-landing-window"
 
 WindowSettingReader = Callable[[], ModelPrLandingWindowStoredSetting | None]
@@ -199,17 +201,35 @@ def window_settlement(
     same_dispatch: bool,
     has_commit: bool,
 ) -> str:
-    """Settle a window event by ordered rules.
+    """How a window event ends a dispatch: ordered rules, the first that applies.
 
-    ``same_dispatch`` without a record says the row is still open for this
-    member's change and number; with one, that the record is this dispatch's.
-    """
+    event is "answered", "recovery" or "not_mine". record_outcome is the outcome word of
+    the dispatch record, or None when no record was read. row_state is the state of the
+    row of this number (current or kept copy), or None. same_dispatch says, with a record,
+    that the record is this dispatch's; without one, that the current row is this number's
+    and this change's. has_commit says the row names a merge commit of this dispatch.
+
+    1. event not_mine: "wait".
+    2. record_outcome None: "claim" when row_state is open and same_dispatch and event is
+       recovery. Otherwise "wait" when row_state is consumed, may_be_sent, uncertain or
+       reconciled: a claim writes the record and the row together, so the record was read
+       before the claim and nothing is proven either way. Otherwise "ended".
+    3. record_outcome refused, or not same_dispatch: "refused".
+    4. row_state unsent: "ended".
+    5. row_state reconciled: "merged" when has_commit, else "uncertain".
+    6. row_state closed: "merged" when has_commit, else "ended".
+    7. row_state consumed: "uncertain" on recovery, else "wait". A cleared flight proves
+       nothing about a sender: recovery leaves a consumed row consumed, never unsent.
+    8. row_state may_be_sent: "take_uncertain" on recovery, else "wait".
+    9. anything else: "uncertain"."""
     if event == "not_mine":
         return "wait"
     if record_outcome is None:
-        # A claim writes record and row together, so without one nothing was sent.
-        open_for_me = row_state == "open" and same_dispatch
-        return "claim" if open_for_me and event == "recovery" else "ended"
+        if row_state == "open" and same_dispatch and event == "recovery":
+            return "claim"
+        if row_state in ("consumed", "may_be_sent", "uncertain", "reconciled"):
+            return "wait"
+        return "ended"
     if record_outcome == "refused" or not same_dispatch:
         return "refused"
     if row_state == "unsent":
@@ -219,10 +239,92 @@ def window_settlement(
     if row_state == "closed":
         return "merged" if has_commit else "ended"
     if row_state == "consumed":
-        return "take_unsent" if event == "recovery" else "wait"
+        return "uncertain" if event == "recovery" else "wait"
     if row_state == "may_be_sent":
         return "take_uncertain" if event == "recovery" else "wait"
     return "uncertain"
+
+
+def window_settle_due(row: ModelPrLandingWindowRow | None, grant_number: int) -> bool:
+    """Whether the row step's refusal of a window asks for a settlement of the earlier one.
+
+    True only when row is not None, grant_number equals row.window_number + 1 (the next
+    window: not the same number tried again and not a number further on) and row.state is
+    uncertain, may_be_sent or consumed. Every other state asks nothing. It is asked only
+    of the refusal the row step itself gave: a lost retire write or a lost open write
+    asks nothing."""
+    return (
+        row is not None
+        and grant_number == row.window_number + 1
+        and row.state
+        in (
+            EnumPrLandingWindowState.UNCERTAIN,
+            EnumPrLandingWindowState.MAY_BE_SENT,
+            EnumPrLandingWindowState.CONSUMED,
+        )
+    )
+
+
+def earlier_unsettled_reason(row: ModelPrLandingWindowRow | None) -> str:
+    """The withheld reason when the row step refuses the next window as earlier_window_not_settled.
+
+    When row is None or its state is not uncertain, may_be_sent or consumed (an open row
+    with a dispatch), exactly "window_not_granted: earlier_window_not_settled", as today.
+    Otherwise that text followed by " state=<state> pr=<pr_number> head=<head_sha>": the
+    row's state word and its bound number and head in full, each "unknown" when the row
+    has none. A person reads from it which change must be merged: the window of this
+    repository stays closed until it is."""
+    reason = "window_not_granted: earlier_window_not_settled"
+    if row is None or row.state not in (
+        EnumPrLandingWindowState.UNCERTAIN,
+        EnumPrLandingWindowState.MAY_BE_SENT,
+        EnumPrLandingWindowState.CONSUMED,
+    ):
+        return reason
+    number = "unknown" if row.pr_number is None else str(row.pr_number)
+    head = "unknown" if row.head_sha is None else row.head_sha
+    return f"{reason} state={row.state.value} pr={number} head={head}"
+
+
+def window_settle_request(
+    asking: ModelPrLandingGithubRequest, row_number: int, row_version: int
+) -> ModelPrLandingGithubRequest:
+    """The one settle request sent beside the refusal.
+
+    operation is settle_window. mode, repository, pr_number and head_sha are those of the
+    refused arm request (the asking change's; the writing part reads nothing by them).
+    window_number is row_number, the earlier row's; window_row_version is row_version,
+    the version that row was read at. correlation_id is a new one, never the arm's: the
+    workflow keeps no flight for this request and waits for no answer. No other optional
+    field is set: no pr_node_id, dispatch_id, grant_revision, etag or goal_binding."""
+    return ModelPrLandingGithubRequest.model_validate(
+        {
+            "correlation_id": uuid4(),
+            "operation": EnumPrLandingGithubOperation.SETTLE_WINDOW,
+            "mode": asking.mode,
+            "repository": asking.repository,
+            "pr_number": asking.pr_number,
+            "head_sha": asking.head_sha,
+            "window_number": row_number,
+            "window_row_version": row_version,
+        }
+    )
+
+
+def is_window_settle_answer(message: BaseModel) -> bool:
+    """Whether a message is an answer to a settle request.
+
+    True only for a GitHub completed or failed ingress message whose operation is
+    settle_window. The writing part sends none; an older build's may still arrive. Such a
+    message is dropped first in the leg, before any recovery of a membership: it changes
+    nothing, settles nothing and sends nothing. An arm's answers are not one."""
+    return (
+        isinstance(
+            message,
+            ModelPrLandingGithubCompletedIngress | ModelPrLandingGithubFailedIngress,
+        )
+        and message.operation is EnumPrLandingGithubOperation.SETTLE_WINDOW
+    )
 
 
 def window_dispatch_id(key: str, window_number: int, head_sha: str) -> str:
@@ -335,6 +437,10 @@ class HandlerPrLandingOrchestrator:
         request: PrLandingOrchestratorInput,
     ) -> PrLandingStepResult:
         """One leg, with the window's own way in and its filter on what goes out."""
+        if is_window_settle_answer(request):
+            return PrLandingStepResult(
+                row=None, dropped_reason="window: a settlement has no answer"
+            )
         member = row.window if row is not None else None
         if row is not None and member is not None and member.outcome in _UNSETTLED:
             answer = (
@@ -488,7 +594,11 @@ class HandlerPrLandingOrchestrator:
             if unreadable or setting is None:
                 withheld = "window_not_granted: setting_unreadable"
                 continue
-            command, member, why = await self._window_command(row, event, setting)
+            command, member, why, settle = await self._window_command(
+                row, event, setting
+            )
+            if settle is not None:
+                kept.append(settle)
             if command is None or member is None:
                 withheld = why
                 continue
@@ -518,6 +628,7 @@ class HandlerPrLandingOrchestrator:
         ModelPrLandingGithubRequest | None,
         ModelPrLandingWindowMembership | None,
         str,
+        ModelPrLandingGithubRequest | None,
     ]:
         """The window's merge command for this arm, or the named reason there is none."""
         grant = setting.grant
@@ -548,23 +659,33 @@ class HandlerPrLandingOrchestrator:
                 method="SQUASH",
                 now=datetime.now(UTC),
             )
+        refused_on: list[tuple[ModelPrLandingWindowRow | None, int]] = []
         if refusal is None and grant is not None:
             try:
                 refusal = self._open_window_row(
-                    self._window_store(setting), row.repository, grant
+                    self._window_store(setting), row.repository, grant, refused_on
                 )
             except Exception:
                 logger.exception("the window store cannot be read or written")
-                return None, None, "window_not_granted: store_unreadable"
+                return None, None, "window_not_granted: store_unreadable", None
         if refusal in (
             EnumPrLandingWindowRefusal.MISMATCH_PR_NUMBER,
             EnumPrLandingWindowRefusal.MISMATCH_PR_NODE_ID,
             EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE,
         ):
-            return None, None, f"window_not_this_change: {refusal.value}"
+            return None, None, f"window_not_this_change: {refusal.value}", None
+        if refused_on and grant is not None:
+            earlier, version = refused_on[0]
+            settle = (
+                window_settle_request(request, earlier.window_number, version)
+                if earlier is not None
+                and window_settle_due(earlier, grant.window_number)
+                else None
+            )
+            return None, None, earlier_unsettled_reason(earlier), settle
         if refusal is not None or grant is None or head is None:
             why = refusal or EnumPrLandingWindowRefusal.ADMISSION_UNREAD
-            return None, None, f"window_not_granted: {why.value}"
+            return None, None, f"window_not_granted: {why.value}", None
         number = grant.window_number
         dispatch_id = window_dispatch_id(row.landing_key, number, head)
         command = ModelPrLandingGithubRequest.model_validate(
@@ -584,13 +705,14 @@ class HandlerPrLandingOrchestrator:
             head_sha=head,
             grant_revision=setting.revision,
         )
-        return command, member, ""
+        return command, member, "", None
 
     def _open_window_row(
         self,
         store: ProtocolPrLandingWindowStore,
         repository: str,
         grant: ModelPrLandingWindowGrant,
+        refused_on: list[tuple[ModelPrLandingWindowRow | None, int]],
     ) -> EnumPrLandingWindowRefusal | None:
         """Make the open row for the grant's number, or say why it may not be made.
 
@@ -603,6 +725,9 @@ class HandlerPrLandingOrchestrator:
         current = _parsed_row(stored.payload)
         step = window_row_step(stored.payload is not None, current, grant.window_number)
         if isinstance(step, EnumPrLandingWindowRefusal):
+            # Only the row step's refusal asks; a lost write below does not.
+            if step is EnumPrLandingWindowRefusal.EARLIER_NOT_SETTLED:
+                refused_on.append((current, stored.version))
             return step
         if step is EnumPrLandingWindowRowStep.KEEP:
             assert current is not None
@@ -775,7 +900,7 @@ class HandlerPrLandingOrchestrator:
                 same,
                 commit is not None,
             )
-            if action not in ("claim", "take_unsent", "take_uncertain"):
+            if action not in ("claim", "take_uncertain"):
                 return action, record.get("reason"), commit
             if window_row is None or not current:
                 return "uncertain", None, None
