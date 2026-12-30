@@ -12,7 +12,8 @@ every call; no module constant carries it.
 With a state directory the same run also reads every listed group's committed and end offsets
 (admin reads only) and asks the projection lag alarm's rule, whose contract declares the bounds,
 whether the group stands still with records waiting (OMN-24939). Alarms go out through the lab
-alarm delivery; one that cannot be delivered fails the run.
+alarm delivery; one that cannot be delivered fails the run. A recovery is said once per run, and only
+for groups this run read as moving again or with nothing waiting.
 """
 
 from __future__ import annotations
@@ -158,7 +159,7 @@ def judge_progress(
     now: datetime,
     policy: Mapping[str, Any],
     rule: ProtocolLagRule,
-) -> tuple[dict[str, str], dict[str, Any]]:
+) -> tuple[dict[str, str], dict[str, Any], dict[str, dict[str, int]]]:
     """Alarm subject to detail, and the state the next run needs.
 
     Per partition the state holds one anchor reading (when the committed offset last passed its
@@ -171,6 +172,7 @@ def judge_progress(
     histories: dict[str, list[list[Any]]] = {}
     still: dict[str, list[str]] = {}
     alarms: dict[str, str] = {}
+    stood: dict[str, dict[str, int]] = {}
     for group, snapshot in snapshots.items():
         if snapshot is None:
             continue
@@ -225,6 +227,7 @@ def judge_progress(
                 still.setdefault(group, []).append(
                     f"{part.topic}[{part.partition}] {answer.cause}"
                 )
+                stood.setdefault(group, {})[key] = high
     for group, causes in still.items():
         more = len(causes) - _NAMED_PARTITIONS
         alarms[group] = "; ".join(causes[:_NAMED_PARTITIONS]) + (
@@ -272,7 +275,81 @@ def judge_progress(
         )
         if answer.fire:
             alarms[subject] = answer.cause
-    return alarms, {"anchors": anchors, "histories": histories}
+    return alarms, {"anchors": anchors, "histories": histories}, stood
+
+
+def settle_open_alarms(
+    opened: Mapping[str, Mapping[str, int]],
+    stood: Mapping[str, Mapping[str, int]],
+    alarms: Mapping[str, str],
+    snapshots: Mapping[str, ModelConsumerGroupSnapshot | None],
+    policy: Mapping[str, Any],
+) -> tuple[dict[str, dict[str, int]], tuple[str, ...], tuple[str, ...]]:
+    """The alarms still open, those read as moving again and those whose group is gone.
+
+    ``opened`` and the first result map an alarm subject to the value each partition that stood
+    still stood at. A group is read as moving only from this run's offsets: each of those
+    partitions has nothing waiting or has passed that value, and a watched lag is back within its
+    bound. A group or partition that was not read stays open, so a gap or a failed read is never
+    a recovery. A group no longer listed ends without one.
+    """
+    watched: dict[str, tuple[str, str, int]] = {
+        f"lag:{e['consumer_group']}:{e['topic']}": (
+            e["consumer_group"],
+            e["topic"],
+            e["lag_bound_events"],
+        )
+        for e in policy["watched"]
+    }
+    still_open: dict[str, dict[str, int]] = {}
+    moved: list[str] = []
+    gone: list[str] = []
+    for subject in sorted(set(opened) | set(alarms)):
+        if subject in watched:
+            group, topic, bound = watched[subject]
+            snapshot = snapshots.get(group)
+            parts = (
+                [p for p in snapshot.partitions if p.topic == topic] if snapshot else []
+            )
+            waiting = sum(
+                max(p.end_offset - (p.committed_offset or 0), 0) for p in parts
+            )
+            if parts and waiting <= bound:
+                moved.append(subject)
+            else:
+                still_open[subject] = {}
+            continue
+        if subject not in snapshots:
+            gone.append(subject)
+            continue
+        snapshot = snapshots[subject]
+        read = {
+            json.dumps([subject, p.topic, p.partition]): (
+                p.end_offset,
+                p.committed_offset,
+            )
+            for p in (snapshot.partitions if snapshot else ())
+            if p.committed_offset is not None
+        }
+        remaining: dict[str, int] = {}
+        for key, at in opened.get(subject, {}).items():
+            if key not in read:
+                remaining[key] = at
+                continue
+            end, committed = read[key]
+            if end == committed:
+                continue
+            if end < at:
+                # A recreated topic: judged from where it stands now.
+                remaining[key] = committed
+            elif committed <= at:
+                remaining[key] = at
+        remaining.update(stood.get(subject, {}))
+        if remaining:
+            still_open[subject] = remaining
+        else:
+            moved.append(subject)
+    return still_open, tuple(moved), tuple(gone)
 
 
 def _load_progress(state_dir: Path) -> dict[str, Any]:
@@ -348,6 +425,7 @@ def _deliver(
     delivery: ProtocolAlarmDelivery,
     alarms: Mapping[str, str],
     cleared: tuple[str, ...],
+    moved: tuple[str, ...],
     held: set[str],
     bus_lane: str,
     now: datetime,
@@ -371,8 +449,8 @@ def _deliver(
                     for subject, detail in sorted(alarms.items())
                 ),
                 cleared_subjects=() if outcome is EnumDeliveryCondition.OK else cleared,
-                recovery_detail=f"consumer groups moving again: {', '.join(cleared)}"
-                if outcome is EnumDeliveryCondition.OK
+                recovery_detail=f"consumer groups moving again: {', '.join(moved)}"
+                if outcome is EnumDeliveryCondition.OK and moved
                 else "",
                 evidence=evidence,
             )
@@ -477,8 +555,13 @@ class HandlerConsumerGroupGuardEffect:
             judged = sorted(self._list(config))
             snapshots = self._offsets(config, judged) if judged else {}
             state = _load_progress(state_dir)
-            alarms, kept = judge_progress(
-                snapshots, state, now, alarm_policy(), lag_rule
+            opened: dict[str, dict[str, int]] = state.get("alarming", {})
+            policy = alarm_policy()
+            alarms, kept, stood = judge_progress(
+                snapshots, state, now, policy, lag_rule
+            )
+            still_open, moved, gone = settle_open_alarms(
+                opened, stood, alarms, snapshots, policy
             )
             unread = sorted(g for g in judged if snapshots.get(g) is None)
             # An unread group keeps its anchors and its open alarm.
@@ -488,18 +571,18 @@ class HandlerConsumerGroupGuardEffect:
         except Exception as exc:
             # Client error text may carry connection credentials: keep the class only.
             return 0, f"group progress unreadable: {type(exc).__name__}"
-        open_before = set(state.get("alarming", []))
-        held = open_before & set(unread)
+        held = set(still_open) - set(alarms)
         failures = [f"{len(unread)} groups unreadable"] if unread else []
-        cleared = tuple(sorted(open_before - set(alarms) - held))
-        unsent: set[str] = set()
+        cleared = tuple(sorted({*moved, *gone}))
+        unsent: dict[str, dict[str, int]] = {}
         if alarms or cleared:
-            failure = _deliver(alarm_delivery, alarms, cleared, held, bus_lane, now)
+            failure = _deliver(
+                alarm_delivery, alarms, cleared, moved, held, bus_lane, now
+            )
             if failure:
                 failures.append(f"alarm undelivered: {failure}")
-                # A clear the delivery did not take is said again on the next run.
-                unsent = set(cleared)
-        kept["alarming"] = sorted(set(alarms) | held | unsent)
+                unsent = {s: opened.get(s, {}) for s in cleared}
+        kept["alarming"] = {**still_open, **unsent}
         try:
             _save_progress(state_dir, kept)
         except OSError as exc:
