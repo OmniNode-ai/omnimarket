@@ -303,3 +303,75 @@ def test_joined_frames_give_one_node_in_the_order_of_the_members() -> None:
         METHODS[index] for index in (3, 1, 2, 0)
     ]
     assert contract["handler"]["class"] == "HandlerBedAdmitCompute"
+
+
+_MODULE_OF_REFERENCE = "omnimarket.lamp"
+_REFERENCES = (
+    f"{_MODULE_OF_REFERENCE}:PluginRegistersTheBed",
+    f"{_MODULE_OF_REFERENCE}:_register_the_bed_container",
+    f"{_MODULE_OF_REFERENCE}:registerTheBed2",
+)
+
+
+def _assert_same_files(written: list[dict[str, str]]) -> None:
+    first = written[0]
+    for reference, files in zip(_REFERENCES, written, strict=True):
+        assert sorted(files) == sorted(first)
+        for path, content in files.items():
+            assert content == first[path], path
+            assert reference not in content, path
+            assert reference.partition(":")[2] not in content, path
+
+
+def test_a_function_reference_writes_the_layout_a_class_reference_writes() -> None:
+    written = []
+    for reference in _REFERENCES:
+        request = kept_request()
+        request["adapter_reference"] = reference
+        result = lay_out(request)
+        assert result.refusals == ()
+        written.append(files_of(result))
+
+    assert written[0]
+    _assert_same_files(written)
+
+
+def test_a_function_reference_writes_the_join_a_class_reference_writes() -> None:
+    written = []
+    for reference in _REFERENCES:
+        request = join_request()
+        for item in request["members"]:
+            item["layout"]["adapter_reference"] = reference
+        result = join_declared(request)
+        assert result.refusals == ()
+        written.append(files_of(result))
+
+    assert written[0]
+    _assert_same_files(written)
+
+
+def test_a_bare_protocol_class_writes_none_of_its_placeholder_docstring() -> None:
+    bare = join_request()["members"][0]["layout"]["protocol_files"][0]["name"]
+    other = join_request()["members"][1]["layout"]["protocol_files"][0]["name"]
+    written = []
+    for placeholder in ("Placeholder of the first request.", "Another placeholder."):
+        request = join_request()
+        request["bare_protocol_classes"] = [bare]
+        request["members"][0]["layout"]["protocol_files"][0]["class_docstring"] = (
+            placeholder
+        )
+        request["members"][1]["layout"]["protocol_files"][0]["class_docstring"] = (
+            "The docstring of a class that is not bare."
+        )
+        result = join_declared(request)
+        assert result.refusals == ()
+        written.append(files_of(result))
+
+    assert written[0] == written[1]
+    classes = {
+        node.name: ast.get_docstring(node)
+        for node in ast.walk(ast.parse(written[0][PROTOCOLS]))
+        if isinstance(node, ast.ClassDef)
+    }
+    assert classes[bare] is None
+    assert classes[other] == "The docstring of a class that is not bare."

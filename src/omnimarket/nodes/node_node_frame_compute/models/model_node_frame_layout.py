@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+import keyword
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute import (
     ModelNodeFrameComputeRequest,
@@ -81,13 +83,21 @@ class ModelNodeFrameLayoutRequest(BaseModel):
     documents: ModelFrameLayoutDocuments | None
     body_digests: tuple[ModelFrameLayoutBodyDigest, ...]
     adapter_reference: str = Field(
-        pattern=r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*:[A-Z][A-Za-z0-9]*$",
-        description="The hand adapter that registers the handler; never written here.",
+        pattern=r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$",
+        description="The class or function that registers the handler; never written here.",
     )
     entry_names: tuple[str, ...] = Field(
         min_length=1,
         description="The entry-point names, for an outside reader; never written here.",
     )
+
+    @field_validator("adapter_reference")
+    @classmethod
+    def _names_no_keyword(cls, value: str) -> str:
+        """The name after the colon must be one that a module can bind."""
+        if keyword.iskeyword(value.partition(":")[2]):
+            raise ValueError("the name after the colon is a Python keyword")
+        return value
 
 
 __all__ = [
