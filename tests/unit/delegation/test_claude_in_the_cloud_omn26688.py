@@ -70,6 +70,31 @@ def test_the_request_is_a_messages_request(stand_in: StandIn) -> None:
     assert TASK in str(body["messages"][0]["content"])
 
 
+def test_the_limit_and_the_options_of_the_task_are_sent(stand_in: StandIn) -> None:
+    options = {"stop_sequences": ["END"]}
+    from_the_cloud(
+        "anthropic", MODEL, max_tokens=1234, provider_request_options=options
+    )
+
+    (body,) = stand_in.bodies
+    assert body["max_tokens"] == 1234
+    assert body["stop_sequences"] == ["END"]
+
+
+def test_tokens_from_the_cache_are_counted(stand_in: StandIn) -> None:
+    usage = {
+        "input_tokens": 3,
+        "cache_creation_input_tokens": 5,
+        "cache_read_input_tokens": 2,
+        "output_tokens": 7,
+    }
+    stand_in.says = (200, claude_answer(MODEL, usage=usage))
+
+    answer = from_the_cloud("anthropic", MODEL)
+
+    assert (answer.prompt_tokens, answer.completion_tokens) == (10, 7)
+
+
 def test_the_answer_is_read_with_its_model_and_its_tokens(stand_in: StandIn) -> None:
     answer = from_the_cloud("anthropic", MODEL)
 
@@ -180,11 +205,11 @@ def test_the_workspace_header_of_the_route_is_sent(stand_in: StandIn) -> None:
 
 @pytest.mark.parametrize("status", [401, 200])
 def test_a_refusal_never_repeats_the_key(status: int, stand_in: StandIn) -> None:
-    error = {"type": "authentication_error", "message": f"invalid {KEY}"}
+    error = {"type": "authentication_error", "message": f"not a good one: {KEY}"}
     stand_in.says = (status, {"type": "error", "error": error})
 
     answer = from_the_cloud("anthropic", MODEL)
 
     assert stand_in.headers[0].get("x-api-key") == KEY
-    assert answer.error_message
+    assert "not a good one" in answer.error_message
     assert KEY not in answer.model_dump_json()
