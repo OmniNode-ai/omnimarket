@@ -15,13 +15,17 @@ class ModelTerminalUpdate(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    # None: a publisher-malformed command's terminal names no tenant (OMN-26566); the
+    # None: a publisher-malformed command's terminal that names no tenant (OMN-26566); the
     # store then joins on the correlation id alone and refuses more than one row.
     tenant_id: UUID | None
     correlation_id: UUID
     status: Literal["completed", "failed"]
     model_used: str
     total_tokens: int
+    # The provider's usage split when the terminal carries it (OMN-27553); the store writes
+    # it once the gateway_workflows columns exist.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
     latency_ms: int
     route: str | None = None
     provider: str | None = None

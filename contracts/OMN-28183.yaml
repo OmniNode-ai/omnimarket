@@ -1,0 +1,91 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28183
+title: "Two retention passes on one lab host never remove the same folder at once, and a growing transcript does not fail the file retention"
+summary: The host retention pass locks the folder of an age class while it works on it, so a second unit that owns the same folder leaves the class to its holder and ends clean, and an entry that is gone counts as gone. The file retention follows the transcripts and outputs it reads for citations while they grow, instead of ending with an error. The pass runs behind all other work on the disk, and a slow removal is left to the next pass.
+delivers: [AC1, AC2, AC3, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28183-one-pass
+    statement: Two retention units of one host do not work on one folder at the same time.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a folder class is held by one retention pass at a time, and the second pass says that the class is held elsewhere and ends clean -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k class_held_elsewhere fails when both passes walk the same class"
+  - id: req-omn28183-gone
+    statement: An entry its owner removed first is no failure of the pass.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a folder that is gone when the pass reaches it counts as gone, not as an error -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k already_gone fails when the pass reports an error for it"
+  - id: req-omn28183-grew
+    statement: A reader that grows during a run neither fails the run nor loses a citation.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a citation reader that grows while the file retention runs is read again, and a file it cites is kept -- falsifier: uv run pytest tests/unit/nodes/node_retention_cleanup -k reader_grew fails when the growth ends the run with an error or a file cited in the grown part is removed"
+  - id: req-omn28183-idle
+    statement: The pass never takes the disk from the work of the host.
+    acceptance:
+      - id: AC5
+        statement: "AC5: the host retention and every program it starts, a removal inside a runner container too, run in the idle IO class -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k idle_io fails when the class is not set before the pass"
+  - id: req-omn28183-slow
+    statement: A slow disk is no failure of the pass.
+    acceptance:
+      - id: AC6
+        statement: "AC6: a removal in a runner container that is not finished in time is left to the next pass and is not an error -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k slow_removal fails when the pass reports an error for it"
+evidence_requirements:
+  - kind: tests
+    description: The passes run over temporary folders with fake ports; no lab host and no live file is touched.
+    command: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect tests/unit/nodes/node_retention_cleanup tests/nodes/test_omn17427_file_retention.py -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28183-one-pass
+    description: A pass that finds the folder locked keeps the class and reports no error; the next pass does the work.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -k class_held_elsewhere -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28183-gone
+    description: An entry that vanished is counted as gone, and a control with something left still reports the error.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -k already_gone -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28183-grew
+    description: A file cited in the part a reader gained during the run is kept and the run ends clean.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_retention_cleanup -k reader_grew -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28183-idle
+    description: The idle class is set before the pass begins, and a host without the tool goes on.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -k idle_io -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28183-slow
+    description: A removal that does not answer in time is kept as still going on, with no error.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -k slow_removal -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28183-integration-proof
+    description: The last run of the unit named by UNIT on the host named by RETENTION_HOST ended with status 0. It reads that host's service manager, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: test "$(ssh "$RETENTION_HOST" systemctl --user show "$UNIT" -p ExecMainStatus --value)" = 0
+        cwd: ${OMNI_HOME}/omnimarket

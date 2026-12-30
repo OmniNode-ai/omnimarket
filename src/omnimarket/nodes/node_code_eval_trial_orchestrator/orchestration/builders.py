@@ -5,13 +5,6 @@
 Exemplar: ``nodes/node_pr_landing_orchestrator/orchestration/core.py`` (the leg's
 emissions as typed models). Every value comes from the run row, the task material
 or the runner overlay: no number or name is written here.
-
-The seam of the row step: E3's columns (omnimarket pull request 5835, owned by
-lane eval-e3-pins-4790) extend ``ModelAttemptReductionRow``. ``_E3_COLUMNS`` below
-lists them; ``build_result_row`` passes each one the row model declares, so the
-columns fill when 5835 merges with no change here. The one line that changes then
-is the ``declared`` filter in ``build_result_row``: delete it (every column is
-declared) and a missing one fails loudly.
 """
 
 from __future__ import annotations
@@ -91,6 +84,8 @@ def build_score_request(
             task_key=send.task_key,
             model_arm=send.model_arm,
             context_arm=send.context_arm,
+            replicate=send.replicate,
+            attempt=send.attempt,
             try_ordinal=send.try_ordinal,
             timed_out_with_diff=send.timed_out_with_diff,
         ),
@@ -199,10 +194,10 @@ def build_trace_parts(
         scorer=EnumEvalScorer.CONTRACT_CHECKS.value,
         run_id=str(run_id),
         task_id=verdict.task_key,
-        engine=EnumEvalEngine.LOCAL.value,
+        engine=(verdict.engine or EnumEvalEngine.LOCAL).value,
         model_id=verdict.model_arm,
-        context_arm="off",
-        replicate=0,
+        context_arm=verdict.context_arm.value,
+        replicate=verdict.replicate,
         try_ordinal=verdict.try_ordinal,
     )
     scoring_id = scoring_id_of(
@@ -239,7 +234,8 @@ def trial_columns(
         else verdict.loop_status,
         "suite_digest": digest,
         "size_band": band,
-        "sequence_id": f"{run_id}:{verdict.task_key}:{verdict.model_arm}",
+        "sequence_id": f"{run_id}:{verdict.task_key}:{verdict.model_arm}:{verdict.context_arm.value}:{verdict.replicate}",
+        "diff_hash": diff_hash(verdict.draft_diff),
         "try_ordinal": 0 if verdict.is_control else verdict.try_ordinal,
         "generation_s": verdict.duration_s,
         "model_revision": verdict.model_revision,
@@ -257,30 +253,26 @@ def build_result_row(
 ) -> ModelContextRoiRunResult:
     """One verdict as its context-ROI result: the projection's existing input, one row each.
 
-    ``correlation_id``, the table's unique key, derives from run, task, model, ordinal and
-    kind, so a redelivered verdict adds nothing.
+    Each assignment, ordinal and kind has one unique correlation_id. Retries replace
+    a superseded attempt and redeliveries add nothing.
     """
     kind = "control" if verdict.is_control else "try"
     passed = verdict.verdict is EnumCodeScoreVerdict.PASS
     key = (
         f"{run_id}|{verdict.task_key}|{verdict.model_arm}|{verdict.try_ordinal}|{kind}"
+        f"|{verdict.context_arm.value}|{verdict.replicate}"
     )
-    declared = (
-        ModelAttemptReductionRow.model_fields
-    )  # E3-PENDING: delete this filter when 5835 merges
-    columns = {
-        name: value
-        for name, value in trial_columns(
-            verdict, run_id, digest, band, settings_hash
-        ).items()
-        if name in declared
-    }
+    columns = trial_columns(verdict, run_id, digest, band, settings_hash)
     row = ModelAttemptReductionRow(
         run_id=str(run_id),
         correlation_id=str(uuid5(_ROW_NAMESPACE, key)),
         task_id=verdict.task_key,
         run_order=order,
         model_id=verdict.model_arm,
+        provider=verdict.engine.value if verdict.engine else "",
+        context_factor_subset=verdict.context_arm.value,
+        context_pack_hash=verdict.context_pack_hash,
+        replicate=verdict.replicate,
         attempt_count=0 if verdict.is_control else verdict.try_ordinal,
         first_pass_success=passed and verdict.try_ordinal == 1,
         final_success=passed,

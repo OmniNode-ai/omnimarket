@@ -198,12 +198,35 @@ def test_lane_start_each_witness_reaches_its_state(
     assert changed[0][0].split()[0] == "INVARIANTS"
 
 
+VERDICT_LINE_PATTERNS = (
+    r"^Verdict:\s*(?:\*\*)?(?:PASS|FAIL)\b",
+    *(rf"^{letter}\. " for letter in "ABCD"),
+)
+
+
+def _assert_verdict_lines(verdict: str) -> None:
+    for pattern in VERDICT_LINE_PATTERNS:
+        assert re.search(pattern, verdict, re.MULTILINE), pattern
+
+
 def test_lane_start_design_review_verdict_is_recorded() -> None:
     verdict = (RESULTS / "design_review_verdict.txt").read_text(encoding="utf-8")
     assert verdict.startswith("# Design-review verdict")
     for name in MUTATIONS:
         assert name in verdict
-    assert "Verdict:" in verdict
+    _assert_verdict_lines(verdict)
+
+
+@pytest.mark.parametrize("pattern", VERDICT_LINE_PATTERNS)
+def test_lane_start_design_review_verdict_refuses_a_removed_line(pattern: str) -> None:
+    """The prose also quotes ``Verdict: FAIL``, so only a line start may count."""
+    verdict = (RESULTS / "design_review_verdict.txt").read_text(encoding="utf-8")
+    without = "\n".join(
+        line for line in verdict.splitlines() if not re.match(pattern, line)
+    )
+    assert without != verdict.rstrip("\n")
+    with pytest.raises(AssertionError):
+        _assert_verdict_lines(without)
 
 
 def test_lane_start_mapping_names_host_revision_event_fields_and_gaps() -> None:

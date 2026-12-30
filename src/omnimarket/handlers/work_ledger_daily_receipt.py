@@ -12,9 +12,10 @@ rows and does not change the row verdict, the way the row-kind cells of OMN-2188
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import resources
+from typing import Protocol
 
 import yaml
 
@@ -26,6 +27,18 @@ from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_daily
     ModelDailyReceiptRow,
 )
 from omnimarket.nodes.node_projection_work_ledger.parity_verbs import format_verb_diff
+
+
+class ProtocolDayRows(Protocol):
+    """The two sources of the receipt. Each raises when it cannot read its side in full."""
+
+    async def table_rows(
+        self, start: datetime, end: datetime
+    ) -> Sequence[ModelDailyReceiptRow]: ...
+
+    async def topic_rows(
+        self, start: datetime, end: datetime
+    ) -> Sequence[ModelDailyReceiptRow]: ...
 
 
 def load_daily_receipt_config() -> ModelDailyReceiptConfig:
@@ -141,6 +154,41 @@ def build_daily_receipt(
     )
 
 
+def parse_verb_cell(cell: str) -> dict[str, int | None] | None:
+    """The reverse of ``format_verb_diff``: ``not-run`` is None and ``err`` is a None count."""
+    if cell == "not-run":
+        return None
+    diff: dict[str, int | None] = {}
+    for part in cell.split(","):
+        verb, _, count = part.partition(":")
+        diff[verb] = None if count == "err" else int(count)
+    return diff
+
+
+async def read_daily_receipt_row(
+    day: str, source: ProtocolDayRows, verb_cell: str, now: datetime
+) -> str:
+    """Read both sides of a closed UTC ``day`` and return the receipt's STATUS row; a side that cannot be read raises."""
+    config = load_daily_receipt_config()
+    start, _, closes_at = receipt_window(day, config)
+    if now < closes_at:
+        raise ValueError(f"{day} is not closed")
+    end = start + timedelta(days=1)
+    topic = await source.topic_rows(start, end)
+    table = await source.table_rows(start, end)
+    receipt = build_daily_receipt(
+        ModelDailyReceiptRequest(
+            day=day,
+            now=now,
+            table_rows=tuple(table),
+            topic_rows=tuple(topic),
+            verb_diff=parse_verb_cell(verb_cell),
+        ),
+        config,
+    )
+    return daily_receipt_status_row(receipt, config, now)
+
+
 def daily_receipt_status_row(
     receipt: ModelDailyReceipt, config: ModelDailyReceiptConfig, now: datetime
 ) -> str:
@@ -161,8 +209,11 @@ def daily_receipt_status_row(
 
 
 __all__: list[str] = [
+    "ProtocolDayRows",
     "build_daily_receipt",
     "daily_receipt_status_row",
     "load_daily_receipt_config",
+    "parse_verb_cell",
+    "read_daily_receipt_row",
     "receipt_window",
 ]

@@ -5,9 +5,11 @@
 # realm), the public client the CLI signs in with, the dashboard address and the
 # gateway address.
 #
-# Rollout is dev, then staging, then prod: staging and prod entries are added
-# only after dev is shown working (OMN-25070 step 9(f), receipts on the ticket).
-default_environment: dev
+# OMN-27629 AC12 (operator ruling 2026-12-15): plain `onex` uses prod;
+# `onex --staging` and `onex --dev` pick staging and dev for that run. Each
+# environment keeps its own sign-in. The three realms and their onex-cli client
+# were read live on 2026-12-15 before prod became the default.
+default_environment: prod
 environments:
   dev:
     label: the OmniNode development service
@@ -16,3 +18,17 @@ environments:
     dashboard: https://dev.dash.omninode.ai
     dashboard_sign_in: https://dev.dash.omninode.ai/auth/login
     gateway: https://dev.api.omninode.ai
+  staging:
+    label: the OmniNode staging service
+    issuer: https://staging.auth.omninode.ai/realms/omninode
+    client_id: onex-cli
+    dashboard: https://staging.dash.omninode.ai
+    dashboard_sign_in: https://staging.dash.omninode.ai/auth/login
+    gateway: https://staging.api.omninode.ai
+  prod:
+    label: OmniNode
+    issuer: https://auth.omninode.ai/realms/omninode
+    client_id: onex-cli
+    dashboard: https://dash.omninode.ai
+    dashboard_sign_in: https://dash.omninode.ai/auth/login
+    gateway: https://api.omninode.ai

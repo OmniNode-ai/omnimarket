@@ -50,7 +50,7 @@ description: >
 input_model:
   name: "ModelCodeEvalRunRequest"
   module: "omnimarket.models.code_eval_trial.model_code_eval_run_request"
-  description: "The run command: candidates, model arms, tenant, harness revision and publish_cells."
+  description: "The run command: candidates, model arms, tenant, harness revision, publish_cells and a frozen context arm with its pack hash, replicate index and count."
 output_model:
   name: "ModelCodeEvalRunClosed"
   module: "omnimarket.models.code_eval_trial.model_code_eval_run_closed"

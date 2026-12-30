@@ -3,8 +3,8 @@
 """Typed readings, overlay limits and verdict for the host capacity node (OMN-23337).
 
 A lab host is judged on what it measured: load per logical core and free memory as a share of its
-total, never an absolute load number. Every limit arrives from the ``host_capacity`` overlay; the
-models carry no default for any of them.
+total, never an absolute load number. Every limit arrives from the ``host_capacity`` overlay, the CPU
+and I/O pressure bars from the settings store; the models carry no default for any of them.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class ModelHostSlotBounds(BaseModel):
 
 
 class ModelHostCapacityLimits(BaseModel):
-    """The ``host_capacity`` overlay: every bar and bound, held as data.
+    """The ``host_capacity`` overlay: every bar and bound it holds, as data.
 
     ``max_load_per_core`` and ``min_free_memory_ratio`` are the admission bars; ``slot_load_per_core`` is
     the load per core the slot headroom is counted up to (never under the bar). ``cores_per_slot`` and
@@ -57,6 +57,18 @@ class ModelHostCapacityLimits(BaseModel):
         return self
 
 
+class ModelHostCapacityBars(ModelHostCapacityLimits):
+    """What the capacity node judges with: the overlay's bars and the shared pressure limits (OMN-28225).
+
+    A host whose reading carries both PSI ``some`` avg60 pressures is refused only by a pressure over its bar
+    (OMN-24927); load per core judges a reading without them. The overlay does not hold these two: they are the
+    shared admission limits of the settings store.
+    """
+
+    max_cpu_psi: float = Field(gt=0, le=100)
+    max_io_psi: float = Field(gt=0, le=100)
+
+
 class ModelHostCapacityReading(BaseModel):
     """One host's capacity reading: logical cores, memory, swap activity and load.
 
@@ -74,13 +86,17 @@ class ModelHostCapacityReading(BaseModel):
     swap_out_kb_s: float | None = None
     load_one_minute: float = Field(ge=0)
     running_lanes: int = Field(ge=0)
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None when unread (macOS, no PSI), and
+    #: then load per core judges the host.
+    cpu_psi_avg60: float | None = Field(default=None, ge=0)
+    io_psi_avg60: float | None = Field(default=None, ge=0)
 
 
 class ModelHostCapacityRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     reading: ModelHostCapacityReading
-    limits: ModelHostCapacityLimits
+    limits: ModelHostCapacityBars
 
 
 class ModelHostCapacityVerdict(BaseModel):
@@ -115,6 +131,11 @@ class ModelHostCapacityVerdict(BaseModel):
             if r.swap_in_kb_s is None or r.swap_out_kb_s is None
             else f"{r.swap_in_kb_s:.0f}/{r.swap_out_kb_s:.0f}"
         )
+        psi = (
+            "unread"
+            if r.cpu_psi_avg60 is None or r.io_psi_avg60 is None
+            else f"{r.cpu_psi_avg60:.1f}/{r.io_psi_avg60:.1f}"
+        )
         return (
             f"capacity host={self.host} cap={self.slot_cap} free={self.free_slots} "
             f"running={r.running_lanes} floor={self.slot_floor} ceiling={self.slot_ceiling} "
@@ -122,5 +143,6 @@ class ModelHostCapacityVerdict(BaseModel):
             f"load_per_core={self.load_per_core:.3f}/{lim.max_load_per_core} "
             f"mem_avail_gb={r.mem_avail_gb:.1f}/{r.mem_total_gb:.1f} "
             f"free_mem_ratio={self.free_memory_ratio:.3f}/{lim.min_free_memory_ratio} "
+            f"psi_cpu/io={psi} "
             f"swap_kb_s_in/out={swap} admitted={str(self.admitted).lower()}"
         )

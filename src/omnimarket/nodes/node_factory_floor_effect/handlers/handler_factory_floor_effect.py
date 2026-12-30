@@ -48,6 +48,9 @@ from omnimarket.nodes.node_factory_floor_effect.handlers.ledger_window_from_proj
     ProjectionReadFactory,
     read_ledger_window_from_projection,
 )
+from omnimarket.nodes.node_factory_floor_effect.handlers.running_snapshot import (
+    ProtocolRunningSnapshotReader,
+)
 from omnimarket.nodes.node_factory_floor_effect.handlers.source_health import (
     source_health,
 )
@@ -218,7 +221,9 @@ class HandlerFactoryFloorEffect:
 
     def __init__(
         self,
-        merged_running: ProtocolMergedRunningCountReader | None = None,
+        merged_running: ProtocolMergedRunningCountReader
+        | ProtocolRunningSnapshotReader
+        | None = None,
         source_cache: CachedSourceReader | None = None,
         ledger_projection_read: ProjectionReadFactory | None = None,
         required_contexts_source: ProtocolRequiredContextsSource | None = None,
@@ -256,14 +261,44 @@ class HandlerFactoryFloorEffect:
             deadline_seconds=deadline_seconds,
         )
 
+    def _read_running(
+        self, now: datetime, timeout_seconds: int
+    ) -> tuple[
+        ModelMergedRunningCountResult | None,
+        str,
+        tuple[ModelMrcEvidence, ...] | None,
+        str,
+    ]:
+        """The optional snapshot fails as a unit. Never retry a failed page within this tick."""
+        reader = self._merged_running
+        if isinstance(reader, ProtocolRunningSnapshotReader):
+            try:
+                snapshot = reader.read_snapshot(now, timeout_seconds)
+            except (OSError, RuntimeError, ValueError) as exc:
+                reason = (
+                    str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+                )
+                return None, reason, None, reason
+            evidence = snapshot.evidence
+            return (
+                snapshot.count,
+                "",
+                None if evidence.unread_cause else evidence.evidence,
+                evidence.unread_cause,
+            )
+        count, cause = self._read_merged_running(reader, now)
+        rows, reason = self._read_running_evidence(reader, now)
+        return count, cause, rows, reason
+
+    @staticmethod
     def _read_merged_running(
-        self, now: datetime
+        reader: ProtocolMergedRunningCountReader | None, now: datetime
     ) -> tuple[ModelMergedRunningCountResult | None, str]:
         """The count and an empty cause, or None and why it was not read: a count that fails never stops the floor."""
-        if self._merged_running is None:
+        if reader is None:
             return None, "no merged-running count reader is bound"
         try:
-            return self._merged_running.read(now), ""
+            return reader.read(now), ""
         except (OSError, ValueError, KeyError, LookupError, RuntimeError) as exc:
             return None, f"{type(exc).__name__}: {exc}"
 
@@ -309,12 +344,12 @@ class HandlerFactoryFloorEffect:
         except SourceRefusedError as exc:
             return None, str(exc)
 
+    @staticmethod
     def _read_running_evidence(
-        self, now: datetime
+        reader: ProtocolMergedRunningCountReader | None, now: datetime
     ) -> tuple[tuple[ModelMrcEvidence, ...] | None, str]:
         """The per-merge running evidence, or None and why. Evidence read in part is unread: a merge missing from it
         would otherwise read as not running."""
-        reader = self._merged_running
         if reader is None:
             return None, "no merged-running count reader is bound"
         if not isinstance(reader, ProtocolMergedRunningEvidenceReader):
@@ -423,7 +458,10 @@ class HandlerFactoryFloorEffect:
         # publishing Mac 2026-11-10: 14.7 s of 24.1 s). It runs beside the cloud read while this thread reads the plans, the
         # merged-and-running counts and the running evidence, which wait on nothing it produces; its answer, or its refusal,
         # is taken where the first reader of the rows needs it.
-        cloud_pool = ThreadPoolExecutor(max_workers=2)
+        cloud_pool = ThreadPoolExecutor(max_workers=3)
+        running_read = cloud_pool.submit(
+            self._read_running, now, rt.running_snapshot_seconds
+        )
         cloud_read = cloud_pool.submit(
             read_cloud_account_source,
             home,
@@ -513,8 +551,9 @@ class HandlerFactoryFloorEffect:
             ),
             task_links=overlay.plan_task_links if overlay is not None else (),
         )
-        merged_running, merged_running_cause = self._read_merged_running(now)
-        running_evidence, running_cause = self._read_running_evidence(now)
+        merged_running, merged_running_cause, running_evidence, running_cause = (
+            running_read.result()
+        )
         ledger_window = ledger_read.result()
         ledger = ledger_window.rows
         ledger_read_at = (

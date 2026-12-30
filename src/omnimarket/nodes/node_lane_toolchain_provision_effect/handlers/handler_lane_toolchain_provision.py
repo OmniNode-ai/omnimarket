@@ -147,6 +147,9 @@ class HandlerLaneToolchainProvision:
                 why = "is absent" if held is None else f"holds {held} file(s)"
                 return owner(f"{directory} {why}, so there is no empty tree to clear")
             would, done = f"{directory} would be removed", f"{directory} removed"
+        elif repair.kind == "corepack":
+            would = f"corepack would enable {name} and prepare {repair.pin}"
+            done = f"corepack enabled {name} and prepared {repair.pin}"
         else:
             argv = host.install.get(name)
             if not argv:
@@ -180,6 +183,15 @@ class HandlerLaneToolchainProvision:
             )
         elif repair.kind == "clear-empty-tree":
             self._port.remove_empty_tree(f"{host.home}/{repair.path}")
+        elif repair.kind == "corepack":
+            env = {"HOME": host.home, "PATH": host.lane_path}
+            for step in (
+                ("corepack", "enable", "--install-directory", host.lane_bin_dir, name),
+                ("corepack", "prepare", str(repair.pin), "--activate"),
+            ):
+                status, tail = self._port.run(step, env)
+                if status != 0:
+                    return f"`{' '.join(step)}` exited {status}: {tail}"
         else:
             argv = host.install[name]
             status, tail = self._port.run(

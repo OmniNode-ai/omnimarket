@@ -71,7 +71,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
 .titlerow{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 20px;padding:10px 0 4px;min-width:0}
 h1{font-size:1.7rem;font-weight:800;line-height:1;text-transform:uppercase}
 #stamp{font-size:.8125rem;line-height:1.4;color:var(--muted);min-width:0}
-.banner{background:var(--stop-soft);border:1px solid var(--stop);border-radius:4px;padding:8px 12px;margin:6px 0 2px;font-size:.9rem}
+.banner{overflow-wrap:anywhere;background:var(--stop-soft);border:1px solid var(--stop);border-radius:4px;padding:8px 12px;margin:6px 0 2px;font-size:.9rem}
 .banner[hidden]{display:none}
 
 /* tab bar */
@@ -355,7 +355,25 @@ const HEALTH_FILE = "process-health.json";
 const REPORTS_FILE = "reports/manifest.json";
 const DELEGATION_FILE = "delegation.json";
 const POLL_MS = 60000;
-const STALE_MIN = 90;
+const STALE_MIN = 90; // Independent report sources retain their own threshold.
+// A refusal is added to the last successful status. Its steps describe that earlier record.
+function publisherNotice(status){
+  const r = status && status.refused;
+  if (r) {
+    const since = clock(r.since || r.at);
+    return "Refreshes have failed at " + (r.step || "an unknown step") + (since ? " since " + since : "") +
+      (r.detail ? " (" + r.detail + ")" : "") + ". Showing the last published record.";
+  }
+  return status && Number.isFinite(Date.parse(status.published_at)) ? "" : "Publisher status unavailable. The latest refresh cannot be confirmed.";
+}
+// Match the simple floor's record limit. Do not use the source-report threshold for this record.
+function recordNotice(rec, status){
+  const age = Date.now() - Date.parse(rec.generated_at);
+  const limit = rec.freshness_max_age_s || 900;
+  const expired = !Number.isFinite(age) ? "Record time unreadable."
+    : age > limit * 1000 ? `This record is ${ageText(age)} old (limit ${Math.floor(limit / 60)} min). Readings are out of date.` : "";
+  return [publisherNotice(status), expired].filter(Boolean).join(" ");
+}
 const STORE_KEY = "factory-floor.tab";
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -938,7 +956,7 @@ function freshRows(rec, status, health, manifest, delegation){
   const rows = [];
   const timed = (group, name, iso, note) => rows.push({group, name, iso, note: note || ""});
   const flag = (group, name, ok, note) => rows.push({group, name, ok, note: note || "", flag: true});
-  timed("Factory record", "Factory record computed", rec.generated_at);
+  rows.push({group:"Factory record", name:"Factory record computed", iso:rec.generated_at, limitMs:(rec.freshness_max_age_s || 900) * 1000});
   if (status && status.published_at) timed("Factory record", "Published to this page", status.published_at);
   timed("Factory record", "Change watcher, last tick", s.watcher_last_tick);
   timed("Factory record", "Newest log entry read", s.ledger_newest_row, s.ledger_rows != null ? `${fmt(num(s.ledger_rows))} entries read` : "");
@@ -952,7 +970,7 @@ function freshRows(rec, status, health, manifest, delegation){
   flag("Factory record", "Friction report", s.stoppage_report);
   flag("Factory record", "Linear issues", num(s.linear_issues) > 0, num(s.linear_issues) > 0 ? `${fmt(num(s.linear_issues))} issues read` : "");
   if (status && Array.isArray(status.steps)){
-    status.steps.filter(st => st.status !== "ok").forEach(st => rows.push({group: "Factory record", name: `Input step: ${st.name}`, ok: false, flag: true, note: st.status === "unread" ? `unread (${st.detail || "no detail"})` : `failed (${st.detail || "no detail"})`}));
+    status.steps.filter(st => st.status !== "ok").forEach(st => rows.push({group: "Factory record", name: `${status.refused ? "Last successful publish · " : ""}Input step: ${st.name}`, ok: false, flag: true, note: st.status === "unread" ? `unread (${st.detail || "no detail"})` : `failed (${st.detail || "no detail"})`}));
   }
   const d = status && status.lines_declared;
   flag("Factory record", "Lines declared by the overlay", !!(d && d.state === "read"), d && d.state === "read" ? `${plural(d.plan_path_contains.length, "line", "lines")} declared` : (d && d.reason) || "");
@@ -985,7 +1003,7 @@ function freshState(r){
   const ms = ageMs(r.iso);
   if (ms == null) return "idle";
   if (/snapshot/.test(r.note)) return "ok";
-  return ms > STALE_MIN * 60000 ? "stop" : "ok";
+  return ms > (r.limitMs || STALE_MIN * 60000) ? "stop" : "ok";
 }
 
 function freshnessCard(rows){
@@ -1011,6 +1029,7 @@ function freshnessCard(rows){
 // ---- Dashboard
 const seenRed = new Set();
 function lamp(key, cls, head, small, word, why){
+  if (cls === "ok" && lastPayload && lastPayload.notice) { cls = "warn"; word = "Last reading"; }
   const pulse = cls === "stop" && !seenRed.has(key);
   if (cls === "stop") seenRed.add(key); else seenRed.delete(key);
   return `<div class="lamp c-${cls}${pulse ? " pulse" : ""}" role="listitem"><i></i><b class="mono">${head}${small ? `<small>${esc(small)}</small>` : ""}</b><span class="st">${esc(word)}</span><span class="why">${esc(plain(why))}</span></div>`;
@@ -1094,6 +1113,13 @@ function hostCard(h){
   </article>`;
 }
 function renderMachines(p){
+  try { return renderMachineCards(p); }
+  catch {
+    el("machines").innerHTML = '<p class="unread">The machine record is malformed. No reading is available.</p>';
+    return {n:0, ok:0, attention:0, out:0};
+  }
+}
+function renderMachineCards(p){
   const rows = ((p.record.floor || {}).host_status) || [];
   if (!rows.length){
     el("machines").innerHTML = `<p class="unread">The record carries no per-host status: it was written before the Machines tab existed, or the host table was not read.</p>`;
@@ -1141,6 +1167,7 @@ function renderDashboard(p){
 
   // The verdict: one sentence, then what needs a person.
   const parts = [];
+  if (p.notice) parts.push("the latest factory state is unconfirmed");
   if (stoppedN) parts.push(`${plural(stoppedN, "line is", "lines are")} stopped`);
   if (unreadL) parts.push(`${plural(unreadL, "line is", "lines are")} not read`);
   if (stalled) parts.push(`${plural(stalled, "worker has", "workers have")} gone quiet`);
@@ -1227,7 +1254,7 @@ function renderDashboard(p){
     </div>
     ${delegationCard(p.delegation)}
     <section class="sec" aria-labelledby="freshH">
-      <header><h2 id="freshH">How fresh each source is</h2><p>${esc(freshLine)}. A source is out of date after ${STALE_MIN} minutes.</p></header>
+      <header><h2 id="freshH">How fresh each source is</h2><p>${esc(freshLine)}. The floor expires after ${Math.floor((rec.freshness_max_age_s || 900) / 60)} minutes. Other live sources expire after ${STALE_MIN} minutes.</p></header>
       ${notFresh ? `<div class="fresh">${fresh.problems}</div>` : ""}
       <details class="more" id="allSources"><summary>Show all ${fresh.total} sources</summary><div class="fresh">${fresh.html}</div></details>
     </section>
@@ -1337,6 +1364,9 @@ function stationRef(lines, ref){
 
 // ---- Tab lamps, words and captions, read from the same files.
 function setTab(id, cls, word, sub, title){
+  if (cls === "ok" && ["dashboard","floor","machines"].includes(id) && lastPayload && lastPayload.notice) {
+    cls = "warn"; word = "Last reading"; title = lastPayload.notice;
+  }
   const i = el("lamp-" + id), s = el("sub-" + id), w = el("word-" + id);
   if (i){ i.className = "c-" + cls; i.title = plain(title || ""); }
   if (w){ w.className = "c-" + cls; w.textContent = word; }
@@ -1395,20 +1425,17 @@ function renderStamp(){
     stamp.textContent = `${a.label} ${when(a.iso)}`;
     stamp.title = utcText(a.iso);
   }
-  const gen = Date.parse(rec.generated_at);
-  const age = Number.isNaN(gen) ? null : Date.now() - gen;
-  if ((currentTab === "dashboard" || currentTab === "floor" || currentTab === "machines") && age != null && age > STALE_MIN * 60000){
-    banner.hidden = false;
-    banner.textContent = `This record is ${ageText(age)} old. The tick that refreshes it has not published since; what follows may be out of date.`;
-  } else banner.hidden = true;
+  banner.textContent = lastPayload.notice;
+  banner.hidden = !lastPayload.notice || !["dashboard","floor","machines"].includes(currentTab);
 }
 
 let lastKey = "";
 function render(p){
+  p.notice = recordNotice(p.record, p.status);
   CUR = p;
   lastPayload = p;
   recordAt = Date.parse(p.record.generated_at);
-  const key = JSON.stringify([p.record, p.status, p.health && p.health.generated_at, p.manifest, p.delegation && p.delegation.generated_at, Math.floor(Date.now() / 60000)]);
+  const key = JSON.stringify([p.record, p.status, p.notice, p.health && p.health.generated_at, p.manifest, p.delegation && p.delegation.generated_at, Math.floor(Date.now() / 60000)]);
   if (key !== lastKey){
     lastKey = key;
     renderTabs(p, renderDashboard(p));
@@ -1417,25 +1444,52 @@ function render(p){
   renderStamp();
 }
 
+// Read optional fields independently. Keep the last refusal, even when a step is malformed.
+function readPublisher(value){
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const lines = value.lines_declared;
+  const declared = lines && lines.state === "read" && Array.isArray(lines.plan_path_contains)
+    && lines.plan_path_contains.every(p => typeof p === "string" && p.length > 0);
+  const steps = Array.isArray(value.steps) ? value.steps.map(step =>
+    step && typeof step.name === "string" && ["ok","failed","unread"].includes(step.status)
+      ? step : {name:"Unknown", status:"unread", detail:"Malformed input step"}) : null;
+  return {...value, steps, lines_declared:declared ? lines : {state:"unread", reason:lines?.reason || "Missing or invalid plan list"}};
+}
 async function fetchOptional(name){
   try {
-    const r = await fetch(SITE + name, {cache: "no-store"});
+    const r = await fetch(SITE + name, {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(5000)});
     if (r.status === 404) return {data: null, error: "not published"};
     if (!r.ok) return {data: null, error: "HTTP " + r.status};
     return {data: await r.json(), error: ""};
   } catch (e) { return {data: null, error: e.message}; }
 }
 
+let readId = 0;
 async function load(){
+  const id = ++readId;
   try {
-    const [r, st] = await Promise.all([fetch(SITE + DATA_FILE, {cache: "no-store"}), fetchOptional(STATUS_FILE)]);
-    const none = {data: null, error: "not published"};
-    const [ph, mf, dg] = await Promise.all([fetchOptional(HEALTH_FILE), fetchOptional(REPORTS_FILE), st.data && st.data.delegation === "absent" ? none : fetchOptional(DELEGATION_FILE)]);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    render({record: await r.json(), status: st.data, health: ph.data, manifest: mf.data, delegation: dg.data});
+    const response = await fetch(SITE + DATA_FILE, {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(10000)});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const record = await response.json();
+    if (id !== readId) return;
+    // The main record is independent of publisher metadata and the optional reports.
+    const view = {record, status:null, health:null, manifest:null, delegation:null, delegationError:"not published"};
+    render(view);
+    async function add(name, field){
+      const result = await fetchOptional(name);
+      if (id !== readId || !result.data) return;
+      view[field] = field === "status" ? readPublisher(result.data) : result.data;
+      try { render({...view}); }
+      catch { view[field] = null; render({...view}); }
+    }
+    const status = add(STATUS_FILE, "status").then(() =>
+      id === readId && view.status?.delegation !== "absent" ? add(DELEGATION_FILE, "delegation") : undefined);
+    await Promise.all([status, add(HEALTH_FILE, "health"), add(REPORTS_FILE, "manifest")]);
   } catch (e) {
     const banner = el("banner");
     banner.hidden = false;
+    lastKey = "";
+    lastPayload = null;
     banner.textContent = "The factory record could not be read (" + e.message + "). Retrying every minute.";
     el("dash").innerHTML = `<p class="unread">Nothing is drawn: the factory record is unread.</p>`;
     TAB_IDS.forEach(id => setTab(id, "none", "No data", "not read", "the factory record could not be read"));

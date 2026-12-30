@@ -1,0 +1,24 @@
+name: node_collaborator_instruction_forward_effect
+version: "0.1.0"
+description: "Runs on the runtime tick and sends a collaborator instruction with no operator answer past its window to the collaborator directly, with one ledger row per send"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_collaborator_instruction_forward_effect: "omnimarket.nodes.node_collaborator_instruction_forward_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "omnibase-infra>=0.38.3"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "schedule", "ledger", "collaborator", "OMN-27769"]
+pack: "pipeline"
+display_name: "Collaborator Instruction Forward"
+node_role: "effect"

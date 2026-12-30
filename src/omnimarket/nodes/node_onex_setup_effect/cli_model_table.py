@@ -49,6 +49,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
+#: Between two parts of a help line.
+_BETWEEN = tui_design().footer.separator.strip()
+
 
 def _table() -> ModelTuiModelTable:
     return tui_design().model_table
@@ -153,10 +156,13 @@ def _fold(line: Text, room: int) -> Text:
     return Text("\n").join(parts)
 
 
-def _say_expired(text: Text, entry: ModelCatalogEntry) -> None:
-    """AC4: a provider's kept list that has expired is said beside its models."""
+def _say_beside(text: Text, entry: ModelCatalogEntry, gap: str = "  ") -> None:
+    """What is said beside a model: that its provider's kept list has expired
+    (AC4), or that it is written in the settings file (OMN-26620 AC189)."""
     if entry.provider_list_expired:
-        text.append(f"  {_table().listing_expired}", style=_colour("warning"))
+        text.append(gap + _table().listing_expired, style=_colour("warning"))
+    if entry.kept_in:
+        text.append(gap + _table().kept, style=_colour("muted"))
 
 
 def context_words(tokens: int | None) -> str:
@@ -227,8 +233,7 @@ def provider_text(entry: ModelCatalogEntry, label: str) -> Text:
     if entry.server_url:  # two servers can run one model: say which one this is
         host = urlparse(entry.server_url).netloc or entry.server_url
         text.append(f"  {host}", style=_colour("muted"))
-    if entry.provider_list_expired:  # AC4: say why models.dev fills the facts
-        text.append(f"  {_table().listing_expired}", style=_colour("warning"))
+    _say_beside(text, entry)
     return text
 
 
@@ -239,7 +244,7 @@ def keycaps(help_line: str) -> Text:
     the first word of each part is its key.
     """
     text = Text()
-    for position, part in enumerate(p.strip() for p in help_line.split("·")):
+    for position, part in enumerate(p.strip() for p in help_line.split(_BETWEEN)):
         key, _, action = part.partition(" ")
         if position:
             text.append("   ")
@@ -441,7 +446,7 @@ class _Rows(SelectTable):
             self.cursor_coordinate = Coordinate(row, column)
 
 
-def _cut_middle(name: Text, room: int) -> Text:
+def cut_middle(name: Text, room: int) -> Text:
     """``name`` in ``room`` cells with "…" in the middle: the start names the
     model and the end its server, so two servers' copies stay apart."""
     plain = name.plain
@@ -480,7 +485,7 @@ class ModelTable(Widget):
         background: $background; color: $text-muted; text-style: bold;
     }
     ModelTable DataTable:ansi > .datatable--header {
-        background: ansi_default; color: ansi_bright_black; text-style: bold;
+        background: ansi_default; color: TERMINAL_MUTED; text-style: bold;
     }
     ModelTable DataTable > .datatable--header-hover { background: $background; }
     ModelTable DataTable:ansi > .datatable--header-hover { background: ansi_default; }
@@ -489,7 +494,7 @@ class ModelTable(Widget):
     /* A ruled layout's column names: above a line, as /config's (OMN-26688). */
     ModelTable #mt-head { display: none; height: 2; border-bottom: solid $border; }
     ModelTable #mt-head Static { width: auto; height: 1; color: $text-muted; text-style: bold; }
-    """
+    """.replace("TERMINAL_MUTED", str(tui_design().terminal_tokens["muted"]))
     BINDINGS = [
         Binding("space", "tick", "Tick", show=False),
         Binding("d,i", "details", tui_design().words["config_details"], show=False),
@@ -527,7 +532,8 @@ class ModelTable(Widget):
         #: The Models page (AC73): each row's number in delegation's order, the
         #: rows skipped as not working, and the line under the numbered ones.
         self._ranks: Mapping[str, int] = {}
-        self._skipped: Collection[str] = ()
+        #: The groups under the ordered models: heading, then the rows' keys.
+        self._below: Sequence[tuple[str, Collection[str]]] = ()
         self._line = ""
         self._selectable = selectable
         self._labels = provider_labels or {}
@@ -604,11 +610,11 @@ class ModelTable(Widget):
         entries: Sequence[ModelCatalogEntry],
         *,
         ranks: Mapping[str, int],
-        skipped: Collection[str],
+        below: Sequence[tuple[str, Collection[str]]],
         line: str,
     ) -> None:
         """The Models page's rows, already in the order to draw them."""
-        self._ranks, self._skipped, self._line = ranks, skipped, line
+        self._ranks, self._below, self._line = ranks, below, line
         self.set_entries(entries)
 
     def row_of(self, key: str) -> int | None:
@@ -674,7 +680,7 @@ class ModelTable(Widget):
                     )
             elif key == "model":
                 named = _name_text(entry, name_style)
-                _say_expired(named, entry)
+                _say_beside(named, entry)
                 cells.append(named)
             elif key == "model_numbered":
                 # The position in the name cell, right-aligned, as the Model
@@ -684,14 +690,14 @@ class ModelTable(Widget):
                 number = f"{position:>{self._digits}} "
                 named = Text(number, style=_colour("muted"))
                 named.append_text(_name_text(entry, name_style, indent=len(number)))
-                _say_expired(named, entry)
+                _say_beside(named, entry)
                 cells.append(named)
             elif key == "model_marked":
                 first = entry_key(entry) == self._first
                 mark = (words.marker_first if first else words.marker_other) + " "
                 marked = Text(mark, style=_colour("primary" if first else "muted"))
                 marked.append_text(_name_text(entry, name_style, indent=len(mark)))
-                _say_expired(marked, entry)
+                _say_beside(marked, entry)
                 cells.append(marked)
             elif key == "rank":
                 rank = self._ranks.get(entry_key(entry))
@@ -705,11 +711,8 @@ class ModelTable(Widget):
             elif key == "provider_name":
                 muted = name_style and _colour("muted")
                 named = Text(self._label(entry), style=muted)
-                if self._layout == "page" and entry.provider_list_expired:
-                    # On a line of its own, so the columns keep their places.
-                    named.append("\n" + _table().listing_expired, _colour("warning"))
-                else:
-                    _say_expired(named, entry)
+                # On the page, a line of its own: the columns keep their places.
+                _say_beside(named, entry, "\n" if self._layout == "page" else "  ")
                 cells.append(named)
             elif key == "state":
                 glyph, said, role = row_status(entry)
@@ -838,7 +841,7 @@ class ModelTable(Widget):
                 cells[column] = Text("\n").join(_fold(line, room) for line in lines)
             else:
                 cells[column] = Text("\n").join(
-                    _cut_middle(line, room) if line.cell_len > room else line
+                    cut_middle(line, room) if line.cell_len > room else line
                     for line in lines
                 )
 
@@ -901,8 +904,8 @@ class ModelTable(Widget):
         visible: Sequence[ModelCatalogEntry],
         built: Sequence[list[object]],
     ) -> None:
-        """The ordered models, the line that says whose order it is, then the
-        skipped ones under their heading, a blank row each side (AC73, AC79)."""
+        """The ordered models, the line that says whose order it is, then each
+        group a run leaves out, a blank row each side of its heading (AC73, AC79)."""
         spans: dict[str, Sequence[Text]] = {}
         rows.spans = spans
         width = rows.scrollable_content_region.width or 60
@@ -914,28 +917,31 @@ class ModelTable(Widget):
             spans[key] = [Text(pad + line, style=_colour(role)) for line in lines]
             rows.add_row(*blank, key=key, height=len(lines))
 
-        def models(skipped: bool) -> None:
+        def models(keys: Collection[str]) -> None:
             for entry, cells in zip(visible, built, strict=True):
                 key = entry_key(entry)
-                if (key in self._skipped) is skipped:
+                if key in keys:
                     tall = max(
                         c.plain.count("\n") + 1 for c in cells if isinstance(c, Text)
                     )
                     rows.add_row(*cells, key=key, height=tall)
 
-        models(False)
+        below = {key for _, keys in self._below for key in keys}
+        models({entry_key(entry) for entry in visible} - below)
         if rows.row_count and self._line:
             if not self.compact:
                 words("_gap_line", "", "muted")
             words("_line", self._line, "muted")
-        if self._skipped:
+        for head, keys in self._below:
+            if not keys:
+                continue
             # Also under the column names, when no model stands above (AC79).
             if not self.compact:
-                words("_gap_head", "", "muted")
-            words("_head", tui_design().words["model_skipped"], "muted")
+                words(f"_gap_{head}", "", "muted")
+            words(f"_{head}", tui_design().words[head], "muted")
             if not self.compact:
-                words("_gap_rows", "", "muted")
-            models(True)
+                words(f"_rows_{head}", "", "muted")
+            models(keys)
         # The cursor starts on a model, not on the words above the skipped ones.
         first = rows.model_row(-1, 1)
         if first is not None:

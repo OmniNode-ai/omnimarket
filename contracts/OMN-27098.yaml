@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27098
 title: "The goal-scope loader returns every declared ticket root on every read, never a stale subset"
 summary: "The goal's ticket rule is read from the roots the host declares only; a stale copy under a root the resolver adds ahead of them is refused with one line naming it."
-delivers: [AC2]
+delivers: [AC2, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,6 +12,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a stale overlay copy listed before the declared root is refused with one line naming it, and the declared roots are returned -- falsifier: uv run pytest tests -q -k goal_scope_stale_root_first fails at the merge base and passes on the change"
+  - id: req-omn27098-snapshot-read-to-the-end
+    statement: A settings-store snapshot read that sets an idle stop listens until its replay ends, bounded by a maximum window.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a settings-store snapshot read that sets an idle stop listens until its replay ends and is bounded by a maximum window, so a slow link reads the newest revision -- falsifier: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0 fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The stale-root-first tests pass at the pushed head.
@@ -36,6 +41,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0 -k floor_read
+        cwd: .
+  - id: dod-omn27098-snapshot-read-to-the-end
+    description: "AC4: a slow replay is read to its end under an idle stop, the maximum window still ends a replay that never ends, and a reader that sets no idle stop listens one window as before."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0
         cwd: .
   - id: dod-omn27098-integration-proof
     description: On a lab host, at the pushed sha, the stale-root-first tests pass outside the lane's own tree.

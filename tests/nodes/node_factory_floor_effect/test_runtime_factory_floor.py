@@ -755,3 +755,29 @@ def test_machine_bays_without_a_host_table_name_leave_caps_to_the_pool_read_and_
     document = json.loads(_output(world).read_text(encoding="utf-8"))
     assert document["sources"]["host_table_read"] is False
     assert document["floor"]["machines"][0]["state"] == "unread"
+
+
+def test_daily_plan_outside_declared_filter_keeps_its_tasks_and_class(
+    world: dict[str, Path],
+) -> None:
+    assert main(_argv(world, "--plan", "wave-plan")) == 0
+    lines = json.loads(_output(world).read_text(encoding="utf-8"))["lines"]
+    assert [(line["line_class"], line["source"]) for line in lines] == [
+        ("declared", "manifest"),
+        ("plan", "plan-task-table"),
+    ]
+    assert [station["id"] for station in lines[1]["stations"]] == ["T1", "T2"]
+
+
+def test_missing_daily_plan_is_still_reported_despite_similar_name(
+    world: dict[str, Path],
+) -> None:
+    old = world["kb"] / "beta/plans/2026-10-01-old-plan.md"
+    old.rename(old.with_suffix(".md.backup.md"))
+    assert main(_argv(world, "--plan", "wave-plan")) == 0
+    lines = json.loads(_output(world).read_text(encoding="utf-8"))["lines"]
+    assert len(lines) == 2
+    missing = lines[1]
+    assert missing["source"] == "undrawn"
+    assert missing["condition"] == "stopped"
+    assert missing["plan_path"] == "beta/plans/2026-10-01-old-plan.md"

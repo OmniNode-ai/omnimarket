@@ -1,0 +1,54 @@
+{
+ "schema": 2,
+ "read": "2026-12-13T04:02:25Z",
+ "unmechanized": [
+  {
+   "ts": "2026-12-10T12:18:31Z",
+   "lane": "orchestrator-31d9-swarm",
+   "ticket": "OMN-17427",
+   "kind": "process",
+   "mechanisms": [],
+   "mechanism_tickets": [
+    "OMN-27155"
+   ],
+   "pending_ticket": "OMN-27155",
+   "rtype": "RULING"
+  },
+  {
+   "ts": "2026-12-12T15:04:18Z",
+   "lane": "orchestrator-31d9-swarm",
+   "ticket": "OMN-19998",
+   "kind": "process",
+   "mechanisms": [],
+   "mechanism_tickets": [
+    "OMN-27470"
+   ],
+   "pending_ticket": "OMN-27470",
+   "rtype": "RULING"
+  },
+  {
+   "ts": "2026-12-12T16:14:17Z",
+   "lane": "orchestrator-31d9-swarm",
+   "ticket": "OMN-26964",
+   "kind": "process",
+   "mechanisms": [],
+   "mechanism_tickets": [
+    "OMN-27477"
+   ],
+   "pending_ticket": "OMN-27477",
+   "rtype": "RULING"
+  },
+  {
+   "ts": "2026-12-12T16:58:31Z",
+   "lane": "orchestrator-31d9-swarm",
+   "ticket": "OMN-21090",
+   "kind": "process",
+   "mechanisms": [],
+   "mechanism_tickets": [
+    "OMN-27478"
+   ],
+   "pending_ticket": "OMN-27478",
+   "rtype": "RULING"
+  }
+ ]
+}

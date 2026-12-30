@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # onex-allow-file OMN-12294 reason="routing intent handler test references exact local HF model IDs to verify routing decisions"
-"""Unit tests for HandlerRoutingIntent (OMN-12294).
+"""Unit tests for RoutingIntentDecider (OMN-12294).
 
 Verifies the contract-native routing handler that replaces the in-process
 DelegationIntentBridge.handle_routing_intent() path.
@@ -19,12 +19,23 @@ from omnibase_core.models.delegation.wire import (
     ModelRoutingIntent,
 )
 
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    TOPIC_ROUTING_DECISION,
-    HandlerRoutingIntent,
-)
+import omnimarket
+from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
+)
+
+_ROUTING_CONTRACT = (
+    Path(omnimarket.__file__).parent
+    / "nodes"
+    / "node_delegation_routing_reducer"
+    / "contract.yaml"
+)
+TOPIC_ROUTING_DECISION = contract_topic(
+    _ROUTING_CONTRACT, "publish_topics", "routing-decision.v1"
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -109,10 +120,10 @@ class TestHandlerRoutingIntent:
         return ModelRoutingIntent(payload=request, **kwargs)  # type: ignore[arg-type]
 
     def test_unwraps_intent_and_returns_decision(self) -> None:
-        handler = HandlerRoutingIntent()
+        handler = RoutingIntentDecider()
         intent = self._intent()
 
-        decision = handler.handle(intent)
+        decision = handler.decide(intent)
 
         assert isinstance(decision, ModelRoutingDecision)
         assert decision.correlation_id == intent.payload.correlation_id
@@ -125,20 +136,20 @@ class TestHandlerRoutingIntent:
     def test_returns_decision_for_runtime_autopublish(self) -> None:
         # The runtime dispatch-result applier publishes the RETURNED model to the
         # contract's published_events topic (routing-decision.v1).
-        handler = HandlerRoutingIntent()
-        decision = handler.handle(self._intent())
+        handler = RoutingIntentDecider()
+        decision = handler.decide(self._intent())
         assert isinstance(decision, ModelRoutingDecision)
         assert TOPIC_ROUTING_DECISION.endswith("routing-decision.v1")
 
     def test_min_tier_name_threaded_into_delta(self) -> None:
-        handler = HandlerRoutingIntent()
+        handler = RoutingIntentDecider()
         # min_tier_name=claude skips local/cheap_cloud; the test contract has only
         # local backends, so escalation to a higher floor yields no eligible tier
         # and the pure reducer raises — proving the field reaches delta().
         from omnibase_infra.errors import ProtocolConfigurationError
 
         with pytest.raises(ProtocolConfigurationError):
-            handler.handle(self._intent(min_tier_name="claude"))
+            handler.decide(self._intent(min_tier_name="claude"))
 
     def test_contract_declares_routing_decision_publish_topic(self) -> None:
         from omnimarket.nodes.contract_topics import contract_publish_topics

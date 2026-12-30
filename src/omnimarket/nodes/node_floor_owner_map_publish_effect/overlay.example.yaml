@@ -6,3 +6,5 @@ bus: inmemory
 bus_lane: null
 kafka_bootstrap: null
 projection_id: owner_map
+# A publication over this share of the bus producer limit logs a warning naming its size, the limit and the share.
+size_warning_share: 0.8

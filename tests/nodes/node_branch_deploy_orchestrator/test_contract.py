@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from omnimarket.models.branch_deploy_command import ModelBranchDeployCommandRequest
 from omnimarket.models.branch_deploy_probe import ModelBranchDeployProbeRequest
+from omnimarket.models.branch_deploy_slot import ModelBranchDeploySlotRequest
 from omnimarket.models.host_install_state import ModelHostInstallReduceCommand
 from omnimarket.nodes.node_branch_deploy_orchestrator.models import (
     ModelBranchDeployCompleted,
@@ -44,6 +45,7 @@ def test_topics_exactly() -> None:
         "onex.cmd.omnimarket.branch-deploy-requested.v1",
         "onex.evt.omnimarket.branch-deploy-command-completed.v1",
         "onex.evt.omnimarket.branch-deploy-probe-completed.v1",
+        "onex.evt.omnimarket.branch-deploy-slot-completed.v1",
         "onex.evt.omnimarket.host-install-state-updated.v1",
         "onex.evt.deploy.rebuild-completed.v1",
         "onex.evt.deploy.rebuild-rejected.v1",
@@ -51,6 +53,7 @@ def test_topics_exactly() -> None:
     assert bus["publish_topics"] == [
         "onex.cmd.omnimarket.branch-deploy-command-requested.v1",
         "onex.cmd.omnimarket.branch-deploy-probe-requested.v1",
+        "onex.cmd.omnimarket.branch-deploy-slot-requested.v1",
         "onex.evt.omnimarket.host-install-step.v1",
         "onex.evt.omnimarket.branch-deploy-completed.v1",
     ]
@@ -65,6 +68,7 @@ def test_every_publish_topic_is_subscribed_by_a_node() -> None:
     consumers = {
         "onex.cmd.omnimarket.branch-deploy-command-requested.v1": "node_branch_deploy_command_effect",
         "onex.cmd.omnimarket.branch-deploy-probe-requested.v1": "node_branch_deploy_probe_effect",
+        "onex.cmd.omnimarket.branch-deploy-slot-requested.v1": "node_branch_deploy_slot_effect",
         "onex.evt.omnimarket.host-install-step.v1": "node_host_install_state_reducer",
         "onex.evt.omnimarket.branch-deploy-completed.v1": None,
     }
@@ -78,7 +82,7 @@ def test_every_publish_topic_is_subscribed_by_a_node() -> None:
 
 def test_every_routed_model_and_the_handler_resolve() -> None:
     doc = contract("node_branch_deploy_orchestrator")
-    assert len(doc["handler_routing"]["handlers"]) == 6
+    assert len(doc["handler_routing"]["handlers"]) == 7
     for route in doc["handler_routing"]["handlers"]:
         model = route["event_model"]
         assert getattr(importlib.import_module(model["module"]), model["name"])
@@ -138,7 +142,7 @@ def test_state_io_declares_the_row_table_and_its_codec() -> None:
 def test_published_events_are_exactly_the_classes_the_handler_publishes() -> None:
     doc = contract("node_branch_deploy_orchestrator")
     entries = doc["published_events"]
-    assert len(entries) == 4
+    assert len(entries) == 5
     assert {entry["topic"] for entry in entries} == set(
         doc["event_bus"]["publish_topics"]
     )
@@ -149,6 +153,7 @@ def test_published_events_are_exactly_the_classes_the_handler_publishes() -> Non
     assert resolved == {
         ModelBranchDeployCommandRequest,
         ModelBranchDeployProbeRequest,
+        ModelBranchDeploySlotRequest,
         ModelHostInstallReduceCommand,
         ModelBranchDeployCompleted,
     }

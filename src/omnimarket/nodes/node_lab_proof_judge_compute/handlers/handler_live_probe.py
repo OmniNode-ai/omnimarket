@@ -10,6 +10,12 @@ from __future__ import annotations
 
 import re
 
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    ModelContractLabSurface,
+    ModelDeclaredSurface,
+)
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_live_probe import (
     PROBE_TERM_DELIMITER,
     ModelLiveProbeRequest,
@@ -57,8 +63,24 @@ class HandlerLiveProbe:
                 "no runtime profile): " + ", ".join(not_applicable)
             )
         contract_local_nodes = tuple(not_applicable)
+        declared: list[ModelDeclaredSurface] = []
+        for node, block in re.findall(
+            r"^live-grep declared: (\S+) (\{.*\})$", request.probe, re.M
+        ):
+            try:
+                declared.append(
+                    ModelDeclaredSurface(
+                        node=node,
+                        surface=ModelContractLabSurface.model_validate_json(block),
+                    )
+                )
+            except ValidationError:
+                notes.append(
+                    f"declared surface of {node} does not read, so it counts as undeclared"
+                )
         return ModelLiveProbeResult(
             base=base,
             contract_local_nodes=contract_local_nodes,
+            declared=tuple(declared),
             notes=tuple(notes),
         )

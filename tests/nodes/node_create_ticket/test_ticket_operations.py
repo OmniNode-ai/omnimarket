@@ -262,7 +262,7 @@ def test_description_passes_through_unchanged() -> None:
     # OMN-17942: the lane stamp is the first line; the caller's text follows unchanged
     stamped = "stamped-by: lane-under-test\n\n" + _BODY
     assert client.calls[0]["description"] == stamped
-    assert result.description_body == stamped
+    assert result.description_body == ""
     assert guard.inputs[0]["description"] == stamped
     assert "Definition of Done" not in str(client.calls[0]["description"])
 

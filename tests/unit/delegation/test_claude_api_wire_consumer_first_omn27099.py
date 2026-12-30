@@ -15,14 +15,12 @@ not declare a new key on a wire model:
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-import yaml
 
 from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     _incomplete_fields,
 )
+from omnimarket.models.delegation.model_claude_api_overlay import ModelClaudeApiOverlay
 from omnimarket.models.delegation.model_delegation_backend_placement import (
     LIFTED_BACKEND_ROW_FIELDS,
 )
@@ -35,11 +33,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillFailed,
     ModelDelegateSkillResponse,
 )
-from omnimarket.nodes import node_llm_delegation_call_effect as effect_node
 
 pytestmark = pytest.mark.unit
 
-_LIFTED = ("credential_refs", "inference_protocol")
+_LIFTED = ("credential_refs", "credential_workspace_ids", "inference_protocol")
 _FORTHCOMING = ("credential_slot", "credential_slots_tried")
 _TERMINALS = (
     (ModelDelegateSkillResponse, "completed"),
@@ -49,8 +46,25 @@ _TERMINALS = (
 
 
 def _overlay_backends() -> list[dict[str, object]]:
-    path = Path(effect_node.__file__).parent / "claude_api_backends.overlay.yaml"
-    return yaml.safe_load(path.read_text())["backends"]
+    overlay = ModelClaudeApiOverlay.model_validate(
+        {
+            "backends": [
+                {
+                    "backend_id": "claude-api-fable",
+                    "model_name": "claude-fable-5-2",
+                    "endpoint_url": "https://api.anthropic.com/v1/messages",
+                    "tier": "frontier_api",
+                    "timeout_ms": 600000,
+                    "max_tokens": 64000,
+                    "capabilities": ["reasoning"],
+                    "keys": [
+                        {"key_ref": "llm.anthropic.api_key_1", "workspace_id": "w1"}
+                    ],
+                }
+            ]
+        }
+    )
+    return overlay.backend_rows()
 
 
 @pytest.mark.parametrize("key", _LIFTED)

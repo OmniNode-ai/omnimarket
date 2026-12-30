@@ -1,0 +1,49 @@
+schema_version: 1.0.0
+ticket_id: OMN-27710
+title: The controller-merges alarm counts distinct pull requests and not repeat decision rows
+summary: The controller-merges reader counts distinct subjects, drops a subject whose newest deferral is held on its own gate, and counts a subject merged and deferred in one window as merged only. AC4 (the live decisions.jsonl read) is a named follow-up.
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27710-distinct-subjects
+  statement: The controller-merges reader counts pull requests, not decision rows.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the deferred count is the number of distinct subjects with a deferred row in the window, not the number of rows: a decisions.jsonl with 12 deferred rows for 3 subjects gives deferred_in_window 3 -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_distinct_subjects -q fails at the merge base and passes on the change'
+  - id: AC2
+    statement: 'AC2: a subject whose newest row in the window is a deferral held on its own gate (needs_proof true or pipeline true) is not counted as a deferral, and a window whose only deferrals are such subjects raises no alarm -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_own_gate_not_counted -q fails at the merge base and passes on the change'
+  - id: AC3
+    statement: 'AC3: the merged count is the number of distinct subjects with outcome=merged, and a subject merged and deferred in the same window is counted merged only -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_distinct_merged -q fails at the merge base and passes on the change'
+evidence_requirements:
+- kind: tests
+  description: The controller-merges tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27710-distinct-subjects
+  description: The controller-merges tests pass at the pushed head; own_gate and distinct_merged fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27710-integration-proof
+  description: The pushed head, run on a lab host, passes the controller-merges tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27710 --kind test -- uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov
+    cwd: .

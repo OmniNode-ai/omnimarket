@@ -17,15 +17,17 @@ from typing import Any
 import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.models.model_topic_removal import ModelTopicObservation
 from omnimarket.nodes.node_broker_topic_removal_effect.handlers.handler_broker_topic_removal import (
     answer_command,
     load_topics,
 )
 from tests.nodes.node_broker_topic_removal_effect.removal_support import (
-    TOPICS as DATA_TOPICS,
+    OBSERVATIONS,
+    World,
 )
 from tests.nodes.node_broker_topic_removal_effect.removal_support import (
-    World,
+    TOPICS as DATA_TOPICS,
 )
 
 pytestmark = pytest.mark.unit
@@ -44,6 +46,13 @@ CORRELATION = "removal-chain-1"
 DRY_PAYLOAD = json.dumps({"correlation_id": CORRELATION, "mode": "dry_run"}).encode()
 EXECUTE_PAYLOAD = json.dumps(
     {"correlation_id": CORRELATION, "mode": "execute"}
+).encode()
+EXECUTE_APPROVED_PAYLOAD = json.dumps(
+    {
+        "correlation_id": CORRELATION,
+        "mode": "execute",
+        "approval_ref": "approval-1",
+    }
 ).encode()
 
 
@@ -161,3 +170,55 @@ def test_terminal_event_topic_is_the_declared_run_completed_topic() -> None:
         TOPICS["broker_topic_removal_run_completed"]
         == "onex.evt.omnimarket.broker-topic-removal-run-completed.v1"
     )
+
+
+def test_error_chain_execute_with_approval_but_execute_disabled_by_overlay_is_refused() -> (
+    None
+):
+    events = asyncio.run(_publish(World(), EXECUTE_APPROVED_PAYLOAD, remover=True))
+    assert_refused_chain(events, refusal_reasons=["execute_disabled_by_overlay"])
+
+
+def test_error_chain_execute_with_approval_but_remover_not_wired_is_refused() -> None:
+    world = World()
+    world.enable_execute()
+    events = asyncio.run(_publish(world, EXECUTE_APPROVED_PAYLOAD, remover=False))
+    assert_refused_chain(events, refusal_reasons=["remover_not_wired"])
+
+
+def test_error_chain_execute_over_the_run_cap_is_refused_without_deletes() -> None:
+    world = World()
+    world.enable_execute()
+    world.tiny_cap()
+    world.break_make_declared_removable()
+    events = asyncio.run(_publish(world, EXECUTE_APPROVED_PAYLOAD, remover=True))
+    assert_refused_chain(events, refusal_reasons=["over_run_cap"])
+    assert events[0][1]["removed"] == []
+    assert events[0][1]["deletes_issued"] == 0
+    assert world.remover.calls == []
+
+
+def test_golden_chain_a_produced_undeclared_topic_is_never_a_candidate() -> None:
+    world = World()
+    world.set_observations(
+        (
+            *OBSERVATIONS,
+            ModelTopicObservation(
+                name="fixture-topic-f-undeclared-produced",
+                partitions=2,
+                high_watermark_total=7,
+                consumer_groups=(),
+                produced_bytes=7,
+            ),
+        )
+    )
+    events = asyncio.run(_publish(world, DRY_PAYLOAD))
+    assert [topic for topic, _ in events] == [
+        TOPICS["broker_topic_removal_planned"],
+        TOPICS["broker_topic_removal_run_completed"],
+    ]
+    assert {body["correlation_id"] for _, body in events} == {CORRELATION}
+    candidates = events[0][1]["candidates"]
+    assert isinstance(candidates, list)
+    assert [candidate["name"] for candidate in candidates] == [DATA_TOPICS["d"]]
+    assert events[-1][1]["failed"] == 0

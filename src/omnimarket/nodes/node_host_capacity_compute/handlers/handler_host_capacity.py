@@ -11,6 +11,8 @@ memory, and the cap follows headroom:
   ``cores_per_slot``.
 - ``memory_headroom_slots``: the memory above ``min_free_memory_ratio`` of the total, in units of
   ``memory_per_slot_gb``.
+- CPU or I/O pressure (PSI some avg60) over its bar refuses the host when the reading carries both; load per
+  core refuses only a reading that does not (OMN-24927).
 - swap activity over either swap bar refuses the host.
 - A host that passes every bar has ``free_slots`` of the smaller headroom, at least one; a refused host
   has none, whatever the floor says, so admission and the floor's slots number are one answer.
@@ -35,7 +37,19 @@ class HandlerHostCapacity:
         free_ratio = r.mem_avail_gb / r.mem_total_gb
         reasons: list[str] = []
 
-        if load_per_core > lim.max_load_per_core:
+        # Pressure judges a host that reads both CPU and I/O pressure (the remote-lane runner's rule, OMN-26462):
+        # load counts tasks blocked in I/O as CPU load. Load per core judges only a reading without pressure.
+        if r.cpu_psi_avg60 is not None and r.io_psi_avg60 is not None:
+            for name, have, bar in (
+                ("CPU", r.cpu_psi_avg60, lim.max_cpu_psi),
+                ("IO", r.io_psi_avg60, lim.max_io_psi),
+            ):
+                if have > bar:
+                    reasons.append(
+                        f"{name} pressure {have:.1f}% > {bar:g}% "
+                        f"(load1 {r.load_one_minute:.1f} on {r.logical_cores} cores)"
+                    )
+        elif load_per_core > lim.max_load_per_core:
             reasons.append(
                 f"load1 {r.load_one_minute:.1f} on {r.logical_cores} cores is "
                 f"{load_per_core:.2f} per core > {lim.max_load_per_core}"

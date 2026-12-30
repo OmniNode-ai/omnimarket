@@ -1,0 +1,88 @@
+schema_version: 1.0.0
+ticket_id: OMN-27314
+title: The lab fill refuses a brief that cites a path the target host cannot read
+summary: The queue load door refuses a brief bound for a lab host that cites a scratch or home path of the launching machine, naming the whole path, and no longer refuses that path for a line whose host cell names the launching machine itself.
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27314-ac1:
+    - label: AC1
+      criterion_hash: c2bc432414991b7fb84669cd5e357b73b56feeb2e237ed17a5b289a4a047a8eb
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=q-gb2000briefunreadable-2000c
+      accepted_at: '2026-12-19T10:40:00Z'
+    dod-omn27314-ac2:
+    - label: AC2
+      criterion_hash: d00f84ee5fa8f5127ff30d769a6c87415e1c5287779af7f4bf2298f64fa06886
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=q-gb2000briefunreadable-2000c
+      accepted_at: '2026-12-19T10:40:00Z'
+    dod-omn27314-ac3:
+    - label: AC3
+      criterion_hash: d022ee16f43e0bf285792117592e2ff575fe1e719839bb6add76f79b64553452
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=q-gb2000briefunreadable-2000c
+      accepted_at: '2026-12-19T10:40:00Z'
+requirements:
+- id: req-omn27314-ac1
+  statement: The lab fill checks a brief's cited paths against the host it is bound for.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the lab fill refuses to send a brief bound for a lab host whose text cites a scratch or reports path of the launching host, names the path in its refusal, and keeps the line queued -- falsifier: uv run pytest on a fill test with a brief citing a scratchpad path that fails on the merge base and passes on the fix'
+- id: req-omn27314-ac2
+  statement: The lab fill checks a brief's cited paths against the host it is bound for.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a brief for the same host that pastes the failure lines inline and cites no such path is sent -- falsifier: uv run pytest on the paired passing case in the same test file'
+- id: req-omn27314-ac3
+  statement: The lab fill checks a brief's cited paths against the host it is bound for.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: a brief bound for the launching Mac itself that cites such a path is not refused -- falsifier: uv run pytest on the Mac-bound case in the same test file'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27314-ac1
+  description: 'AC1 falsifier: the named test in the row-verdict test file.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k test_ac1_a_lab_bound_brief_citing_a_scratch_path_is_refused_naming_the_path
+    cwd: .
+- id: dod-omn27314-ac2
+  description: 'AC2 falsifier: the named test in the row-verdict test file.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k test_ac2_a_lab_bound_brief_pasting_the_failure_lines_inline_is_sent
+    cwd: .
+- id: dod-omn27314-ac3
+  description: 'AC3 falsifier: the named test in the row-verdict test file.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly -k test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused
+    cwd: .
+- id: dod-omn27314-integration-proof
+  description: Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27314 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly
+    cwd: .

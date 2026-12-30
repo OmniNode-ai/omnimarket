@@ -6,6 +6,7 @@ summary: >-
   names inside a declared runtime interpreter, so the reading is taken against the omnimarket that runtime has
   installed, not the revision the pin names. One STATUS row lane=overlay-drift per run carries the counts per overlay
   verdict and the failing overlays by id and field. A key the runtime rejects (the rung_order case) reads NOT WORKING.
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +18,11 @@ requirements:
         statement: 'AC1: the golden chain test publishes the run command on the in-memory bus and receives every event in order under one correlation id ending in the run-completed event with a WORKING row, and the error chain tests inject an unreadable pins file, an absent runtime interpreter and a refused append and receive the typed failure events -- falsifier: uv run pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_chain_events.py -q'
       - id: AC2
         statement: 'AC2: a named injected break (a key the runtime rejects planted in one overlay, the rung_order case) turns the row NOT_WORKING with rejected=1 naming that overlay and field, on both backends -- falsifier: uv run pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_backends.py -q -k planted'
+  - id: req-omn22660-revision-from-kubernetes
+    statement: The runtime revision is read from a declared Kubernetes source as well as a Compose one.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: the overlay drift read takes the runtime revision from a declared Kubernetes source as well as a Compose one, so a host whose runtime has no Docker container reads it -- falsifier: uv run pytest tests/nodes/node_overlay_drift_effect/test_runtime_revision_k8s.py -q, failing at the merge base'
 evidence_requirements:
   - kind: tests
     description: The golden and error chain events on the in-memory bus, and the planted breaks on the in-memory and the separate-process runtime backends.
@@ -34,6 +40,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_overlay_drift_effect -q --no-cov
+        cwd: .
+  - id: dod-omn22660-revision-from-kubernetes
+    description: A declared Kubernetes source loads, execs cat on the deployment's pod with no SSH or Docker, and names each failure; a Compose source still loads and reads over ssh.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_drift_effect/test_runtime_revision_k8s.py -q --no-cov
         cwd: .
   - id: dod-omn22660-overlay-drift-integration-proof
     description: The pushed head ran the node tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.

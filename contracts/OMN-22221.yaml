@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-22221"
 title: "A delegation whose tenant has no tenant_registry_mirror row is refused at the start of the run"
 summary: "The in-process delegation port resolves the tenant a run records under and, before any provider call or row, checks it against the evidence target's tenant_registry_mirror with the same resolver the projection write uses. A tenant the mirror cannot resolve is refused with an error that names the tenant, instead of completing with no delegation_events row and a WARNING. The tenant a remote lane exports on h201 being a row of that host's mirror is a live-table fact outside this repository."
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +16,12 @@ requirements:
         statement: "AC1: a delegation whose tenant has no tenant_registry_mirror row is refused loudly at the start of the run, naming the tenant, instead of completing with no event row -- falsifier: uv run pytest tests/unit/handlers/test_tenant_identity_unmirrored_loud.py -q -k unmirrored_refused, a stub mirror without the tenant, which completes with no row today"
       - id: "AC2"
         statement: "AC2: the tenant a remote lane exports on h201 is a row of that host's mirror and a completed in-process delegation from a remote lane writes its delegation_events row -- falsifier: uv run pytest tests/unit/handlers/test_tenant_identity_unmirrored_loud.py -q -k remote_lane_tenant_mirrored"
+  - id: "req-omn22221-probe-tenant"
+    statement: |-
+      The delegation bus probe's request names the tenant declared for its lane, read from a setting, and the delegation projection accepts the terminal built from it.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the delegation bus probe's request carries the tenant declared for its lane, read from a setting, and the delegation projection accepts the terminal built from it -- falsifier: uv run pytest tests/test_delegation_bus_probe.py -q holds a test that fails at the merge base because the published request names no tenant"
 evidence_requirements:
   - kind: "tests"
     description: "The unmirrored-tenant refusal and mirrored-tenant control tests pass."
@@ -72,4 +79,31 @@ dod_evidence:
           grep -F 'f"OMN-22221: refusing this delegation at its start: tenant "' "$readback_dir/requirement.py";
           grep -F 'require_tenant_mirrored(self._evidence_db, resolved_tenant_id)' "$readback_dir/dispatch.py";
           printf 'tenant refusal deploy artifact readback matched %s\n' "$revision"
+        cwd: "."
+  - id: "dod-omn22221-probe-names-lane-tenant"
+    description: "The probe's request names the lane tenant read from settings, refuses once per interval with none declared, the delegation projection writes one row under that tenant, and every ModelDelegationRequest built by a publisher of the request topic names a tenant."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_delegation_bus_probe.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn22221-probe-deploy-artifact-readback"
+    description: "Hosted-runner readback fetches the probe handler at the evaluated commit, compares it with this checkout and requires the tenant key on the published request. It checks published source only; it does not establish a lane rollout."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: |
+          set -eu;
+          readback_dir="$(mktemp -d)";
+          trap 'rm -rf "$readback_dir"' EXIT;
+          revision="$(git rev-parse HEAD)";
+          handler=src/omnimarket/nodes/node_delegation_bus_probe_trigger_effect/handlers/handler_delegation_bus_probe_trigger.py;
+          curl --fail --silent --show-error --location --max-time 30 \
+            "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$revision/$handler" \
+            --output "$readback_dir/probe.py";
+          cmp "$handler" "$readback_dir/probe.py";
+          grep -F '"tenant_id": _lane_tenant(),' "$readback_dir/probe.py";
+          printf 'probe tenant deploy artifact readback matched %s\n' "$revision"
         cwd: "."

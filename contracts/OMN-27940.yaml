@@ -1,0 +1,36 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27940"
+title: "onex-work-ledger-serve is OOMKilled about every 15 minutes at 1Gi (memory leak)"
+summary: "The serve ran every command on a different worker of the loop's 32-thread default executor, and each worker's glibc arena kept the freed copy of the judge's window read, so container memory grew 35 to 50 MB a minute with Python's live bytes flat. The handler and the operator capture's append into it now run on one thread. The 30-minute reading of the running pod is taken after the roll, not by this change."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27940-one-append-thread"
+    statement: "Every command the ledger serve appends, including the operator capture's append, runs on one dedicated thread."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the cause is named and the append path runs on one thread -- falsifier: `uv run pytest tests/unit/work_ledger_bus/test_append_thread.py -q`, failing at the merge base (the handler runs on an asyncio default-executor worker, a different one per command)"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27940-one-append-thread"
+    description: "The host's commands and the operator capture's append run on the one append thread, and a call made from that thread runs in place."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_thread.py tests/unit/work_ledger_bus/test_work_ledger_append_bus.py tests/unit/nodes/node_operator_capture_effect/test_capture_accepted_append.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27940-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27940 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/work_ledger_bus/test_append_thread.py tests/unit/work_ledger_bus/test_work_ledger_append_bus.py -q --no-cov -p no:randomly"
+        cwd: "."

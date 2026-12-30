@@ -58,7 +58,10 @@ output_model:
   description: Whether the stage ran, the counts of criteria by state, and for each serving host whether the page was published.
 
 runtime_dispatch:
-  external_trigger: python -m omnimarket.nodes.node_beta_board_effect build|publish|run, as a step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
+  # The lab's own schedule (OMN-26921): a Linux host timer runs build and publish. The factory floor publisher's step is a second caller.
+  external_trigger: One host timer tick on a lab host runs python -m omnimarket.nodes.node_beta_board_effect every 300 s; python -m omnimarket.nodes.node_factory_floor_publish_effect also runs it as a step.
+  host_unit:
+    unit: beta-board-publish
   callers:
     - path: src/omnimarket/nodes/node_factory_floor_publish_effect/contract.yaml
 

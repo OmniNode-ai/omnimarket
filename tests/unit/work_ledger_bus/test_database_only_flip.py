@@ -109,7 +109,9 @@ def _serve(
     )
     if judge is not None:
         handler.bind_bus(
-            store if store is not None else InMemoryBusLedgerStore(head=594929),
+            store
+            if store is not None
+            else InMemoryBusLedgerStore(head=594929, head_row=PRIOR),
             judge,
             sink,
         )
@@ -142,7 +144,7 @@ def test_a_refused_command_is_refused_on_the_database_and_nothing_lands(
 ) -> None:
     path = _ledger(tmp_path)
     runner = _FileJudge(path)
-    store = InMemoryBusLedgerStore(head=10)
+    store = InMemoryBusLedgerStore(head=10, head_row=PRIOR)
     judge = InMemoryBusLedgerJudge(refuse="OMN-18258 ruling guard rejected append")
     serve = _serve(path, runner, judge=judge, store=store)
     assert serve.flip_to_bus(drain_timeout_s=1).flipped is True

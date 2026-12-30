@@ -6,8 +6,10 @@ THE INCIDENT. The controller merged nothing from 14:22Z to 18:50Z on 2026-12-04 
 launchd plist still exported a variable the template had dropped. The zero-merge watch counted every
 merge of the PR watcher, the controller's own and a person's alike, so nothing alarmed.
 
-WHAT IS DECIDED. The controller's own decisions.jsonl: no row of kind=merge outcome=merged in the
-window while at least one kind=merge row was deferred is an alarm, and it names the newest
+WHAT IS DECIDED. The controller's own decisions.jsonl: no row of kind=merge outcome=merged or
+enqueued (a queue repo enqueues, it never merges) in the window while at least one PR was held on
+a controller-route gate is an alarm. PR-route holds (CRITERIA_DRIFT, needs-proof) are the controller
+rightly holding a PR that must change and never count. The finding names the gate mix and the newest
 deferral's detail. A decisions file the caller could not read is UNKNOWN and raised too, because an
 unread count is not a pass. A window of zero turns the measure off.
 """
@@ -47,8 +49,9 @@ class HandlerControllerMergesAlarm:
         elif request.merged_in_window == 0 and request.deferred_in_window > 0:
             detail = request.newest_deferral_detail or "no detail recorded"
             finding = (
-                f"the landing controller merged 0 in the last {window} minutes with "
-                f"{request.deferred_in_window} merge decisions deferred; newest deferral: {detail}"
+                f"the landing controller merged or enqueued 0 in the last {window} minutes with "
+                f"{request.deferred_in_window} PRs held on controller-route gates"
+                f"{f' ({request.gate_mix})' if request.gate_mix else ''}; newest deferral: {detail}"
             )
             state = "ZERO"
         else:

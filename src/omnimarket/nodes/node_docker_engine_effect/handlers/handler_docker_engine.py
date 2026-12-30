@@ -34,6 +34,13 @@ _COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
         "-e",
         'quit app "Docker"',
     ),
+    # Each running container and its compose project, one per line (AC160).
+    EnumDockerEngineOperation.RUNNING_CONTAINERS: (
+        "docker",
+        "ps",
+        "--format",
+        '{{.Names}}\t{{.Label "com.docker.compose.project"}}',
+    ),
 }
 
 
@@ -51,16 +58,53 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return done.returncode, done.stderr.strip(), done.stdout.strip()
 
 
+def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
+    """The argv of one request; build_image, push_image and run_container carry their operands on the request."""
+    if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
+        if not (request.reference and request.dockerfile and request.context):
+            raise ValueError("build_image needs reference, dockerfile and context")
+        args = [part for arg in request.build_args for part in ("--build-arg", arg)]
+        return (
+            "docker",
+            "build",
+            "--file",
+            request.dockerfile,
+            *args,
+            "--tag",
+            request.reference,
+            request.context,
+        )
+    if request.operation is EnumDockerEngineOperation.PUSH_IMAGE:
+        if not request.reference:
+            raise ValueError("push_image needs reference")
+        return ("docker", "push", request.reference)
+    if request.operation is EnumDockerEngineOperation.RUN_CONTAINER:
+        if not (request.reference and request.command):
+            raise ValueError("run_container needs reference and command")
+        volumes = [part for mount in request.volumes for part in ("--volume", mount)]
+        env = [part for value in request.env for part in ("--env", value)]
+        return (
+            "docker",
+            "run",
+            "--rm",
+            *volumes,
+            *env,
+            request.reference,
+            *request.command,
+        )
+    return _COMMANDS[request.operation]
+
+
 class HandlerDockerEngine:
     """Make one Docker engine call and return what it said."""
 
     def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
         code, detail, output = _run(
-            list(_COMMANDS[request.operation]), timeout=request.timeout_s
+            list(command_for(request)), timeout=request.timeout_s
         )
         return ModelDockerEngineResult(
             operation=request.operation, code=code, detail=detail, output=output
         )
 
 
-__all__ = ["HandlerDockerEngine"]
+__all__ = ["HandlerDockerEngine", "command_for"]

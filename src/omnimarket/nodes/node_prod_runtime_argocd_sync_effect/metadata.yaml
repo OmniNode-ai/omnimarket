@@ -1,0 +1,23 @@
+name: node_prod_runtime_argocd_sync_effect
+version: "1.0.0"
+description: Gates, then syncs, production's runtime Argo CD application; refuses and syncs nothing on any failed check
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_prod_runtime_argocd_sync_effect: omnimarket.nodes.node_prod_runtime_argocd_sync_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: true
+  requires_secrets: true
+  side_effect_class: external
+dependencies:
+  - pydantic>=2.11.0
+  - pyyaml>=6.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, deploy, promotion-gate, prod, OMN-20068]
+node_role: effect
+pack: release
+display_name: Prod Runtime Argo CD Gated Sync

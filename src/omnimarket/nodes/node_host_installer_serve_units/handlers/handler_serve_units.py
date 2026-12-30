@@ -6,15 +6,19 @@ Moved from the private host installer's ``lab-work-serve-systemd`` unit. The uni
 contract and its private names in this node's overlay; the host's values (bus lane, rank penalty, unit slots, declared
 clones) are its row of the lab_hosts overlay, and ``ONEX_SKILL_OVERLAY_ROOTS`` for the serve comes from this node's
 overlay, so a serve started from a registry root reads the overlays (the host_capacity overlay among them) a lane reads.
+
+The declared ``system-volume`` step (OMN-28167) grows the host's system volume online to the size its row states.
 """
 
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import plistlib
 import re
 import shlex
+import socket
 import subprocess
 import time
 from collections.abc import Callable, Sequence
@@ -42,6 +46,7 @@ from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units i
     ModelServeUnitsOverlay,
     ModelServeUnitsRequest,
     ModelServeUnitsResult,
+    ModelSystemVolumeReading,
     ModelUnitDeclaration,
 )
 
@@ -49,6 +54,7 @@ NODE_DIR = Path(__file__).resolve().parents[1]
 REGISTRY_ROOT_PREFIX = "$OMNI_HOME/"
 SKILL_OVERLAY_ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
 LOG_TAIL_LINES = 20
+GIB = 1024**3
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 HostsLoader = Callable[[], ModelLabHostsTable]
@@ -134,6 +140,10 @@ def _elapsed_seconds(etime: str) -> int | None:
     return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
 
 
+def _gib(value: int) -> str:
+    return f"{value / GIB:.2f} GiB"
+
+
 def _tail(path: Path, lines: int) -> str:
     return "".join(
         path.read_text(encoding="utf-8", errors="replace").splitlines(True)[-lines:]
@@ -159,7 +169,9 @@ class HandlerServeUnits:
         uid: Callable[[], int] = os.getuid,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
+        machine: Callable[[], str] = socket.gethostname,
     ) -> None:
+        self._machine = machine
         self._sleep = sleep
         self._volume = volume
         self._uid = uid
@@ -174,6 +186,8 @@ class HandlerServeUnits:
 
     def handle(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
         try:
+            if request.unit == "system-volume":
+                return self._system_volume(request)
             declared = self._overlay()
             if request.platform == "launchd" and request.mode in (
                 "status",
@@ -238,6 +252,134 @@ class HandlerServeUnits:
                 f"{' '.join(argv)} exited {done.returncode}: {done.stderr}",
             )
         return done.stdout or ""
+
+    # -- system volume ------------------------------------------------------------------------
+
+    def _system_volume(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
+        """Grow the volume mounted at the declared mount to the row's size, or say why not (OMN-28167)."""
+        if request.platform == "launchd":
+            raise RefusalError(
+                64,
+                "system-volume-linux-only",
+                "the system volume step is for a Linux logical volume",
+            )
+        if request.mode == "uninstall":
+            raise RefusalError(
+                64,
+                "system-volume-never-shrinks",
+                "a grown volume is never shrunk, so there is nothing to uninstall",
+            )
+        row, _ = self._row(request)
+        if row.system_volume_gib is None:
+            raise RefusalError(
+                2,
+                "no-system-volume-size",
+                f"lab host {row.name!r} declares no system_volume_gib",
+            )
+        machine = self._machine()
+        if machine not in {row.name, *row.hostnames}:
+            raise RefusalError(
+                2,
+                "wrong-host",
+                f"this machine is {machine!r}, which is not {row.name!r} or one of its declared hostnames",
+            )
+        section = dict(self._contract["system_volume"])
+        before = self._read_system_volume(section, row.system_volume_gib * GIB)
+        head = (
+            f"system volume {before.volume} ({before.filesystem}): current {_gib(before.current_bytes)}, "
+            f"wanted {_gib(before.wanted_bytes)}, volume group {before.volume_group} has "
+            f"{_gib(before.volume_group_free_bytes)} free"
+        )
+        grower = section["grow_online"].get(before.filesystem)
+        if grower is None:
+            raise RefusalError(
+                65,
+                "filesystem-does-not-grow-online",
+                f"filesystem {before.filesystem} is not declared to grow online; {head}",
+            )
+        growth = before.wanted_bytes - before.current_bytes
+        if growth < 0:
+            raise RefusalError(65, "system-volume-would-shrink", head)
+        if growth > before.volume_group_free_bytes:
+            raise RefusalError(75, "volume-group-free-too-small", head)
+
+        def result(
+            reading: ModelSystemVolumeReading, stdout: str, changed: bool
+        ) -> ModelServeUnitsResult:
+            return ModelServeUnitsResult(
+                unit=request.unit,
+                mode=request.mode,
+                status="success",
+                stdout=stdout,
+                changed=changed,
+                system_volume=reading,
+            )
+
+        if request.mode != "install":
+            return result(before, f"{head}\n", growth > 0)
+        values = {
+            "mount": str(section["mount"]),
+            "volume": before.volume,
+            "bytes": str(before.wanted_bytes),
+        }
+        if growth:
+            self._checked(self._privileged(section["extend"], values))
+        # Run even when the volume has its size already, so a later run finishes a filesystem an earlier one left small.
+        self._checked(self._privileged(grower, values))
+        try:
+            after = self._read_system_volume(section, before.wanted_bytes)
+        except RefusalError as exc:
+            raise FailureError(1, f"the size could not be read back: {exc}") from exc
+        sizes = f"read back {_gib(after.current_bytes)}, filesystem {_gib(after.filesystem_bytes)}"
+        if after.current_bytes < after.wanted_bytes or (
+            growth and after.filesystem_bytes <= before.filesystem_bytes
+        ):
+            raise FailureError(1, f"the volume did not grow; {sizes}")
+        changed = (after.current_bytes, after.filesystem_bytes) != (
+            before.current_bytes,
+            before.filesystem_bytes,
+        )
+        note = "" if changed else "no change\n"
+        return result(after, f"{head}\n{sizes}\n{note}", changed)
+
+    def _privileged(self, template: Sequence[str], values: dict[str, str]) -> list[str]:
+        """A declared command with its values filled in, run through ``sudo -n`` when the caller is not root."""
+        prefix = ["sudo", "-n"] if self._uid() != 0 else []
+        return prefix + [str(part).format(**values) for part in template]
+
+    def _read_system_volume(
+        self, section: dict[str, Any], wanted: int
+    ) -> ModelSystemVolumeReading:
+        """What is mounted at the declared mount and the logical volume under it; anything unread is refused."""
+        mount = str(section["mount"])
+        argv = self._privileged(section["read_mount"], {"mount": mount})
+        done = self._run(argv)
+        try:
+            if done.returncode:
+                raise ValueError(done.stderr)
+            mounted = json.loads(done.stdout)["filesystems"][0]
+            argv = self._privileged(
+                section["read_volume"], {"device": str(mounted["source"])}
+            )
+            done = self._run(argv)
+            if done.returncode:
+                raise ValueError(done.stderr)
+            volume = json.loads(done.stdout)["report"][0]["lv"][0]
+            return ModelSystemVolumeReading(
+                volume=volume["lv_path"],
+                volume_group=volume["vg_name"],
+                filesystem=mounted["fstype"],
+                current_bytes=int(volume["lv_size"]),
+                wanted_bytes=wanted,
+                volume_group_free_bytes=int(volume["vg_free"]),
+                filesystem_bytes=int(mounted["size"]),
+            )
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise RefusalError(
+                66,
+                "system-volume-unreadable",
+                f"{' '.join(argv)} gave no logical volume reading: {exc}",
+            ) from exc
 
     # -- host values --------------------------------------------------------------------------
 
@@ -540,44 +682,57 @@ class HandlerServeUnits:
         linked = apply_worktree_root(worktrees)
         for lane_serve in declared.lane_serves:
             (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
-        changed = False
+        changed, out = False, ""
+        held: list[str] = []
         for role, entry in self._declared_units(declared):
             env_file = home / entry.env_file
             env_file.parent.mkdir(parents=True, exist_ok=True)
             (home / entry.log_directory).mkdir(parents=True, exist_ok=True)
-            text = texts[env_file.name]
-            if not env_file.is_file() or env_file.read_text("utf-8") != text:
-                env_file.write_text(text, encoding="utf-8")
-                changed = True
+            env_text = texts[env_file.name]
             template = self._template(role, entry)
             destination = unit_dir / entry.name
-            if not destination.is_file() or destination.read_bytes() != template:
+            env_differs = (
+                not env_file.is_file() or env_file.read_text("utf-8") != env_text
+            )
+            unit_differs = (
+                not destination.is_file() or destination.read_bytes() != template
+            )
+            rewritten = env_differs or unit_differs
+            installed = env_file.is_file() or destination.is_file()
+            if (
+                rewritten
+                and installed
+                and self._is_active(entry)
+                and self._work_units(entry)
+            ):
+                # Nothing is written, so the next install sees the same difference and applies it.
+                held.append(
+                    f"held: {entry.name} runs lab work units and its unit or environment file differs; install again when idle\n"
+                )
+                continue
+            if env_differs:
+                env_file.write_text(env_text, encoding="utf-8")
+            if unit_differs:
                 destination.write_bytes(template)
                 destination.chmod(0o644)
+            if rewritten:
                 changed = True
-        out = ""
-        if changed:
-            self._checked(["systemctl", "--user", "daemon-reload"])
-        held: list[str] = []
-        for _role, entry in self._declared_units(declared):
+                self._checked(["systemctl", "--user", "daemon-reload"])
             self._checked(["systemctl", "--user", "enable", entry.name])
-            active = self._run(["systemctl", "--user", "is-active", entry.name])
-            running = (active.stdout or "").strip() == "active"
-            behind = running and not changed and self._behind_clone(request, entry)
+            running = self._is_active(entry)
+            behind = running and not rewritten and self._behind_clone(request, entry)
             if behind and self._work_units(entry):
-                held.append(entry.name)
+                held.append(
+                    f"held: {entry.name} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                )
                 behind = False
-            if changed or not running or behind:
+            if rewritten or not running or behind:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
                 ["systemctl", "--user", "status", entry.name, "--no-pager"]
             )
-        for name in held:
-            out = (
-                f"held: {name} runs lab work units and started before its clone's HEAD; install again when idle\n"
-                + out
-            )
+        out = "".join(held) + out
         if not changed and not held:
             out = "no change\n" + out
         return ModelServeUnitsResult(
@@ -590,6 +745,10 @@ class HandlerServeUnits:
             environments=texts,
             worktree_root=worktrees.state(dry_run=False),
         )
+
+    def _is_active(self, entry: ModelUnitDeclaration) -> bool:
+        done = self._run(["systemctl", "--user", "is-active", entry.name])
+        return (done.stdout or "").strip() == "active"
 
     def _unit_value(self, unit_name: str, prop: str) -> str:
         done = self._run(
@@ -609,7 +768,7 @@ class HandlerServeUnits:
     def _behind_clone(
         self, request: ModelServeUnitsRequest, entry: ModelUnitDeclaration
     ) -> bool:
-        """Whether the running unit started before the commit its serve clone's HEAD stands on, so it runs older code.
+        """Whether the running unit started before its serve clone's HEAD was committed or checked out, so it runs older code.
 
         A service that stays up never reloads what a merge brought into its clone, and the unit files did not change, so
         without this an install of an up-to-date unit restarted nothing (OMN-19998). A reading that cannot be made
@@ -634,14 +793,34 @@ class HandlerServeUnits:
             ]
         )
         stamp = (head.stdout or "").strip()
-        return int(stamp) if stamp.isdigit() else None
+        if not stamp.isdigit():
+            return None
+        # A checkout takes a commit after it was made, and a serve started in between runs the code before it.
+        moved = self._run(
+            [
+                "git",
+                "-C",
+                f"{request.serve_root}/omnimarket",
+                "reflog",
+                "show",
+                "-1",
+                "--date=unix",
+                "--format=%gd",
+                "HEAD",
+            ]
+        )
+        found = re.fullmatch(r"HEAD@\{(\d+)\}", (moved.stdout or "").strip())
+        return max(int(stamp), int(found.group(1))) if found else int(stamp)
 
     def _work_units(self, entry: ModelUnitDeclaration) -> bool:
-        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off."""
+        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off.
+
+        A reading that cannot be made counts as busy.
+        """
         pid = self._unit_value(entry.name, "MainPID")
-        if not pid.isdigit() or pid == "0":
+        if pid == "0":
             return False
-        return bool((self._run(["pgrep", "-P", pid]).stdout or "").strip())
+        return not pid.isdigit() or self._children(int(pid))
 
     # -- launchd (macOS host) -------------------------------------------------------------------
 
@@ -719,7 +898,11 @@ class HandlerServeUnits:
         return started is not None and stamp is not None and started < stamp
 
     def _children(self, pid: int) -> bool:
-        return bool((self._run(["pgrep", "-P", str(pid)]).stdout or "").strip())
+        """``pgrep`` exits 1 for no match; any other non-zero status is no reading, which counts as busy."""
+        done = self._run(["pgrep", "-P", str(pid)])
+        return done.returncode != 1 and (
+            done.returncode != 0 or bool((done.stdout or "").strip())
+        )
 
     def _write_launchd(
         self,
@@ -745,6 +928,10 @@ class HandlerServeUnits:
             wanted = plists[f"{label}.plist"].encode()
             pid = self._serve_pid(label)
             rewritten = not destination.is_file() or destination.read_bytes() != wanted
+            if rewritten and pid and self._children(pid):
+                held.append(label)
+                out += f"held: {label} runs lab work units and its property list differs; install again when idle\n"
+                continue
             if rewritten:
                 destination.write_bytes(wanted)
                 destination.chmod(0o644)

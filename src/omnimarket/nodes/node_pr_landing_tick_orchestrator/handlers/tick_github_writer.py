@@ -137,6 +137,8 @@ def plan_write(
         if facts.merge_queue:
             operation = EnumPrLandingGithubOperation.ENQUEUE
         fields["pr_node_id"] = facts.pr_node_id
+        fields["frozen_base_ref"] = facts.base_ref
+        fields["frozen_base_sha"] = facts.base_sha
     elif operation is EnumPrLandingGithubOperation.RERUN_RUNS:
         if not facts.failed_run_ids:
             return _refused(

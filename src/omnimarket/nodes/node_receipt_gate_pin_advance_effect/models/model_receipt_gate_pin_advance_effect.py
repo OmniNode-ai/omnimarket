@@ -104,6 +104,10 @@ class ModelReceiptGatePinAdvanceCompleted(BaseModel):
     results: tuple[ModelPinPrResult, ...] = ()
     unjudged: tuple[ModelPinUnjudged, ...] = ()
     detail: str = ""
+    private_callers_note: str = Field(
+        default="",
+        description="Why no private caller was advanced: the setting is absent.",
+    )
 
     @property
     def failed(self) -> tuple[ModelPinPrResult, ...]:

@@ -22,7 +22,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.geometry import Region
 from textual.strip import Strip
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style,
@@ -31,14 +31,33 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
-#: The tabs, in order. Settings has no tab: /settings, the palette and ? name it
-#: (amendment 7).
-SECTIONS = ("config", "model", "delegation", "dashboard", "docker")
+#: The box of a tab.
+_TOP_LEFT, _TOP_RIGHT, _LOW_LEFT, _LOW_RIGHT, _ACROSS, _DOWN = tuple(
+    tui_design().drawing.box_round
+)
+
+
+def sections() -> tuple[str, ...]:
+    """The tabs, in order, from tui_design.yaml, the only list of them (OMN-26689
+    AC1). Settings has no tab: /settings, the palette and ? name it (amendment 7)."""
+    return tuple(spec.id for spec in tui_design().tabs)
+
+
 #: Below this width a page is narrow.
 FULL_WIDTH = 100
 #: Columns the tab row leaves the account before the tabs give up their
 #: second space inside (operator design 2026-12-06).
 ACCOUNT_ROOM = 14
+
+
+def set_button_words(button: Button, words: str) -> None:
+    """Change the words of a button that is as wide as its words.
+
+    Textual's ``Button.label`` asks for a repaint only, not for a new layout. The button
+    then keeps the width of the words before, and longer words are cut off (OMN-19684).
+    """
+    button.label = words
+    button.refresh(layout=True)
 
 
 @dataclass(frozen=True)
@@ -109,7 +128,7 @@ class TabBar(Horizontal):
         self._open = open_section
 
     def compose(self) -> ComposeResult:
-        for name in SECTIONS:
+        for name in sections():
             open_one = " -open" if name == self._current else ""
             yield Static(id=f"tab-{name}", classes=f"dp-tab{open_one}")
         yield Static(id="tab-who")
@@ -117,7 +136,7 @@ class TabBar(Horizontal):
     def on_click(self, event: events.Click) -> None:
         clicked = event.widget.id if event.widget else None
         name = (clicked or "").removeprefix("tab-")
-        if name in SECTIONS:
+        if name in sections():
             event.stop()
             self._open(name)
 
@@ -134,11 +153,11 @@ class TabBar(Horizontal):
         used = 0
         # Two spaces inside each tab where the row has room, else one: the
         # padding goes before an icon does (operator design 2026-12-06).
-        roomy = sum(cell_len(tab_label(name)) + 6 for name in SECTIONS)
-        roomy += self.GAP * (len(SECTIONS) + 1)
+        roomy = sum(cell_len(tab_label(name)) + 6 for name in sections())
+        roomy += self.GAP * (len(sections()) + 1)
         # Down to none: the padding gives way before the icon field does, so
         # the account keeps its dot at 80 columns (W7).
-        snug = roomy - 2 * len(SECTIONS)  # one space inside each side
+        snug = roomy - 2 * len(sections())  # one space inside each side
         width = self.app.size.width
         if roomy + ACCOUNT_ROOM <= width:
             pad = "  "
@@ -146,7 +165,7 @@ class TabBar(Horizontal):
             pad = " "
         else:
             pad = ""
-        for at, name in enumerate(SECTIONS):
+        for at, name in enumerate(sections()):
             label = tab_label(name)
             here = name == self._current
             edge = style("primary" if here else "border")
@@ -156,8 +175,8 @@ class TabBar(Horizontal):
             fill = ""
             lead = " " * self.GAP if at == 0 else ""
             top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
-            top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
-            middle.append("\u2502", style=edge)
+            top.append(_TOP_LEFT + _ACROSS * len(inside) + _TOP_RIGHT, style=edge)
+            middle.append(_DOWN, style=edge)
             middle.append(pad, style=fill.strip())
             middle.append(
                 label,
@@ -168,8 +187,8 @@ class TabBar(Horizontal):
                 ),
             )
             middle.append(pad, style=fill.strip())
-            middle.append("\u2502", style=edge)
-            under.append("\u2570" + "\u2500" * len(inside) + "\u256f", style=edge)
+            middle.append(_DOWN, style=edge)
+            under.append(_LOW_LEFT + _ACROSS * len(inside) + _LOW_RIGHT, style=edge)
             for row in (top, middle, under):
                 row.append(" " * self.GAP)
             used += middle.cell_len

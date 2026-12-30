@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27855"
+title: "A lab proof must report the revision it tested before the lane can advance"
+summary: >-
+  A lab proof must supply the revision it tested. A missing or invalid revision on an
+  otherwise successful result must not inherit the revision the workflow requested.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27855-reported-proof-head"
+    statement: >-
+      Classify a successful proof using the reported head and action. Preserve the
+      existing failure classifications and let the reducer check the revision match.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a completed exit-zero lab result with an absent, null, empty or numeric head is unclassified even with a valid expected head and matching action -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute -q -k test_lab_proof_requires_a_reported_head"
+      - id: "AC2"
+        statement: "AC2: a successful result carrying a valid revision retains that exact revision and action id. Unsuccessful lab results preserve their existing failure classification -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute -q -k test_lab_work_unit_results_map_by_action_id_and_exit"
+      - id: "AC3"
+        statement: "AC3: integrated: an isolated lab run on the proposed head passes the classifier and in-memory lane-work orchestrator tests with no provider calls -- falsifier: on the isolated lab host, read back the assigned head, selected tests, exit code and result counts. Refuse missing evidence, a different head or any failure from uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute tests/integration/nodes/node_lane_work_orchestrator/test_inmemory_bus.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27855-proof-results"
+    description: >-
+      Check valid and invalid proof replies, failure classification and in-memory
+      orchestration at the checked-out revision. The separate lab check must also
+      pass before closeout.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute -k test_lab_proof_requires_a_reported_head
+          -q --no-cov -n 0 -p no:randomly
+        cwd: "."
+  - id: "dod-omn27855-integration-proof"
+    description: >-
+      Run both suites on an isolated lab host at the pushed head without provider calls.
+      Require a receipt naming that revision, the selected tests, a zero exit code and
+      passing result counts. Refuse missing, mismatched or failing evidence.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 OMNIBASE_PATH="${OMNI_HOME:?}"
+          PATH="${OMNI_HOME:?}/omnibase_infra/scripts:$PATH"
+          onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27855 --kind test --timeout 540 --
+          uv run --frozen pytest tests/unit/nodes/node_lane_work_event_classify_compute tests/integration/nodes/node_lane_work_orchestrator/test_inmemory_bus.py
+          -q --no-cov -n 0 -p no:randomly --color=no
+        cwd: "."

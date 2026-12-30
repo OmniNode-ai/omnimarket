@@ -121,6 +121,7 @@ class Rig:
         self.events = self.tmp / "state" / "token-rotations.jsonl"
         self.host = host
         self.tick_handler = HandlerClaudeTokenRotation(
+            login_board=None,
             pool=self.pool,
             token_file=self.token_file,
             marks_source=self.source,
@@ -284,7 +285,13 @@ def test_a_stale_revoked_mark_is_cleared_from_the_source(tmp_path: Path) -> None
         (ModelRotationMark(label="onexbot"),)
     )  # source: not revoked, no limit
     rig = Rig(tmp_path, source=source)
-    rig.revoke("onexbot")
+    # the local mark is a copy of one the source held, not a refusal this host saw
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks",
+            marks=(ModelRotationMark(label="onexbot", revoked=True),),
+        )
+    )
     status = rig.pool.handle(ModelClaudeTokenPoolRequest(operation="status"))
     assert status.revoked == ("onexbot",)
     rig.login("onexbot")

@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_pr_owner_verdict_compute
+version: "1.0.0"
+description: Maps one landing controller tick to one owner cell and one action cell per open PR
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_landing_pr_owner_verdict_compute: omnimarket.nodes.node_landing_pr_owner_verdict_compute
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: pure
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, landing, owner, verdict]
+node_role: compute
+pack: "routing"
+display_name: "Landing PR Owner Verdict Compute"

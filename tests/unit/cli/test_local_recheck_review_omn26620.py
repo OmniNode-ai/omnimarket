@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -56,8 +57,12 @@ def _fail(state: Path, backend: str, at: datetime) -> None:
 
 
 @pytest.fixture
-def trickle() -> Iterator[str]:
-    """A valid list naming A, sent a byte a second for five seconds."""
+def trickle() -> Iterator[SimpleNamespace]:
+    """A valid list naming A, sent a byte a second for five seconds.
+
+    ``finished`` holds an item once the whole list has been sent.
+    """
+    finished: list[bool] = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -71,6 +76,7 @@ def trickle() -> Iterator[str]:
                     self.wfile.flush()
                     time.sleep(1)
                 self.wfile.write(body)
+                finished.append(True)
             except OSError:
                 return
 
@@ -81,18 +87,25 @@ def trickle() -> Iterator[str]:
     http.daemon_threads = True
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:
-        yield f"http://127.0.0.1:{http.server_address[1]}"
+        yield SimpleNamespace(
+            url=f"http://127.0.0.1:{http.server_address[1]}", finished=finished
+        )
     finally:
         http.shutdown()
         http.server_close()
 
 
-def test_the_limit_is_for_the_whole_answer(state: Path, trickle: str) -> None:
-    """R1."""
-    _declare(state, trickle, failed_at=_STALE)
-    started = time.monotonic()
+def test_the_limit_is_for_the_whole_answer(
+    state: Path, trickle: SimpleNamespace
+) -> None:
+    """R1. The answer is given while the server is still trickling its list.
+
+    The server's own progress is the clock, so a stalled runner moves both: a
+    fixed second count failed here at 4.3 seconds under load with the limit kept.
+    """
+    _declare(state, trickle.url, failed_at=_STALE)
     assert _check(_NOW) == [(_A, False)]
-    assert time.monotonic() - started < 3.8
+    assert trickle.finished == []
     assert _record(state)["status"] == "failed"
 
 

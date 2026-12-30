@@ -114,9 +114,14 @@ class FakeRunner:
     """A runner that records the command and the script it was given and returns a canned answer."""
 
     def __init__(
-        self, stdout: str = "", returncode: int = 0, raises: Exception | None = None
+        self,
+        stdout: str = "",
+        returncode: int = 0,
+        raises: Exception | None = None,
+        stderr: bytes = b"",
     ) -> None:
         self.stdout = stdout
+        self.stderr = stderr
         self.returncode = returncode
         self.raises = raises
         self.calls: list[tuple[list[str], str, int]] = []
@@ -128,5 +133,5 @@ class FakeRunner:
         if self.raises is not None:
             raise self.raises
         return subprocess.CompletedProcess(
-            list(argv), self.returncode, self.stdout.encode(), b""
+            list(argv), self.returncode, self.stdout.encode(), self.stderr
         )

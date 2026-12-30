@@ -1,0 +1,22 @@
+name: node_approved_folder_write_guard_compute
+version: "1.0.0"
+description: Refuses an agent file write outside the approved folders read from the settings store
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_approved_folder_write_guard_compute: omnimarket.nodes.node_approved_folder_write_guard_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: pure
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, guard, settings]
+node_role: compute
+pack: data
+display_name: Approved Folder Write Guard

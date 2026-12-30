@@ -27,6 +27,7 @@ from omnimarket.handlers.overlay_store.reader_store import (
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 from omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay import (
     ModelTicketHandEditAlarmOverlay,
@@ -44,7 +45,7 @@ def env_store(environ: Mapping[str, str] | None = None) -> ProtocolOverlayStore 
     env = os.environ if environ is None else environ
     if not env.get(KIND_INPUT, "").strip():
         return None
-    return build_overlay_store(env)
+    return build_overlay_store(env, fetch_secrets=environ_secrets(env))
 
 
 def _stored_document(store: ProtocolOverlayStore) -> dict[str, object]:

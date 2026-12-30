@@ -5,13 +5,17 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftOpenItem,
     ModelDriftState,
+    ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
+    ModelSilentHostRead,
 )
 
 
@@ -24,6 +28,13 @@ class InMemoryDriftOpenItems:
         return ModelDriftState(host=self.host, items=self.items)
 
 
+class NullSilentHosts:
+    """Reads no fleet record: the backends with no record to read name no silent host."""
+
+    def read(self, own_host: str, now: datetime) -> ModelSilentHostRead:
+        return ModelSilentHostRead()
+
+
 class InMemoryLiveLanes:
     def __init__(
         self,
@@ -32,12 +43,27 @@ class InMemoryLiveLanes:
     ) -> None:
         self.covered_causes = covered_causes
         self.covered_lanes = covered_lanes
+        self.stopped_blockers: dict[str, str] = {}
+        self.unread_causes: tuple[str, ...] = ()
+        self.lane_ends: dict[str, ModelLaneEnd] = {}
         self.asked: list[tuple[str, ...]] = []
 
-    def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
+    def read(
+        self,
+        cause_keys: tuple[str, ...],
+        recorded_lanes: Mapping[str, str] | None = None,
+    ) -> ModelLiveLanes:
         self.asked.append(cause_keys)
         return ModelLiveLanes(
-            covered_causes=self.covered_causes, covered_lanes=self.covered_lanes
+            covered_causes=self.covered_causes,
+            covered_lanes=self.covered_lanes,
+            stopped_blockers=dict(self.stopped_blockers),
+            unread_causes=self.unread_causes,
+            lane_ends={
+                cause: end
+                for cause, end in self.lane_ends.items()
+                if cause in (recorded_lanes or {})
+            },
         )
 
 
@@ -62,8 +88,17 @@ class InMemoryBriefPreparer:
         self.briefs: dict[str, str] = {}
         self.stamped: set[str] = set()
         self.refuse: str | None = None
+        #: The budget each ``prepare`` call was given, in call order.
+        self.budgets: list[float | None] = []
+        #: Called after each ``prepare`` (a test advances its clock here).
+        self.on_prepare: Callable[[], None] | None = None
 
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
+        self.budgets.append(budget_seconds)
+        if self.on_prepare is not None:
+            self.on_prepare()
         self.briefs[name] = text
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self.refuse is not None:
@@ -114,4 +149,22 @@ __all__ = [
     "InMemoryDriftOpenItems",
     "InMemoryLanePlacer",
     "InMemoryLiveLanes",
+    "NullSilentHosts",
 ]
+
+
+class NullParkNotice:
+    """No notice sink wired: a parked cause is recorded and reported in the result only."""
+
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        return None
+
+
+class InMemoryParkNotice:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, tuple[str, ...]]] = []
+        self.reasons: list[str] = []
+
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        self.sent.append((cause_key, names))
+        self.reasons.append(reason)

@@ -13,6 +13,9 @@ off, then the dashboard, then onex and uv, then the PATH line); settings or
 login removed without --all, or kept with it; --dry-run removing anything or
 listing something other than what would go; the question skipped, or asked
 twice; an install made before the record existed losing its uv.
+
+Amended 2026-12-25 (OMN-26620 AC235): the installer can add Tab for onex's commands. Left
+behind, every new terminal would read it for a command that is gone.
 """
 
 from __future__ import annotations
@@ -26,6 +29,9 @@ import pytest
 from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_onex_uninstall_effect import cli as uninstall_cli
+from omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall import (
+    HandlerOnexUninstall,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -33,6 +39,8 @@ VERSION = "0.0.4"
 SETTINGS = {"config.yaml": b"theme: dark\n", "credentials.json": b'{"x": 1}\n'}
 START = "# >>> onex installer >>>"
 END = "# <<< onex installer <<<"
+TAB_START = "# >>> onex completion >>>"
+TAB_END = "# <<< onex completion <<<"
 OWN = '# my own\nexport PATH="$HOME/.local/bin:$PATH"\nexport FOO=1\n'
 
 _FAKE_UV = """#!{python}
@@ -115,6 +123,7 @@ class Machine:
         monkeypatch.setenv("PATH", str(self.path))
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
         monkeypatch.setattr(uninstall_cli, "_a_person_is_there", lambda: True)
 
     @staticmethod
@@ -259,6 +268,135 @@ def test_onex_uninstall_leaves_what_it_did_not_install(machine: Machine) -> None
     assert not machine.env.exists()
     assert (machine.path / "uv").exists()
     assert machine.rc.read_text() == OWN
+
+
+@pytest.mark.parametrize("args", [(), ("--all",)], ids=["", "--all"])
+def test_ac235_what_the_installer_added_for_tab_goes_with_onex(
+    machine: Machine, args: tuple[str, ...]
+) -> None:
+    script = machine.onex_home / "completion.zsh"
+    script.write_text("#compdef onex\n")
+    fish = machine.home / ".config/fish/completions/onex.fish"
+    fish.parent.mkdir(parents=True)
+    fish.write_text("# Tab finishes onex's commands in fish. To set it up, run:\n")
+    added = f'{TAB_START}\nif [ -f "{script}" ]; then . "{script}"; fi\n{TAB_END}\n'
+    machine.rc.write_text(f"{machine.rc.read_text()}\n{added}")
+    listed = machine.run("--dry-run")
+    assert "Tab for onex commands ~/.zshrc" in _screen(listed.output), listed.output
+    assert script.exists()
+    assert added in machine.rc.read_text()
+    result = machine.run("-y", *args)
+    assert result.exit_code == 0, result.output
+    assert machine.rc.read_text() == OWN
+    assert not script.exists()
+    assert not fish.exists()
+
+
+def test_ac235_what_a_person_wrote_for_tab_stays(machine: Machine) -> None:
+    own = OWN + "source ~/.onex.zsh\n"
+    machine.rc.write_text(own)
+    fish = machine.home / ".config/fish/completions/onex.fish"
+    fish.parent.mkdir(parents=True)
+    fish.write_text("complete -c onex -a mine\n")
+    assert "Tab for" not in machine.run("--dry-run").output
+    assert machine.run("-y").exit_code == 0
+    assert machine.rc.read_text() == own
+    assert fish.exists()
+
+
+def test_onex_uninstall_removes_the_path_line_last(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC34's order ends with the PATH line: when it goes, delegation is off, the
+    dashboard is stopped, and onex and the uv the installer added are gone."""
+    machine.dashboard_running()
+    seen: dict[str, object] = {}
+    remove = HandlerOnexUninstall._remove_lines
+
+    def watched(path: Path, start: str, end: str) -> None:
+        seen.update(
+            line=START in path.read_text(),
+            onex=machine.env.exists(),
+            uv=machine.private_uv.exists(),
+            events=machine.events(),
+        )
+        remove(path, start, end)
+
+    monkeypatch.setattr(HandlerOnexUninstall, "_remove_lines", staticmethod(watched))
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert seen["line"] is True, seen
+    assert (seen["onex"], seen["uv"]) == (False, False), seen
+    events = seen["events"]
+    assert isinstance(events, list), seen
+    for step in (
+        "onex delegation off --json",
+        "onex dashboard stop",
+        "uv tool uninstall omninode-onex",
+    ):
+        assert step in events, seen
+    assert machine.rc.read_text() == OWN
+
+
+def test_onex_uninstall_leaves_a_python_it_did_not_install(machine: Machine) -> None:
+    """AC34: never a Python it did not install, with --all too: the Python uv
+    manages for the person and a Python on PATH both stay."""
+    managed = (
+        machine.home
+        / ".local/share/uv/python/cpython-3.12.8-linux-x86_64-gnu/bin/python3.12"
+    )
+    managed.parent.mkdir(parents=True)
+    managed.write_text("#!/bin/sh\nexit 0\n")
+    on_path = machine.path / "python3"
+    on_path.write_text("#!/bin/sh\nexit 0\n")
+    on_path.chmod(0o755)
+    result = machine.run("--all", "-y")
+    assert result.exit_code == 0, result.output
+    assert not machine.env.exists()
+    assert managed.exists()
+    assert on_path.exists()
+
+
+def _pip_onex(home: Path) -> Path:
+    """An onex installed with pip into a folder of its own, as the falsifier's control."""
+    venv = home / "venvs" / "tools"
+    info = venv / "lib/python3.12/site-packages" / "omninode_onex-0.0.3.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Name: omninode-onex\nVersion: 0.0.3\n")
+    (info / "INSTALLER").write_text("pip\n")
+    launcher = venv / "bin" / "onex"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o755)
+    return venv
+
+
+def test_onex_uninstall_leaves_a_pip_installed_onex(machine: Machine) -> None:
+    """AC34's falsifier: a pip-installed onex and a hand-written PATH line are
+    controls that must stay while the installer's onex goes."""
+    venv = _pip_onex(machine.home)
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert not machine.env.exists()
+    assert (venv / "bin" / "onex").exists()
+    assert (
+        venv / "lib/python3.12/site-packages/omninode_onex-0.0.3.dist-info"
+    ).exists()
+    assert machine.rc.read_text() == OWN
+
+
+def test_onex_uninstall_refuses_to_remove_a_pip_installed_onex(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC34: run from a pip-installed onex, onex uninstall removes nothing."""
+    venv = _pip_onex(machine.home)
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    result = machine.run("-y")
+    assert result.exit_code == 1, result.output
+    assert "was not installed by the onex installer" in result.output
+    assert machine.events() == []
+    assert (venv / "bin" / "onex").exists()
+    assert machine.untouched()
 
 
 @pytest.mark.parametrize("receipt", [None, '{ name = "omnibase-core" }'])

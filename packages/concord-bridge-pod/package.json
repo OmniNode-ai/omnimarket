@@ -1,0 +1,8 @@
+{
+  "name": "concord-bridge-pod",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "The one module of the Concord bridge that runs in Node inside the pod: it calls the installed Concord package's exported functions."
+}

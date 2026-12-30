@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from omnimarket.models.model_work_ledger_reader import (
     EnumReaderEventKind,
+    EnumReaderStatus,
     ModelReaderResult,
 )
 
@@ -84,11 +85,18 @@ class ModelRowsLoaderResult(BaseModel):
     row_count: int
     fallback_count: int
     event: ModelRowsLoaderEvent | None = None
+    # The reader node's own status and reason, set only on an unreadable answer the node did not
+    # answer ok (OMN-27785): ``reason`` alone does not say why nothing was read.
+    node_status: EnumReaderStatus | None = None
+    node_reason: str | None = None
 
     def log_line(self) -> str:
         """One machine-readable line; a file answer carries ``source=file-fallback``."""
-        return (
+        line = (
             f"ROWS-LOADER reader={self.reader} status={self.status.value} "
             f"source={self.source.value} reason={self.reason} rows={self.row_count} "
             f"fallback_count={self.fallback_count}"
         )
+        if self.node_status is None:
+            return line
+        return f"{line} node_status={self.node_status.value} node_reason={self.node_reason}"

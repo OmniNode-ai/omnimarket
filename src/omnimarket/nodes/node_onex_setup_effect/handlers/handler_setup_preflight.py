@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Check supported client platforms; capability owners check their own effects."""
+"""Check client platforms and cloud gateway reachability."""
 
 from __future__ import annotations
 
+import logging
 import platform
 import shutil
 from collections.abc import Callable
@@ -167,3 +168,25 @@ class HandlerSetupPreflight:
 
     def apply(self, plan: ModelSetupPlan) -> None:
         raise ValueError("Resolve the preflight observation before provisioning")
+
+
+_LOG = logging.getLogger(__name__)
+
+#: Seconds to wait for a gateway's health answer; prod took up to 4s on 2026-12-15.
+_GATEWAY_WAIT = 8.0
+
+
+def gateway_answers(gateway: str) -> bool:
+    """Whether ``gateway``'s health address answers 200; any failure is False."""
+    import httpx
+
+    try:
+        response = httpx.get(
+            f"{gateway.rstrip('/')}/health",
+            timeout=_GATEWAY_WAIT,
+            follow_redirects=False,
+        )
+    except Exception as error:
+        _LOG.info("the cloud gateway did not answer: %r", error)
+        return False
+    return response.status_code == 200

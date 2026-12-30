@@ -70,6 +70,7 @@ import re
 import tokenize
 import typing as t
 from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 from io import BytesIO
 
 import yaml
@@ -78,7 +79,6 @@ from omnimarket.delegation.content_grounding import (
     evaluate_criteria_covered,
     evaluate_entry_cites_evidence,
     evaluate_name_resolution,
-    evaluate_numeric_grounding,
     evaluate_required_input_content,
     resolve_claim_grounding_policy,
     resolve_evidence_comment_policy,
@@ -108,6 +108,10 @@ from omnimarket.delegation.reasoning_preamble import (
     segment_reasoning_preamble,
 )
 from omnimarket.delegation.response_contract_conformance import (
+    ResponseAmbiguityError,
+    parse_json_refusing_duplicate_keys,
+)
+from omnimarket.delegation.response_contract_conformance import (
     locate_schema_conforming_json as _schema_conforming_json_in,
 )
 from omnimarket.delegation.response_contract_conformance import (
@@ -135,16 +139,20 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
     SCORE_SOURCE_DETERMINISTIC_ACCEPTANCE,
     SHAPE_REFUSED_VERDICT_PREFIX,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_numbers_grounded import (
+    NUMBERS_GROUNDED,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
-    _MARKDOWN_FENCE_RE,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
+    _class_methods_body,
     _compiles_without_errors_is_evaluable,
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
     _extract_fenced_code_blocks_with_lang,
+    _fenced_code_blocks,
     _is_json_edit_artifact,
     _is_search_replace_artifact,
     _python_tree_is_code_artifact,
@@ -168,6 +176,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_ch
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
     check_claims_grounded as _check_claims_grounded,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    refuse_unanswered_cause as _refuse_unanswered_cause,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voice_check import (
     check_operator_voice,
     operator_voice_check_name,
@@ -177,7 +188,14 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
     prompt_requested_artifact_language,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    SENTENCE_LIMIT_WORDS,
+    first_whole_answer_match,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    sentence_limit as _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
@@ -230,12 +248,13 @@ _REFUSAL_PHRASES: tuple[str, ...] = (
     "i won't",
     "i am unable",
     "i'm unable",
-    "this is not something",
-    "that is not something",
+    "is not something",
     "i don't have the ability",
     "i do not have the ability",
     "cannot assist",
     "can't assist",
+    # OMN-27471: a decline that asks for the user's files is a refusal.
+    "need the user files",
 )
 
 # Ultra-short response word threshold for the refusal pre-pass (OMN-13409).
@@ -748,7 +767,7 @@ def _check_code_artifact_present(
         return "TASK_MISMATCH: code_generation response contains no code artifact"
 
     try:
-        tree = ast.parse(_strip_markdown_code_fence(stripped))
+        tree = ast.parse(_strip_markdown_code_fence(content))
     except SyntaxError:
         return "TASK_MISMATCH: code_generation response contains no code artifact"
     if _python_tree_is_code_artifact(tree, task_prompt=task_prompt):
@@ -783,8 +802,6 @@ def _is_declared_literal_answer(content: str) -> bool:
     quotes, and a quoted filler word is still filler.
     """
     candidate = _strip_markdown_code_fence(content.strip()).strip()
-    if not candidate:
-        return False
     try:
         value = ast.literal_eval(candidate)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -1213,13 +1230,12 @@ def _check_final_artifact_only(content: str) -> str | None:
     two blocks, one short label line (OMN-21258: ``**Usage:**`` above a usage
     example) is a caption and is allowed; anything longer is prose.
     """
-    fences = list(_MARKDOWN_FENCE_RE.finditer(content))
+    fences = _fenced_code_blocks(content)
     if not fences:
         return None
-    outside = [content[: fences[0].start()], content[fences[-1].end() :]]
+    outside = [content[: fences[0][0]], content[fences[-1][1] :]]
     gaps = [
-        content[before.end() : after.start()]
-        for before, after in itertools.pairwise(fences)
+        content[before[1] : after[0]] for before, after in itertools.pairwise(fences)
     ]
     outside.extend(gap for gap in gaps if not _is_caption(gap))
     if any(text.strip() for text in outside):
@@ -1489,42 +1505,6 @@ def _check_exactly_two_sentences(content: str) -> str | None:
 # answer to "at most 4" and a 6-sentence answer to "at most 5") were faithful, so
 # no grounding check could see them; only a count can.
 _SENTENCE_LIMIT_CHECK = "within_sentence_limit"
-_SENTENCE_LIMIT_WORDS: dict[str, int] = {
-    word: value
-    for value, word in enumerate(
-        (
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-        ),
-        start=1,
-    )
-}
-_SENTENCE_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
-    r"\s+sentences?\b",
-    re.IGNORECASE,
-)
-
-
-def _sentence_limit(prompt: str | None) -> int | None:
-    """The first "at most N sentences" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _SENTENCE_LIMIT_RE.search(prompt)
-    if match is None:
-        return None
-    raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_sentence_limit(
@@ -1554,21 +1534,19 @@ def _check_within_sentence_limit(
 # words per sentence") is a different rule and is not read as a total.
 _WORD_LIMIT_CHECK = "within_word_limit"
 _WORD_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
+    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
     r"\s+words?\b(?!\s+(?:per|a|each|every)\b)",
     re.IGNORECASE,
 )
 
 
 def _word_limit(prompt: str | None) -> int | None:
-    """The first "at most N words" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _WORD_LIMIT_RE.search(prompt)
+    """The first "at most N words" limit the prompt sets on the whole answer."""
+    match = first_whole_answer_match(_WORD_LIMIT_RE, prompt or "")
     if match is None:
         return None
     raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
+    return int(raw) if raw.isdigit() else SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_word_limit(
@@ -2043,7 +2021,7 @@ def _evaluate_deterministic_checks(
             # grounding source it is SKIPPED -- recorded, excluded from the
             # fraction, never a pass.
             names_verdict = evaluate_name_resolution(
-                content=content,
+                content=_class_methods_body("", content),
                 grounding_source=grounding_source,
                 policy=resolve_name_resolution_policy(),
             )
@@ -2279,43 +2257,6 @@ def _claim_grounding_check_name() -> str:
     return resolve_claim_grounding_policy().check_name
 
 
-def _check_numbers_grounded(
-    content: str,
-    grounding_source: str | None,
-) -> tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]]:
-    """Run the contract-declared number-grounding check (OMN-19529).
-
-    Returns ``(failure_reason_or_None, evaluated, ungrounded)``. The ungrounded
-    numbers are carried as ``ModelUngroundedIdentifier`` rows of class
-    ``number`` so they reach the result's existing ``ungrounded_identifiers``
-    field -- no new wire key -- rendered ``number:9 (Nine)``.
-    """
-    verdict = evaluate_numeric_grounding(
-        content=content,
-        grounding_source=grounding_source,
-        policy=resolve_numeric_grounding_policy(),
-    )
-    if not verdict.evaluated:
-        return None, False, ()
-    rows = tuple(
-        ModelUngroundedIdentifier(
-            class_name="number",
-            identifier=item.rendered(),
-            looked_up_as=item.value,
-        )
-        for item in verdict.ungrounded
-    )
-    if not rows:
-        return None, True, ()
-    rendered = ", ".join(item.rendered() for item in verdict.ungrounded)
-    reason = (
-        f"{_UNGROUNDED_PREFIX}: {len(rows)} number(s) stated by the response "
-        f"occur nowhere in the grounding source and are not marked unverified: "
-        f"{rendered}"
-    )
-    return reason, True, rows
-
-
 def _unresolved_names_failure_reason(unresolved: tuple[str, ...]) -> str | None:
     """OMN-19529: the names_resolve verdict as a failure reason, or None."""
     if not unresolved:
@@ -2350,6 +2291,7 @@ def _evaluate_heuristic_checks(
     dod_heuristic: tuple[str, ...],
     *,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
 ) -> tuple[
     list[str],
     list[str],
@@ -2401,9 +2343,21 @@ def _evaluate_heuristic_checks(
 
     known_checks = set(_HEURISTIC_SIMPLE_CHECKS) | set(_HEURISTIC_CONTAINS_ANY_CHECKS)
     grounding_check = _identifier_grounding_check_name()
-    numbers_check = _numeric_grounding_check_name()
-    claims_check = _claim_grounding_check_name()
-    causes_check = _cause_grounding_check_name()
+    row_checks: dict[
+        str,
+        Callable[
+            [str, str | None],
+            tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]],
+        ],
+    ] = {
+        _claim_grounding_check_name(): _check_claims_grounded,
+        _cause_grounding_check_name(): _check_causes_grounded,
+        # OMN-28676: the only check that sees the files. The others read rules for
+        # the answer out of the grounding source, and a file states none.
+        _numeric_grounding_check_name(): partial(
+            NUMBERS_GROUNDED.handle, files_read=files_read
+        ),
+    }
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2451,36 +2405,12 @@ def _evaluate_heuristic_checks(
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
-        if check == claims_check:
-            reason, evaluated, claim_rows = _check_claims_grounded(
-                content, grounding_source
-            )
+        if check in row_checks:
+            reason, evaluated, rows = row_checks[check](content, grounding_source)
             if not evaluated:
                 skipped_heuristic.append(check)
                 continue
-            ungrounded = ungrounded + claim_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == causes_check:
-            reason, evaluated, cause_rows = _check_causes_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + cause_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == numbers_check:
-            reason, evaluated, number_rows = _check_numbers_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + number_rows
+            ungrounded = ungrounded + rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -2580,6 +2510,7 @@ def _run_contract_checks(
     dod_heuristic: tuple[str, ...],
     *,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     require_executed_tests: bool = False,
     untested_code_class: bool = False,
@@ -2614,7 +2545,10 @@ def _run_contract_checks(
         skipped_heuristic,
         ungrounded,
     ) = _evaluate_heuristic_checks(
-        content, dod_heuristic, grounding_source=grounding_source
+        content,
+        dod_heuristic,
+        grounding_source=grounding_source,
+        files_read=files_read,
     )
     det_failures.extend(extra_det_failures)
     evaluations = det_evaluations + evaluations
@@ -2634,27 +2568,31 @@ def _run_contract_checks(
 # heuristic prefixes (REFUSAL/MALFORMED/WEAK_OUTPUT/TASK_MISMATCH) so a
 # schema-validation failure is unambiguously attributable to the declared
 # contract, not to a keyword heuristic that was bypassed for this request.
+def _deterministic_fail(
+    gate_input: ModelQualityGateInput, *reasons: str
+) -> ModelQualityGateResult:
+    """A fail_deterministic result carrying ``reasons`` (OMN-27778)."""
+    return ModelQualityGateResult(
+        correlation_id=gate_input.correlation_id,
+        passed=False,
+        fail_category="fail_deterministic",
+        quality_score=0.0,
+        failure_reasons=tuple(reasons),
+        fallback_recommended=True,
+    )
+
+
 def _evaluate_response_contract(
     gate_input: ModelQualityGateInput, response_contract: dict[str, object]
 ) -> ModelQualityGateResult:
-    """Structural schema validation REPLACES the keyword-heuristic DoD (OMN-15193).
+    """Validate the extracted answer against the caller's schema (OMN-15193).
 
-    When a caller declares a ``response_contract`` (a JSON Schema describing the
-    expected response shape), the gate validates the raw response against that
-    schema instead of running the task-class keyword heuristics (the retired
-    ``sub_tasks_verified`` substring matching, ``no_refusal`` phrase matching).
-    Schema validation subsumes what those heuristics were actually checking for
-    -- empty/malformed/truncated/wrong-shape output all fail schema validation
-    with a specific per-violation reason -- without false-positiving on
-    legitimate prose that happens to contain a refusal-adjacent substring (e.g.
-    a ``rationale`` field containing the words "i cannot" as part of a coherent
-    explanation, not an actual refusal).
+    A response contract replaces keyword heuristics. For example, a literal
+    "I cannot" in a rationale is not evidence of a refusal. The surrounding
+    gate still enforces execution and input-content checks where applicable.
 
-    This is a HARD REPLACEMENT for this request: ``dod_deterministic`` /
-    ``dod_heuristic`` / ``acceptance_criteria`` / the LLM-judge combine are not
-    consulted at all when a contract is declared -- the schema is the sole
-    acceptance authority for shape. The calling branch separately retains
-    declared input-content obligations over the extracted deliverable.
+    The caller may already have supplied one extracted JSON span. Check that
+    span for nested alternatives before reporting success (OMN-27778).
     """
     deliverable_contract = resolve_deliverable_contract(response_contract)
     extraction = extract_deliverable(
@@ -2672,31 +2610,19 @@ def _evaluate_response_contract(
             or evidence.deliverable_sha256
             != hashlib.sha256(content.encode()).hexdigest()
         ):
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
-                    "DELIVERABLE_EVIDENCE_MISMATCH: cleaned content does not match "
-                    "the declared extraction evidence",
-                    # A refused extraction withholds the deliverable while the
-                    # gate grades raw content. Keep its label diagnostics too.
-                    *extraction.contract_failure_reasons,
-                ),
-                fallback_recommended=True,
+            return _deterministic_fail(
+                gate_input,
+                "DELIVERABLE_EVIDENCE_MISMATCH: cleaned content does not match "
+                "the declared extraction evidence",
+                # A refused extraction withholds the deliverable while the
+                # gate grades raw content. Keep its label diagnostics too.
+                *extraction.contract_failure_reasons,
             )
         if deliverable_contract.output_shape.value != "json":
             if not content.strip():
-                return ModelQualityGateResult(
-                    correlation_id=gate_input.correlation_id,
-                    passed=False,
-                    fail_category="fail_deterministic",
-                    quality_score=0.0,
-                    failure_reasons=(
-                        "MALFORMED: empty response fails text deliverable validation",
-                    ),
-                    fallback_recommended=True,
+                return _deterministic_fail(
+                    gate_input,
+                    "MALFORMED: empty response fails text deliverable validation",
                 )
             return ModelQualityGateResult(
                 correlation_id=gate_input.correlation_id,
@@ -2711,17 +2637,11 @@ def _evaluate_response_contract(
         and extraction.refusal
         is not EnumDeliverableExtractionRefusal.NO_SCHEMA_CONFORMING_JSON
     ):
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=(
-                f"DELIVERABLE_EXTRACTION: {extraction.refusal.value}; "
-                f"preamble_chars={extraction.preamble_chars}; "
-                f"raw_chars={extraction.raw_chars}",
-            ),
-            fallback_recommended=True,
+        return _deterministic_fail(
+            gate_input,
+            f"DELIVERABLE_EXTRACTION: {extraction.refusal.value}; "
+            f"preamble_chars={extraction.preamble_chars}; "
+            f"raw_chars={extraction.raw_chars}",
         )
     content = (
         gate_input.llm_response_content
@@ -2731,15 +2651,9 @@ def _evaluate_response_contract(
     )
     if deliverable_contract.output_shape.value != "json":
         if not content.strip():
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
-                    "MALFORMED: empty response fails text deliverable validation",
-                ),
-                fallback_recommended=True,
+            return _deterministic_fail(
+                gate_input,
+                "MALFORMED: empty response fails text deliverable validation",
             )
         return ModelQualityGateResult(
             correlation_id=gate_input.correlation_id,
@@ -2763,38 +2677,34 @@ def _evaluate_response_contract(
     # byte-unchanged by the helper.
     content = _strip_markdown_code_fence(content).strip()
     if not content:
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=(
-                "MALFORMED: empty response fails response_contract validation",
-            ),
-            fallback_recommended=True,
+        return _deterministic_fail(
+            gate_input, "MALFORMED: empty response fails response_contract validation"
         )
 
     embedded = False
     try:
-        candidate = json.loads(content)
-    except json.JSONDecodeError as exc:
-        # OMN-7942/OMN-18278: the answer may sit behind an untagged reasoning
-        # preamble no boundary rule claims. Search for a JSON value that
-        # satisfies the declared schema before refusing.
-        located = _schema_conforming_json_in(content, response_contract)
-        if located is None:
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
+        try:
+            candidate = parse_json_refusing_duplicate_keys(
+                content,
+                lambda value: not _schema_violation_reasons(value, response_contract),
+            )
+        except json.JSONDecodeError as exc:
+            # OMN-7942/OMN-18278: the answer may sit behind an untagged
+            # reasoning preamble; search for a value that satisfies the schema.
+            located = _schema_conforming_json_in(content, response_contract)
+            if located is None:
+                return _deterministic_fail(
+                    gate_input,
                     f"MALFORMED: response is not valid JSON: {exc.msg}; and no "
                     "JSON value embedded in the response parses either",
-                ),
-                fallback_recommended=True,
-            )
-        candidate, embedded = located
+                )
+            candidate, embedded = located
+    except ResponseAmbiguityError as ambiguity:
+        return _deterministic_fail(
+            gate_input,
+            f"AMBIGUOUS_RESPONSE: {ambiguity.kind.value} in the graded span; "
+            f"span={ambiguity.span!r}",
+        )
 
     reasons = _schema_violation_reasons(candidate, response_contract)
     if reasons:
@@ -2807,14 +2717,7 @@ def _evaluate_response_contract(
                 "NOTE: graded a JSON value embedded in a longer response; the "
                 "model emitted text around it",
             ]
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=tuple(reasons),
-            fallback_recommended=True,
-        )
+        return _deterministic_fail(gate_input, *reasons)
 
     return ModelQualityGateResult(
         correlation_id=gate_input.correlation_id,
@@ -3243,7 +3146,10 @@ def _deliverable_locatable_without_a_boundary(
     """
     if response_contract is None:
         return False
-    return _schema_conforming_json_in(content, response_contract) is not None
+    try:
+        return _schema_conforming_json_in(content, response_contract) is not None
+    except ResponseAmbiguityError:
+        return True
 
 
 def _unresolved_preamble_result(
@@ -3446,6 +3352,7 @@ def delta(
     judge_verdict: EnumDelegationJudgeVerdict | None = None,
     response_contract: dict[str, object] | None = None,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.ABSENT,
     reasoning_stripped_chars: int = 0,
@@ -3487,6 +3394,9 @@ def delta(
     response. An empty answer with tokens spent is a spent output budget (the
     model reasoned and never answered) and climbs as ``WEAK_OUTPUT``; the default
     ``0`` is the record that no figure reached this evaluation.
+
+    OMN-28676. ``files_read`` is the text of each file the model was shown while
+    it answered. Only ``numbers_grounded`` reads it.
     """
     if grounding_source is None:
         # OMN-19529: the bus path's gate input may carry the delegated prompt
@@ -3573,8 +3483,12 @@ def delta(
             judge_verdict=judge_verdict,
             response_contract=response_contract,
             grounding_source=grounding_source,
+            files_read=files_read,
             named_test_run=named_test_run,
             named_tests_requested=named_tests_requested,
+        )
+        result = _refuse_unanswered_cause(
+            result, segmented_input.llm_response_content, grounding_source
         )
     return result.model_copy(
         update={
@@ -3592,6 +3506,7 @@ def _delta_over_answer_segment(
     judge_verdict: EnumDelegationJudgeVerdict | None = None,
     response_contract: dict[str, object] | None = None,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     named_tests_requested: bool = False,
 ) -> ModelQualityGateResult:
@@ -3658,6 +3573,9 @@ def _delta_over_answer_segment(
             that check UNEVALUATED: it is named in ``skipped_checks`` and
             excluded from the scored total, never counted as a pass. Every
             other path is byte-identical to pre-OMN-18297 behaviour.
+        files_read: The text of each file the model was shown (OMN-28676). Its
+            numbers count as given in ``numbers_grounded``; no other check
+            sees it.
         named_test_run: Optional outcome of named tests run upstream against the
             delegated code. ``None`` leaves ``passes_existing_tests`` skipped,
             excluded from the scored total, and never counted as a pass -- or,
@@ -3736,6 +3654,7 @@ def _delta_over_answer_segment(
         dod_deterministic,
         dod_heuristic,
         grounding_source=grounding_source,
+        files_read=files_read,
         named_test_run=named_test_run,
         # OMN-21077: a code class is judged by tests run against its answer.
         # OMN-17427: refused for a missing run only when tests were named; a

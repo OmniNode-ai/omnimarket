@@ -11,13 +11,13 @@ from typing import Any
 
 import yaml
 
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallDeclared,
     ModelHookInstallEmissionRequest,
     ModelHookInstallObservedEvent,
     ModelHookInstallRequiredKind,
 )
-from omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission import (
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
     Actor,
 )
 

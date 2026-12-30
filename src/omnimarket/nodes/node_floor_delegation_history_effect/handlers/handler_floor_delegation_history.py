@@ -16,8 +16,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
@@ -69,16 +72,18 @@ def load_runtime(
     contract_path: Path = OWN_CONTRACT,
     environ: Mapping[str, str] | None = None,
     overlay: ModelHistoryOverlay | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelHistoryRuntime:
-    """The contract's runtime block with the deployment overlay; a node with no overlay refuses by name."""
+    """The contract's runtime block with the deployment overlay; a node whose settings store holds no record refuses by name."""
     raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     contract = ModelHistoryContractRuntime.model_validate(raw["runtime"])
-    declared = load_structured_overlay(
+    declared = load_store_setting(
         contract.overlay_id,
         ModelHistoryOverlay,
         environ,
         explicit=overlay,
-        file_env=contract.overlay_file_env,
+        store=store,
     )
     return ModelHistoryRuntime(**contract.model_dump(), **declared.model_dump())
 

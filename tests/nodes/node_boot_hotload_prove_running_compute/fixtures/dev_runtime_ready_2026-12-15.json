@@ -1,0 +1,51 @@
+{
+ "details": {
+  "correlation_id": "268a9484-f989-4806-ae4e-8bd004df2ff9",
+  "event_bus_readiness": {
+   "consumers_started": true,
+   "is_ready": true,
+   "last_error": "",
+   "required_topics": [
+    "onex.evt.contract-deregistered.v1",
+    "onex.evt.platform.contract-registered.v1",
+    "onex.evt.platform.node-heartbeat.v1"
+   ],
+   "required_topics_ready": true
+  },
+  "is_draining": false,
+  "is_running": true,
+  "ready": false,
+  "supplemental_readiness": {
+   "contract_attach": {
+    "attached_contracts": [
+     "node_lab_fill_plan_compute"
+    ],
+    "excluded_contracts_trimmed": 372,
+    "failed_contracts": [
+     "dod_verify",
+     "node_audit_trail_compactor",
+     "node_ledger_projection_compute",
+     "node_registration_orchestrator"
+    ],
+    "not_ready_contracts": [],
+    "pending_contracts": [],
+    "phase": "blocked",
+    "ready": false,
+    "required_contracts": [
+     "dod_verify",
+     "node_audit_trail_compactor",
+     "node_lab_fill_plan_compute",
+     "node_ledger_projection_compute",
+     "node_registration_orchestrator"
+    ],
+    "summary": "1/5 contracts attached, failed=[dod_verify, node_audit_trail_compactor, node_ledger_projection_compute, node_registration_orchestrator]"
+   },
+   "heartbeat": {
+    "consecutive_failures": 0,
+    "ready": true
+   }
+  }
+ },
+ "status": "unhealthy",
+ "version": "0.38.92"
+}

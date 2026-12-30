@@ -14,6 +14,9 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.nodes.node_host_storage_effect.handlers.backend_in_memory import (
     BackendHostStorageInMemory,
@@ -313,7 +316,12 @@ def test_host_storage_overlay_refuses_inconsistent_documents(tmp_path: Path) -> 
     doc["hosts"][0]["commands"] = ["not_declared"]
     with pytest.raises(ValidationError, match="undeclared"):
         ModelHostStorageOverlay.model_validate(doc)
+    # An overlay that names no read bound takes the node contract's default (OMN-28038), never a code default.
     doc = overlay_doc("in_memory", work)
     del doc["free_bytes_timeout_seconds"]
-    with pytest.raises(ValidationError):
-        ModelHostStorageOverlay.model_validate(doc)
+    timeouts = load_packaged_contract_section("node_host_storage_effect", "timeouts")
+    assert isinstance(timeouts, dict)
+    assert (
+        ModelHostStorageOverlay.model_validate(doc).free_bytes_timeout_seconds
+        == timeouts["free_bytes_timeout_seconds"]
+    )

@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27820"
+title: "A failed saved receipt overrides success stdout in the delegated test loop even when identities match"
+summary: >-
+  A successful process exit and printed envelope can accompany a failed saved receipt and a usable-looking
+  answer. Require matching evidence of success before consuming the answer. Preserve measured usage for
+  matching failures and refuse attribution when the stored identifiers conflict.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27820-saved-outcome"
+    statement: >-
+      The delegated test loop checks the saved outcome before reading a result file and distinguishes a
+      failed run from one that cannot be attributed to the caller.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a successful stdout envelope paired with a failed saved status or a failing saved envelope produces no usable answer, even when run and correlation match. Preserve the matching run's measured input and output usage -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k saved_failure_prevents_answer"
+      - id: "AC2"
+        statement: "AC2: only an integer zero counts as a successful exit code. A valid matching success still delivers its answer and usage, and inconsistent identities give neither credit nor an answer -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k 'float_exit_code or inner_identity_mismatch or recorded'"
+      - id: "AC3"
+        statement: "AC3: integrated: on an isolated lab host at the pushed head the delegated test loop and CLI receipt regressions pass with synthetic receipts including the conflicting outcomes and no live provider -- falsifier: the lab host readback is absent, names another head or fails uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27820-saved-outcome"
+    description: >-
+      A recorded failure vetoes a matching printed success. The loop keeps same-run usage and drops usage
+      with a conflicting identity. Valid terminal carriers still deliver the answer.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py -q --no-cov -p no:randomly -k 'saved_failure_prevents_answer or inner_identity_mismatch or float_exit_code or saved_secondary_verdict'"
+        cwd: "."
+  - id: "dod-omn27820-integrated-tests"
+    description: >-
+      The delegated test loop and CLI suites exercise the same saved outcome rules without a live provider.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q --no-cov -p no:randomly -k 'saved_failure_prevents_answer or inner_identity_mismatch or float_exit_code or saved_secondary_verdict'"
+        cwd: "."
+  - id: "dod-omn27820-integration-proof"
+    description: >-
+      Run both suites on a lab host at the pushed head. The lab receipt must identify that head and
+      record a successful exit. Hosted CI has no lab bus.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 OMNIBASE_PATH="${OMNI_HOME:?}"
+          PATH="${OMNI_HOME:?}/omnibase_infra/scripts:$PATH"
+          onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27820 --kind test --timeout 540 --
+          uv run --frozen pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q --no-cov -n 0 -p no:randomly --color=no
+        cwd: "."

@@ -339,6 +339,8 @@ class ModelReadingWindowResult(BaseModel):
     cutoff: datetime | None = None
     failure: str | None = None
     pieces: tuple[ModelReadingPieceOutcome, ...] = ()
+    #: ``refused:<text>`` when the owner-escalation MSG was not taken by the ledger; empty otherwise.
+    escalation: str = ""
 
     @property
     def failed_pieces(self) -> tuple[ModelReadingPieceOutcome, ...]:

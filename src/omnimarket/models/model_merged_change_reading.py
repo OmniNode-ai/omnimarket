@@ -173,6 +173,9 @@ class ModelMcrPublished(BaseModel):
     topic: str = Field(min_length=1)
     last_at: datetime
     count: int = Field(ge=1)
+    # The node that published it, when the record names one. A topic several nodes share (the schedule-run topic)
+    # proves a run of a node only through this identity.
+    source: str = ""
 
     _utc = field_validator("last_at")(_aware)
 
@@ -202,6 +205,12 @@ class ModelMcrRuntimeFacts(BaseModel):
     published: tuple[ModelMcrPublished, ...] = ()
     unit_runs: tuple[ModelMcrUnitRun, ...] = ()
     unread: tuple[str, ...] = ()
+    # Why the runtime log groups are unread, when a reader could say (a refused or timed-out kubectl, no pod, a log with
+    # no timestamp); empty when nothing is unread or the reader gave no cause.
+    unread_cause: str = ""
+    # The first and last timestamp of the runtime log the read held: the window a "no run line" reading saw.
+    log_first_at: datetime | None = None
+    log_last_at: datetime | None = None
 
 
 class ModelMcrRequest(BaseModel):
@@ -221,6 +230,21 @@ class ModelMcrRequest(BaseModel):
 
     _utc = field_validator("now")(_aware)
     _utc_build = field_validator("build_started_at")(_aware_optional)
+
+
+class ModelMcrRunRecord(BaseModel):
+    """The per-node run record the dev runtime exposes for a set of changes: build facts and the last output events.
+
+    ``published`` is the runtime log's last output event per topic, the record the prove-running node prints as
+    last_run_at and last_result. ``published_unread`` is True when the log could not be read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    build_facts: tuple[ModelMcrBuildFact, ...] = ()
+    build_unread: tuple[str, ...] = ()
+    published: tuple[ModelMcrPublished, ...] = ()
+    published_unread: bool = False
 
 
 class ModelMcrNodeReading(BaseModel):

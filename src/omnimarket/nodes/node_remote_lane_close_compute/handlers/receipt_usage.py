@@ -174,6 +174,20 @@ def _sum_usage(usages: list[dict[str, Any]], key: str) -> UsageCount:
     return sum(value for value in values if isinstance(value, int))
 
 
+def _total(values: dict[str, Any], claude: bool) -> UsageCount:
+    """Count each token once: Codex cached input is inside input, Claude cache is extra."""
+    parts = ["tokens_in", "tokens_out"]
+    if claude:
+        parts += ["cache_read", "cache_write"]
+    total = 0
+    for part in parts:
+        count = values[part]
+        if type(count) is not int:
+            return "UNKNOWN"
+        total += count
+    return total
+
+
 def receipt_usage(
     engine: str,
     events: tuple[dict[str, Any], ...] | None,
@@ -234,6 +248,7 @@ def receipt_usage(
     for target, source in keys.items():
         values[target] = _sum_usage(usages, source)
     values["tokens_cached"] = values["cache_read"]
+    values["tokens_total"] = _total(values, claude)
     values["tool_calls"] = _sum_usage(usages, "tool_calls")
     if counters.observed:
         values["turns"] = len(counters.turns)

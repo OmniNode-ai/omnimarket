@@ -63,6 +63,10 @@ class ModelCatalogEntry(BaseModel):
     provider_listed_at: str | None = None
     #: The provider's kept list has expired, so models.dev fills this model's facts.
     provider_list_expired: bool = False
+    #: OMN-26620 AC189: the settings file this model is written in; None: added in onex.
+    kept_in: str | None = None
+    #: Written there, while a run asks what is added in onex instead.
+    not_used: bool = False
     #: OMN-26620 AC111: for one of OpenRouter's routers, the model that answered
     #: its last passing test, by the provider's name for it (else its id).
     router_answered_by: str | None = None

@@ -35,6 +35,11 @@ class InflightGate:
         self.requests = 0
         self.reserved_bytes = 0
 
+    def resize(self, max_requests: int, max_bytes: int) -> None:
+        """Take new bounds; what is in flight keeps its reservation and counts against them."""
+        self._max_requests = max_requests
+        self._max_bytes = max_bytes
+
     def try_reserve(self, size: int) -> bool:
         if (
             self.requests + 1 > self._max_requests
@@ -77,6 +82,15 @@ def check_headers(
     return seen
 
 
+def bearer_token(headers: dict[str, bytes]) -> str:
+    """The request's bearer token, unverified (401 when there is none)."""
+    raw = headers.get("authorization", b"").decode("latin-1")
+    scheme, _, token = raw.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise IngressRefusedError(401, "authorization-missing")
+    return token.strip()
+
+
 def declared_length(
     headers: dict[str, bytes], overlay: ModelBatchIngestOverlay
 ) -> int | None:
@@ -102,6 +116,7 @@ def reservation_bytes(declared: int | None, overlay: ModelBatchIngestOverlay) ->
 __all__ = [
     "InflightGate",
     "IngressRefusedError",
+    "bearer_token",
     "check_headers",
     "declared_length",
     "reservation_bytes",

@@ -49,8 +49,8 @@ from omnimarket.handlers.metering_records_unavailable import (
 )
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
-    METERING_CAUSE_COLUMN,
     METERING_COLUMNS,
+    METERING_LOCAL_OPTIONAL_COLUMNS,
     metering_events_select,
     metering_record_from_row,
     normalise_occurred_at,
@@ -113,9 +113,11 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
                 str(info[1])
                 for info in conn.execute("PRAGMA table_info(delegation_events)")
             }
+            # OMN-27474 AC2: the route columns, so a run on the free_local route
+            # reaches priced_spend with its route and folds as measured $0.
             optional = tuple(
                 column
-                for column in (_DATA_SOURCE_COLUMN, METERING_CAUSE_COLUMN)
+                for column in (_DATA_SOURCE_COLUMN, *METERING_LOCAL_OPTIONAL_COLUMNS)
                 if column in columns
             )
             # OMN-24615 AC1: each run's provider usage, where the store has calls.

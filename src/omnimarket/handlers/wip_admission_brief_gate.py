@@ -87,13 +87,15 @@ def dispatch_wip_refusal(
     except (OSError, ValueError, KeyError) as exc:
         problems.append(f"watcher state unread: {type(exc).__name__}")
     claims = []
-    try:
-        rows = (ledger_reader or SubprocessLedgerRowsReader(environ)).rows(
-            reader=CLAIMS_READER, window_hours=config.claim_window_hours
-        )
-        claims = claims_from_ledger("\n".join(rows), stamp, config)
-    except LedgerReadError as exc:
-        problems.append(f"ledger unread: {type(exc).__name__}")
+    # An unread state already refuses new work; the ledger read can wait up to its 120 s timeout for nothing.
+    if not problems:
+        try:
+            rows = (ledger_reader or SubprocessLedgerRowsReader(environ)).rows(
+                reader=CLAIMS_READER, window_hours=config.claim_window_hours
+            )
+            claims = claims_from_ledger("\n".join(rows), stamp, config)
+        except LedgerReadError as exc:
+            problems.append(f"ledger unread: {type(exc).__name__}")
     read = (
         ModelWipRead(readable=False, unreadable_reason="; ".join(problems))
         if problems

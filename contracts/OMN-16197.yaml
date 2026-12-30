@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-16197
+title: "The plan audit flags a plan whose cited code changed or disappeared since its read commit"
+summary: "node_plan_audit_compute takes the graph facts of the plan's read commit and of the tip as input data, flags cited symbols that changed or are gone, and lists cited places it cannot map as unknown. It runs no git and reads no clock."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-cited-code-changed
+    statement: A plan that cites a symbol which changed or disappeared is flagged, and a place with no symbol is never read as unchanged.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the plan audit flags a plan whose cited code symbols changed or disappeared between the plan's read commit and the current tip, and lists cited places it cannot map as unknown -- falsifier: uv run pytest tests/integration/node_plan_audit_compute/test_cited_code_changed.py -q --no-cov fails at the merge base, where the file is absent"
+evidence_requirements:
+  - kind: tests
+    description: The cited-code cases pass at the pushed head.
+    command: uv run pytest tests/integration/node_plan_audit_compute/test_cited_code_changed.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn16197-cited-code-cases
+    description: "AC1: changed, gone, unchanged and unknown cited places, over fact records the pinned graph release wrote."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/integration/node_plan_audit_compute/test_cited_code_changed.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn16197-integration-proof
+    description: "On a lab host, at the pushed sha, the cited-code cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-16197 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/integration/node_plan_audit_compute/test_cited_code_changed.py -q --no-cov
+        cwd: .

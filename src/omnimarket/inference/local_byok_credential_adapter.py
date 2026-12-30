@@ -65,20 +65,21 @@ from pathlib import Path
 from typing import Final
 
 from omnimarket.handlers.routing import byok_provider_backends
+from omnimarket.models.model_local_byok_credential import (
+    LOCAL_CREDENTIAL_DDL,
+    LOCAL_CREDENTIAL_MODEL_DDL,
+    LOCAL_CREDENTIAL_MODEL_TABLE,
+    LOCAL_CREDENTIAL_TABLE,
+    LocalByokCredentialError,
+    normalize_credential_models,
+    write_credential_models,
+)
 from omnimarket.projection.sqlite_database import default_evidence_db_path
 
 #: The local install's tenant identity. A machine running ``onex delegate`` with
 #: no gateway has exactly one principal, so the id is a constant rather than a
 #: lookup. It carries no secret material and appears in the minted ref.
 LOCAL_INSTALL_TENANT_ID = "localinstall"
-
-#: The one table this module adds to the existing local delegation database.
-LOCAL_CREDENTIAL_TABLE = "local_inference_credentials"
-
-#: OMN-21059: the ordered models a credential may serve, one row per position.
-#: Position 0 is mirrored into the credential row's ``model`` column, so a
-#: reader written before the list existed still sees the first model.
-LOCAL_CREDENTIAL_MODEL_TABLE = "local_byok_credential_models"
 
 #: OMN-21078: who chose the model stored with a credential.
 MODEL_CHOSEN_BY_CUSTOMER: Final[str] = "customer"
@@ -94,42 +95,10 @@ LOCAL_INSTALL_FIRST_ORDER: Final[str] = (
     f"(secret_ref LIKE 'cred\\_{LOCAL_INSTALL_TENANT_ID}\\_%' ESCAPE '\\') DESC, registered_at DESC"
 )
 
-LOCAL_CREDENTIAL_DDL = f"""
-CREATE TABLE IF NOT EXISTS {LOCAL_CREDENTIAL_TABLE} (
-    secret_ref     TEXT PRIMARY KEY,
-    provider       TEXT NOT NULL,
-    secret_value   TEXT NOT NULL,
-    registered_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    plan           TEXT,
-    model          TEXT,
-    model_chosen_by TEXT
-)
-"""
-
-LOCAL_CREDENTIAL_MODEL_DDL = f"""
-CREATE TABLE IF NOT EXISTS {LOCAL_CREDENTIAL_MODEL_TABLE} (
-    secret_ref  TEXT NOT NULL REFERENCES {LOCAL_CREDENTIAL_TABLE}(secret_ref)
-                ON DELETE CASCADE,
-    position    INTEGER NOT NULL,
-    model       TEXT NOT NULL,
-    chosen_by   TEXT,
-    PRIMARY KEY (secret_ref, position)
-)
-"""
-
 
 def local_secret_remediation(api_key_ref: str) -> str:
     """The command a customer runs to make ``api_key_ref`` resolvable."""
     return f"onex secret set {api_key_ref}"
-
-
-class LocalByokCredentialError(RuntimeError):
-    """A local BYOK credential could not be registered or read.
-
-    Deliberately distinct from ``SecretResolutionError``: a store that cannot
-    be opened and a reference that has no value are different facts, and the
-    second one is the customer's to fix while the first one is not.
-    """
 
 
 def mint_local_byok_credential_ref(provider: str) -> str:
@@ -152,51 +121,6 @@ def _legacy_scope(conn: sqlite3.Connection) -> str:
         for row in conn.execute(f"PRAGMA table_info({LOCAL_CREDENTIAL_TABLE})")
     }
     return "connection_id IS NULL" if "connection_id" in columns else "1 = 1"
-
-
-def normalize_credential_models(
-    model: str | None, models: Sequence[str] | None
-) -> tuple[str, ...]:
-    """The ordered, stripped, duplicate-free models a caller asked to store."""
-    if model is not None and models:
-        raise LocalByokCredentialError(
-            "pass either model or models, not both: models is the ordered list "
-            "and model is its one-entry form"
-        )
-    raw = list(models) if models else ([model] if model else [])
-    cleaned = [entry.strip() for entry in raw if entry and entry.strip()]
-    if len(set(cleaned)) != len(cleaned):
-        raise LocalByokCredentialError(
-            "a model appears twice in the list; each model may be chosen once"
-        )
-    return tuple(cleaned)
-
-
-def write_credential_models(
-    conn: sqlite3.Connection,
-    secret_ref: str,
-    models: tuple[str, ...],
-    chosen_by: str | None,
-) -> None:
-    """Replace ``secret_ref``'s ordered models and mirror position 0 on its row."""
-    conn.execute(
-        f"DELETE FROM {LOCAL_CREDENTIAL_MODEL_TABLE} WHERE secret_ref = ?",
-        (secret_ref,),
-    )
-    conn.executemany(
-        f"INSERT INTO {LOCAL_CREDENTIAL_MODEL_TABLE} "
-        "(secret_ref, position, model, chosen_by) VALUES (?, ?, ?, ?)",
-        [(secret_ref, index, entry, chosen_by) for index, entry in enumerate(models)],
-    )
-    conn.execute(
-        f"UPDATE {LOCAL_CREDENTIAL_TABLE} SET model = ?, model_chosen_by = ? "
-        "WHERE secret_ref = ?",
-        (
-            models[0] if models else None,
-            chosen_by if models else None,
-            secret_ref,
-        ),
-    )
 
 
 def register_local_byok_credential(
@@ -353,6 +277,19 @@ def revoke_local_byok_credential(provider: str, *, db_path: Path | None = None) 
         conn.close()
 
 
+def declared_store_refs() -> dict[str, str] | None:
+    """The install's own references in the declared store, or ``None`` when no store is declared (OMN-21148).
+
+    On a machine whose overlay names a store the host-local table is not a source, so a reader
+    asks the store (names only) and never the table. ``None`` keeps today's local read.
+    """
+    from omnimarket.nodes.node_secret_store_effect.handlers import delegation_key_store
+
+    if not delegation_key_store.machine_store_declared():
+        return None
+    return delegation_key_store.declared_store_local_install_refs()
+
+
 def resolve_local_byok_credential_ref(
     provider: str, *, db_path: Path | None = None
 ) -> str | None:
@@ -366,6 +303,19 @@ def resolve_local_byok_credential_ref(
 
     Never returns a value, only a reference.
     """
+    normalized = provider.strip().lower()
+    if not normalized:
+        return None
+    declared = declared_store_refs()
+    if declared is not None:
+        return declared.get(normalized)
+    return local_table_credential_ref(normalized, db_path=db_path)
+
+
+def local_table_credential_ref(
+    provider: str, *, db_path: Path | None = None
+) -> str | None:
+    """The reference the host-local table holds for ``provider``, whether or not a store is declared."""
     normalized = provider.strip().lower()
     if not normalized:
         return None
@@ -530,6 +480,10 @@ def registered_local_byok_providers(
     Registration timestamps have second resolution; rowid breaks ties in the
     order of insertion. This is a fallback, not a customer ordering preference.
     """
+    declared = declared_store_refs()
+    if declared is not None:
+        names = tuple(declared)
+        return names if registration_order else tuple(sorted(names))
     resolved_path = db_path if db_path is not None else default_evidence_db_path()
     if not resolved_path.is_file():
         return ()
@@ -719,6 +673,8 @@ def local_credential_registered_at(
 
 
 __all__: list[str] = [
+    "LOCAL_CREDENTIAL_DDL",
+    "LOCAL_CREDENTIAL_MODEL_DDL",
     "LOCAL_CREDENTIAL_MODEL_TABLE",
     "LOCAL_CREDENTIAL_TABLE",
     "LOCAL_INSTALL_TENANT_ID",
@@ -733,6 +689,7 @@ __all__: list[str] = [
     "local_model_tests_path",
     "local_secret_remediation",
     "mint_local_byok_credential_ref",
+    "normalize_credential_models",
     "register_local_byok_credential",
     "registered_local_byok_providers",
     "resolve_local_byok_credential_model",
@@ -742,6 +699,7 @@ __all__: list[str] = [
     "resolve_local_byok_model_chooser",
     "revoke_local_byok_credential",
     "set_local_byok_credential_models",
+    "write_credential_models",
 ]
 
 

@@ -15,14 +15,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
-    BaselineProbeType,
-    ModelBaselineSnapshot,
-    ModelGitHubPRSnapshot,
-)
 from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
     HandlerBaselineCompare,
     ModelBaselineCompareRequest,
+)
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
+    BaselineProbeType,
+    ModelBaselineSnapshot,
+    ModelGitHubPRSnapshot,
 )
 
 _NOW = datetime.now(UTC)
@@ -52,8 +52,8 @@ def _write_baseline(path: Path, probes: dict[str, Any]) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _omni_home_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "omni_home"))
+def _workspace_root_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "workspace_root"))
 
 
 @pytest.mark.unit
@@ -105,7 +105,7 @@ class TestHandlerBaselineCompareDIInjection:
         self, tmp_path: Path
     ) -> None:
         """Explicitly injected capture_handler wins over probe_registry."""
-        from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+        from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
             HandlerBaselineCapture,
         )
 

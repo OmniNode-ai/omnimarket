@@ -1,0 +1,6 @@
+{
+  "source": "Anthropic Messages API error responses as returned for a key out of credit, a revoked key and a throttled key (status, error body with request_id); the 429 carries retry-after",
+  "credit_400": {"status": 400, "body": {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}, "request_id": "req_011CVrecorded0credit0000001"}},
+  "auth_401": {"status": 401, "body": {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}, "request_id": "req_011CVrecorded0auth000000002"}},
+  "rate_limit_429": {"status": 429, "body": {"type": "error", "error": {"type": "rate_limit_error", "message": "This request would exceed your organization's rate limit of 50 requests per minute."}, "request_id": "req_011CVrecorded0rate000000003"}}
+}

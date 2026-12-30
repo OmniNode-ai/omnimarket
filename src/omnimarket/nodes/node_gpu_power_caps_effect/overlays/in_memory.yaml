@@ -7,8 +7,6 @@ name_value_prefix: GPU_NAME_
 watts_value_prefix: WATTS_
 read_argv: [nvidia-smi, "--query-gpu=index,name,power.limit,power.min_limit,power.max_limit", "--format=csv,noheader,nounits"]
 set_argv: [nvidia-smi, -i, "{index}", -pl, "{watts}"]
-read_timeout_seconds: 30
-set_timeout_seconds: 60
 hosts:
   - name: sim-host-a
     transport_prefix: []

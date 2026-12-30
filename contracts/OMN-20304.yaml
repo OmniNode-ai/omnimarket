@@ -3,9 +3,16 @@ schema_version: "1.0.0"
 ticket_id: OMN-20304
 title: "Correct savings migration name and capture-database test shape"
 summary: "Renames the savings series migration to 093_savings_series_recorded_model.sql, updates its test reference, and removes a type-ignore comment from the pricing test. The SQL is unchanged."
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: req-omn20304-commit-stage
+    statement: In omnimarket the canonical-file-shape ratchet refuses at commit what its CI job refuses.
+    acceptance:
+      - id: AC6
+        statement: "AC6: in omnimarket the canonical-file-shape hook runs at the commit stage with the revision and arguments of the CI job, and a planted file outside the canonical locations is refused at commit -- falsifier: uv run pytest tests/ci/test_canonical_file_shape_commit_stage_omn20304.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: "Renamed savings series migration exists at its corrected path"
@@ -30,3 +37,11 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: "uv run python scripts/generate_application_relation_inventory.py --check"
+  - id: dod-omn20304-commit-stage
+    description: The committed hook block refuses a planted file outside the canonical locations and a new suppression comment at the commit stage, at the CI job's revision and rules; fails at the merge base, where the hook is manual-stage.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_canonical_file_shape_commit_stage_omn20304.py -q --no-cov -p no:cacheprovider
+        cwd: .

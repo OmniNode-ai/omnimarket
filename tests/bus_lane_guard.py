@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -48,7 +49,9 @@ _lanes = _load_ci_bus_lanes()
 LANE_OVERLAY_PATH: Path = _lanes.LANE_OVERLAY_PATH
 MODE_CONCRETE: str = _lanes.MODE_CONCRETE
 load_lane_overlay = _lanes.load_lane_overlay
-resolve_lane_broker = _lanes.resolve_lane_broker
+resolve_lane_broker: Callable[[dict[str, object], str | None], tuple[str, str]] = (
+    _lanes.resolve_lane_broker
+)
 
 
 def declared_test_lane(path: Path = TEST_BUS_LANE_PATH) -> str:

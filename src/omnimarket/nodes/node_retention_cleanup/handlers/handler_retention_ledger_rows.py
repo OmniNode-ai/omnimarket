@@ -26,6 +26,8 @@ from omnimarket.nodes.node_retention_cleanup.models.model_retention_references i
     ModelRetentionReferencesResult,
 )
 
+# One read over 83 days took longer than the store lets an answer age and was refused as stale; 21 days answered (2026-12-22).
+_PIECE = dt.timedelta(days=7)
 _ROW_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -40,8 +42,8 @@ class ProtocolRowsReader(Protocol):
 class HandlerRetentionLedgerRows:
     """Find the unit file names the bus rows loader's rows cite.
 
-    Reads rows from a day before the oldest file to ``now``; an unanswered read
-    returns an error and no names, so the caller removes nothing.
+    Reads rows from a day before the oldest file to ``now``, a week at a time (OMN-28189); an
+    unanswered read returns an error and no names, so the caller removes nothing.
     """
 
     def __init__(self, rows_reader: ProtocolRowsReader | None = None) -> None:
@@ -58,10 +60,14 @@ class HandlerRetentionLedgerRows:
         try:
             oldest = min(file.lstat().st_mtime for file in files)
             since = dt.datetime.fromtimestamp(oldest, dt.UTC) - dt.timedelta(days=1)
-            rows = rows_reader(request.reader, since, request.now)
+            cited: set[str] = set()
+            while since < request.now:
+                until = min(since + _PIECE, request.now)
+                for row in rows_reader(request.reader, since, until):
+                    cited |= names.intersection(_ROW_TOKEN.findall(row))
+                since = until
         except (LedgerRowsUnreadableError, OSError) as exc:
             return ModelRetentionLedgerRowsResult(error=f"ledger rows reader: {exc}")
-        cited = {n for row in rows for n in names.intersection(_ROW_TOKEN.findall(row))}
         return ModelRetentionLedgerRowsResult(cited_names=frozenset(cited))
 
     def cited_names(

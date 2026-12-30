@@ -30,6 +30,7 @@ _OPERATIONS = {
     "effects_held",
     "broker_listener",
     "dev_tag_heartbeat",
+    "dev_image_stale",
     "delegation_chain_canary",
     "work_ledger_projection_stale",
     "lane_drift",
@@ -39,6 +40,19 @@ _OPERATIONS = {
     "stale_indeterminate",
     "alarm_digest",
     "container_restarts",
+    "hygiene_last_run_stale",
+    "failed_jobs",
+    "db_standby",
+    "k3s_datastore",
+    "node_unreachable",
+    "rollout_no_room",
+    "deployment_not_ready",
+    "host_down",
+    "delegation_consumer_live",
+    "handoff_refusal_unanswered",
+    "house_route_drift",
+    "idle_runner_waiting_job",
+    "delegation_queue_wait",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 

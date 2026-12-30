@@ -197,11 +197,11 @@ def _assert_plain(said: str) -> None:
 
 
 REFUSED = {
-    "401": "OpenAI-compatible refused this key. Nothing was saved. Copy the whole key from "
+    "401": "OpenAI-Compatible refused this key. Nothing was saved. Copy the whole key from "
     "the provider's key page, then run onex models add openai_compatible again.",
-    "402": "OpenAI-compatible says this account has no credit. Nothing was saved. Add "
+    "402": "OpenAI-Compatible says this account has no credit. Nothing was saved. Add "
     "credit with the provider, then run onex models add openai_compatible again.",
-    "403": "OpenAI-compatible refused this account. Nothing was saved. Check the account "
+    "403": "OpenAI-Compatible refused this account. Nothing was saved. Check the account "
     "with the provider, then run onex models add openai_compatible again.",
 }
 
@@ -221,15 +221,15 @@ def test_item1_a_refused_key_is_one_plain_line(
 
 FAILED = {
     "429": (
-        "OpenAI-compatible is limiting requests right now (rate limited).",
+        "OpenAI-Compatible is limiting requests right now (rate limited).",
         "Nothing was saved. Wait a minute, then run onex models add openai_compatible again.",
     ),
     "500": (
-        "OpenAI-compatible had an error on its side.",
+        "OpenAI-Compatible had an error on its side.",
         "Nothing was saved. Wait a while, then run onex models add openai_compatible again.",
     ),
     "garbage": (
-        "OpenAI-compatible sent an answer onex could not read.",
+        "OpenAI-Compatible sent an answer onex could not read.",
         "Nothing was saved. Fix it, then run onex models add openai_compatible again.",
     ),
     "empty": (
@@ -263,6 +263,23 @@ def test_item2_a_failed_test_names_its_cause(
     assert _key_files(tmp_path) == []
 
 
+@pytest.fixture
+def _no_signal_ignored() -> Iterator[None]:
+    """A test run started with ``nohup … &`` ignores two of them, so the program that it
+    starts ignores them too, as it should."""
+    ignored = [
+        each
+        for each in (signal.SIGINT, signal.SIGHUP)
+        if signal.getsignal(each) is signal.SIG_IGN
+    ]
+    for each in ignored:
+        signal.signal(each, signal.SIG_DFL)
+    yield
+    for each in ignored:
+        signal.signal(each, signal.SIG_IGN)
+
+
+@pytest.mark.usefixtures("_no_signal_ignored")
 @pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM", "SIGHUP"])
 def test_item3_an_add_stopped_during_its_test_keeps_nothing(
     sig: str, fake: _Fake, tmp_path: Path
@@ -318,7 +335,7 @@ def test_item3_an_add_stopped_during_its_test_keeps_nothing(
         check=False,
     ).stdout
     line = next(
-        row for row in listed.splitlines() if row.startswith("OpenAI-compatible")
+        row for row in listed.splitlines() if row.startswith("OpenAI-Compatible")
     )
     assert "not set up" in line, listed
     assert _key_files(tmp_path) == []
@@ -351,4 +368,4 @@ def test_item3_a_slow_test_is_bounded_and_said_plainly(
         reason=reason,
     )
     words = model_test_words(result, headline=True, saved=False)
-    assert words == "OpenAI-compatible did not answer within 1 s.", words
+    assert words == "OpenAI-Compatible did not answer within 1 s.", words

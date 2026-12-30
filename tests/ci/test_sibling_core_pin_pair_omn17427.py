@@ -55,6 +55,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 5e0a666bc857: omnibase_infra 0.38.88 locks core 6b3bad5d9476 (0.47.82), which carries the onex.cli.help entry-point metadata reader (OMN-26615).
 # 306a044050b5: omnibase_infra dev 20261130193341 (OMN-26781 moves omnimarket here) carries the MCP mount and tool adapter (omnibase_infra#6323) and locks core 6b3bad5d9476.
 # e216c16caf18: omnibase_infra 0.38.95 locks core 2c741fd4bdc5 (0.47.90), which carries the optional delivers list of ModelTicketContract (OMN-26961, omnibase_core#2428).
+# 080d82bc03ca: omnibase_infra#6635 (OMN-26658) vendors node_projection_claude_hook_events migration 0009_add_actor.sql; core is unchanged.
+# babd0f1c186e: omnibase_infra 0.38.102 (OMN-27064) vendors the delegation migrations; core is unchanged.
+# cb6212b42602: omnibase_infra 0.38.105 (OMN-26992) vendors the tenant credentials key slot migration 0011 and locks core 8dc4baccc994 (0.47.93).
+# 18a0111798ee: omnibase_infra 0.38.107 (OMN-27474) vendors the savings free-runs-zero migration 103; core is unchanged.
+# 26a61e838e29: omnibase_infra#6813 (OMN-27896) vendors the work_ledger_state inbox and claim index migration 0016; core is unchanged.
+# 3048c8e13eb0: omnibase_infra#6822 (OMN-21161) vendors the usage_by_model_day route-key migration 0005; core is unchanged.
+# daeca78e01ac: omnibase_infra dev 20261220125704 (OMN-27474) locks core 18a7f14ef3f6, which carries the run-facts and provider_reported_cost_usd wire fields (omnibase_core#2451).
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
@@ -85,6 +92,28 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
     ("e216c16caf18", "dev-20261206152635-2c741fd4bdc5"),
     ("0f9a35bea049", "dev-20261208172827-e5ce777be567"),
+    ("080d82bc03ca", "dev-20261208172827-e5ce777be567"),
+    ("babd0f1c186e", "dev-20261208172827-e5ce777be567"),
+    ("cb6212b42602", "dev-20261213081718-8dc4baccc994"),
+    ("18a0111798ee", "dev-20261213081718-8dc4baccc994"),
+    ("26a61e838e29", "dev-20261213081718-8dc4baccc994"),
+    ("3048c8e13eb0", "dev-20261213081718-8dc4baccc994"),
+    ("daeca78e01ac", "dev-20261219161842-18a7f14ef3f6"),
+    # 6f6169c605df: omnibase_infra dev 20261222013442 (OMN-28020) locks core c0b38edbe005, which reads a help entry value as a reference to the help string.
+    ("6f6169c605df", "dev-20261221092308-c0b38edbe005"),
+    # 18ad09860e08: omnibase_infra dev 20261224180037 (OMN-28271) vendors the per-criterion verdict migration; core is unchanged.
+    ("18ad09860e08", "dev-20261221092308-c0b38edbe005"),
+    # f9ad345e92bd: omnibase_infra dev 20261224212633 (OMN-26056) vendors usage_by_model_day 0006; core pin unchanged.
+    ("f9ad345e92bd", "dev-20261221092308-c0b38edbe005"),
+    ("e46fce70489f", "dev-20261225082526-7225d4e68f40"),
+    # 1f372ed47b46: omnibase_infra dev 20261225222702 (OMN-28293) vendors delegation 0074; it locks core 7225d4e68f40.
+    ("1f372ed47b46", "dev-20261225082526-7225d4e68f40"),
+    # 3fa514d844e8: omnibase_infra dev 20261226090758 (OMN-27099) vendors the Claude budget counter migrations; core is unchanged.
+    ("3fa514d844e8", "dev-20261225082526-7225d4e68f40"),
+    # dae0c131db9f: omnibase_infra dev 20261226165203 (OMN-28369) vendors the required_contexts create migration; core is unchanged.
+    ("dae0c131db9f", "dev-20261225082526-7225d4e68f40"),
+    # c6ca0d719568: omnibase_infra dev 20261226212622 (OMN-28338) vendors the applied-places migration; core is unchanged.
+    ("c6ca0d719568", "dev-20261225082526-7225d4e68f40"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -154,8 +183,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra 0f9a35bea049 and core e5ce777be567."""
+    """The lock moves with the newest recorded row: infra c6ca0d719568 and core 7225d4e68f40."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261209124653-0f9a35bea049"
+    assert infra_tag == "dev-20261226212622-c6ca0d719568"

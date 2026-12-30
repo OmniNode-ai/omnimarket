@@ -146,8 +146,9 @@ class TestWireDelegationDispatchers:
         assert result["dispatchers"] == [
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision.event",
         ]
-        assert len(recording_engine.dispatcher_calls) == 2
+        assert len(recording_engine.dispatcher_calls) == 3
 
     @pytest.mark.asyncio
     async def test_registers_routes(
@@ -180,6 +181,7 @@ class TestWireDelegationDispatchers:
         assert result["dispatchers"] == [
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision.event",
         ]
 
     @pytest.mark.asyncio
@@ -215,7 +217,7 @@ class TestWireDelegationDispatchers:
             for call in recording_engine.dispatcher_calls
         ]
 
-        assert len(dispatcher_handlers) == 2
+        assert len(dispatcher_handlers) == 3
         assert len({id(handler) for handler in dispatcher_handlers}) == 1
 
     @pytest.mark.asyncio
@@ -231,15 +233,17 @@ class TestWireDelegationDispatchers:
         assert route_dispatcher_ids == {
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision.event",
         }
         registered_dispatchers = [
             call.kwargs["dispatcher"].__self__
             for call in recording_engine.dispatcher_calls
         ]
-        assert all(
-            isinstance(dispatcher, DispatcherDelegationWorkflow)
-            for dispatcher in registered_dispatchers
-        )
+        assert [type(d) for d in registered_dispatchers] == [
+            DispatcherDelegationWorkflow,
+            DispatcherDelegationWorkflow,
+            DispatcherRoutingDecision,
+        ]
 
     @pytest.mark.asyncio
     async def test_wire_handlers_registers_nothing_and_shared_handler_is_stable(

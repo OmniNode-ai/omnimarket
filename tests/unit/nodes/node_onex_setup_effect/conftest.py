@@ -13,13 +13,25 @@ from pathlib import Path
 import pytest
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
+from tests.shipped_stack_guard import shipped_stack_guard
 from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     home,
     recorder,
     server,
 )
+from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
+    monkeypatch,
+    tasks_begin_at_once,
+)
 
-__all__ = ["home", "recorder", "server"]
+__all__ = [
+    "home",
+    "monkeypatch",
+    "recorder",
+    "server",
+    "shipped_stack_guard",
+    "tasks_begin_at_once",
+]
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:
@@ -75,6 +87,9 @@ def _tui_state_in_a_throwaway_folder(
     monkeypatch.setattr(cli_tui.ThemeStore, "_path", tmp_path / "tui-theme")
     monkeypatch.setattr(cli_tui.LaunchStore, "_path", tmp_path / "tui-launches")
     monkeypatch.setattr(cli_tui.StatusStore, "_path", tmp_path / "tui-status.json")
+    from omnimarket.nodes.node_onex_setup_effect import tui_restart
+
+    monkeypatch.setattr(tui_restart.RestartStore, "_folder", tmp_path / "onex")
     # OMN-26688: the agents switched on the Delegation tab.
     monkeypatch.setattr(
         cli_tui.AgentStore, "_path", tmp_path / "tui-agents.json", raising=False
@@ -125,3 +140,27 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
     # Tests run as the beta install, the one that asks for a sign-in.
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Mark every test of a module that drives a Textual pilot as ``tui_pilot``.
+
+    A pilot test waits on the app's own timers, and a few of them hold a wall-clock
+    limit (the timing tests read one second); under ``--cov=src`` on the shared CI
+    shards they lose it. CI deselects the marker from the coverage shards and runs it
+    in its own uncovered job, so a module is marked by what it does (it calls
+    ``run_test``) and a new pilot module needs no list to join.
+    """
+    del config
+    folder = Path(__file__).parent
+    pilot_modules: dict[Path, bool] = {}
+    for item in items:
+        path = Path(str(item.path))
+        if folder not in path.parents:
+            continue
+        if path not in pilot_modules:
+            pilot_modules[path] = "run_test" in path.read_text(encoding="utf-8")
+        if pilot_modules[path]:
+            item.add_marker(pytest.mark.tui_pilot)

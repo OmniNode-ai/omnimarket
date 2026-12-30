@@ -32,6 +32,9 @@ from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
 from omnimarket.handlers.projection_dlq_source import route_malformed_with_source
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
+)
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
 )
@@ -45,7 +48,6 @@ from omnimarket.models.model_projection_derived_write import ModelProjectionDeri
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
     AggregateCoalescer,
-    window_s_from_contract,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
     _as_decimal_local,
@@ -86,21 +88,26 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     ModelProjectionTaskDelegatedEvent,
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
+    _inherit_timing_and_turn_count,
     _is_blank,
     _is_zero,
     _judge_verdict_projection_row,
     _measure_actual_cost,
-    _preserve_run_attribution,
     _preserve_terminal_failure,
+    _settle_first_write,
+    _settle_stored_write,
     _stamp_accepting_attempt,
     _stamp_declared_failure_cause,
+    _stamp_gate_verdict,
     _stamp_not_routed,
     _stamp_routing_tier,
+    _stamp_skill_terminal_turn_count,
+    _stamp_terminal_dispositions,
     _stamp_terminal_stop_reason,
     _stamp_terminal_timing_and_requested_model,
     _stamp_terminal_trace_and_routing,
     _stamp_unmeasured_latency,
-    _unpriced_cost_as_null,
+    _stored_row,
     compute_generation_proof_fields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings import (
@@ -112,7 +119,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
     reduce_delegation_attempts,
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
-    apply_terminal_precedence,
+    canonical_terminal_data_source,
     fold_terminal_ownership,
     rung_verdict_fill,
 )
@@ -124,7 +131,6 @@ from omnimarket.projection.envelope import (
     envelope_data_source,
     envelope_event_timestamp,
     envelope_tenant_identity,
-    is_boundary_failure_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.models import ProjectionTableConfig
@@ -445,10 +451,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # class OMN-15919 and OMN-17422 were each an instance of.
         self._last_delegation_write_tenant: str | None = None
         # OMN-22874: in the consume loop the aggregate republish is coalesced
-        # per contract window, off the commit path; per-delivery stays inline.
-        self._coalescer = AggregateCoalescer(
-            window_s_from_contract(self._contract), self._publish_aggregate_snapshots
-        )
+        # per stored interval, off the commit path; per-delivery stays inline.
+        self._coalescer = AggregateCoalescer(self._publish_aggregate_snapshots)
 
     def _resolve_aggregate_exposures(
         self, contract_path: Path
@@ -591,7 +595,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         written = await self._dynamic_upsert(
             table=self._table_delegation,
             conflict_key=_DELEGATION_ROW_KEY,
-            row=_unpriced_cost_as_null(row),
+            row=_stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
@@ -1486,7 +1490,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             for c in columns
             if c not in conflict_keys and c not in insert_only_columns
         ]
-        set_pairs = [f"{c} = EXCLUDED.{c}" for c in update_cols]
+        set_pairs = self._upsert_set_pairs(table, update_cols)
         # OMN-18140: the expression is RE-EVALUATED on the UPDATE arm, not
         # copied from EXCLUDED. `EXCLUDED.writer_identity` would carry the
         # proposed row's value, which is the same expression evaluated in the
@@ -1525,7 +1529,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._last_delegation_write_tenant = tenant
         return written
 
-    async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> None:
+    async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> bool:
         """Async port of ``handler_projection_delegation._preserve_existing_evidence``.
 
         Keeps terminal evidence when a sparse compatibility event arrives
@@ -1537,7 +1541,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         """
         correlation_id = row.get("correlation_id")
         if not correlation_id:
-            return
+            return False
         # OMN-15919: the lookup must run under the SAME tenant the pending
         # write will use (resolved from this row, mirroring _dynamic_upsert's
         # own resolution) -- otherwise an RLS-enforced writer role never sees
@@ -1552,9 +1556,10 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         )
         if not existing_rows:
             # OMN-19448: same first-write reconcile as the sync writer.
-            apply_terminal_precedence({}, row)
-            return
+            _settle_first_write(row)
+            return False
         existing = existing_rows[0]
+        stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
         # OMN-17427: same terminal ownership decision as the sync preserve step.
         carry_score = fold_terminal_ownership(existing, row)
         # OMN-20303: same attribution fold as the sync preserve step.
@@ -1570,9 +1575,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
         # OMN-13596: a confirmed PASS row's response_text must never be
         # overwritten by a later FAILED/timeout terminal's error string.
-        if bool(existing.get("quality_gate_passed")) and not bool(
-            row.get("quality_gate_passed")
-        ):
+        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
             existing_response = existing.get("response_text")
             if not _is_blank(existing_response):
                 row["response_text"] = existing_response
@@ -1613,10 +1616,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
                 if key == "finish_reason" and row.get("truncated") is None:
                     row["truncated"] = existing.get("truncated")
-        # Same None-only timing merge as the sync writer; keep measured zero.
-        for key in ("queue_wait_ms", "execution_ms"):
-            if row.get(key) is None and existing.get(key) is not None:
-                row[key] = existing[key]
         if bool(existing.get("request_override_applied")):
             row["request_override_applied"] = True
         if existing.get("override_within_bounds") is False:
@@ -1627,9 +1626,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         ):
             row["compliance_attempts"] = existing["compliance_attempts"]
         _preserve_terminal_failure(existing, row)
-        # OMN-19448: after precedence, so a model inherited from the stored row
-        # never makes an unevidenced handler failure read as evidenced.
-        _preserve_run_attribution(existing, row)
+        _settle_stored_write(existing, row)
+        return stored_ran_inference
 
     async def _materialize_budget_state_async(
         self,
@@ -1706,18 +1704,15 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         meta: MessageMeta,
         *,
         canonical_counterfactual: ModelPremiumCounterfactual | None = None,
+        data_source: str | None = None,
     ) -> bool:
         """Async port of ``HandlerProjectionDelegation.project()`` (OMN-15905).
 
         Shared by the compat task-delegated path and the canonical
-        delegation-completed/failed terminal path -- both build the same typed
+        delegation-completed/failed terminal path: both build the same typed
         ``ModelProjectionTaskDelegatedEvent`` and must reach the SAME parity on
-        tenant stamping, measured-cost re-pricing, evidence preservation, and
-        budget-state materialization the sync ``project()`` already proves
-        correct. Porting logic into this single shared method (rather than
-        duplicating it per caller) is what keeps the two call sites from
-        re-diverging the way ``DelegationProjectionRunner`` diverged from
-        ``HandlerProjectionDelegation`` in the first place (plan §4.1).
+        tenant stamping, cost re-pricing, evidence preservation and budget state
+        (plan §4.1). ``data_source`` is the label the terminal's provenance owes (OMN-23175).
         """
         measurement = _measure_actual_cost(event)
         row: dict[str, object] = {
@@ -1801,14 +1796,15 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             row["terminal_ok"] = event.terminal_ok
         _stamp_terminal_trace_and_routing(row, event)
         _stamp_terminal_stop_reason(row, event.finish_reason, event.truncated)
-        await self._preserve_existing_evidence_async(row)
-        _stamp_not_routed(row)
+        stored = await self._preserve_existing_evidence_async(row)
+        _stamp_not_routed(row, event, stored_ran_inference=stored)
         # Same fallback as the sync writer: an original pinned counterfactual
         # wins over the canonical savings writer's reconstructed baseline.
         if row.get("premium_counterfactual") is None and canonical_counterfactual:
             row["premium_counterfactual"] = canonical_counterfactual.model_dump(
                 mode="json"
             )
+        row.update({"data_source": data_source} if data_source else {})
         await self._write_delegation_row(
             row, meta, insert_only_columns=tenant_insert_only
         )
@@ -1855,6 +1851,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                     data, counterfactual_builder=build_premium_counterfactual
                 )
             ),
+            data_source=canonical_terminal_data_source(data),
         )
 
     async def _project_task_delegated(
@@ -1894,16 +1891,12 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
     async def _project_delegate_skill_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
-        if is_boundary_failure_terminal(data):
+        if acknowledge_boundary_failure_terminal(
+            data, node="node_projection_delegation", fallback_id=meta.fallback_id
+        ):
             # OMN-18389: the runtime's answer to a command it refused before any
             # handler ran. It is not a delegation (no task_type, no tenant), so
             # it is neither projected nor malformed; the offset advances.
-            logger.info(
-                "OMN-18389: skipping boundary failure terminal "
-                "(correlation_id=%s, failure_code=%s): not a delegation terminal",
-                data.get("correlation_id", meta.fallback_id),
-                data.get("failure_code"),
-            )
             return True
         try:
             terminal = ModelDelegateSkillTerminalProjection.from_payload(data)
@@ -2004,7 +1997,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -2017,12 +2010,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         row["terminal_failure_cause"] = reduction.terminal_failure_cause_value
         # OMN-19448: match the sync writer's copy of the declared disposition.
         # Omitted values must leave a prior terminal's evidence untouched.
-        for column, terminal_disposition in (
-            ("operational_outcome", event.operational_outcome),
-            ("content_verdict", event.content_verdict),
-        ):
-            if terminal_disposition is not None:
-                row[column] = terminal_disposition.value
+        _stamp_terminal_dispositions(row, event)
         row["attempt_history"] = [
             attempt.model_dump(mode="json") for attempt in reduction.attempt_history
         ]
@@ -2033,6 +2021,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             event.queue_wait_ms,
             event.execution_duration_ms,
         )
+        _stamp_skill_terminal_turn_count(row, event)
         # OMN-19448: the trace id the terminal copied from its command (OMN-19437).
         if event.trace_id is not None:
             row["trace_id"] = str(event.trace_id)
@@ -2085,9 +2074,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 lineage.lineage_refusal,
             )
         row.update(lineage.row_columns())
-        if not reduction.terminal_ok:
-            # A ladder-proven failure must not project as a passing delegation.
-            row["quality_gate_passed"] = False
+        _stamp_gate_verdict(row, reduction.terminal_ok, event)
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=self._table_delegation)
         resolved_tenant_uuid = await self._resolve_write_tenant_uuid(
@@ -2100,8 +2087,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # delegate-skill terminal event carries None/empty response_text (a
         # late-arriving timeout terminal must not clobber the real answer an
         # earlier delegation-completed.v1 already wrote).
-        await self._preserve_existing_evidence_async(row)
-        _stamp_not_routed(row)
+        stored = await self._preserve_existing_evidence_async(row)
+        _stamp_not_routed(row, event, stored_ran_inference=stored)
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         await self._write_delegation_row(
@@ -2125,15 +2112,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
 
-        session_id = data.get("session_id") or data.get("sessionId") or None
-        timestamp = safe_parse_date(data.get("timestamp"))
+        session_id = data.get("session_id") or data.get("sessionId")
         divergence_detected = bool(
             data.get("divergence_detected")
             if data.get("divergence_detected") is not None
-            else data.get("divergenceDetected") or False
-        )
-        divergence_score = _safe_numeric_str(
-            data.get("divergence_score") or data.get("divergenceScore")
+            else data.get("divergenceDetected")
         )
         primary_latency_ms = _safe_int_or_none(
             data.get("primary_latency_ms") or data.get("primaryLatencyMs")
@@ -2147,16 +2130,16 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         shadow_cost_usd = _safe_numeric_str(
             data.get("shadow_cost_usd") or data.get("shadowCostUsd")
         )
-        divergence_reason = (
-            data.get("divergence_reason") or data.get("divergenceReason") or None
+        divergence_reason = data.get("divergence_reason") or data.get(
+            "divergenceReason"
         )
 
         # OMN-18693 restores the tenant-scoped relation. The explicit UUID
         # value is both the persisted identity and the adapter's RLS GUC, so
         # the policy accepts the write and future replay has attribution.
-        shadow_tenant = str(
-            house_tenant_write_stamp(table=self._table_shadow)["tenant_id"]
-        )
+        shadow_tenant = await self._resolve_write_tenant_uuid(
+            envelope_tenant_identity(data)
+        ) or str(house_tenant_write_stamp(table=self._table_shadow)["tenant_id"])
         await self.db_for(self._table_shadow, operation="write").execute(
             f"""
             INSERT INTO {self._table_shadow} (
@@ -2174,12 +2157,14 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             """,
             correlation_id,
             str(session_id) if session_id else None,
-            timestamp,
+            safe_parse_date(data.get("timestamp")),
             str(task_type),
             str(primary_agent),
             str(shadow_agent),
             divergence_detected,
-            divergence_score,
+            _safe_numeric_str(
+                data.get("divergence_score") or data.get("divergenceScore")
+            ),
             primary_latency_ms,
             shadow_latency_ms,
             primary_cost_usd,

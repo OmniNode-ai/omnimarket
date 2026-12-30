@@ -101,10 +101,23 @@ def test_refuses_try_ordinal_below_one() -> None:
         ModelEvalItemScored(**_item(try_ordinal=0))
 
 
-@pytest.mark.parametrize("replicate", [-1, 2])
-def test_refuses_replicate_outside_zero_and_one(replicate: int) -> None:
+def test_refuses_negative_replicate() -> None:
     with pytest.raises(ValidationError, match="replicate"):
-        ModelEvalItemScored(**_item(replicate=replicate))
+        ModelEvalItemScored(**_item(replicate=-1))
+
+
+@pytest.mark.parametrize("replicate", [0, 1, 2])
+def test_replicate_round_trips_on_trial_and_scored_item(replicate: int) -> None:
+    trial = ModelTrialFields(replicate=replicate)
+    item = ModelEvalItemScored(**_item(replicate=replicate))
+    assert (
+        ModelTrialFields.model_validate_json(trial.model_dump_json()).replicate
+        == replicate
+    )
+    assert (
+        ModelEvalItemScored.model_validate_json(item.model_dump_json()).replicate
+        == replicate
+    )
 
 
 @pytest.mark.parametrize("scorer", ["contract_checks", "answer_fields"])
@@ -235,7 +248,7 @@ def test_the_code_row_takes_the_new_fields() -> None:
     assert fields.replicate == 1
     assert fields.model_revision == "sha256:abc"
     with pytest.raises(ValidationError, match="replicate"):
-        ModelTrialFields.model_validate({"replicate": 2})
+        ModelTrialFields.model_validate({"replicate": -1})
 
 
 # --- AC3: a trace is never cut ----------------------------------------------

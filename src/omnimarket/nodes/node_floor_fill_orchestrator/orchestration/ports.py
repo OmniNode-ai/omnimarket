@@ -103,6 +103,15 @@ class ProtocolFloorStateStore(Protocol):
 
 
 @runtime_checkable
+class ProtocolFloorStateBulkReader(Protocol):
+    """A store that reads many rows in one round trip."""
+
+    def load_many(self, keys: Sequence[str]) -> Mapping[str, ModelStateRead]:
+        """The stored rows of ``keys``; a key with no row is left out. Raises ``FloorFillUnreadableError`` as ``load`` does."""
+        ...
+
+
+@runtime_checkable
 class ProtocolFloorPool(Protocol):
     """The free lane slots across the pool; bound to ``ProtocolLaneHostPool.read_pool``."""
 

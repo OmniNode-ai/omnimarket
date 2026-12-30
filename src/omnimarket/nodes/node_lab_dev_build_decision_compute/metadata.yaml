@@ -1,0 +1,23 @@
+name: node_lab_dev_build_decision_compute
+version: "0.1.0"
+description: "Pure decision of the lab dev build: build, skip or hold the omnimarket dev head, under a tag the lab rollout ranks"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_lab_dev_build_decision_compute: "omnimarket.nodes.node_lab_dev_build_decision_compute"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "build", "lab", "pure", "OMN-27641"]
+pack: "pipeline"
+display_name: "Lab Dev Build Decision"
+node_role: "compute"

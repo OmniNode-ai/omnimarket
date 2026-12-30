@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28028
+title: A strict boot and a CI run fail when discovery skips a contract whose topic an active domain publishes to, so a skipped contract no longer sends delegation requests to the dead-letter queue unseen
+summary: On 2026-12-21 the cloud dev runtime discovery skipped node_delegation_orchestrator (34 skip lines on sha256:f3300500 against 33 on d7a0a44f) and every delegation request went to the dead-letter queue with no refusal. This is the omnimarket half, the CI guard. The strict-boot half is omnibase_infra's AC1 and AC3 on the same ticket.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28028-no-new-discovery-skip
+  statement: No change may make the runtime's discovery skip another omnimarket contract under a package set a deployed runtime declares.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a unit test runs the runtime''s discovery over every onex.nodes contract under each declared ONEX_ACTIVE_RUNTIME_PACKAGES set and fails when a contract outside the shrink-only known set, the 30 omnimarket skips the dev runtime logged on sha256:d7a0a44f, is skipped -- falsifier: uv run pytest -q tests/unit/contracts/test_discovery_skips_per_environment_omn27474.py, red on dev at 418a926d41 (#8237 present, #8390 absent) naming node_delegation_orchestrator, green with #8390''s contract applied.'
+evidence_requirements:
+- kind: tests
+  description: The discovery skip test passes at the pushed head.
+  command: uv run pytest -q tests/unit/contracts/test_discovery_skips_per_environment_omn27474.py
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28028-ac2-no-new-discovery-skip
+  description: 'AC2: the recorded good-build skip lines equal the known set and the bad build adds only node_delegation_orchestrator; discovery over every announced contract under each declared package set skips nothing outside the known set. The test does not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/contracts/test_discovery_skips_per_environment_omn27474.py
+    cwd: .

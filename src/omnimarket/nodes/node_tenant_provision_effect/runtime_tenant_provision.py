@@ -19,7 +19,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_tenant_provision_effect.handlers.handler_tenant_provision import (
     HandlerTenantProvision,
 )

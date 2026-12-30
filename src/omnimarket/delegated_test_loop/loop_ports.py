@@ -21,12 +21,13 @@ with each focused-run receipt beside it under ``focused/``.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
+
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.nodes.node_code_gate_digest_compute import (
     EnumCodeGate,
@@ -46,9 +47,15 @@ from omnimarket.nodes.node_delegated_test_loop_orchestrator import (
     ModelGateDigestSeam,
     ModelGateToolRun,
     ModelPrompt,
+    ModelQuestionBound,
     ModelRunDigest,
     ModelRunReceipt,
-    parse_test_reply,
+)
+from omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.handler_whole_question import (
+    delegate_reply,
+    read_question_bound,
+    report_was_cut,
+    start_delegate,
 )
 from omnimarket.nodes.node_delegated_test_prompt_compute import (
     ModelDelegatedTestPromptRequest,
@@ -60,6 +67,9 @@ from omnimarket.nodes.node_push_validation_effect import (
     ModelFocusedTestRunRequest,
     ModelSourceMutation,
 )
+from omnimarket.nodes.node_push_validation_effect.models.model_focused_test_run_receipt import (
+    MAX_JUNIT_BYTES,
+)
 from omnimarket.nodes.node_pytest_failure_digest_compute import (
     ModelPytestRunReport,
     digest_pytest_run,
@@ -67,6 +77,9 @@ from omnimarket.nodes.node_pytest_failure_digest_compute import (
 
 _DELEGATE_TIMEOUT_SECONDS = 900
 _HOST_BUSY_BACKOFF_SECONDS = 30
+_WHOLE_FAILURE_FIELDS = tuple(
+    f for f in ModelRunDigest.model_fields if f.startswith(("whole_", "problem_"))
+)
 
 #: The first slice's delegate flags: the delegate orchestrator runs in this
 #: process and only the model call leaves the machine.
@@ -115,6 +128,7 @@ class DelegatedTestLoopPorts:
         run_delegate: Callable[[list[str]], subprocess.CompletedProcess[str]]
         | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        settings_store: ProtocolOverlayStore | None = None,
     ) -> None:
         self._test_path = test_path
         self._onex = onex
@@ -124,6 +138,7 @@ class DelegatedTestLoopPorts:
         self._delegate_flags = delegate_flags
         self._run_delegate = run_delegate or _run_subprocess
         self._sleep = sleep
+        self._settings_store = settings_store
         self._loop_dir: Path | None = None
 
     def read_target(self, repo: str, ref: str, path: str) -> str:
@@ -133,6 +148,9 @@ class DelegatedTestLoopPorts:
             text=True,
             check=True,
         ).stdout
+
+    def question_bound(self) -> ModelQuestionBound:
+        return read_question_bound(self._settings_store)
 
     def build_prompt(
         self,
@@ -151,6 +169,8 @@ class DelegatedTestLoopPorts:
                 message=last.message,
                 frames=last.frames,
                 failing_node_id=last.failing_node_id[:500],
+                input_cut=last.input_cut,
+                **{name: getattr(last, name) for name in _WHOLE_FAILURE_FIELDS},
             )
         )
         bundle = build_prompt_bundle(
@@ -164,10 +184,19 @@ class DelegatedTestLoopPorts:
                 failure=failure,
                 gate_findings=gate.digest_text if gate is not None else "",
                 forbidden_fragments=request.forbidden_fragments,
+                whole_gate_findings=(
+                    gate.whole_digest_text if gate is not None else None
+                ),
+                gate_input_cut=gate is not None and gate.input_cut,
+                question_max_bytes=request.question_max_bytes,
             )
         )
         return ModelPrompt(
-            prompt=bundle.prompt, response_contract=bundle.response_contract
+            prompt=bundle.prompt,
+            response_contract=bundle.response_contract,
+            question_form=bundle.question_form,
+            question_form_reason=bundle.question_form_reason,
+            today_prompt=bundle.today_prompt,
         )
 
     def delegate(self, prompt: ModelPrompt, attempt: int) -> ModelDelegateReply:
@@ -175,6 +204,9 @@ class DelegatedTestLoopPorts:
             str(self._onex),
             "delegate",
             prompt.prompt,
+            # The one form that prints a typed receipt envelope: the run id is
+            # read from it and from nowhere else (OMN-27608).
+            "--json",
             "--task-type",
             "test",
             "--response-contract",
@@ -183,54 +215,15 @@ class DelegatedTestLoopPorts:
             "--state-root",
             str(self._state_root),
         ]
-        result = self._run_delegate(argv)
-        run_id = ""
-        for line in reversed(result.stdout.splitlines()):
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(payload, dict) and payload.get("run_id"):
-                run_id = str(payload["run_id"])
-                break
-        if not run_id:
-            match = re.search(r"runs/([0-9a-f-]{36})/receipt\.json", result.stderr)
-            run_id = match.group(1) if match else ""
-        text, tokens_in, tokens_out, model = "", 0, 0, ""
-        run_dir = self._state_root / "runs" / run_id
-        if run_id and (run_dir / "result.txt").is_file():
-            text = (run_dir / "result.txt").read_text()
-        if run_id and (run_dir / "receipt.json").is_file():
-            receipt = json.loads((run_dir / "receipt.json").read_text())
-            model = str(receipt.get("model", ""))
-            # A deployed-lane receipt nests the terminal under terminal_payload;
-            # an in-process (--bus inmemory) receipt carries it as result.
-            result_block = receipt.get("receipt", {}).get("result", {})
-            terminal = result_block.get("terminal_payload", {}).get(
-                "payload", result_block
-            )
-            metrics = terminal.get("metrics", {}) if isinstance(terminal, dict) else {}
-            tokens_in = int(metrics.get("input_tokens") or 0)
-            tokens_out = int(metrics.get("output_tokens") or 0)
-        if result.returncode != 0 and not text:
-            return ModelDelegateReply(
-                run_id=run_id,
-                ok=False,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                model=model,
-                invalid_reason=f"onex delegate exited {result.returncode}: {result.stderr[-300:]}",
-            )
-        source, reason = parse_test_reply(text, self._test_path)
-        return ModelDelegateReply(
-            run_id=run_id,
-            ok=not reason,
-            test_source=source,
-            invalid_reason=reason,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            model=model,
+        result, fallback = start_delegate(self._run_delegate, argv, prompt)
+        reply = delegate_reply(
+            result, self._state_root, self._test_path, self._result_text
         )
+        return reply.model_copy(update={"question_fallback": fallback})
+
+    def _result_text(self, run_id: str) -> str:
+        path = self._state_root / "runs" / run_id / "result.txt"
+        return path.read_text() if path.is_file() else ""
 
     def run(
         self,
@@ -278,6 +271,7 @@ class DelegatedTestLoopPorts:
             status=receipt.status.value,
             exit_code=receipt.exit_code,
             junit_xml=receipt.junit_xml,
+            junit_truncated=receipt.junit_truncated,
             detail=receipt.detail,
             gate_outputs=tuple(
                 ModelGateToolRun(
@@ -303,6 +297,10 @@ class DelegatedTestLoopPorts:
             top_frame=digest.top_frame,
             failing_node_id=digest.failing_node_id,
             fingerprint=digest.fingerprint,
+            **{name: getattr(digest, name) for name in _WHOLE_FAILURE_FIELDS},
+            input_cut=report_was_cut(
+                receipt.junit_xml, receipt.junit_truncated, MAX_JUNIT_BYTES
+            ),
         )
 
     def digest_gates(
@@ -329,6 +327,9 @@ class DelegatedTestLoopPorts:
             finding_count=digest.finding_count,
             digest_text=digest.digest_text,
             fingerprint=digest.fingerprint,
+            whole_digest_text=digest.whole_digest_text,
+            whole_digest_length=digest.whole_digest_length,
+            input_cut=digest.input_at_limit,
         )
 
     def grade(

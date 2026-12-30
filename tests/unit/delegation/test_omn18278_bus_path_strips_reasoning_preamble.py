@@ -79,8 +79,8 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_resul
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -232,7 +232,7 @@ class TestBusPathSegmentsTheResponse:
         """Drive request -> routing -> inference-response through REAL handlers."""
         routing_intents = workflow.handle_delegation_request(request)
         assert isinstance(routing_intents[0], ModelRoutingIntent)
-        decision = HandlerRoutingIntent().handle(routing_intents[0])
+        decision = RoutingIntentDecider().decide(routing_intents[0])
         inference_intents = workflow.handle_routing_decision(decision)
         assert isinstance(inference_intents[0], ModelInferenceIntent)
         response = _inference_response(inference_intents[0], content)
@@ -350,7 +350,7 @@ class TestBusPathSegmentsTheResponse:
         nothing to segment.
         """
         routing_intents = workflow.handle_delegation_request(request_dto)
-        decision = HandlerRoutingIntent().handle(routing_intents[0])
+        decision = RoutingIntentDecider().decide(routing_intents[0])
         inference_intents = workflow.handle_routing_decision(decision)
         intent = inference_intents[0]
         assert isinstance(intent, ModelInferenceIntent)

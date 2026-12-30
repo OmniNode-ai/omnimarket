@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27624"
+title: "The delegated test loop accepts the receipt envelope a real onex delegate run prints, whose skill_name is node_delegate_skill_orchestrator"
+summary: >-
+  The delegated test loop took the run of an onex delegate call only from a last stdout line whose skill_name was
+  "delegate". The envelope a real run prints carries the node's own name, node_delegate_skill_orchestrator, and only the
+  hard-timeout envelope says "delegate", so every real run was refused as having no verifiable run id while the tests,
+  whose fakes printed "delegate", passed. The loop now accepts both names, reads the terminal's tokens from the carrier a
+  real in-process or dispatched receipt uses, and its tests are built from recorded receipts.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27624-real-envelope-shape"
+    statement: >-
+      The delegated test loop accepts the receipt envelope that onex delegate --json prints on a real run, in every shape the
+      CLI records, and refuses a JSON line that is not a delegate envelope.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the envelope is accepted when its skill_name is node_delegate_skill_orchestrator or delegate, and a JSON last line with any other skill_name is refused -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py -q -k envelope, red on the current delegate_receipt.py"
+      - id: "AC2"
+        statement: "AC2: a regression test built from the recorded success receipt fails on the unfixed delegate_receipt.py and passes on the fix -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k recorded, red on the current delegate_receipt.py"
+      - id: "AC3"
+        statement: "AC3: every other field the code reads matches the shape omnibase_infra writes, including the tokens of an in-process receipt -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27624-recorded-envelope"
+    description: >-
+      The recorded success and failed receipts are accepted as runs and their tokens are counted; the new tests fail at the
+      merge base, where the envelope check names only "delegate".
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27624-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the delegated test loop tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries
+      the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27624 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27624-dead-responder-port-held"
+    description: >-
+      The delegation check probe test that needs a dead responder holds the port it names for the whole test, so no other
+      server in the shard can answer on it. It binds no acceptance criterion of this ticket; it clears the shard that
+      carried the flake. Hosted CI runs that file in its own shard, so only the local Done gate runs this unbound check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_http_responder_reader_live_shapes.py -q --no-cov -p no:randomly"
+        cwd: "."

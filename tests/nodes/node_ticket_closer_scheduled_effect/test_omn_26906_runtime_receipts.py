@@ -34,6 +34,7 @@ from omnimarket.models.ticket_closer import (
     ModelTicketCloserResult,
     ModelTicketCloserScheduleOverlay,
 )
+from omnimarket.models.ticket_closer.model_ticket_closer import ModelCloserCandidate
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
     InMemoryContractIndex,
 )
@@ -46,6 +47,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     LabPassRuntimeReceipts,
     build_runtime_receipts,
+)
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    CLEAR_GUARD_FACTS,
 )
 
 pytestmark = pytest.mark.unit
@@ -237,6 +241,18 @@ class _Writer:
         return ModelCloserWriteReceipt(ok=True)
 
 
+class _GuardsRead:
+    """The real source, plus the guard facts no source reads yet (OMN-28270)."""
+
+    def __init__(self, source: ContractCandidateSource) -> None:
+        self.source = source
+
+    def candidates(self, now: datetime, limit: int) -> list[ModelCloserCandidate]:
+        found = self.source.candidates(now, limit)
+        assert found is not None
+        return [c.model_copy(update={"guard_facts": CLEAR_GUARD_FACTS}) for c in found]
+
+
 async def _closer_run(
     source: ContractCandidateSource, head: str
 ) -> tuple[ModelTicketCloserResult, _Writer]:
@@ -245,7 +261,10 @@ async def _closer_run(
         yaml.safe_load(OVERLAY.read_text(encoding="utf-8"))
     )
     run = HandlerTicketCloserScheduled(
-        schedule=overlay, source=source, verifier=_Verifier(head), writer=writer
+        schedule=overlay,
+        source=_GuardsRead(source),
+        verifier=_Verifier(head),
+        writer=writer,
     )
     tick = ModelRuntimeTick(
         now=NOW,

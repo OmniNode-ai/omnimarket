@@ -113,6 +113,14 @@ class ModelWorkLedgerParityReport(BaseModel):
         default_factory=dict,
         description="Canonical rows in the file within the window per row type (OMN-21885).",
     )
+    rows_without_bus_via: int = Field(
+        default=0,
+        description="Rows in the window, RULING and OPERATOR-CONSENT apart, whose last via= cell is absent or does not name the bus (OMN-20544 AC2).",
+    )
+    exempt_rows_without_bus_via: int = Field(
+        default=0,
+        description="RULING and OPERATOR-CONSENT rows in the window without a bus via= cell, counted apart (OMN-20544 AC2).",
+    )
     unemittable_rows: int = Field(
         ..., description="File rows with a legacy or tool-internal type, never emitted."
     )

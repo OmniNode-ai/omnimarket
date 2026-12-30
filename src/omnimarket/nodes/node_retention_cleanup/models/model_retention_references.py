@@ -28,5 +28,6 @@ class ModelRetentionReferencesRequest(BaseModel):
 class ModelRetentionReferencesResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    patterns: tuple[str, ...]
     snapshot: tuple[ModelRetentionReaderSnapshot, ...]
     cited_names: frozenset[str] = frozenset()

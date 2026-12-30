@@ -45,6 +45,7 @@ from .model_lab_fill_tick import (
     ModelLabFillTickRequest,
     ModelLabFillTickResult,
     ModelLabFillTickSkip,
+    ModelLabFillTickWaiting,
     render_refusals,
 )
 
@@ -83,5 +84,6 @@ __all__ = [
     "ModelLabFillTickRequest",
     "ModelLabFillTickResult",
     "ModelLabFillTickSkip",
+    "ModelLabFillTickWaiting",
     "render_refusals",
 ]

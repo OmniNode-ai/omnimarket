@@ -50,6 +50,8 @@ class ModelWorkLedgerStateQuery(BaseModel):
     surface: str | None = None
     to: str | None = None
     claims_since: datetime | None = None
+    # An inbox read lists only the entities opened at or after this instant (OMN-17427).
+    since: AwareDatetime | None = None
 
 
 class ModelWorkLedgerLaneActivity(BaseModel):

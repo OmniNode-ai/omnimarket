@@ -21,16 +21,21 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.overlay_store.ring_receipts_bus import BusRingReceipts
 from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
-    OverlaySnapshotError,
 )
-from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    BusEndOffsetOverlayStore,
+)
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.overlay_store import (
     EnumOverlayReadState,
@@ -39,6 +44,7 @@ from omnimarket.models.overlay_store import (
     ModelOverlayStoreReadOverlay,
 )
 from omnimarket.nodes.node_overlay_store_read_effect.handlers import (
+    NOT_REPLACED,
     HandlerOverlayStoreRead,
     compare_documents,
 )
@@ -49,9 +55,10 @@ from omnimarket.nodes.node_overlay_store_read_effect.handlers.source_head import
 NODE = "node_overlay_store_read_effect"
 EXIT_UNREADABLE = 65
 EXIT_DIFFERS = 1
-# What one tick may spend listening on past its first window for the record of overlays main (OMN-26432). The tick's own
-# deadline is the contract's timeout_ms (120 s) and the fleet read takes a window after the refresh, so this leaves both room.
-CATCH_UP_BUDGET_S = 60.0
+# What one refresh may spend reading the snapshot topic to its end (OMN-28081). The tick's own deadline is the contract's
+# timeout_ms (120 s) and the fleet read takes a window after the refresh, so this leaves both room.
+READ_TO_END_BUDGET_S = 60.0
+CURSOR_FILE = ".snapshot-topic-cursor.json"
 
 
 def _contract() -> dict[str, Any]:
@@ -65,6 +72,18 @@ def _contract() -> dict[str, Any]:
 
 def _snapshot(overlay: ModelOverlayStoreReadOverlay) -> FileOverlaySnapshot:
     return FileOverlaySnapshot(Path(os.path.expanduser(overlay.snapshot_root)))
+
+
+def host_snapshot_root(environ: Mapping[str, str]) -> Path | None:
+    """Where this host keeps its copy of the store, or None when its overlay home declares no reader."""
+    try:
+        # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+        overlay = load_structured_overlay(
+            NODE, ModelOverlayStoreReadOverlay, environ, store=None
+        )
+    except NodeOverlayError:
+        return None
+    return _snapshot(overlay).root
 
 
 class _BusReporter:
@@ -108,14 +127,6 @@ def _postgres_store(
     )
 
 
-def _readable(snapshot: FileOverlaySnapshot, overlay_id: str) -> bool:
-    try:
-        snapshot.read_stamp(overlay_id)
-    except OverlaySnapshotError:
-        return False
-    return True
-
-
 def _bus_snapshot_store(
     overlay: ModelOverlayStoreReadOverlay,
     host: str,
@@ -151,19 +162,15 @@ def _bus_snapshot_store(
             root=workspace_root(env),
         )
 
-    # A stable group resumes where the last window stopped, so a link too slow to replay the whole topic in one window
-    # still reaches its newest record in a few ticks. A host whose snapshot is missing or unreadable listens under a
-    # fresh group instead, which replays from the earliest offset and so fills it, whatever the stable group's position.
     snapshot = _snapshot(overlay)
-    resume = all(_readable(snapshot, overlay_id) for overlay_id in overlay.overlays)
     return (
-        BusSnapshotOverlayStore(
+        BusEndOffsetOverlayStore(
             open_bus=open_snapshot_bus,
+            reader_of=bind_bus_record_reader,
             topic=contract["snapshot_read"]["topic"],
-            group_prefix=f"{NODE}.{host}",
-            window_s=overlay.read_window_s,
-            group_id=f"{NODE}.{host}.snapshot" if resume else None,
-            catch_up_budget_s=CATCH_UP_BUDGET_S,
+            cursor_path=snapshot.root / CURSOR_FILE,
+            source=f"{snapshot_lane or ''}|{snapshot_bootstrap or ''}",
+            budget_s=READ_TO_END_BUDGET_S,
         ),
         _BusReporter(open_bus, contract["event_bus"]["publish_topics"][0]),
     )
@@ -174,6 +181,51 @@ _BACKENDS: Mapping[str, Callable[..., tuple[Any, Any]]] = {
     "postgres": _postgres_store,
     "bus_snapshot": _bus_snapshot_store,
 }
+
+
+def _bus_ring_receipts(
+    overlay: ModelOverlayStoreReadOverlay,
+    host: str,
+    kafka_bootstrap: str | None,
+    env: Mapping[str, str],
+    ring_hosts: Mapping[str, str],
+) -> BusRingReceipts:
+    """The bus-backed receipt source, for a backend that reads the bus."""
+    bootstrap = kafka_bootstrap or overlay.kafka_bootstrap
+
+    def open_bus() -> Any:
+        return open_lane_bus(
+            bus="kafka",
+            lane=None if bootstrap else overlay.bus_lane,
+            kafka_bootstrap=bootstrap,
+            root=workspace_root(env),
+        )
+
+    return BusRingReceipts(
+        open_bus=open_bus,
+        topic=_contract()["ring_receipts"]["topic"],
+        group_prefix=f"{NODE}.{host}.ring",
+        window_s=overlay.read_window_s,
+        ring_hosts=ring_hosts,
+    )
+
+
+_RING_RECEIPT_SOURCES: dict[str, Any] = {"bus_snapshot": _bus_ring_receipts}
+
+
+def _ring_receipts(
+    overlay: ModelOverlayStoreReadOverlay,
+    host: str,
+    kafka_bootstrap: str | None,
+    env: Mapping[str, str],
+    ring_hosts: Mapping[str, str],
+) -> BusRingReceipts | None:
+    """A receipt source only where an overlay names a ring host and its backend has one."""
+    source = _RING_RECEIPT_SOURCES.get(overlay.backend)
+    if not ring_hosts or source is None:
+        return None
+    receipts: BusRingReceipts = source(overlay, host, kafka_bootstrap, env, ring_hosts)
+    return receipts
 
 
 def build_handler(
@@ -187,7 +239,7 @@ def build_handler(
     if not host:
         raise NodeOverlayError(f"{NODE}: {overlay.host_name_env} is not set")
     store, reporter = _BACKENDS[overlay.backend](overlay, host, kafka_bootstrap, env)
-    return HandlerOverlayStoreRead(
+    handler = HandlerOverlayStoreRead(
         store=store,
         snapshot=_snapshot(overlay),
         reporter=reporter,
@@ -195,6 +247,10 @@ def build_handler(
         policies=overlay.overlays,
         source_head=lambda: overlays_main_sha(env),
     )
+    handler.use_ring_receipts(
+        _ring_receipts(overlay, host, kafka_bootstrap, env, handler.ring_hosts())
+    )
+    return handler
 
 
 def read_overlay(
@@ -206,7 +262,10 @@ def read_overlay(
     an overlay whose policy refuses.
     """
     env = os.environ if environ is None else environ
-    overlay = load_structured_overlay(NODE, ModelOverlayStoreReadOverlay, env)
+    # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+    overlay = load_structured_overlay(
+        NODE, ModelOverlayStoreReadOverlay, env, store=None
+    )
     return HandlerOverlayStoreRead(
         store=InMemoryOverlayStore(),
         snapshot=_snapshot(overlay),
@@ -221,8 +280,12 @@ def _print(payload: Any) -> None:
 
 
 def exit_for(readings: tuple[ModelOverlayStoreReading, ...]) -> int:
-    unreadable = any(r.state is EnumOverlayReadState.UNREADABLE for r in readings)
-    return EXIT_UNREADABLE if unreadable else 0
+    failed = any(
+        r.state is EnumOverlayReadState.UNREADABLE
+        or (r.store_error or "").startswith(NOT_REPLACED)
+        for r in readings
+    )
+    return EXIT_UNREADABLE if failed else 0
 
 
 async def fleet(
@@ -282,7 +345,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     env = os.environ
     try:
-        overlay = load_structured_overlay(NODE, ModelOverlayStoreReadOverlay, env)
+        overlay = load_structured_overlay(
+            NODE, ModelOverlayStoreReadOverlay, env, store=None
+        )
         handler = build_handler(overlay, env, kafka_bootstrap=args.kafka_bootstrap)
     except NodeOverlayError as exc:
         sys.stderr.write(f"{NODE}: {exc}\n")
@@ -320,6 +385,7 @@ __all__ = [
     "build_handler",
     "exit_for",
     "fleet",
+    "host_snapshot_root",
     "main",
     "read_overlay",
 ]

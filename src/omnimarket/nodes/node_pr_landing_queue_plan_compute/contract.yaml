@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingQueuePlanCompute
+#
+# The merge queue moves of one landing tick as a pure definition-B compute:
+#
+#   handle(ModelLandingQueuePlanRequest) -> ModelLandingQueuePlanResult
+#
+# No clock (the tick's time is in the request), no I/O, no model.
+name: "node_pr_landing_queue_plan_compute"
+contract_name: "node_pr_landing_queue_plan_compute"
+node_name: "node_pr_landing_queue_plan_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Pure definition-B plan of one landing tick's merge queue moves: a declared cause
+  fix already queued jumps to the front of its queue, every other entry on a
+  red base held by a declared fix is dequeued, and the base's gate clock lifts
+  the gate after an hour. The moves run over the enqueue and disarm operations of
+  the landing GitHub effect; memories are the caller's, never a file.
+input_model:
+  name: "ModelLandingQueuePlanRequest"
+  module: "omnimarket.nodes.node_pr_landing_queue_plan_compute.models.model_landing_queue_plan"
+  description: "The tick's live reads, the memories and the clock."
+output_model:
+  name: "ModelLandingQueuePlanResult"
+  module: "omnimarket.nodes.node_pr_landing_queue_plan_compute.models.model_landing_queue_plan"
+  description: "The moves, the decision-log rows and the next memories."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_queue_plan_compute.handlers.handler_pr_landing_queue_plan"
+  class: "HandlerPrLandingQueuePlan"
+  input_model: "omnimarket.nodes.node_pr_landing_queue_plan_compute.models.model_landing_queue_plan.ModelLandingQueuePlanRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_queue_plan_compute.handlers.handler_pr_landing_queue_plan:HandlerPrLandingQueuePlan"
+  handlers:
+    - operation: "plan_landing_queue"
+      handler:
+        name: "HandlerPrLandingQueuePlan"
+        module: "omnimarket.nodes.node_pr_landing_queue_plan_compute.handlers.handler_pr_landing_queue_plan"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-queue-plan-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-queue-plan-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-queue-plan-failed.v1"
+  # A step of the landing workflow; its runner dispatches this node in process.
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  deterministic: true
+metadata:
+  description: "Queue jump, red-base dequeue and gate clock of one landing tick."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - pr-landing
+    - landing-controller
+    - pure

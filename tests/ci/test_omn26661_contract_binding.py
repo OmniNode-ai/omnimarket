@@ -3,8 +3,8 @@
 
 """OMN-26661: contracts/OMN-26661.yaml binds every criterion to a hosted-runnable item.
 
-The stopped-run table, the control proof and the rerun results are not delivered by
-this change, so the items that read them run in the local Done gate and carry no
+The stopped-run table is committed; the control proof and the rerun results are not
+delivered yet, so the items that read them run in the local Done gate and carry no
 binds_ac (the hosted verifier refuses a local_done_gate item that binds a
 criterion). Each criterion is bound to a hosted test_passes item; AC1, AC4 and AC5 are
 bound to the reducer readings in test_limit_stop_instruments.py, which fail at the merge
@@ -26,11 +26,12 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "contracts" / "OMN-26661.yaml"
 CRITERIA = ("AC1", "AC2", "AC3", "AC4", "AC5")
-LOCAL_DOCUMENTS = (
-    "docs/evals/code-harness/stopped-run-table.md",
+DELIVERED_DOCUMENTS = ("docs/evals/code-harness/stopped-run-table.md",)
+UNDELIVERED_DOCUMENTS = (
     "docs/evals/code-harness/control-proof.md",
     "docs/evals/code-harness/rerun-results.md",
 )
+LOCAL_DOCUMENTS = DELIVERED_DOCUMENTS + UNDELIVERED_DOCUMENTS
 
 
 def _items(contract: dict[str, Any]) -> list[dict[str, Any]]:
@@ -94,6 +95,9 @@ def test_undelivered_criteria_keep_a_failing_local_gate_item() -> None:
     ]
     for document in LOCAL_DOCUMENTS:
         assert f"test -s {document}" in commands
+    for document in DELIVERED_DOCUMENTS:
+        assert (REPO_ROOT / document).stat().st_size > 0
+    for document in UNDELIVERED_DOCUMENTS:
         assert not (REPO_ROOT / document).exists()
 
 

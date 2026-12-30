@@ -188,8 +188,12 @@ def test_error_chain_writing_run_without_appender_is_a_typed_failure() -> None:
 
 
 def test_named_break_golden_assertion_turns_red_when_the_shard_is_overloaded() -> None:
+    # Positive control: unbroken world passes the golden assertion.
+    good_events = asyncio.run(_publish(World(), InMemoryLedger(), PAYLOAD))
+    assert_golden_chain(good_events)
+    # Broken world: the golden assertion turns red.
     world = World()
     world.break_partitions_over_the_bar()
     events = asyncio.run(_publish(world, InMemoryLedger(), PAYLOAD))
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="NOT_WORKING"):
         assert_golden_chain(events)

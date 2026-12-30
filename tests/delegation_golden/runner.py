@@ -12,19 +12,22 @@ exact LLM output (output is non-deterministic).
 
 Lane / connection config:
     ONEX_E2E_LANE                default stability-test (the designated proof lane)
-    ONEX_E2E_KAFKA_BOOTSTRAP     local-dev override only; the broker is normally
-                                 RESOLVED from config/ci_bus_lanes.yaml
-    ONEX_E2E_POSTGRES_HOST       default 192.168.86.201
-    ONEX_E2E_POSTGRES_PORT       default 15436 (stability-test) / 5436 (dev)
+    ONEX_E2E_KAFKA_BOOTSTRAP     required on every lane but dev; on dev a local
+                                 override of the broker RESOLVED from
+                                 config/ci_bus_lanes.yaml
+    ONEX_E2E_POSTGRES_HOST       required on every lane but dev
+    ONEX_E2E_POSTGRES_PORT       required on every lane but dev; default 5436
     ONEX_E2E_POSTGRES_DB         default omnidash_analytics
     ONEX_E2E_POSTGRES_USER       default postgres
     ONEX_E2E_POSTGRES_PASSWORD   required (or POSTGRES_PASSWORD)
     ONEX_E2E_POLL_TIMEOUT_S      override; default is the delegate-skill
-                                 orchestrator's CONTRACT-DECLARED handler
-                                 execution budget plus the projection margin
+                                 bound in force on the measured lane (its own
+                                 budget readings, never less than the contract's)
+                                 plus the projection margin
     ONEX_E2E_PROJECTION_MARGIN_S override; how long after a terminal a row may
-                                 take to project, and how long a budget-timeout
-                                 row is given to be superseded
+                                 take to project
+    ONEX_E2E_SUPERSEDED_WAIT_S   override; how long a budget-timeout row is given
+                                 to be replaced by the delegation's real terminal
 
 WHY THE BROKER IS NOT AN ENV DEFAULT ANY MORE (OMN-18349). This module used to
 carry the stability lane bootstrap address as the default for EVERY lane,
@@ -62,6 +65,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 from tests.delegation_golden.corpus_loader import (
     ModelCorpus,
     ModelCorpusCase,
@@ -92,8 +96,18 @@ def _env_or(name: str, default: str) -> str:
 _LANE = _env_or("ONEX_E2E_LANE", "stability-test")
 
 _DEFAULT_PG_HOST = "192.168.86.201"  # onex-allow-internal-ip OMN-13540 reason="lab Postgres host; overridden by ONEX_E2E_POSTGRES_HOST at runtime"
-_DEFAULT_PG_PORT_STABILITY = 15436
 _DEFAULT_PG_PORT_DEV = 5436
+
+# OMN-28158. Every lane but dev is given its address: its broker and projection database are values of the settings
+# store, the caller hands all three over and the runner has nothing to fall back to. The address it used to assume was
+# a stack that has been replaced, and a run against the wrong stack reads exactly like a run against the right one.
+# The transport stays the overlay's.
+_COMMITTED_ADDRESS_LANES: frozenset[str] = frozenset({"dev"})
+_INJECTED_ADDRESS_NAMES: tuple[str, ...] = (
+    "ONEX_E2E_KAFKA_BOOTSTRAP",
+    "ONEX_E2E_POSTGRES_HOST",
+    "ONEX_E2E_POSTGRES_PORT",
+)
 
 # The lane ids this runner accepts, each declared under the SAME key in the
 # overlay. `stability-test` is deliberately a different key from the overlay's
@@ -142,6 +156,15 @@ def resolve_lane_bus(lane: str | None = None) -> tuple[str, str, str]:
             f"Known lanes: {sorted(_KNOWN_LANES)}."
         )
 
+    if e2e_lane not in _COMMITTED_ADDRESS_LANES:
+        absent = [n for n in _INJECTED_ADDRESS_NAMES if not _env_or(n, "").strip()]
+        if absent:
+            raise LaneNotPublishableError(
+                f"lane {e2e_lane!r} takes its address from the environment and "
+                f"{', '.join(absent)} is not set. The caller reads the address "
+                "from the settings store; there is no address to fall back to."
+            )
+
     overlay = load_lane_overlay()
     mode, declared = resolve_lane_broker(overlay, e2e_lane)
     if mode != MODE_CONCRETE:
@@ -158,12 +181,7 @@ def resolve_lane_bus(lane: str | None = None) -> tuple[str, str, str]:
 
 
 PG_HOST = _env_or("ONEX_E2E_POSTGRES_HOST", _DEFAULT_PG_HOST)
-PG_PORT = int(
-    _env_or(
-        "ONEX_E2E_POSTGRES_PORT",
-        str(_DEFAULT_PG_PORT_DEV if _LANE == "dev" else _DEFAULT_PG_PORT_STABILITY),
-    )
-)
+PG_PORT = int(_env_or("ONEX_E2E_POSTGRES_PORT", str(_DEFAULT_PG_PORT_DEV)))
 PG_DB = _env_or("ONEX_E2E_POSTGRES_DB", "omnidash_analytics")
 PG_USER = _env_or("ONEX_E2E_POSTGRES_USER", "postgres")
 PG_PASSWORD = os.environ.get(
@@ -195,9 +213,8 @@ def _command_topic() -> str:
 POLL_INTERVAL_S = 1.0
 
 # How long a projection row is allowed to take AFTER the platform stops working
-# on a case: the terminal event still has to be consumed and projected. Also the
-# window a budget-timeout row is given to be superseded -- see `settle_row`.
-# A margin, not a second patience budget.
+# on a case: the terminal event still has to be consumed and projected. A margin,
+# not a second patience budget.
 DEFAULT_PROJECTION_MARGIN_S = 60.0
 
 
@@ -208,7 +225,89 @@ def projection_margin_s() -> float:
     )
 
 
-def per_case_timeout_s() -> float:
+# OMN-28158. How long a budget-timeout row is given to be replaced by the delegation's real terminal (`settle_row`).
+# The handler stops WAITING at its budget (300s after pickup); the workflow does not stop, it finishes the attempts it
+# has left. Sized from the lags measured between the two rows, all on case I8 and I7: 12.9s (2026-09-14), 63.8s, 1.0s
+# and 92.3s (2026-12-21, three of nine I8 runs; the other six ended before the budget). The number is twice the longest,
+# rounded up. Until now the wait was the projection margin, 60s, and scored two of those four as timeouts.
+DEFAULT_SUPERSEDED_TERMINAL_WAIT_S = 185.0
+
+
+def superseded_terminal_wait_s() -> float:
+    """The declared wait for the real terminal, overridable for a local run."""
+    return float(
+        _env_or("ONEX_E2E_SUPERSEDED_WAIT_S", str(DEFAULT_SUPERSEDED_TERMINAL_WAIT_S))
+    )
+
+
+# OMN-28158. A lane that holds a stored time budget runs its handler past the packaged contract's bound, and a job with
+# no settings store cannot resolve that record. The lane's own delegate-skill terminals say what bound it applied, and
+# the projection keeps them beside the rows this probe already reads. Only a run that named no timeout shows the
+# lane's own bound, and the newest one per task class is the bound in force.
+_SERVED_BOUND_RELATION = "omninode_internal.delegation_budget_readings"
+_SERVED_BOUND_QUERY = (
+    "SELECT DISTINCT ON (task_type) task_type, execution_timeout_seconds "
+    f"FROM {_SERVED_BOUND_RELATION} "
+    "WHERE task_type = ANY($1::text[]) AND requested_timeout_seconds IS NULL "
+    "AND execution_timeout_seconds IS NOT NULL "
+    "ORDER BY task_type, observed_at DESC"
+)
+
+
+@dataclass(frozen=True)
+class HandlerBound:
+    """How long the handler may hold a case, in seconds from pickup, and who said so."""
+
+    seconds: int
+    source: str
+
+
+async def served_handler_bound(
+    conn: Any, task_types: Iterable[str] | None = None
+) -> HandlerBound:
+    """The longer of the contract bound and the bound the measured lane applied.
+
+    A lane with no reading, or whose readings cannot be read, keeps the contract
+    bound and says which of the two it was.
+    """
+    from omnimarket.inference.task_class_authority import (
+        resolve_task_class_execution_budget,
+    )
+
+    if task_types is None:
+        task_types = {case.task_type for case in load_corpus().integration_cases()}
+    wanted = sorted(set(task_types))
+    contract = handler_cancel_bound_s(wanted)
+    try:
+        rows = await conn.fetch(_SERVED_BOUND_QUERY, wanted)
+    except Exception as exc:
+        log.warning("lane budget readings unreadable: %s", exc)
+        return HandlerBound(
+            contract,
+            f"the packaged contract ({_SERVED_BOUND_RELATION} unreadable: "
+            f"{type(exc).__name__})",
+        )
+    served = max(
+        (
+            int(row["execution_timeout_seconds"])
+            + resolve_task_class_execution_budget(
+                row["task_type"]
+            ).terminal_delivery_margin_seconds
+            for row in rows
+        ),
+        default=None,
+    )
+    if served is None:
+        return HandlerBound(
+            contract,
+            f"the packaged contract (no reading in {_SERVED_BOUND_RELATION})",
+        )
+    if served <= contract:
+        return HandlerBound(contract, "the packaged contract")
+    return HandlerBound(served, f"the lane's {_SERVED_BOUND_RELATION}")
+
+
+def per_case_timeout_s(bound_s: int | None = None) -> float:
     """The per-case projection deadline, derived from the bound that BINDS.
 
     OMN-18349, second correction. The first correction replaced a hardcoded
@@ -227,12 +326,16 @@ def per_case_timeout_s() -> float:
     The two declared bounds disagreeing is a real finding and is NOT resolved
     here; this function simply reads the one that terminalises the case.
 
+    ``bound_s`` is the bound ``served_handler_bound`` read from the measured lane;
+    without it the packaged contract's bound is used.
+
     ``ONEX_E2E_POLL_TIMEOUT_S`` overrides the whole computation for a local run.
     """
     override = os.environ.get("ONEX_E2E_POLL_TIMEOUT_S", "").strip()
     if override:
         return float(override)
-    return float(handler_cancel_bound_s()) + projection_margin_s()
+    bound = handler_cancel_bound_s() if bound_s is None else bound_s
+    return float(bound) + projection_margin_s()
 
 
 def handler_cancel_bound_s(task_types: Iterable[str] | None = None) -> int:
@@ -344,15 +447,16 @@ def corpus_wall_clock_ceiling_s(case_count: int) -> float:
     """The worst-case wall clock for a corpus of ``case_count`` integration cases.
 
     Waves of ``lane_serving_concurrency()`` cases, each wave bounded by the
-    per-case deadline plus one settle window for a budget-timeout row that may
-    still be superseded. This is what the nightly job's ``timeout-minutes`` has
+    per-case deadline plus the longer of the two settle windows a row can be
+    given. This is what the nightly job's ``timeout-minutes`` has
     to exceed, and ``scripts/ci/check_nightly_corpus_budget.py`` asserts that it
     does -- a job budget shorter than the probe's own derived ceiling kills the
     run mid-corpus and takes the evidence artifacts down with it.
     """
     concurrency = lane_serving_concurrency()
     waves = -(-case_count // concurrency)  # ceil
-    return waves * (per_case_timeout_s() + projection_margin_s())
+    settle = max(superseded_terminal_wait_s(), projection_margin_s())
+    return waves * (per_case_timeout_s() + settle)
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +540,11 @@ def _command_payload(case: ModelCorpusCase, correlation_id: str) -> dict[str, An
         "task_type": case.task_type,
         "source": "claude-code",
         "correlation_id": correlation_id,
+        # OMN-26044: the corpus is the platform's own workload, so each command
+        # declares the house tenant. The terminal writer refuses a terminal with
+        # no declared, registry-resolved tenant (OMN-20651) and takes the
+        # request's tenant before the runtime's.
+        "tenant_id": HOUSE_TENANT_SLUG,
         "wait": True,
         "acceptance_criteria": list(case.acceptance_criteria),
         "metadata": {"origin": "omnimarket.delegation-regression.omn-13540"},
@@ -586,7 +695,7 @@ async def settle_row(
     *,
     settle: float | None = None,
 ) -> dict[str, Any]:
-    """Give a budget-timeout row its declared window to be SUPERSEDED.
+    """Give a budget-timeout row its declared wait to be SUPERSEDED.
 
     ``delegation_events`` is an upsert keyed on ``correlation_id``, and the
     handler's budget cancellation does not stop the delegation workflow -- it
@@ -607,15 +716,19 @@ async def settle_row(
     later. A row with no outer outcome has not been written by its terminal
     yet, so scoring it would score a write in progress.
 
-    Only those two kinds of row are settled, and only for the declared
+    Only those two kinds of row are settled: a budget-timeout row for
+    ``superseded_terminal_wait_s()``, a row with no outer outcome for the
     projection margin. Everything else is taken as final on arrival.
     """
     if not _row_needs_settling(row):
         return row
-    settle = projection_margin_s() if settle is None else settle
+    budget_timeout = is_budget_timeout_row(row)
+    if settle is None:
+        settle = (
+            superseded_terminal_wait_s() if budget_timeout else projection_margin_s()
+        )
     deadline = time.monotonic() + settle
     first_stamp = _row_stamp(row)
-    budget_timeout = is_budget_timeout_row(row)
     while time.monotonic() < deadline:
         await asyncio.sleep(POLL_INTERVAL_S)
         later = await _fetch_row(conn, correlation_id)
@@ -642,7 +755,8 @@ async def wait_for_row(
     conn: Any, correlation_id: str, *, timeout: float | None = None
 ) -> dict[str, Any]:
     """Poll delegation_events for the terminal row of this correlation_id."""
-    timeout = per_case_timeout_s() if timeout is None else timeout
+    bound = await served_handler_bound(conn)
+    timeout = per_case_timeout_s(bound.seconds) if timeout is None else timeout
     deadline = time.monotonic() + timeout
     while True:
         row = await _fetch_row(conn, correlation_id)
@@ -652,10 +766,7 @@ async def wait_for_row(
             raise TimeoutError(
                 f"no delegation_events row for correlation_id={correlation_id!r} "
                 f"within {timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). "
-                "The broker accepted the command, so either no runtime on this "
-                "lane consumes the delegate-skill command topic, or the "
-                "delegation did not terminalise inside the declared handler "
-                "execution budget."
+                f"{_missing_row_reading(bound)}"
             )
         await asyncio.sleep(POLL_INTERVAL_S)
 
@@ -972,7 +1083,8 @@ async def wait_for_rows(
     Returns the rows that arrived, each settled (see ``settle_row``); ids absent
     from the mapping did not terminalise in time.
     """
-    timeout = per_case_timeout_s() if timeout is None else timeout
+    if timeout is None:
+        timeout = per_case_timeout_s((await served_handler_bound(conn)).seconds)
     deadline = time.monotonic() + timeout
     found: dict[str, dict[str, Any]] = {}
     outstanding = list(correlation_ids)
@@ -993,17 +1105,24 @@ async def wait_for_rows(
     return found
 
 
+def _missing_row_reading(bound: HandlerBound) -> str:
+    """What a missing row does and does not say, naming the bound waited for."""
+    return (
+        f"The probe used a handler bound of {bound.seconds}s from {bound.source}, "
+        "plus the projection margin. The broker accepted the command; the run "
+        "may still be running under a larger stored bound, or has not been "
+        "picked up or projected."
+    )
+
+
 def _timed_out_result(
-    case: ModelCorpusCase, correlation_id: str, timeout: float
+    case: ModelCorpusCase, correlation_id: str, timeout: float, bound: HandlerBound
 ) -> CaseResult:
     """The scoreboard row for a case whose projection never arrived."""
     message = (
         f"no delegation_events row for correlation_id={correlation_id!r} within "
-        f"{timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). The broker accepted "
-        "the command, so either no runtime on this lane consumes the "
-        "delegate-skill command topic, or the delegation produced no terminal "
-        "at all -- not even the cancellation the delegate-skill handler "
-        f"commits {handler_cancel_bound_s([case.task_type])}s after pickup."
+        f"{timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). "
+        f"{_missing_row_reading(bound)}"
     )
     return CaseResult(
         case_id=case.id,
@@ -1073,12 +1192,21 @@ async def run_corpus(corpus: ModelCorpus | None = None) -> Scoreboard:
     topic = _command_topic()
     started = datetime.now(UTC).isoformat()
 
-    timeout = per_case_timeout_s()
     concurrency = lane_serving_concurrency()
 
     conn = await connect_lane_postgres()
     results: list[CaseResult] = []
     try:
+        bound = await served_handler_bound(
+            conn, [case.task_type for case in corpus.integration_cases()]
+        )
+        timeout = per_case_timeout_s(bound.seconds)
+        log.info(
+            "per-case deadline %ss: handler bound %ss from %s",
+            timeout,
+            bound.seconds,
+            bound.source,
+        )
         for wave in corpus_waves(list(corpus.integration_cases()), concurrency):
             published: list[tuple[ModelCorpusCase, str]] = []
             for case in wave:
@@ -1106,7 +1234,9 @@ async def run_corpus(corpus: ModelCorpus | None = None) -> Scoreboard:
             for case, correlation_id in published:
                 row = rows.get(correlation_id)
                 if row is None:
-                    results.append(_timed_out_result(case, correlation_id, timeout))
+                    results.append(
+                        _timed_out_result(case, correlation_id, timeout, bound)
+                    )
                     continue
                 results.append(_result_from_row(case, correlation_id, row))
     finally:

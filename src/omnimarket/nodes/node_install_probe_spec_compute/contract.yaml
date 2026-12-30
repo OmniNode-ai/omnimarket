@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Install probe job spec COMPUTE (OMN-25600)
+#
+# The probe lane placed right after a plugin install needs the repository and the exact commit of the tree under test.
+# Pure: no clock, no I/O. Exemplar: node_install_request_decision_compute.
+name: node_install_probe_spec_compute
+contract_name: node_install_probe_spec_compute
+node_name: node_install_probe_spec_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Builds the job spec of the probe lane an install places. The spec carries the repository and the exact commit (a full
+  lowercase sha) of the tree under test; a request lacking either is refused by the name of each missing part, repo then
+  ref, before any lane is placed. The wait for a probe still placing is the bound `config.placement_wait_s`, read from
+  this contract's own config and carried on every answer, refused ones included.
+
+handler:
+  module: omnimarket.nodes.node_install_probe_spec_compute.handlers.handler_install_probe_spec
+  class: HandlerInstallProbeSpec
+  input_model: omnimarket.models.install_probe_spec.ModelInstallProbeSpecInput
+  output_model: omnimarket.models.install_probe_spec.ModelInstallProbeSpec
+
+input_model:
+  name: ModelInstallProbeSpecInput
+  module: omnimarket.models.install_probe_spec
+  description: The repository, the commit, the tree name, the lane name and the probe ticket.
+output_model:
+  name: ModelInstallProbeSpec
+  module: omnimarket.models.install_probe_spec
+  description: The spec, or the names of the parts it lacks, with the configured placement wait.
+
+# The bound the installer waits for a probe still placing, in seconds (ModelInstallProbeSpecConfig default).
+config:
+  placement_wait_s: 900
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+  timeout_ms: 1000
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the plugin tree installer before it places the probe lane.
+  on_demand:
+    command: the plugin tree installer builds HandlerInstallProbeSpec in process and calls handle with the repository and the commit of the tree under test before it places the probe lane
+    owner: OmniNode Platform Team
+metadata:
+  ticket: OMN-25600
+  transport_type: local

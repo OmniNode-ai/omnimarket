@@ -310,6 +310,12 @@ def test_reports_cli_publishes_the_floor_and_then_the_reports_unless_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     request = _request(tmp_path)
+    # The CLI inherits the test runner's state directory. Bind it to this
+    # report fixture instead of reading a process series outside this home.
+    monkeypatch.setenv(
+        "ONEX_PROCESS_HEALTH_OUTPUT",
+        str(Path(request.home or "") / load_runtime().process_health_relpath),
+    )
     overlay = tmp_path / "overlay.yaml"
     overlay.write_text(
         f"ssh_target: lab-web\nremote_dir: {tmp_path / 'site'}\n"

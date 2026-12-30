@@ -3,7 +3,7 @@
 # the choice. Routing never reads it, and no code compares a provider name
 # (deployment-fact gate). Loaded by models/model_setup_provider_traits.py.
 url_required: [local, openai_compatible]
-# The user's own server, a Local Model: keyless unless they say it needs a key
+# The user's own server, a Local Provider: keyless unless they say it needs a key
 # (OMN-23413: any model server, by its endpoint URL).
 endpoint_auth: [local]
 # The credential owner a provider's key is stored under, when not its own.
@@ -43,13 +43,6 @@ picker:
   - provider: glm
     label: Z.AI
     hint: Create a Standard API Key at z.ai/manage-apikey/apikey-list.
-  # docs.hopscotchlabs.ai (read 2026-11-26): the product is Hopscotch; a key is
-  # created on the dashboard's Keys screen at platform.hopscotchlabs.ai
-  # (get-started/quickstart, get-started/authentication). OMN-26688, operator
-  # 2026-11-26: "add ... as new provider".
-  - provider: hopscotch
-    label: Hopscotch
-    hint: Create a key on the Keys screen at platform.hopscotchlabs.ai.
   # opencode.ai/docs (read 2026-11-26): pay as you go, per request, from credits;
   # a key is made in the Console at opencode.ai/console (Account, Personal API
   # keys) and shown once; the base URL is opencode.ai/inference with
@@ -70,9 +63,19 @@ picker:
     hint: >-
       Needs a Go subscription: subscribe at opencode.ai/console, then create a
       key there under Account, Personal API keys.
+  # OMN-27629 AC16 (operator 2026-12-16): renamed from Local Model; any server
+  # speaking the OpenAI API, near or on a tailnet, with or without a key.
   - provider: local
-    label: Local Model
+    label: Local Provider
     hint: >-
-      Any model server you run that speaks the OpenAI API. Enter its endpoint
-      URL; its models load on their own and the server is named from its
-      answer.
+      Any server that speaks the OpenAI API, on this computer, your network or
+      your tailnet. No key needed; for a server that needs one, choose
+      OpenAI-Compatible.
+  # Operator 2026-12-17 (YES PROVIDERS-10-A, "two separate"): any hosted address
+  # that speaks the OpenAI API, with a key. url_required and not endpoint_auth,
+  # so /config asks for its address and its key.
+  - provider: openai_compatible
+    label: OpenAI-Compatible
+    hint: >-
+      Any hosted provider that speaks the OpenAI API, such as Groq, Together,
+      Mistral or DeepSeek. Your key is sent only to this address.

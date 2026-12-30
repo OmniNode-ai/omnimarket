@@ -19,6 +19,8 @@ being overwritten; and (opt-in, real network) a clean install, reinstall or
 upgrade that leaves anything but onex on PATH, or an
 ``onex update`` that does not move a real install, loses a setting or leaves
 the older dashboard serving.
+
+Amended 2026-12-25 (OMN-26620 AC235): the last lines are "To start:  onex" and the address of the docs.
 """
 
 from __future__ import annotations
@@ -403,6 +405,61 @@ def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     assert not (bin_dir / "omni-agent").exists()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("foreign_first", [True, False])
+def test_only_a_foreign_launcher_that_shadows_the_install_is_refused(
+    tmp_path: Path, foreign_first: bool
+) -> None:
+    """A foreign onex before uv's bin directory on PATH hides the install, so the
+    installer refuses and names it; one after it cannot, so the install goes on."""
+    if _native_target() == "x86_64-apple-darwin":
+        pytest.skip("Intel Macs are not supported yet; the installer refuses first")
+    tools = _toolbox(tmp_path / "tools")
+    _stub(
+        tools,
+        "uv",
+        r"""
+case "$1 ${2:-}" in
+    "--version ") echo "uv 0.13.8" ;;
+    "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
+    "tool list") ;;
+    "tool install") echo ran > "$HOME/install-ran" ;;
+    *) exit 2 ;;
+esac
+""",
+    )
+    home, bin_dir = tmp_path / "home", tmp_path / "uv-bin"
+    home.mkdir()
+    bin_dir.mkdir()
+    foreign = tmp_path / "foreign tools"
+    _stub(foreign, "onex", "echo foreign-onex")
+    before = (foreign / "onex").read_bytes()
+    launchers = (foreign, bin_dir) if foreign_first else (bin_dir, foreign)
+
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": os.pathsep.join(str(path) for path in (*launchers, tools)),
+            "UV_TOOL_BIN_DIR": str(bin_dir),
+            "TMPDIR": str(tmp_path),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+
+    assert (foreign / "onex").read_bytes() == before
+    if foreign_first:
+        assert result.returncode == 1, result.stderr
+        assert str(foreign / "onex") in result.stderr
+        assert "would hide the one installed here" in result.stderr
+        assert not (home / "install-ran").exists()
+    else:
+        # The stand-in uv has no tool environment, so the installer's last
+        # checks fail; what matters is that it got past the PATH check and ran
+        # the install.
+        assert "would hide the one installed here" not in result.stderr, result.stderr
+        assert (home / "install-ran").is_file(), result.stderr
+
+
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
@@ -481,7 +538,8 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
         args=("--version", newer),
     )
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert f"Updated to onex {newer}" in upgraded.stdout
+    assert f"Installed version: onex {current}." in upgraded.stdout
+    assert f"onex {newer} is installed. It took" in upgraded.stdout
     assert f"omninode-onex=={newer}" in (home / ".onex" / "install.log").read_text()
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
@@ -726,5 +784,5 @@ def test_the_last_line_sends_the_customer_to_the_docs() -> None:
         for line in SCRIPT_TEXT.splitlines()
         if "For more information visit" in line
     ]
-    assert last == ['    out "For more information visit $DOCS_URL"'], last
-    assert "# Sign in and start" in SCRIPT_TEXT
+    assert last == ['    tell "For more information visit $DOCS_URL"'], last
+    assert "To start:  onex" in SCRIPT_TEXT

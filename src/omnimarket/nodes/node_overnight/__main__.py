@@ -36,8 +36,8 @@ Flags:
         Construct a sync Kafka producer using KAFKA_BOOTSTRAP_SERVERS and inject
         it as the event_bus into HandlerOvernight. Phase-start, phase-end, and
         session-complete envelopes are published to the topics declared in
-        contract.yaml (OMN-8403). Without this flag, event publishing is a no-op
-        (no-op by default).
+        contract.yaml (OMN-8403). Without this flag, or with --dry-run, no
+        producer is built and event publishing is a no-op.
 
 Outputs JSON to stdout: ModelOvernightResult model.
 """
@@ -181,7 +181,7 @@ def main() -> None:
         overnight_contract = ModelOvernightContract.model_validate(data)
 
     event_bus: EventPublisher = _noop_event_bus
-    if args.publish_events:
+    if args.publish_events and not args.dry_run:
         event_bus = _build_kafka_publisher() or _noop_event_bus
 
     command = ModelOvernightCommand(

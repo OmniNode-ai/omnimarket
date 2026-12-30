@@ -304,8 +304,9 @@ def test_the_same_lines_answered_for_every_day_are_not_duplicated() -> None:
     point = _answer(LINES)
     rows = _window(lambda: _handler(point).handle)
     assert [row.lane for row in rows] == ["l1", "l2", "l3"]
-    # one rows read per day, and the parity read of today's answer
-    assert len(point.requests) == 5
+    # one rows read per day, one live-tail probe per closed day (OMN-23280), and the
+    # parity read of today's answer
+    assert len(point.requests) == 8
 
 
 def test_a_second_call_reads_only_today_through_the_cache() -> None:

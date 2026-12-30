@@ -8,6 +8,11 @@ the allowlist entries past their date. The shadow logs what it would refuse and 
 the result has ``holds_merge`` false whatever the verdicts are, and the row says ``gate=none``. A
 pull request whose refs cannot be read is ``indeterminate`` and is counted, never passed. A run
 that cannot read the pull requests at all fails with a typed failure and a row that says so.
+
+For each contract a pull request changes, the verdict also carries a report of the lines outside the
+contract's node that name the node or its topics, in that pull request's tree and in the files the
+other checked pull requests change. The reading is textual, does not say the change breaks a line,
+and refuses nothing: no outcome, row or merge depends on it.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,11 +30,17 @@ from pydantic import ValidationError
 from omnimarket.models.model_code_graph import (
     EnumGraphFault,
     EnumShadowOutcome,
+    ModelContractOutsideReaders,
     ModelRepoSnapshot,
     ModelShadowCommand,
     ModelShadowPullRequest,
     ModelShadowResult,
     ModelShadowVerdict,
+)
+from omnimarket.nodes.node_code_graph_effect.handlers.contract_readers import (
+    changed_contracts,
+    contract_names,
+    outside_readers,
 )
 from omnimarket.nodes.node_code_graph_effect.handlers.graph_compute import (
     GraphRules,
@@ -41,7 +52,7 @@ from omnimarket.nodes.node_code_graph_effect.overlay import (
 )
 from omnimarket.nodes.node_code_graph_effect.protocols import (
     ProtocolPullRequestSource,
-    ProtocolRepoSource,
+    ProtocolShadowRepoSource,
     PullRequestSourceError,
     RepoSourceError,
 )
@@ -84,7 +95,7 @@ class CodeGraphShadowCheck:
         *,
         overlay: ModelCodeGraphOverlay,
         host: str,
-        source: ProtocolRepoSource,
+        source: ProtocolShadowRepoSource,
         pull_requests: ProtocolPullRequestSource,
         appender: ProtocolReadingAppender | None,
         clock: Callable[[], datetime],
@@ -97,6 +108,11 @@ class CodeGraphShadowCheck:
         self._clock = clock
         # One run reads each repository's base once, however many pull requests target it.
         self._bases: dict[tuple[str, str], ModelRepoSnapshot] = {}
+        # The texts of each read pull request's changed files, and why the others were not read.
+        self._changed: dict[tuple[str, int], dict[str, str]] = {}
+        self._unread: dict[tuple[str, int], str] = {}
+        # The names looked for, per pull request and changed contract.
+        self._names: dict[tuple[str, int, str], tuple[str, ...]] = {}
 
     def _shadow(self) -> ModelCodeGraphShadow:
         shadow = self._overlay.shadow
@@ -121,6 +137,8 @@ class CodeGraphShadowCheck:
                 pull_request.repo, pull_request.head_sha, rules.wanted
             )
         except RepoSourceError as exc:
+            key = (pull_request.repo, pull_request.number)
+            self._unread[key] = f"ref-unreadable:{reason_token(str(exc))}"
             return ModelShadowVerdict(
                 repo=pull_request.repo,
                 number=pull_request.number,
@@ -140,15 +158,92 @@ class CodeGraphShadowCheck:
             if checked.passed
             else EnumShadowOutcome.WOULD_REFUSE
         )
+        reports, readers_unread = self._readers_in_change(
+            pull_request, rules, base_snapshot, head_snapshot
+        )
         return ModelShadowVerdict(
             repo=pull_request.repo,
             number=pull_request.number,
             head=pull_request.head_sha,
             outcome=outcome,
+            outside_readers=reports,
+            readers_unread=readers_unread,
             added=checked.added,
             flagged=checked.flagged,
             expired=checked.expired,
         )
+
+    def _readers_in_change(
+        self,
+        pull_request: ModelShadowPullRequest,
+        rules: GraphRules,
+        base: ModelRepoSnapshot,
+        head: ModelRepoSnapshot,
+    ) -> tuple[tuple[ModelContractOutsideReaders, ...], str]:
+        key = (pull_request.repo, pull_request.number)
+        try:
+            changed = self._source.changed_paths(
+                pull_request.repo, pull_request.base_ref, pull_request.head_sha
+            )
+        except RepoSourceError as exc:
+            self._unread[key] = f"diff-unreadable:{reason_token(str(exc))}"
+            return (), self._unread[key]
+        self._changed[key] = {
+            path: head.files[path] for path in changed if path in head.files
+        }
+        reports: list[ModelContractOutsideReaders] = []
+        for contract in changed_contracts(changed, rules):
+            names = contract_names(
+                contract, base.files.get(contract, ""), head.files.get(contract, "")
+            )
+            self._names[(*key, contract)] = names
+            reports.append(
+                ModelContractOutsideReaders(
+                    contract=contract,
+                    in_change=outside_readers(
+                        contract, names, head.files, pull_request.number
+                    ),
+                )
+            )
+        return tuple(reports), ""
+
+    def _with_other_readers(self, verdict: ModelShadowVerdict) -> ModelShadowVerdict:
+        """Add what the other checked pull requests of the same repository change."""
+        if not verdict.outside_readers:
+            return verdict
+
+        def others(found: Iterable[tuple[str, int]]) -> list[int]:
+            return sorted(
+                number
+                for repo, number in found
+                if repo == verdict.repo and number != verdict.number
+            )
+
+        unread = tuple(
+            f"#{number}:{self._unread[(verdict.repo, number)]}"
+            for number in others(self._unread)
+        )
+        reports = tuple(
+            report.model_copy(
+                update={
+                    "in_other_pull_requests": tuple(
+                        reader
+                        for number in others(self._changed)
+                        for reader in outside_readers(
+                            report.contract,
+                            self._names[
+                                (verdict.repo, verdict.number, report.contract)
+                            ],
+                            self._changed[(verdict.repo, number)],
+                            number,
+                        )
+                    ),
+                    "unread": unread,
+                }
+            )
+            for report in verdict.outside_readers
+        )
+        return verdict.model_copy(update={"outside_readers": reports})
 
     def handle(self, command: ModelShadowCommand) -> ModelShadowResult:
         now = self._clock().astimezone(UTC)
@@ -162,6 +257,9 @@ class CodeGraphShadowCheck:
                 failure="no-appender-for-a-writing-run",
             )
         self._bases.clear()
+        self._changed.clear()
+        self._unread.clear()
+        self._names.clear()
         rules = GraphRules(
             roots=self._overlay.graph_roots,
             contract_links=command.fault is not EnumGraphFault.DROP_CONTRACT_LINKS,
@@ -174,10 +272,11 @@ class CodeGraphShadowCheck:
             for repo in shadow.repos:
                 found = self._pull_requests.open_pull_requests(repo)
                 skipped += max(0, len(found) - shadow.max_pull_requests)
-                verdicts.extend(
+                checked = [
                     self._verdict(pull_request, rules, now)
                     for pull_request in found[: shadow.max_pull_requests]
-                )
+                ]
+                verdicts.extend(self._with_other_readers(v) for v in checked)
         except PullRequestSourceError as exc:
             return self._publish(
                 command,
@@ -314,6 +413,10 @@ def shadow_events_of(
                 "outcome": verdict.outcome.value,
                 "flagged": len(verdict.flagged),
                 "expired": len(verdict.expired),
+                "outside_readers": [
+                    report.model_dump(mode="json") for report in verdict.outside_readers
+                ],
+                "readers_unread": verdict.readers_unread,
             },
         )
         for verdict in result.verdicts

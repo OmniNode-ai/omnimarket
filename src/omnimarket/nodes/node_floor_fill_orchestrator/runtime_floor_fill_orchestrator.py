@@ -22,11 +22,12 @@ command leaves no process behind.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,14 @@ import yaml
 
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
+from omnimarket.handlers.overlay_store.tick_from_store import (
+    EXIT_STORE_UNAVAILABLE,
+    TickStoreUnavailableError,
+    read_tick_overlays,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_command import (
     HandlerFloorFillCommand,
 )
@@ -234,6 +243,33 @@ def overlay_from_roots() -> Mapping[str, Any] | None:
     return loaded
 
 
+STORE_MAX_STALENESS_SECONDS = 900.0
+LAB_HOSTS_OVERLAY = "lab_hosts"
+
+
+async def overlay_from_store(
+    store: Any, *, now: datetime, max_staleness_seconds: float
+) -> dict[str, Any]:
+    """The entry's overlay as the injected settings store holds it: the orchestrator document plus the lab host rows.
+
+    Raises ``TickStoreUnavailableError`` naming the overlay when the store does not answer, holds no such overlay or
+    holds a stale one. No file or host copy is read.
+    """
+    documents = await read_tick_overlays(
+        store,
+        (OVERLAY_NODE, LAB_HOSTS_OVERLAY),
+        now=now,
+        max_staleness_seconds=max_staleness_seconds,
+    )
+    hosts = documents[LAB_HOSTS_OVERLAY].get("hosts")
+    rows = [
+        {"name": row["name"], "available": row["available"]}
+        for row in (hosts if isinstance(hosts, list) else [])
+        if isinstance(row, dict) and "name" in row and "available" in row
+    ]
+    return {**documents[OVERLAY_NODE], "lab_hosts": rows}
+
+
 def _refused(line: str, *, answer_json: bool) -> int:
     code = EXIT_CODE_BY_STATUS[EnumFloorFillStatus.FAILED]
     sys.stdout.write(line + "\n")
@@ -303,6 +339,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--overlay-json", default=None)
     parser.add_argument("--overlay-from-roots", action="store_true")
+    parser.add_argument("--overlay-from-store", action="store_true")
     parser.add_argument("--this-host", default=None)
     parser.add_argument("--profile", default="inmemory")
     parser.add_argument("--answer-json", action="store_true")
@@ -313,11 +350,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"UNKNOWN fill-state:profile-unbound:{known.profile} (no binding of that name)",
             answer_json=known.answer_json,
         )
-    overlay = (
-        overlay_from_roots()
-        if known.overlay_from_roots
-        else _overlay_from_json(known.overlay_json)
-    )
+    overlay: Mapping[str, Any] | None
+    if known.overlay_from_store:
+        settings_store = resolve_declared_overlay_store(os.environ)
+        if settings_store is None:
+            return _refused(
+                "UNKNOWN fill-state:store-undeclared (no settings store is declared for this process)",
+                answer_json=known.answer_json,
+            )
+        try:
+            overlay = asyncio.run(
+                overlay_from_store(
+                    settings_store,
+                    now=datetime.now(UTC),
+                    max_staleness_seconds=STORE_MAX_STALENESS_SECONDS,
+                )
+            )
+        except TickStoreUnavailableError as error:
+            sys.stdout.write(
+                f"UNKNOWN fill-state:store-unavailable:{error} (degraded reading)\n"
+            )
+            return EXIT_STORE_UNAVAILABLE
+    elif known.overlay_from_roots:
+        overlay = overlay_from_roots()
+    else:
+        overlay = _overlay_from_json(known.overlay_json)
     if not isinstance(overlay, dict):
         return _refused(
             "UNKNOWN fill-state:overlay:unreadable", answer_json=known.answer_json

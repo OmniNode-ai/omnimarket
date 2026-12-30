@@ -6,7 +6,7 @@ The query node refuses an unwindowed open-claims answer over its byte bound, so 
 open-claims read may name window_hours: the handler sends claims_since as the injected
 clock's now minus the window. The golden chain runs the reader over the real query node
 handler on a state page that holds one open CLAIM and reads the claims_since it sent. The
-error chain refuses a window on an inbox read at the request model. The failing control is
+error chain refuses a window on a holds read at the request model. The failing control is
 the same open-claims read without a window: it sends claims_since None, so the golden needs
 the window.
 """
@@ -95,11 +95,9 @@ def test_golden_chain_moved_open_claims_names_the_window() -> None:
     assert event.query is EnumReaderQuery.OPEN_CLAIMS
 
 
-def test_error_chain_a_window_on_an_inbox_read_is_refused() -> None:
+def test_error_chain_a_window_on_a_holds_read_is_refused() -> None:
     with pytest.raises(ValidationError, match="window_hours"):
-        ModelReaderRequest(
-            reader="inbox", query=EnumReaderQuery.INBOX, lane="lane-x", window_hours=6
-        )
+        ModelReaderRequest(reader="holds", query=EnumReaderQuery.HOLDS, window_hours=6)
 
 
 def test_control_open_claims_without_a_window_sends_no_claims_since() -> None:

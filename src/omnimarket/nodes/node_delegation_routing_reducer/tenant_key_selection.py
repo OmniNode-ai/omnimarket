@@ -18,7 +18,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
-from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.handlers.tenant_model_candidates import (
+    selected_key_models,
+    usable_model_list,
+)
 from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
@@ -43,6 +46,10 @@ class ProtocolTenantOverlayReader(Protocol):
 #: OMN-20992: the pool the router chooses from. One row per registered key,
 #: keyed by ``api_key_ref``, with ``revoked_at`` and (since 0006) ``expires_at``.
 TENANT_CREDENTIALS_TABLE = "tenant_inference_credentials"
+
+#: OMN-26992 AC16: the one key slot each company holds per provider in the
+#: beta (Jonah, 2026-12-14T12:16Z). Rows saved before slots existed belong to it.
+BETA_KEY_SLOT = "provider"
 
 
 class TenantKeyPoolDeadError(Exception):
@@ -97,6 +104,8 @@ def _select_pool_secret_ref(
     * Candidates are this tenant's keys for the overlay's provider that are not
       revoked and whose ``expires_at`` is unset or still ahead of ``now``.
       Nothing routes to a lapsed key (ruling 2026-10-11T16:02:35Z).
+    * When at least one candidate has a usable model list, those with none are
+      dropped (OMN-28362).
     * A key with a ``bound_host`` is not a candidate (OMN-22822). Its value
       lives only in that host's local secret store and the host's own caller
       (the review gateway) reads it there; the shared delegation lane resolves a
@@ -165,19 +174,25 @@ def _select_pool_secret_ref(
         return None if exact_ref_only else overlay_secret_ref
     if not catalogued:
         return None if exact_ref_only else overlay_secret_ref
+    candidates = _newest_per_name(
+        [
+            row
+            for row in _newest_revision_per_slot(
+                [
+                    row
+                    for row in catalogued
+                    if row.get("api_key_ref")
+                    and row.get("revoked_at") is None
+                    and _not_expired(row.get("expires_at"), now)
+                    and not row.get("bound_host")
+                ]
+            )
+            if not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref
+        ]
+    )
     live = sorted(
         str(row["api_key_ref"])
-        for row in _newest_per_name(
-            [
-                row
-                for row in catalogued
-                if row.get("api_key_ref")
-                and row.get("revoked_at") is None
-                and _not_expired(row.get("expires_at"), now)
-                and not row.get("bound_host")
-                and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
-            ]
-        )
+        for row in _drop_modelless(candidates, tenant_id=tenant_id, provider=provider)
     )
     if not live:
         if raise_on_dead_pool:
@@ -223,6 +238,28 @@ def _select_pool_secret_ref(
     return None
 
 
+def _drop_modelless(
+    rows: list[dict[str, object]], *, tenant_id: str, provider: str
+) -> list[dict[str, object]]:
+    """Drop keys with no usable model list when another key has one (OMN-28362).
+
+    Picking one would refuse the request ``BYOK_MODEL_NOT_CHOSEN``. When no key
+    has a usable list the rows are returned unchanged, so that refusal stands.
+    """
+    usable = [row for row in rows if usable_model_list(row.get("models"))]
+    if not usable:
+        return rows
+    if len(usable) < len(rows):
+        logger.warning(
+            "tenant key pool skipped %d key(s) with no chosen model: "
+            "tenant_id=%s provider=%s",
+            len(rows) - len(usable),
+            tenant_id,
+            provider,
+        )
+    return usable
+
+
 def _created_at(value: object) -> datetime | None:
     if isinstance(value, datetime):
         stamp = value
@@ -266,6 +303,78 @@ def _newest_per_name(rows: list[dict[str, object]]) -> list[dict[str, object]]:
         ):
             continue
         kept.append(row)
+    return kept
+
+
+def _key_slot(row: dict[str, object]) -> tuple[str, str, str]:
+    """The slot a key fills (OMN-26992 AC16): sub-tenant, member and slot name.
+
+    The tenant and provider are already fixed by the catalog read. A row saved
+    before slots existed has none recorded and belongs to the beta slot.
+    """
+    return (
+        str(row.get("workspace_id") or ""),
+        str(row.get("member_id") or ""),
+        str(row.get("key_slot") or BETA_KEY_SLOT),
+    )
+
+
+def _winner_revision(row: dict[str, object]) -> int | None:
+    value = row.get("winner_revision")
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value))
+    except ValueError:
+        return None
+
+
+def _newest_revision_per_slot(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep only each slot's newest committed revision (OMN-26992 AC16).
+
+    Jonah's ruling (OMN-26992, 2026-12-14T12:16Z): the writer commits a
+    revision per key slot and the selector uses the newest revision of each
+    slot, still pooling across slots. A replaced key is dropped here while its
+    revocation is still on its way to this projection, and a late event or a
+    late timestamp cannot bring it back, because the revision decides, not the
+    clock. Only live keys are compared: the writer publishes a new key before
+    it records the winner, and if that record fails it revokes the new key, so
+    the previous revision must answer again rather than leave the company with
+    no key (spec: a failed candidate write never takes away a working key). A
+    replaced key is retired by the writer right after its replacement commits.
+
+    Rows with no revision (saved before revisions existed, or by an older
+    writer) keep today's rules: in a slot with no revisioned row they all stay;
+    in a slot that has one, only those saved after its winner stay, so a writer
+    rollback never hides the customer's newest key.
+    """
+    winners: dict[tuple[str, str, str], tuple[int, datetime | None]] = {}
+    for row in rows:
+        revision = _winner_revision(row)
+        if revision is None or not row.get("api_key_ref"):
+            continue
+        slot = _key_slot(row)
+        if slot not in winners or revision > winners[slot][0]:
+            winners[slot] = (revision, _created_at(row.get("created_at")))
+    if not winners:
+        return rows
+    kept = []
+    for row in rows:
+        slot = _key_slot(row)
+        if slot not in winners:
+            kept.append(row)
+            continue
+        top, top_created = winners[slot]
+        revision = _winner_revision(row)
+        if revision is not None:
+            if revision == top:
+                kept.append(row)
+            continue
+        stamp = _created_at(row.get("created_at"))
+        if stamp is not None and top_created is not None and stamp > top_created:
+            kept.append(row)
     return kept
 
 

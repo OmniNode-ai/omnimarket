@@ -46,6 +46,10 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_termi
     ModelDelegationTerminalFailedRoutedV2,
     ModelDelegationTerminalFailedUnroutedV2,
 )
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    publish_run_steps,
+    run_steps_for_terminal,
+)
 
 if TYPE_CHECKING:
     from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
@@ -103,14 +107,21 @@ class DispatcherAgentTaskLifecycle(MixinAsyncCircuitBreaker):
         no bus is wired). When the bus is available, all routable events are
         published here and output_events is empty to prevent double-publish.
         """
-        if self._event_bus is None:
-            return events
 
         # OMN-17228: the tenant DIMENSION rides this envelope too. Same
         # omission and same carry as the other three direct-publish sites on
         # this orchestrator -- the delegation's own recorded tenant, never a
         # default.
         tenant_id = self._handler.recorded_tenant_id(correlation_id)
+        # OMN-27474 AC28: a terminal in this batch also carries its run's steps.
+        steps = run_steps_for_terminal(
+            events,
+            handler=self._handler,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
+        if self._event_bus is None:
+            return [*events, *steps]
 
         unpublished: list[BaseModel] = []
         for idx, event in enumerate(events):
@@ -137,6 +148,12 @@ class DispatcherAgentTaskLifecycle(MixinAsyncCircuitBreaker):
                 topic,
                 str(correlation_id),
             )
+        await publish_run_steps(
+            self._event_bus,
+            steps,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
         return unpublished
 
     @property

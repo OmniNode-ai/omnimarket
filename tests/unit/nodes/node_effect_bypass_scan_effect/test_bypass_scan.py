@@ -211,6 +211,20 @@ def test_control_dropping_the_sanction_counts_the_sanctioned_node(
     assert _scan(root, {SANCTIONED_GH: "gh pr list\n"}).counts.total == 0
 
 
+STATE_MIRROR_SSH = "src/pkg/nodes/node_landing_state_mirror_effect/x.py"
+
+
+def test_the_landing_state_mirror_node_may_call_ssh_but_not_gh(
+    tmp_path: Path,
+) -> None:
+    """The landing state mirror node is sanctioned for host ssh only; the same node calling gh still counts."""
+    root = _root(tmp_path)
+    inventory = _scan(root, {STATE_MIRROR_SSH: "ssh labhost true\ngh pr list\n"})
+    assert [(s.path, s.category) for s in inventory.sites] == [
+        (STATE_MIRROR_SSH, EnumBypassCategory.GH_CLI)
+    ]
+
+
 def test_a_line_in_two_categories_is_one_site_in_each(tmp_path: Path) -> None:
     inventory = _scan(_root(tmp_path), {"x.sh": "ssh labhost docker compose up\n"})
     assert inventory.counts.get(EnumBypassCategory.HOST_SSH) == 1

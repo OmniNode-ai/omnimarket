@@ -543,7 +543,7 @@ class TestS1ResponseContractConsumerSeam:
             _response_contract_hash(_RESPONSE_CONTRACT)
         )
         assert gate_result.passed is True
-        assert bus.only().topic == _S2_COMPLETED_TOPIC
+        assert bus.only_terminal().topic == _S2_COMPLETED_TOPIC
 
     async def test_nonconforming_contract_output_emits_failed_not_completed_terminal(
         self, tmp_path: Path
@@ -558,7 +558,7 @@ class TestS1ResponseContractConsumerSeam:
             _response_contract_hash(_RESPONSE_CONTRACT)
         )
         assert gate_result.passed is False
-        assert bus.only().topic == _S2_FAILED_TOPIC
+        assert bus.only_terminal().topic == _S2_FAILED_TOPIC
 
 
 class TestS2TerminalEventLeg:
@@ -600,7 +600,7 @@ class TestS2TerminalEventLeg:
             gate_correlation_id=correlation_id,
         )
 
-        published = bus.only()
+        published = bus.only_terminal()
         assert published.topic == _S2_COMPLETED_TOPIC
         assert published.topic == TOPIC_ID_DELEGATION_COMPLETED
         assert_correlation_preserved(
@@ -633,7 +633,7 @@ class TestS2TerminalEventLeg:
             gate_correlation_id=correlation_id,
         )
 
-        published = bus.only()
+        published = bus.only_terminal()
         assert "event_type" not in wire_body(published.serialized())
         assert published.reparsed().event_type is None
 
@@ -663,7 +663,7 @@ class TestS2TerminalEventLeg:
             command_bytes=command_bytes,
             gate_correlation_id=correlation_id,
         )
-        published = bus.only()
+        published = bus.only_terminal()
 
         declared_producer = producer_projection(
             edge_id="S2",
@@ -735,7 +735,7 @@ class TestRoundTripCorrelationContinuity:
         )
 
         # --- return leg: the terminal the runtime actually published ---------
-        published = bus.only()
+        published = bus.only_terminal()
         assert published.topic == _S2_COMPLETED_TOPIC
         terminal = published.reparsed()
         assert_correlation_preserved(

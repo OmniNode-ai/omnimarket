@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28111"
+title: "The own-model check names the machine and model it expects from settings store values"
+summary: >-
+  The settings store can hold the machine and the model the own-model check expects its receipt to name: overlay
+  own_model_check, keys machine_id and model, each validated by ModelOwnModelCheckOverlay and set with onex settings set
+  and an expected revision. Delivers the store half of AC1; the check itself reads the two values and
+  grades the receipt against them.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28111-own-model-target-in-store"
+    statement: "The own-model check's expected machine and model are declared settings."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1 (store half; the check that reads it is in the private repository): the store accepts own_model_check machine_id and model through their model and refuses a value the model refuses -- falsifier: uv run pytest tests -q -k own_model_target_from_store fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28111-own-model-target-from-store"
+    description: >-
+      The two settings are declared in node_overlay_setting_set_effect (own_model_check, keys machine_id and model); each set reads back through ModelOwnModelCheckOverlay,
+      and a value the model refuses writes nothing (the test file is new, so it fails at the merge base).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_own_model_check_omn28111.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28111-request-names-no-target"
+    description: >-
+      The request half of AC1. A delegation request that names no machine and no model reaches the tenant's own machine
+      and model and the receipt names both, so the delegation request needs no field for them. With the routing branch for
+      the tenant's own machine removed, the request goes to the tenant's stored provider and this test fails.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_own_machine_answer_ends_workflow.py -q --no-cov -p no:randomly -k request_names_no_machine_or_model"
+        cwd: "."
+  - id: "dod-omn28111-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the overlay setting tests run on a lab
+      host at the pushed sha.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28111 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -p no:randomly -k own_model_target_from_store'
+        cwd: "."

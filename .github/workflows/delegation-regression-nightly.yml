@@ -156,15 +156,17 @@ name: Delegation Regression (nightly)
 # note names all three readers, so the gap cannot be deleted without a test edit.
 # The pinned Delegation Health Check also admits a dispatched run only on a title
 # naming the stability lane, so a dispatch of this file never clears it until
-# that reader's config and the caller pin move; the scheduled run is the only
-# source that can. tests/test_delegation_nightly_placement.py asserts the
-# `lane=dev` title.
+# that reader's config and the caller pin move. With no scheduled run here
+# (OMN-22949, below), this file gives that reader no new verdict.
+# tests/test_delegation_nightly_placement.py asserts the `lane=dev` title.
 run-name: Delegation Regression (nightly) lane=dev
 
+# NO SCHEDULE (OMN-22949). This repository is public and the lab runner groups
+# take no public repository, so a scheduled run of this file could never start.
+# The daily run of the golden-task corpus is delegation-regression-lab.yml in the
+# private CI overlay repository. Restore no `schedule:` here; the routing scan
+# refuses a scheduled job of a public repository that is not on a hosted runner.
 on:
-  schedule:
-    # 07:30 UTC nightly — after the dev/stability redeploy window settles.
-    - cron: '30 7 * * *'
   workflow_dispatch:
 
 permissions:
@@ -190,10 +192,18 @@ jobs:
     steps:
       - name: Fail when no arch-amd64 runner is online
         env:
-          GH_TOKEN: ${{ secrets.RUNNER_READ_TOKEN || github.token }}
+          # OMN-19311: the Actions job token cannot list ORG runners (HTTP 403,
+          # run 48947703685), and RUNNER_READ_TOKEN is set at no scope. The org
+          # secret RUNNER_FLEET_STATUS_TOKEN is the token the infra runner gates
+          # read this same listing with; CROSS_REPO_PAT is their fallback.
+          GH_TOKEN: ${{ secrets.RUNNER_FLEET_STATUS_TOKEN || secrets.CROSS_REPO_PAT }}
           RUNNER_ORG: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::No token can read the org runner registry: RUNNER_FLEET_STATUS_TOKEN and CROSS_REPO_PAT are both unset for this repository. That is red, not a skip."
+            exit 1
+          fi
           runners="$(gh api --paginate "/orgs/${RUNNER_ORG}/actions/runners?per_page=100" --jq '.runners[]' | jq -s '.')"
           online="$(printf '%s' "${runners}" | jq '[.[] | select(.status == "online") | select(any(.labels[]; .name == "arch-amd64")) | select(any(.labels[]; .name == "omnibase-ci"))] | length')"
           echo "online arch-amd64 omnibase-ci runners: ${online}"

@@ -109,7 +109,9 @@ def test_golden_chain_moved_inbox_answers_from_the_query_node() -> None:
     assert result.watermark == WATERMARK
     assert result.watermark_age_s == 20
     assert result.lines[0].startswith("inbox lane-x: 2 open, 2 need action")
-    assert result.lines[2].startswith("  MSG id=msg-a from=orch-1 db:row-msg-a")
+    assert result.lines[2].startswith(
+        "  MSG id=msg-a from=orch-1 at=2026-11-01T11:00:00Z db:row-msg-a"
+    )
     assert read.requests == [
         ModelPointQuery(query="inbox", lanes=("lane-x",), page_size=overlay().page_size)
     ]

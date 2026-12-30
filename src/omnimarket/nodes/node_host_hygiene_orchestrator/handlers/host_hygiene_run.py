@@ -46,10 +46,11 @@ from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.dispatch_host_hygi
     DispatchHostHygieneUnits,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.handler_host_hygiene_record_read import (
+    HOST_ADVERTISEMENTS,
     HOST_DISK_READINGS,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.hold_reader import (
-    InMemoryHostHoldReader,
+    AdvertisedHostHoldReader,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.host_disk_readings import (
     HostDiskReadingStore,
@@ -97,7 +98,9 @@ class HostHygieneRunBase:
         self._sender = sender
         self._clock = clock
         self._hold_reader = (
-            InMemoryHostHoldReader() if hold_reader is None else hold_reader
+            AdvertisedHostHoldReader(HOST_ADVERTISEMENTS)
+            if hold_reader is None
+            else hold_reader
         )
         self._refusals = ScheduledOverlayRefusalLatch(NODE_NAME)
         self._pending = PENDING_HOST_HYGIENE_RUNS if pending is None else pending

@@ -55,6 +55,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -77,18 +78,22 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     load_bifrost_backends,
     resolve_delegation_backend,
 )
+from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_INSTALL_TENANT_ID,
+    MODEL_CHOSEN_BY_CATALOGUE,
     local_byok_key_test_failed,
     local_model_tests_path,
+    local_table_credential_ref,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_plan,
     resolve_local_byok_credential_ref,
+    resolve_local_byok_model_chooser,
 )
 from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
@@ -203,22 +208,23 @@ def local_install_ref(secret_ref: str | None) -> bool:
     )
 
 
-def _local_row_is_a_source(local_ref: str) -> bool:
-    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+def _note_ignored_local_row(provider: str, *, db_path: Path | None) -> None:
+    """Log a host-local ``cred_localinstall_`` row a store machine ignores (OMN-21148).
 
-    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
-    customer laptop that database is the machine's store, so the row routes. On a machine whose
-    overlay names a store, every key lives in that store and is read by reference: the row is a
-    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
-    store reference, which the store answers or refuses by name.
+    On a customer laptop the machine's database is its store. On a machine whose overlay names a
+    store, every key lives in that store and is read by reference (the adapter lists the store,
+    never the table): a host-local row is a copy, so it is ignored, named in the log (never a
+    value), and the rung keeps its own store reference, which the store answers or refuses by name.
     """
-    if not local_install_ref(local_ref) or not machine_store_declared():
-        return True
+    if not machine_store_declared():
+        return
+    local = local_table_credential_ref(provider, db_path=db_path)
+    if not local_install_ref(local):
+        return
     logger.warning(
         "LocalByokRoute: this machine reads keys from its declared secret store; "
         "a host-local credential row is not a source and is ignored (OMN-21148)"
     )
-    return False
 
 
 def _keep_eval_arm_model(
@@ -258,25 +264,31 @@ def model_output_budget(
     Route resolution and the call both read only the models.dev copy kept under
     the ONEX home, else the price list shipped in the install, never the network.
     """
-    entry = runtime_catalog_entry(row.provider, model_id)
-    limit = entry.max_output_tokens
-    if limit is None:
-        limit = row.max_tokens or int(
-            catalog_config()["output_budget"]["fallback_tokens"]
-        )
-    elif row.max_tokens is not None:
+    limit, entry = catalog_output_budget(row.provider, model_id)
+    if row.max_tokens is not None:
+        # A backend row that declares its own ceiling is a deliberate override
+        # in the settings store; the packaged catalogue declares none.
         limit = min(row.max_tokens, limit)
     return limit, entry
 
 
+def catalog_output_budget(
+    provider: str, model_id: str
+) -> tuple[int, ModelCatalogEntry]:
+    """The model's own documented maximum output, and the entry it came from.
+
+    OMN-27504: the model is the only cap. A model whose limit no source states
+    gets the declared ``output_budget.fallback_tokens`` from model_catalog.yaml.
+    """
+    entry = runtime_catalog_entry(provider, model_id)
+    limit = entry.max_output_tokens
+    if limit is None:
+        limit = int(catalog_config()["output_budget"]["fallback_tokens"])
+    return limit, entry
+
+
 def model_budget_backend(backend_id: str) -> ModelByokProviderBackend | None:
-    row = resolve_byok_backend_by_id(backend_id)
-    if (
-        row is not None
-        and row.provider in catalog_config()["output_budget"]["providers"]
-    ):
-        return row
-    return None
+    return resolve_byok_backend_by_id(backend_id)
 
 
 def with_byok_model(
@@ -313,7 +325,8 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None or not _local_row_is_a_source(customer_ref):
+    if customer_ref is None:
+        _note_ignored_local_row(slug, db_path=db_path)
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(
@@ -345,26 +358,18 @@ def _registered_byok_route(
         byok.provider,
         byok.backend_id,
     )
-    max_tokens: int | None
-    if slug in catalog_config()["output_budget"]["providers"]:
-        max_tokens, _ = model_output_budget(byok, model_id)
-    else:
-        max_tokens = byok.max_tokens or (replaced.max_tokens if replaced else None)
-    timeout_ms = byok.timeout_ms or (replaced.timeout_ms if replaced else None)
-    if max_tokens is None or timeout_ms is None:
-        # A route with no house rung to inherit a budget from must declare its
-        # own in the catalogue; there is no platform default to fall back to.
-        raise RuntimeError(
-            f"BYOK backend {byok.backend_id!r} declares no max_tokens/timeout_ms "
-            "and no house rung supplies one; declare both in "
-            "byok_provider_backends.v1.yaml."
-        )
+    # OMN-27504: the output budget is the selected model's own maximum, and the
+    # timeout follows from it unless the row declares one; neither is inherited
+    # from the house rung this route replaces.
+    max_tokens, _ = model_output_budget(byok, model_id)
+    timeout_ms = byok.timeout_ms or output_timeout_ms(max_tokens)
     return ModelResolvedDelegationBackend(
         backend_id=byok.backend_id,
         model_id=model_id,
         # OMN-21263: a generic OpenAI-compatible key's endpoint is its registered URL.
         endpoint_ref=registered_endpoint_url(byok, db_path=db_path),
         tier=tier,
+        inference_protocol=byok.inference_protocol,
         # The catalogue's budgets are the customer's, not the house rung's.
         max_tokens=max_tokens,
         timeout_ms=timeout_ms,
@@ -468,7 +473,8 @@ def substitute_any_registered_byok_route(
     """
     if house_provider_slug(backend.secret_ref) is None:
         return backend
-    registered = set(registered_local_byok_providers(db_path=db_path))
+    registered = registered_local_byok_providers(db_path=db_path)
+    unchosen: ModelResolvedDelegationBackend | None = None
     for provider in customer_provider_catalogue():
         if provider not in registered:
             continue
@@ -479,9 +485,14 @@ def substitute_any_registered_byok_route(
         route = _registered_byok_route(
             byok, replaced=backend, tier=backend.tier, db_path=db_path
         )
-        if route is not None:
+        if route is None:
+            continue
+        if not has_no_chosen_model(route, db_path=db_path):
             return route
-    return backend
+        unchosen = unchosen or route
+    # OMN-21365: with no chosen model anywhere the route is still named, so the
+    # dispatch can tell the customer to choose one instead of sending it.
+    return unchosen or backend
 
 
 #: The backend a local model server declared by ``onex models add local`` gets
@@ -507,9 +518,38 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
+def server_of(endpoint_url: str) -> str:
+    """The base URL that a complete chat endpoint was made from."""
+    return endpoint_url.removesuffix("/v1/chat/completions")
+
+
 def _server_base(url: str) -> str:
     """A server's base URL, from its base or its complete chat endpoint."""
-    return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
+    return server_of(url.rstrip("/")).removesuffix("/v1")
+
+
+def own_local_test(
+    recorded: object, endpoint_url: str, model_id: str
+) -> ModelModelTestResult | None:
+    """``recorded`` when it is a test of ``model_id`` on the server at ``endpoint_url``.
+
+    The one rule routing, ``onex models list`` and the pages share. A record is kept
+    under a backend id, which the model or server that takes its place takes over,
+    so it counts only for its own (OMN-26620 AC182, AC185). A record that cannot be
+    read is none; one that names no server counts for its model.
+    """
+    if not isinstance(recorded, Mapping):
+        return None
+    try:
+        test = ModelModelTestResult.model_validate(dict(recorded))
+    except ValueError:
+        return None
+    if test.model != model_id:
+        return None
+    elsewhere = test.endpoint and _server_base(test.endpoint) != _server_base(
+        endpoint_url
+    )
+    return None if elsewhere else test
 
 
 def local_model_test_failed(
@@ -547,21 +587,10 @@ def local_model_test_failed(
             )
         except (OSError, ValueError, AttributeError, ProtocolConfigurationError):
             return False
-    if not isinstance(last_test, Mapping):
-        return False
     # The listing's own reading: what Models shows as Not tested skips nothing.
-    try:
-        record = ModelModelTestResult.model_validate(dict(last_test))
-    except ValueError:
-        return False
-    return (
-        record.status == "failed"
-        and record.model == model_id
-        # A backend id is reused after a removal, so the record must name this
-        # server; one that names none cannot be tied to it.
-        and record.endpoint is not None
-        and _server_base(record.endpoint) == base
-    )
+    test = own_local_test(last_test, endpoint_url, model_id)
+    # A failure that names no server cannot be tied to this one.
+    return test is not None and test.status == "failed" and test.endpoint is not None
 
 
 #: How old a failure must be before its server is asked again, and how long the
@@ -659,9 +688,15 @@ type _Claim = tuple[str, str, dict[str, object]]
 
 
 def _claim_due(
-    path: Path, backends: Sequence[Mapping[str, object]], asked_at: datetime
+    path: Path,
+    backends: Sequence[Mapping[str, object]],
+    asked_at: datetime,
+    *,
+    at_once: bool = False,
 ) -> dict[str, list[_Claim]]:
     """The failed models due to be asked about, by server, claimed by this caller.
+
+    With ``at_once`` every failed model is due.
 
     Their time is moved to now before anyone is asked, so another caller finds
     nothing due. The five minutes are each model's own: one that failed since
@@ -680,7 +715,7 @@ def _claim_due(
         if (
             isinstance(record, dict)
             and local_model_test_failed(endpoint, model_id, last_test=record)
-            and _due(record, asked_at)
+            and (at_once or _due(record, asked_at))
         ):
             claim = {**record, "tested_at": asked_at.isoformat()}
             _write_record(path, key, claim)
@@ -691,7 +726,10 @@ def _claim_due(
 
 
 def recheck_failed_local_models(
-    *, db_path: Path | None = None, now: Callable[[], datetime] | None = None
+    *,
+    db_path: Path | None = None,
+    now: Callable[[], datetime] | None = None,
+    at_once: bool = False,
 ) -> tuple[LocalModelRecheck, ...]:
     """Ask again about each local model that failed over five minutes ago
     (OMN-26620 AC97 point 7), so a server that came back is used by itself.
@@ -701,6 +739,10 @@ def recheck_failed_local_models(
     model is recorded as passed; otherwise the new failure time stands, so a
     dead server is asked at most once every five minutes. A test recorded while
     the server was being asked is never overwritten.
+
+    ``at_once`` asks without the five minutes, for a run that no other model can
+    answer (AC211). The servers are asked side by side: several that are off, on a
+    computer away from its network, hold the run no longer than one.
     """
     path = local_model_tests_path(db_path)
     if not path.is_file():
@@ -708,12 +750,15 @@ def recheck_failed_local_models(
     try:
         backends = load_bifrost_backends()
         with _records_locked(path):
-            claimed = _claim_due(path, backends, (now or _utc_now)())
+            claimed = _claim_due(path, backends, (now or _utc_now)(), at_once=at_once)
     except (OSError, ValueError, ProtocolConfigurationError):
         return ()  # an unreadable or unwritable record leaves the models as they were
+    if not claimed:
+        return ()
     checked: list[LocalModelRecheck] = []
-    for base, claims in claimed.items():
-        listed = _listed_models(base)
+    with ThreadPoolExecutor(max_workers=len(claimed)) as asking:
+        answers = tuple(asking.map(_listed_models, claimed))
+    for (base, claims), listed in zip(claimed.items(), answers, strict=True):
         for key, model_id, claim in claims:
             back = model_id in listed
             if back:
@@ -796,6 +841,24 @@ def _declared_local_model_routes(
     return tuple(routes)
 
 
+def has_no_chosen_model(
+    route: ModelResolvedDelegationBackend, *, db_path: Path | None = None
+) -> bool:
+    """True when ``route`` is a customer key route with no model the customer chose.
+
+    OMN-21365. On a provider where the customer chooses, a route carrying the
+    unresolved marker, or a model the catalogue picked, is refused by the effect
+    with ``BYOK_MODEL_NOT_CHOSEN``. No ladder sends a request to it.
+    """
+    row = resolve_byok_backend_by_id(route.backend_id)
+    if row is None or not row.customer_chooses_model:
+        return False
+    return route.model_id == BYOK_MODEL_UNRESOLVED or (
+        resolve_local_byok_model_chooser(route.secret_ref, db_path=db_path)
+        == MODEL_CHOSEN_BY_CATALOGUE
+    )
+
+
 def registered_byok_tier_name() -> str | None:
     """The customer-key tier named by this deployment's overlay, if declared."""
     policy = load_delegation_routing_overlay().registered_byok_tier
@@ -829,6 +892,7 @@ def registered_byok_routes(
         )
         if (
             route is not None
+            and not has_no_chosen_model(route, db_path=db_path)
             and quota_block_for_backend(
                 quota_state,
                 endpoint_url=route.endpoint_ref,
@@ -914,7 +978,7 @@ def next_registered_byok_route(
     Never a house key: only a provider the customer holds a key for is named,
     and every key already tried in this dispatch is skipped, so the walk ends.
     """
-    registered = set(registered_local_byok_providers(db_path=db_path))
+    registered = registered_local_byok_providers(db_path=db_path)
     for provider in customer_provider_catalogue():
         if provider not in registered:
             continue
@@ -927,6 +991,7 @@ def next_registered_byok_route(
         )
         if (
             route is not None
+            and not has_no_chosen_model(route, db_path=db_path)
             and quota_block_for_backend(
                 quota_state,
                 endpoint_url=route.endpoint_ref,
@@ -960,6 +1025,7 @@ __all__: list[str] = [
     "ByokKeyNotRegisteredError",
     "ByokPinNotPermittedError",
     "LocalModelRecheck",
+    "has_no_chosen_model",
     "house_provider_slug",
     "is_local_url_backend",
     "local_model_test_failed",

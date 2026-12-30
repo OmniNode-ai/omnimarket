@@ -6,10 +6,12 @@ from .handler_claude_account_limit import HandlerClaudeAccountLimit
 from .handler_codex_lane_limit import HandlerCodexLaneLimit
 from .handler_lane_engine_failover import HandlerLaneEngineFailover
 from .handler_lane_placement_recovery import HandlerLanePlacementRecovery
+from .handler_open_pr_overlap import HandlerOpenPrOverlap
 
 __all__ = [
     "HandlerClaudeAccountLimit",
     "HandlerCodexLaneLimit",
     "HandlerLaneEngineFailover",
     "HandlerLanePlacementRecovery",
+    "HandlerOpenPrOverlap",
 ]

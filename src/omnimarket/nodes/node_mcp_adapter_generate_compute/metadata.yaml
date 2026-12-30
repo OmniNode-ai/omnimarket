@@ -1,0 +1,19 @@
+name: node_mcp_adapter_generate_compute
+version: "1.0.0"
+description: "Pure generator of one effect node from a sample MCP service description"
+omnibase_core_compat: ">=0.42.0,<0.43.0"
+entry_points:
+  onex.nodes:
+    node_mcp_adapter_generate_compute: "omnimarket.nodes.node_mcp_adapter_generate_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "mcp", "generator", "deterministic"]
+pack: "pipeline"
+display_name: "MCP Adapter Generate Compute"
+node_role: "compute"

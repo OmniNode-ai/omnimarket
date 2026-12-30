@@ -6,6 +6,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.models.model_delegation_model_failure_share import (
+    ModelModelAttemptCount,
+    ModelModelFailureBound,
+)
+
 
 class EnumDelegationHealthVerdict(StrEnum):
     """The four verdicts of the delegation-health check; the exit code is the contract's own."""
@@ -24,6 +29,9 @@ class EnumDelegationHealthFindingKind(StrEnum):
     HARNESS_RUNG = "harness_rung"
     TIMEOUTS_DOMINATE = "timeouts_dominate"
     EXPECTED_RUNG_SILENT = "expected_rung_silent"
+    LOCAL_RUNG_WRONG_MODEL = "local_rung_wrong_model"
+    AGENT_CALL_OUTSIDE_DELEGATION = "agent_call_outside_delegation"
+    UNANSWERED_SHARE = "unanswered_share"
 
 
 class EnumExpectedRungRule(StrEnum):
@@ -69,7 +77,10 @@ class ModelRung(_Frozen):
     tier: str = Field(min_length=1)
     backend_id: str = Field(min_length=1)
     provider: str = Field(min_length=1)
-    model: str = Field(min_length=1)
+    #: The model the rung's own route declares; blank is a route that declares none.
+    model: str = ""
+    #: The ids the rung's endpoint lists as served; empty when the caller read none.
+    served_models: tuple[str, ...] = ()
 
 
 class ModelCauseCount(_Frozen):
@@ -100,6 +111,9 @@ class ModelDelegationHealthRequest(_Frozen):
     unresolved_tiers: tuple[str, ...] = ()
     outcomes: ModelOutcomeCounts | None = None
     lanes_running: int = Field(default=0, ge=0)
+    hook_model_calls: tuple[ModelModelCount, ...] | None = None
+    model_attempts: tuple[ModelModelAttemptCount, ...] | None = None
+    model_failure_bound: ModelModelFailureBound | None = None
 
     @field_validator("correlation_id")
     @classmethod
@@ -126,6 +140,8 @@ class ModelDelegationHealthVerdict(_Frozen):
     findings: tuple[ModelDelegationHealthFinding, ...] = ()
     not_judged: tuple[str, ...] = ()
     evidence: tuple[str, ...] = ()
+    #: Local-tier backends whose served model was not read.
+    unread_rungs: tuple[str, ...] = ()
     summary: str
 
 
@@ -136,6 +152,9 @@ class ModelDelegationHealthRules(_Frozen):
     timeout_share_percent: int = Field(ge=0, le=100)
     timeout_min_events: int = Field(ge=1)
     expected_rung_rule: EnumExpectedRungRule
+    required_local_tier: str = Field(min_length=1)
+    served_model_read_timeout_seconds: int = Field(ge=1)
+    agent_call_outside_delegation_max: int = Field(ge=0)
     exit_codes: dict[EnumDelegationHealthVerdict, int]
     smoke_command: str = Field(min_length=1)
     fixes: dict[EnumDelegationHealthFindingKind, str]

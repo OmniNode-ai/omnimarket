@@ -53,7 +53,7 @@ FIRE_ARGUMENTS = {
     "brief_dir",
     "state_path",
 }
-NOT_DECLARED = {"operator_id", "window_end_epoch_s"}
+NOT_DECLARED = {"window_end_epoch_s", "pass_end_epoch_s"}
 
 
 def test_the_ticks_hosts_are_the_snapshots_admitted_hosts_with_their_slots(

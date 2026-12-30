@@ -5,6 +5,10 @@
 Pure: the receipt is one STATUS ledger row built from a parity report. OMN-21885 (plan task L1)
 adds ``exact_kinds=`` (each of the 11 row kinds named ``KIND:yes`` or ``KIND:no``) and
 ``verb_diff=`` (a count per read verb, see ``parity_verbs``). Neither cell changes ``exact``.
+
+OMN-20544 (AC2) adds ``no_via=`` (rows of the day, RULING and OPERATOR-CONSENT apart, whose last
+``via=`` cell is absent or not the bus, see ``parity_via``) and ``exempt_no_via=`` (those two kinds
+without it). They do not change ``exact`` either: AC2 reads ``no_via=0`` and ``exact=yes`` together.
 """
 
 from __future__ import annotations
@@ -136,6 +140,8 @@ def receipt_row(
             f"{kind}:{'yes' if ok else 'no'}" for kind, ok in exact_kinds(report).items()
         ),
         f"verb_diff={format_verb_diff(verb_diff)}",
+        f"no_via={report.rows_without_bus_via}",
+        f"exempt_no_via={report.exempt_rows_without_bus_via}",
         f"Work-ledger parity receipt for UTC day {day}",
     ]  # fmt: skip
     return " | ".join(cells)

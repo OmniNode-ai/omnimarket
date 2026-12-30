@@ -16,8 +16,10 @@ from datetime import datetime
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.floor_projection import ProtocolSnapshotSource
-from omnimarket.models.floor_projection import ModelFloorProjectionEnvelope
+from omnimarket.handlers.floor_projection import (
+    ProtocolSnapshotSource,
+    fold_publications,
+)
 from omnimarket.models.integration_reading import (
     ModelIntegrationProjection,
     ModelIntegrationReadingBatch,
@@ -45,19 +47,11 @@ async def read_integration_batch(
         raise IntegrationBatchRefusedError(
             f"{topic} cannot be read ({type(exc).__name__}: {exc})"
         ) from exc
-    newest: ModelFloorProjectionEnvelope | None = None
-    skipped = 0
-    for raw in publications:
-        try:
-            envelope = ModelFloorProjectionEnvelope.model_validate_json(raw)
-        except (ValueError, ValidationError):
-            skipped += 1
-            continue
-        if envelope.projection_id != projection_id:
-            skipped += 1
-            continue
-        if newest is None or envelope.as_of >= newest.as_of:
-            newest = envelope
+    folded = fold_publications(publications, projection_id)
+    if folded.incomplete:
+        raise IntegrationBatchRefusedError(f"{topic}: {folded.incomplete}")
+    newest = folded.envelope
+    skipped = folded.skipped
     if newest is None:
         raise IntegrationBatchRefusedError(
             f"{topic} holds no valid publication of {projection_id}"

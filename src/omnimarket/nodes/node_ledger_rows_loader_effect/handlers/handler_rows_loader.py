@@ -8,7 +8,8 @@ here from ``node_work_ledger_reader_effect``'s rows read. An ok answer carries t
 stamped ``source=node``. A stale, unreadable or not-moved answer reads the file's rows while the
 overlay allows it (until plan step L15), stamped ``source=file-fallback`` and COUNTED: the count of
 file-fallback answers is the cutover measure, and it must reach zero before the file is retired.
-When no source answered the result is ``unreadable`` with no lines, never an empty ok.
+When no source answered the result is ``unreadable`` with no lines, never an empty ok; it also
+carries the node's own status and reason when the node did not answer ok (OMN-27785).
 
 Every answer emits one event: ``answered`` (golden) for ok, ``refused`` (error) for unreadable.
 Named break: a handler that returns an empty ok for a non-ok answer.
@@ -157,6 +158,8 @@ class HandlerRowsLoader:
             fallback_count=fallback_count,
         )
         self._events.emit(event)
+        answer = request.node_answer
+        node_failed = not golden and answer.status is not EnumReaderStatus.OK
         return ModelRowsLoaderResult(
             reader=request.reader,
             status=status,
@@ -166,6 +169,8 @@ class HandlerRowsLoader:
             row_count=len(lines),
             fallback_count=fallback_count,
             event=event,
+            node_status=answer.status if node_failed else None,
+            node_reason=answer.reason if node_failed else None,
         )
 
 

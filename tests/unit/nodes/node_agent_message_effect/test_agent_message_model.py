@@ -70,6 +70,8 @@ def test_the_kind_set_is_closed() -> None:
         "question",
         "answer",
         "notice",
+        "retract",
+        "upvote",
     }
 
 

@@ -59,6 +59,24 @@ class PoolTokenStoreReader:
         prefix = service_endpoint_url("internal_targets.secret_reference_prefix")
         return f"{prefix}{_NAMESPACE}/{label}"
 
+    async def labels(self) -> tuple[str, ...]:
+        """Every label the store holds a pool token under, by name (OMN-27099); never a value."""
+        result = await self._handler.handle(
+            ModelSecretStoreRequest(
+                operation=EnumSecretStoreOperation.LIST,
+                folder=self._handler.namespace_folder(_NAMESPACE),
+            ),
+            report_detail=False,
+        )
+        if result.outcome is not EnumSecretStoreOutcome.LISTED:
+            detail = f" ({result.detail})" if result.detail else ""
+            raise SecretStoreRefusedError(
+                f"the pool's logins could not be listed from this machine's secret store: "
+                f"it answered {result.outcome.value}{detail}. No fallback is permitted.",
+                outcome=result.outcome.value,
+            )
+        return tuple(result.keys or ())
+
     async def get(self, label: str) -> str | None:
         """The token the store holds for ``label``, or ``None`` when it holds none."""
         result = await self._handler.handle(

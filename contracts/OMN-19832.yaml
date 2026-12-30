@@ -1,0 +1,45 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-19832"
+title: "PR landing workflow W2: the producer emits the typed companion outcome"
+summary: >-
+  The producer shipped in #2998; the OCC companion pipeline it minted through was removed in #4151, so every autobind
+  command now ends in ERROR. This change makes the test file count outcome events, so that "exactly one" is asserted.
+  MINTED and DECLINED are reached only with a stubbed route. The unverified-mint clause of AC1 covers a path no command
+  can reach, and its marker wording predates #3571 (the marker headline now reads MINTED); this change does not prove it.
+  AC2 and AC3 are struck on the ticket and are not delivered.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn19832-one-outcome"
+    statement: "one typed companion outcome per consumed autobind command with a resolved head"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every command consumed on the companion route with a resolved head publishes exactly one outcome event, whose kind matches the head-bound outcome check-run, except that an authored-but-unverified mint is MINTED on the bus and DECLINED/AUTHORED_UNVERIFIED on the marker, and every other command publishes none -- falsifier: `uv run pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_companion_outcome_omn_19832.py -q` in omnimarket fails, or a consumed command with a resolved head yields zero or two outcome events."
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19832-exactly-one-outcome"
+    description: >-
+      The runtime handler's outcome events are counted: one per delivery for MINTED, DECLINED and ERROR, none for a
+      non-companion command, and the kind and head match the marker call. Handlers that publish zero or two fail.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_companion_outcome_omn_19832.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn19832-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: a test and contract change; no handler, topic, migration or image changes. Reads the checked-out
+      head's runtime handler.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'events = (result,) if outcome is None else (result, outcome)' src/omnimarket/nodes/node_pr_lifecycle_fix_effect/handlers/handler_pr_lifecycle_fix_runtime.py"
+        cwd: "."

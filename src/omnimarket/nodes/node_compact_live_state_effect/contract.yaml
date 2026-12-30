@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Compact Live State Effect (OMN-27699, under OMN-19998)
+#
+# After a compaction the session-start goal hook printed only a goal file days old, so the session
+# resumed from a stale goal while the live list sat on disk. On a compact start the hook runs this
+# node once and prints what it returns: the active-work Goal 0 block and its newest open rows, the
+# orchestrator lane's open inbox and the rulings of the last day. The hook keeps printing the goal
+# file's age after it, as stale and not the source.
+name: node_compact_live_state_effect
+contract_name: node_compact_live_state_effect
+node_name: node_compact_live_state_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Reads the active-work list named by ONEX_ACTIVE_WORK_PATH and the work-ledger rows of the window
+  through the work-ledger reader node (never the ledger file), and returns the lines a compact
+  session start prints: the Goal 0 block, the newest open rows, the open inbox of the lane named by
+  ORCHESTRATOR_LANE and the rulings of the window. Read-only; one reader call with a bound. An unset
+  input is printed by its name and never replaced by a guess; a reader that does not answer is
+  printed as unreadable and nothing is read in its place.
+
+handler:
+  module: omnimarket.nodes.node_compact_live_state_effect.handlers.handler_compact_live_state
+  class: HandlerCompactLiveState
+  input_model: omnimarket.nodes.node_compact_live_state_effect.models.model_compact_live_state.ModelCompactLiveStateRequest
+
+# HandlerCompactLiveState takes its settings and the rows reader as constructor parameters, so the
+# hook runs it through the node's own CLI, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [file-read, bus-read]
+  timeout_ms: 60000
+
+input_model:
+  name: ModelCompactLiveStateRequest
+  module: omnimarket.nodes.node_compact_live_state_effect.models.model_compact_live_state
+  description: The active-work path and the lane as the environment gave them, and the read time.
+output_model:
+  name: ModelCompactLiveStateResult
+  module: omnimarket.nodes.node_compact_live_state_effect.models.model_compact_live_state
+  description: The printed lines, each a heading or an item.
+
+runtime_dispatch:
+  external_trigger: true
+  # The session-start goal hook runs it on a compact start; no timer starts it.
+  on_demand:
+    command: python -m omnimarket.nodes.node_compact_live_state_effect --prefix '[session-goal]'
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+# Inputs, none with a default. An unset one is printed by its name on its own line.
+environment:
+  active_work_path: ONEX_ACTIVE_WORK_PATH
+  orchestrator_lane: ORCHESTRATOR_LANE
+
+live_state:
+  # Open-items rows printed, newest last.
+  active_work_rows: 40
+  # Longest printed line before it is cut with "...".
+  line_max_chars: 240
+  # Rulings and inbox messages of this many hours.
+  window_hours: 24
+  # Open inbox items printed; older ones are counted, not printed.
+  inbox_cap: 20
+  # The reader the ledger-msg inbox reads through, and the row kinds asked for.
+  reader: ledger-msg-inbox
+  reader_kinds: [MSG, ACK, RULING]
+  # The one reader call's bound in seconds. Measured 2026-12-16 on this read (rows, 24 h,
+  # MSG/ACK/RULING, 718 rows): 18 s, 57 s and 77 s. The bound sits under the 60 s SessionStart
+  # hook timeout, leaving the node about 9 s to start and read the active-work file. A read past
+  # it prints unreadable with the bound named.
+  reader_bound_seconds: 51
+  goal_zero_heading: "## Goal 0"
+  open_items_heading: "## Open items"

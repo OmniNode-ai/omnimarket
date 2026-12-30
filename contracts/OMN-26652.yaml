@@ -1,5 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26652
+delivers:
+- AC6
 title: Every delegation check's grader passes a recorded real answer and refuses that answer with one clause removed
 summary: A recorded or constructed good answer for each of the ten delegation checks (C11 to C17, C28, C29, C30) is stored beside the check node's tests with its source named, and the customer-machine graders of C13, C14 and C17 are shown to pass it, to refuse it with each clause removed alone, and never to pass an empty answer, a timeout or a missing credential. The gateway-graded legs are measured in the report on omnimarket#6765 and handed to its owner; no grader is changed here.
 is_seam_ticket: false
@@ -22,6 +24,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: a settings audit row on onex.evt.omnimarket.overlay-setting-set.v1 reaches HandlerCheckRegressionOnSettingSet through the real contract and the handler builds with no arguments for auto-wiring -- falsifier: the trigger module is absent, or the row does not reach the handler'
+- id: req-omn26652-unbuilt-trigger
+  statement: The settings-change trigger handles an audit row when auto-wiring builds it with no arguments.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: HandlerCheckRegressionOnSettingSet built with no arguments, as auto-wiring builds it, handles one settings audit row using dependencies built from the node''s declared settings -- falsifier: uv run pytest tests/unit/nodes/node_delegation_check_regression_effect/test_setting_set_trigger_unbuilt.py -q raises "was built without settings, runner, history" at the merge base'
 evidence_requirements:
 - kind: tests
   description: The golden-answer tests of the check node, each failing against a weakened grader and passing on the real one.
@@ -85,13 +92,13 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26652 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_check_regression_effect/test_setting_set_trigger.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26652-trigger-auto-wires
-  description: The settings-change trigger handler builds with no arguments so infra auto-wiring resolves it from the real contract, fails with a RuntimeError naming the missing settings, runner or history when an audit row reaches it, the contract handler block names HandlerCheckRegression, and the completed topic is declared in externally_consumed_topics.
+  description: The settings-change trigger handler builds with no arguments so infra auto-wiring resolves it from the real contract, handles an audit row without logging a dispatch error, the contract handler block names HandlerCheckRegression, and the completed topic is declared in externally_consumed_topics.
   source: manual
   binds_ac:
   - AC5
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_delegation_check_regression_effect/test_setting_set_trigger.py tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q --no-cov -n 0 -p no:randomly -k 'real_class or constructs_with_no_arguments or missing_dependency or canonical_handler or externally_consumed or type_ignore or delegation_check_regression'
+    check_value: uv run pytest tests/nodes/node_delegation_check_regression_effect/test_setting_set_trigger.py tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py tests/unit/nodes/node_delegation_check_regression_effect/test_setting_set_trigger_unbuilt.py -q --no-cov -n 0 -p no:randomly -k 'real_class or missing_check_source or canonical_handler or externally_consumed or type_ignore or delegation_check_regression or handles_one_audit_row'
     cwd: .
 - id: dod-omn26652-audit-model-canonical-location
   description: The settings audit row shared by the overlay setting node and the regression trigger lives under omnimarket/models/overlay_store (a canonical-file-shape location), no code file stands in omnimarket/events for it, and both nodes use the one class.
@@ -113,4 +120,13 @@ dod_evidence:
     cwd: .
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_regression_effect/test_relation_inventory_reader.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26652-unbuilt-trigger-handles-row
+  description: The trigger handler, built with no arguments, handles one settings audit row with the node's declared default settings; with no live check source each selected check reads unread, no alarm is raised and the result's failure field says so.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_delegation_check_regression_effect/test_setting_set_trigger_unbuilt.py -q --no-cov -n 0 -p no:randomly
     cwd: .

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from omnimarket.models.model_merged_running_count import (
     ModelMergedRunningCountRequest,
+    ModelMergedRunningSnapshot,
+    ModelMrcEvidenceRead,
 )
 from omnimarket.nodes.node_merged_running_count_compute.handlers.handler_merged_running_count import (
     HandlerMergedRunningCount,
@@ -42,6 +44,19 @@ class HandlerMergedRunningCountEffect:
     def handle(
         self, request: ModelMergedRunningCountRunRequest
     ) -> ModelMergedRunningCountRunResult:
+        result, _ = self._run(request)
+        return result
+
+    def snapshot(
+        self, request: ModelMergedRunningCountRunRequest
+    ) -> ModelMergedRunningSnapshot:
+        """Return the same evidence the count used, including any unread cause."""
+        result, evidence = self._run(request)
+        return ModelMergedRunningSnapshot(count=result.count, evidence=evidence)
+
+    def _run(
+        self, request: ModelMergedRunningCountRunRequest
+    ) -> tuple[ModelMergedRunningCountRunResult, ModelMrcEvidenceRead]:
         sources = self._sources()
         prs = sources.read_prs()
         adopted = sources.read_evidence()
@@ -61,8 +76,11 @@ class HandlerMergedRunningCountEffect:
                 live_lanes=sources.read_live_lanes(),
             )
         )
-        return ModelMergedRunningCountRunResult(
+        result = ModelMergedRunningCountRunResult(
             count=count,
             pr_records_read=len(prs),
             evidence_records_read=len(evidence),
+        )
+        return result, ModelMrcEvidenceRead(
+            evidence=evidence, unread_cause=deployed.unread_cause
         )

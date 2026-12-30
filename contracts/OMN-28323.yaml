@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28323
+title: "A node that writes outside our stores says truthfully whether a second run is safe"
+summary: >-
+  Six effect nodes that said a second run is safe now say it is not. A test keeps a list of the effect nodes that read
+  from the bus, say a second run is safe and hold a secret or call a write function: each entry has the line of code
+  behind the verdict or is not yet checked, the not yet checked names can only become fewer, and no listed node that
+  calls a write function is left unchecked. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28323-second-run-word
+    statement: A node that writes outside our stores says truthfully whether a second run is safe.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the Slack publish and CI rerun nodes say a second run is not safe, and two runs count two writes"
+      - id: AC2
+        statement: "AC2: every effect node that says safe and can write outside has a list entry, and unchecked entries only become fewer"
+      - id: AC3
+        statement: "AC3: no node that calls a function writing to GitHub, Linear or Slack is listed as not yet checked"
+evidence_requirements:
+  - kind: tests
+    description: Run the second-run word tests.
+    command: uv run --frozen pytest tests/contracts/test_second_run_word.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28323-two-nodes
+    description: The same request twice, with a new state folder between, counts two writes; both contracts say false.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_second_run_word.py -q -k second_run_two_nodes
+        cwd: .
+  - id: dod-omn28323-list
+    description: The list matches the tree, and a planted new node, stale entry or extra unchecked entry is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_second_run_word.py -q -k second_run_list
+        cwd: .
+  - id: dod-omn28323-all-writers-checked
+    description: Every effect node on the list that calls a write function has a judged entry, not a not-checked one.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_second_run_word.py -q -k second_run_all_writers_checked
+        cwd: .
+  - id: dod-omn28323-integration-proof
+    description: Run the second-run word tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28323 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/contracts/test_second_run_word.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28323-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      corrected word in the CI rerun contract.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_ci_rerun_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'idempotent: false' > /dev/null"
+        cwd: .

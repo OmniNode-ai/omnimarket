@@ -3,6 +3,7 @@
 """Adapters of node_stability_lane_refresh_effect: the file, git and http ports, and the bus adapters."""
 
 from omnimarket.nodes.node_stability_lane_refresh_effect.adapters.adapter_bus import (
+    BusAnswerWaiter,
     BusEventPublisher,
     BusRequestReader,
     StabilityServeJoinTimeoutError,
@@ -26,6 +27,7 @@ from omnimarket.nodes.node_stability_lane_refresh_effect.adapters.adapter_lab_ho
 )
 
 __all__ = [
+    "BusAnswerWaiter",
     "BusEventPublisher",
     "BusRequestReader",
     "FileAppliedPinStore",

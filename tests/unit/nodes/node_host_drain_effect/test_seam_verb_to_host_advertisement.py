@@ -28,6 +28,9 @@ from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
     BusAdvertisementSource,
     SyncBus,
 )
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
+)
 from omnimarket.nodes.node_host_drain_effect.overlay import (
     EXAMPLE_OVERLAY,
     ModelHostDrainOverlay,
@@ -46,7 +49,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
 pytestmark = pytest.mark.unit
 
 HOST = "example-host-a"
-WINDOW = 1.2
+WINDOW = 2.0
+# The reader needs two advertisements in the window; a loaded runner stalls the beat loop, so the host beats
+# every 0.1 s and the window holds about twenty beats, not about five.
+BEAT_SECONDS = 0.1
 
 
 class _Reader:
@@ -83,8 +89,10 @@ def _overlay(outputs: str = "0") -> ModelHostDrainOverlay:
 
 
 @contextmanager
-def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]]:
-    """A bus on a loop of its own with one serving host that beats every 0.25 s."""
+def _fleet(
+    lanes: list[str] | None, *, units: int = 0
+) -> Iterator[tuple[SyncBus, EventBusInmemory]]:
+    """A bus on a loop of its own with one serving host that beats every BEAT_SECONDS, running ``units`` units."""
     loop = asyncio.new_event_loop()
     ready = threading.Event()
     state: dict[str, object] = {}
@@ -99,6 +107,7 @@ def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]
             lane_reader=(lambda: lanes),
         )
         await host.start(advertise=False)
+        host.running = units
         state["bus"] = bus
         stop = asyncio.Event()
         state["stop"] = stop
@@ -107,7 +116,7 @@ def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]
         async def beat() -> None:
             while not stop.is_set():
                 await host.advertise_once()
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(BEAT_SECONDS)
 
         task = asyncio.create_task(beat())
         await stop.wait()
@@ -140,7 +149,13 @@ def _run(
     overlay: ModelHostDrainOverlay,
 ) -> tuple[int, str]:
     environ = {overlay.emission.home_env: str(tmp_path)}
-    code = cli.run(argv, overlay=overlay, environ=environ, sync_bus=sync)
+    code = cli.run(
+        lane_stores=HandlerDrainLaneStores(),
+        argv=argv,
+        overlay=overlay,
+        environ=environ,
+        sync_bus=sync,
+    )
     return code, capsys.readouterr().out.strip()
 
 

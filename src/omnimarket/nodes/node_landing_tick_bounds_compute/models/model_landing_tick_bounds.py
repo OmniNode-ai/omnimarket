@@ -43,3 +43,24 @@ class ModelLandingTickTarget(BaseModel):
             return ""
         top = ",".join(f"{name}:{float(str(s)):.0f}" for name, s in self.top)
         return f"TICK-SLOW total_s={self.total_s:.0f} target_s={self.target_s:.0f} top={top}"
+
+
+class ModelLandingTickReplay(BaseModel):
+    """Which phases a tick ran and which it deferred to the next tick under its wall-clock budget (OMN-20413)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    defer_after_s: float
+    # phase names (without the ``_s`` suffix), in the order they ran
+    ran: list[str] = Field(default_factory=list)
+    # heavy optional phases left to the next tick, in the order they were reached
+    deferred: list[str] = Field(default_factory=list)
+    # seconds spent by the phases that ran
+    total_s: float
+
+    def receipt(self) -> dict[str, object]:
+        """The deferral as the tick row records it."""
+        return {
+            "defer_after_s": self.defer_after_s,
+            "deferred": self.deferred,
+            "elapsed_s": self.total_s,
+        }

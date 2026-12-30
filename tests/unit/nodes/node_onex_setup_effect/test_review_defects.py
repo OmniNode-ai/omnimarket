@@ -66,20 +66,21 @@ async def _submit(captured: str, size: tuple[int, int] = (140, 40)) -> str:
 
 
 async def test_d1_a_recorded_answer_is_drawn_as_a_task_card() -> None:
-    shown = await _submit(
-        _answer(
-            {
-                "input_tokens": 1200,
-                "output_tokens": 340,
-                "latency_ms": 2400,
-                "cost_usd": 0.0042,
-            }
-        )
+    answer = _answer(
+        {
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "latency_ms": 2400,
+            "cost_usd": 0.0042,
+        }
     )
+    shown = await _submit(answer)
     # The card is the operator's design of 2026-12-01 (OMN-25070).
     words = tui_design().words
     assert f"{tui_design().glyphs.done} {words['card_done']}" in shown, shown
-    for fact in ("Qwen3.8-27B", "1540", "2.4 s", "$0.0042"):
+    # The time is the wait, not latency_ms: test_card_time_omn26620_a29.py proves it.
+    model = json.loads(answer)["result"]["model_name"]
+    for fact in (model, "1540", "$0.0042"):
         assert fact in shown, (fact, shown)
 
 

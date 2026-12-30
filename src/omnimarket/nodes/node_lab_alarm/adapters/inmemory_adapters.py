@@ -8,6 +8,9 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerLateWriter,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
@@ -15,14 +18,18 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     CanaryRunsUnreadableError,
+    DevImageSourceUnreadableError,
     EffectsGroupReadError,
     GroupNeverCommittedError,
     GroupUnreadableError,
     HeartbeatUnreadableError,
+    HygieneSourceUnreadableError,
     LaneDispatchError,
-    LedgerUnreadableError,
     ListenerRefusedError,
     ListenerUnresolvableError,
     ManifestUnreachableError,
@@ -208,6 +215,52 @@ class InMemoryUnitStateSource:
         return self.load_state, self.active_state
 
 
+class InMemoryDevImageSource:
+    """Serves one set of dev image readings, or refuses as the named source (``registry``, ``workloads``, ``merge``) that cannot be read."""
+
+    def __init__(
+        self,
+        readings: ModelDevImageReadings | None = None,
+        unreadable: str | None = None,
+    ) -> None:
+        self.readings = readings
+        self.unreadable = unreadable
+        self.reads = 0
+
+    def read(self) -> ModelDevImageReadings:
+        self.reads += 1
+        if self.unreadable is not None:
+            raise DevImageSourceUnreadableError(self.unreadable, "injected: unreadable")
+        if self.readings is None:
+            raise DevImageSourceUnreadableError("workloads", "no readings were given")
+        return self.readings
+
+
+class InMemoryHygieneLastRunSource:
+    """Serves per-host hygiene readings, or refuses as an unreachable host.
+
+    Each key in *readings* is a host name; the value is ``(missing, mtime, host_now)``.
+    Hosts listed in *unreachable* raise ``HygieneSourceUnreadableError``.
+    """
+
+    def __init__(
+        self,
+        readings: Mapping[str, tuple[bool, int, int]] | None = None,
+        unreachable: Mapping[str, str] | None = None,
+    ) -> None:
+        self.readings: dict[str, tuple[bool, int, int]] = dict(readings or {})
+        self.unreachable: dict[str, str] = dict(unreachable or {})
+        self.reads: list[str] = []
+
+    def read(self, host: str) -> tuple[bool, int, int]:
+        self.reads.append(host)
+        if host in self.unreachable:
+            raise HygieneSourceUnreadableError(host, self.unreachable[host])
+        if host not in self.readings:
+            raise HygieneSourceUnreadableError(host, "no fixture for host")
+        return self.readings[host]
+
+
 class InMemoryCanaryRunSource:
     """Serves the canary workflow's runs, or refuses as a surface that cannot be read."""
 
@@ -223,29 +276,20 @@ class InMemoryCanaryRunSource:
         return self.runs
 
 
-class InMemoryLedgerNewest:
-    """The ledger's newest canonical row, or a refusal as a file that cannot be read."""
-
-    def __init__(
-        self, newest: tuple[datetime, str] | None = None, error: str | None = None
-    ) -> None:
-        self.newest_row = newest
-        self.error = error
-
-    def newest(self) -> tuple[datetime, str]:
-        if self.error is not None or self.newest_row is None:
-            raise LedgerUnreadableError(self.error or "no ledger row")
-        return self.newest_row
-
-
 class InMemoryProjectionNewest:
     """The projection's newest row_ts, None for a window that holds none, or a refusal."""
 
     def __init__(
-        self, newest: datetime | None = None, error: str | None = None
+        self,
+        newest: datetime | None = None,
+        error: str | None = None,
+        rows: tuple[tuple[str, datetime, datetime], ...] = (),
     ) -> None:
         self.newest_row = newest
         self.error = error
+        #: (writer, the row's own stamp, the stored time).
+        self.rows = rows
+        self.late_error: str | None = None
         self.since_calls: list[datetime] = []
 
     def newest(self, since: datetime) -> datetime | None:
@@ -254,16 +298,36 @@ class InMemoryProjectionNewest:
             raise ProjectionUnreadableError(self.error)
         return self.newest_row
 
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        if self.late_error is not None:
+            raise ProjectionUnreadableError(self.late_error)
+        delays: dict[str, list[float]] = {}
+        for writer, row_ts, stored in self.rows:
+            delay = (stored - row_ts).total_seconds()
+            if stored >= since and delay > over_seconds:
+                delays.setdefault(writer, []).append(delay)
+        return tuple(
+            ModelWorkLedgerLateWriter(
+                writer=writer, rows=len(found), max_delay_seconds=max(found)
+            )
+            for writer, found in sorted(
+                delays.items(), key=lambda item: (-len(item[1]), item[0])
+            )
+        )
+
 
 __all__ = [
     "InMemoryCanaryRunSource",
+    "InMemoryDevImageSource",
     "InMemoryDispatcher",
     "InMemoryEffectsGroups",
     "InMemoryGrowthStreaks",
     "InMemoryHeartbeatSource",
     "InMemoryHeldState",
+    "InMemoryHygieneLastRunSource",
     "InMemoryLag",
-    "InMemoryLedgerNewest",
     "InMemoryListenerProbe",
     "InMemoryManifest",
     "InMemoryManifestCache",

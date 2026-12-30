@@ -6,7 +6,8 @@ node_type: EFFECT_GENERIC
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  Keep the newest entries of the pre-push snapshot cache and remove the older ones,
+  Prepare one dependency environment per uv.lock and interpreter for the pre-push
+  snapshot cache (OMN-26925). Keep the newest entries of the pre-push snapshot cache and remove the older ones,
   never the entry just prepared, then prune the dangling git worktree records of the
   clone. Each prepared entry is about 1.1G, and an unbounded cache filled a lab host
   root disk (OMN-24613).
@@ -29,6 +30,11 @@ handler_routing:
         name: HandlerPrepushSnapshotPrune
         module: omnimarket.nodes.node_prepush_snapshot_prune_effect.handlers.handler_prepush_snapshot_prune
       event_model: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request.ModelPrepushSnapshotPruneRequest
+    - operation: prepare_prepush_snapshot_env
+      handler:
+        name: HandlerPrepushSnapshotEnv
+        module: omnimarket.nodes.node_prepush_snapshot_prune_effect.handlers.handler_prepush_snapshot_env
+      event_model: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_env_request.ModelPrepushSnapshotEnvRequest
 input_model:
   name: ModelPrepushSnapshotPruneRequest
   module: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request

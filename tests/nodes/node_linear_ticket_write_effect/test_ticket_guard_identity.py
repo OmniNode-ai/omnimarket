@@ -85,12 +85,8 @@ def test_description_passes_through_unchanged_with_the_remote_lane(monkeypatch):
     result = handler(client, guard).handle(
         ModelCreateTicketRequest(title="Scratch", description=BODY, parent="OMN-20595")
     )
-    assert (
-        result.description_body
-        == client.calls[0]["description"]
-        == guard.inputs[0]["description"]
-        == BODY
-    )
+    assert result.description_body == ""
+    assert client.calls[0]["description"] == guard.inputs[0]["description"] == BODY
     assert guard.inputs[0]["state"] == "Backlog"
     assert guard.inputs[0]["parentId"] == "OMN-20595"
     assert guard.inputs[0]["labels"] == ["lane-created"]

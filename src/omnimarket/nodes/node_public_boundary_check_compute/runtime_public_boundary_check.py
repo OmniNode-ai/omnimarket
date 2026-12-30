@@ -4,8 +4,9 @@
 
 ``python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref REF [--root DIR]``
 
-Judges what the working tree adds against REF. Exit 0 when the change adds no lab host name
-and no lab-only node, 1 otherwise. A checkout where REF does not resolve (a hook in a clone with no base) judges nothing and says so;
+Judges what the working tree adds against REF. Exit 0 when the change adds no private value
+(lab host name, private address, account name, credential, private repository name, or a setting
+read outside the injected settings store), 1 otherwise. A lab or factory node passes by itself. A checkout where REF does not resolve (a hook in a clone with no base) judges nothing and says so;
 CI always holds the pull request base.
 """
 
@@ -18,11 +19,11 @@ from pathlib import Path
 
 from omnimarket.nodes.node_public_boundary_check_compute.adapters.readers import (
     added_lines,
-    added_node_names,
     effective_base,
     resolves,
 )
 from omnimarket.nodes.node_public_boundary_check_compute.handlers.handler_public_boundary_check import (
+    CITATION,
     HandlerPublicBoundaryCheck,
 )
 from omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary import (
@@ -45,15 +46,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = HandlerPublicBoundaryCheck().handle(
         ModelBoundaryRequest(
             added_lines=added_lines(root, base),
-            added_node_names=added_node_names(root, base),
         )
     )
     for msg in result.violations:
         sys.stdout.write(f"::error::{msg}\n")
     if result.violations:
         sys.stdout.write(
-            f"ERROR: {len(result.violations)} lab boundary violation(s) against {base}.\n"
+            f"ERROR: {len(result.violations)} private-value violation(s) against {base}. {CITATION}.\n"
         )
         return 1
-    sys.stdout.write(f"OK: no lab host name or lab-only node added against {base}.\n")
+    sys.stdout.write(f"OK: no private value added against {base}.\n")
     return 0

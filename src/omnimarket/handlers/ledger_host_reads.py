@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 _ENABLED: ContextVar[bool] = ContextVar("ledger_host_reads_enabled", default=True)
+_WORKTREE_DISK: ContextVar[bool] = ContextVar("ledger_worktree_disk", default=True)
 
 
 def host_reads_enabled() -> bool:
@@ -32,4 +33,28 @@ def without_host_reads() -> Iterator[None]:
         _ENABLED.reset(token)
 
 
-__all__: list[str] = ["host_reads_enabled", "without_host_reads"]
+def worktree_disk_readable() -> bool:
+    """Whether the judging host's disk can say anything about the row's worktree."""
+    return _ENABLED.get() and _WORKTREE_DISK.get()
+
+
+@contextmanager
+def without_worktree_disk() -> Iterator[None]:
+    """Judge a row another host wrote: its worktree is not on this disk (OMN-20275).
+
+    Only the worktree cell stops reading the disk; every other guard, the delegation receipt one
+    included, is as it was.
+    """
+    token = _WORKTREE_DISK.set(False)
+    try:
+        yield
+    finally:
+        _WORKTREE_DISK.reset(token)
+
+
+__all__: list[str] = [
+    "host_reads_enabled",
+    "without_host_reads",
+    "without_worktree_disk",
+    "worktree_disk_readable",
+]

@@ -17,6 +17,20 @@ class PoolSnapshotReadTimedOutError(PoolSnapshotSourceError):
     """The open-claims read timed out (one TimeoutExpired): the pass may keep the last good open claims instead of ending failed."""
 
 
+class PoolSnapshotStepSlowError(PoolSnapshotSourceError):
+    """A read had not answered when the tick budget ran out: the pass is abandoned for that step and names it, never killed silently."""
+
+    def __init__(
+        self, step: str, *, elapsed_seconds: float, budget_seconds: float
+    ) -> None:
+        super().__init__(
+            f"slow step {step}: no answer after {elapsed_seconds:.0f}s of the {budget_seconds:.0f}s tick budget"
+        )
+        self.step = step
+        self.elapsed_seconds = elapsed_seconds
+        self.budget_seconds = budget_seconds
+
+
 class PoolSnapshotStaleError(PoolSnapshotSourceError, LaneHostPoolUnreadableError):
     """The snapshot record is missing, unreadable, or older than the freshness bound; the lane start ends it pool-unreadable.
 
@@ -43,4 +57,5 @@ __all__: list[str] = [
     "PoolSnapshotReadTimedOutError",
     "PoolSnapshotSourceError",
     "PoolSnapshotStaleError",
+    "PoolSnapshotStepSlowError",
 ]

@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26903"
+title: "The landing worker's clock is a declared setting in the settings store"
+summary: >-
+  A landing fix worker's lease was 45 minutes counted from its dispatch, so a worker that waited a median of 13.6 minutes
+  (up to 25) for a host slot and its setup had 2 to 15 minutes left for its engine. Its wait bound, engine minimum, push
+  reserve, start minimum, lease cap, re-stamp margin, push timeout and lane memory cap are now one whole document the settings store accepts (overlay
+  landing_worker_limits, key limits), so a value changes with no merge and no deploy.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26903-worker-limits-settable"
+    statement: >-
+      The landing worker's six time limits are settable through the store as one whole document that holds no default.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a set of the landing_worker_limits overlay writes the whole six-value document, and a document missing a value, holding a zero, or naming a lease past its cap writes nothing -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q in omnimarket, red where the overlay is not declared"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26903-worker-limits-settable"
+    description: >-
+      The overlay is declared settable as a whole document; the test fails where the contract does not declare it.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26903-memory-cap-and-push-timeout"
+    description: >-
+      The document also carries the lane guard memory cap (1 to 32 GiB, the guard's ceiling) and the push timeout; a push
+      reserve under the push timeout, a cap of 0 or 33 GiB, or a missing push timeout writes nothing. Measured headroom (the smallest of four placement hosts, 2026-12-15):
+      available memory 35 GiB; two workers at 16 GiB fit it.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q --no-cov -p no:randomly -k 'not_a_clock or reader_free'"
+        cwd: "."
+  - id: "dod-omn26903-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the landing worker limits setting tests run through the lab work unit (hosted CI holds
+      no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries
+      the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26903 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q --no-cov -p no:randomly"
+        cwd: "."

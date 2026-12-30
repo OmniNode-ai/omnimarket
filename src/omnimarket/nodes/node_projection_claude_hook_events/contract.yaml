@@ -154,10 +154,11 @@ event_bus:
 # same moment. That event's own parent_agent_id can stay null. The span
 # resolves on the child's next event.
 consume_concurrency:
-  max_in_flight_records: 4
+  max_in_flight_records: 16
 
-# OMN-23257: the one pool this writer keeps. max_size is the in-flight bound
-# above, because a message holds one connection at a time. A message that waits
+# OMN-23257: the one pool this writer keeps. The messages in flight are written
+# together as one batch (OMN-19513) by the first of them, which holds one
+# connection, so max_size is no longer bounded below by the in-flight count. A message that waits
 # acquire_timeout_seconds for a connection raises WriterPoolExhaustedError and is
 # redelivered; it never opens a pool of its own.
 writer_pool:

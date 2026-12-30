@@ -18,6 +18,11 @@ import yaml
 from click.testing import CliRunner
 
 from omnimarket.handlers.scm import scm_cli
+from omnimarket.models.model_github_gateway_io import (
+    DEFAULT_LOG_TAIL_BYTES,
+    MAX_LOG_TAIL_BYTES,
+    ModelGithubGatewayRequest,
+)
 from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
     RedFactsStore,
 )
@@ -180,3 +185,51 @@ def test_a_job_missing_from_the_cache_answers_not_cached_naming_the_next_tick(
     assert answer["result"]["filler_tick_seconds"] == 120
     assert "next filler tick" in answer["result"]["reason"]
     assert "120 s" in answer["result"]["reason"]
+
+
+def _published_payload(bus: Any) -> dict[str, Any]:
+    [(_, envelope)] = bus.published
+    payload: dict[str, Any] = envelope["payload"]
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("args", "tail_bytes"),
+    [
+        ((), None),
+        (("--tail-bytes", "4096"), 4096),
+        # A caller that stores the whole log asks for far more than the gateway's cap (the lane
+        # budget wrapper adds 1 MiB): the request is clamped to the cap, never refused.
+        (("--tail-bytes", "1048576"), MAX_LOG_TAIL_BYTES),
+    ],
+)
+def test_a_job_log_request_builds_a_valid_gateway_request(
+    store_env: RedFactsStore,
+    monkeypatch: pytest.MonkeyPatch,
+    args: tuple[str, ...],
+    tail_bytes: int | None,
+) -> None:
+    bus = bus_fixture.FakeBus()
+    bus_fixture._install(monkeypatch, bus)
+    result = _run("--job-id", "12", *args)
+    assert result.exit_code == 0, result.output
+    payload = _published_payload(bus)
+    ModelGithubGatewayRequest.model_validate(payload)
+    if tail_bytes is None:
+        assert (
+            payload.get("tail_bytes", DEFAULT_LOG_TAIL_BYTES) == DEFAULT_LOG_TAIL_BYTES
+        )
+    else:
+        assert payload["tail_bytes"] == tail_bytes
+
+
+def test_a_window_above_the_cap_is_clamped_not_refused(
+    store_env: RedFactsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bus = bus_fixture.FakeBus()
+    bus_fixture._install(monkeypatch, bus)
+    result = _run("--job-id", "12", "--offset-bytes", "0", "--length-bytes", "1048576")
+    assert result.exit_code == 0, result.output
+    payload = _published_payload(bus)
+    ModelGithubGatewayRequest.model_validate(payload)
+    assert payload["length_bytes"] == MAX_LOG_TAIL_BYTES

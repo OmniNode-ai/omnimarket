@@ -87,7 +87,11 @@ def _lanes_source(
             point = build_point_read(overlay.open_claims_read, environ)
         except ReaderRouteError as exc:
             raise ValueError(f"open_claims_read route refused: {exc}") from None
-        return LedgerOpenClaimsLanesSource(point, overlay.ledger_lookback_hours)
+        return LedgerOpenClaimsLanesSource(
+            point,
+            overlay.ledger_lookback_hours,
+            liveness_max_age_seconds=overlay.claim_liveness_max_age_seconds,
+        )
     if overlay.ledger_read is None:
         raise ValueError("the redpanda backend needs its overlay fields")
     return LedgerRunningLanesSource(

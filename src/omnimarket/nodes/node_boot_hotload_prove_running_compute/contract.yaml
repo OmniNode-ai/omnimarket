@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_boot_hotload_prove_running_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: [main]
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Read one runtime's /ready body and parse counts into one prove-running reading per startup and hot-loading
+  item. The boot-wired count against the declared boot set, the boot's YAML parse count, each contract's parse count and
+  the lazy-start serving set are the four numbers; each item reads RUNNING or NOT_RUNNING with its number, and a number
+  the runtime does not serve reads NOT_RUNNING as unread. The readout is data the caller passes in.
+input_model:
+  name: ModelBootHotloadRequest
+  module: omnimarket.models.boot_hotload.model_boot_hotload
+output_model:
+  name: ModelBootHotloadResult
+  module: omnimarket.models.boot_hotload.model_boot_hotload
+handler:
+  module: omnimarket.nodes.node_boot_hotload_prove_running_compute.handlers.handler_boot_hotload_prove_running
+  class: HandlerBootHotloadProveRunning
+  input_model: omnimarket.models.boot_hotload.model_boot_hotload.ModelBootHotloadRequest
+  output_model: omnimarket.models.boot_hotload.model_boot_hotload.ModelBootHotloadResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_boot_hotload_prove_running_compute.handlers.handler_boot_hotload_prove_running:HandlerBootHotloadProveRunning
+  handlers:
+  - operation: handle
+    topic: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1
+    handler:
+      name: HandlerBootHotloadProveRunning
+      module: omnimarket.nodes.node_boot_hotload_prove_running_compute.handlers.handler_boot_hotload_prove_running
+terminal_event: onex.evt.omnimarket.boot-hotload-prove-running-read.v1
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.boot-hotload-prove-running-read.v1
+topics:
+  prove_running_requested: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1
+  prove_running_read: onex.evt.omnimarket.boot-hotload-prove-running-read.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.boot-hotload-prove-running-read.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1
+  external_trigger: Direct Python invocation, or the requested command, with the runtime's /ready body and parse counts.
+  # A person or lane runs it from a request file holding the /ready body; nothing on the bus starts it on a schedule.
+  on_demand:
+    command: uv run onex node node_boot_hotload_prove_running_compute --input <request.json> --output readings
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: [main]
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: inmemory
+  description: Read one runtime's /ready body into a RUNNING or NOT_RUNNING reading for each startup and hot-loading item.
+  author: OmniNode Team
+  created: '2026-12-15'
+  tags:
+  - compute
+  - boot-hotload-prove-running-compute
+  - OMN-21592
+  related_tickets:
+  - OMN-21592
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.boot-hotload-prove-running-read.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.boot-hotload-prove-running-read.v1, operation: DESCRIBE}

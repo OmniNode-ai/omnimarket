@@ -101,6 +101,9 @@ class TestSshTargetInjection:
     def test_all_ssh_probes_use_resolved_host(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setenv("POSTGRES_HOST", "db.example.test")
+        monkeypatch.setenv("POSTGRES_PORT", "6543")
+        monkeypatch.setenv("POSTGRES_USER", "lab_reader")
         monkeypatch.setenv(_ENV_VAR, _TARGET)
         recorder = _RecordingRun()
         monkeypatch.setattr(hpr.subprocess, "run", recorder)
@@ -108,12 +111,15 @@ class TestSshTargetInjection:
         result = NodePlatformReadiness().handle(ModelPlatformReadinessRequest())
 
         ssh_calls = [argv for argv in recorder.calls if argv and argv[0] == "ssh"]
-        # 5 SSH-backed dimensions: docker_image_age, migration_watermark,
-        # kafka_topic_coverage, quality_score_coverage, baselines_freshness.
-        assert len(ssh_calls) == 5
+        # 2 SSH-backed dimensions: docker_image_age and kafka_topic_coverage.
+        assert len(ssh_calls) == 2
         for argv in ssh_calls:
             assert argv[1] == _TARGET
             assert argv[1].strip() != ""  # the defect: ssh '' — must never recur
+
+        # The 3 database dimensions read the declared database, without ssh.
+        psql_calls = [argv for argv in recorder.calls if argv and argv[0] == "psql"]
+        assert len(psql_calls) == 3
 
         # Non-vacuous: the run evaluated real collected dimensions.
         assert len(result.dimensions) == 7

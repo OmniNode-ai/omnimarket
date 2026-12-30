@@ -1,0 +1,6 @@
+   NOTE: the reader returned zero delegation rows, so AC1's projection half will report UNPROVEN rather than passing. The identity half and the analytics ledger above still apply. A lane whose tenant has no registered provider key terminalizes every delegation before a projection row is written, so closing that half needs a registration, which is a credential action taken under its own authorization and not by this script.
+kustomization.yaml: namespace example-namespace -> example-namespace
+# Warning: 'commonLabels' is deprecated. Please use 'labels' instead. Run 'kustomize edit fix' to update your Kustomization automatically.
+error: deployment "example-store" exceeded its progress deadline
+NOT READY: example-store
+FATAL: 1 Deployment(s) did not become ready: example-store

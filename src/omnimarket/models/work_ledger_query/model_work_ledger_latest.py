@@ -21,6 +21,7 @@ class EnumWorkLedgerLatestSubject(StrEnum):
 
     LANE = "lane"
     TICKET = "ticket"
+    PR = "pr"
 
 
 class ModelWorkLedgerLatestEntry(BaseModel):

@@ -61,7 +61,7 @@ name: node-migration-vendor-parity-gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
 
 permissions:
@@ -73,6 +73,7 @@ concurrency:
 
 jobs:
   vendor-parity-check:
+    if: ${{ !github.event.pull_request.draft }}
     name: node-migration-vendor-parity-gate
     runs-on: >-
       ${{
@@ -146,7 +147,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "${BASE_SHA}" 2>/dev/null || true
+          git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "${BASE_SHA}" 2>/dev/null || true
 
           mapfile -t changed < <(
             git diff --name-only --diff-filter=ACMR "${BASE_SHA}" "${HEAD_SHA}" -- \

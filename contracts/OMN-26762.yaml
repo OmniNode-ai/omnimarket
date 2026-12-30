@@ -5,6 +5,8 @@ summary: Lab fill reads open launch work through ProtocolTicketService (adapter 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
 requirements:
 - id: req-omn26762-lab-fill-ticket-source
   statement: The lab fill takes its work from Linear through the ticket service protocol, with the adapter chosen by an overlay, and holds its selection rules, dependencies, claim lock and done gate as declared data.
@@ -87,13 +89,13 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k lab_fill_coordination_a_ -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-ac4-hosted-proxy
-  description: 'Hosted proxy for AC4: the default sources read no snapshot or queue file (a test that exists only on this branch); the session tick prompt naming the lab fill run and the removal of the scratch queue file are session readings recorded on the ticket, not run by hosted CI.'
+  description: 'Hosted proxy for AC4: the default sources read the ticket service first and name the snapshot file second (a test that exists only on this branch); the session tick prompt naming the lab fill run and the removal of the scratch queue file are session readings recorded on the ticket, not run by hosted CI.'
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py -k default_sources_reads_no_snapshot_file -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py -k default_sources_reads_the_service_first -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26762-integration-proof
   description: 'Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check: the focused tests of the ticket source and selection rules run at the sha on a lab host.'
@@ -109,4 +111,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/scripts/test_detect_test_paths.py -k 'contract_change_still_selects_the_repo_wide_gate_dir or node_contract_change_selects_the_node_inventory_test' -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26762-ticket-feed-order
+  description: 'AC1: the lab fill reads the ticket service first, the snapshot file second, and a refusal of both is a typed TICKET-FEED-UNREAD line, never QUEUE-EMPTY; the adapter name comes from the settings store with no overlay file read.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_feed_order.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

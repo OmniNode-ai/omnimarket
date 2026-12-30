@@ -31,6 +31,7 @@ from omnimarket.handlers.bus_binding.recovery import (
     OUTAGE_CLASS,
     REFUSED_CLASS,
     SOURCE,
+    emit_row,
     read_record,
     settlement_policy,
 )
@@ -41,12 +42,10 @@ from omnimarket.models.bus_binding import (
     ModelBusBindingResolution,
 )
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
-    create_handler_exception_emit,
     create_handler_exception_queue,
     create_handler_exception_resolve,
 )
 from omnimarket.nodes.node_exception_queue_effect.models import (
-    ModelExceptionEmitRequest,
     ModelExceptionQueueRequest,
     ModelExceptionResolveRequest,
     ModelExceptionRow,
@@ -119,8 +118,9 @@ def _route_no_identity(
 def _resolve_binding(row: Mapping[str, object], ports: ActorPorts) -> tuple[bool, str]:
     """(resolved, how or what was tried) for a degraded or outage case."""
     if _NO_IDENTITY in str(row.get("evidence", "")):
-        # A machine with no identity cannot recover by waiting: one read, no backoff.
-        if not ports.durable_healthy():
+        # A machine with no identity cannot recover by waiting: the read and one immediate retry (an identity
+        # may have been provisioned since the row was written), no backoff.
+        if not ports.durable_healthy() and not ports.durable_healthy():
             return False, (
                 "retried the durable health read; it still fails for want of a lane identity, "
                 "which retry cannot issue"
@@ -199,31 +199,27 @@ def settle_case(
             )
         return ModelBusBindingResolution(cls=cls, resolved=True, how=how, emitted="")
     fix = str(row.get("proposed_fix", ""))
-    emitted = create_handler_exception_emit().handle(
-        ModelExceptionEmitRequest(
-            state_dir=queue_dir,
-            row=ModelExceptionRow(
-                cls=cls,
-                key=str(row.get("key", "")),
-                source=SOURCE,
-                evidence=str(row.get("evidence", "")),
-                tried=how,
-                proposed_fix=fix
-                or (
-                    "investigate the prolonged durable binding outage; automatic recovery remains enabled"
-                    if cls == OUTAGE_CLASS
-                    else "automatic recovery: retry the durable health read and replay the local outbox"
-                    if cls == ALARM_CLASS
-                    else "correct the row and append it again; the refused request is final"
-                ),
-                decision=False,
+    emitted = emit_row(
+        state_dir,
+        ModelExceptionRow(
+            cls=cls,
+            key=str(row.get("key", "")),
+            source=SOURCE,
+            evidence=str(row.get("evidence", "")),
+            tried=how,
+            proposed_fix=fix
+            or (
+                "investigate the prolonged durable binding outage; automatic recovery remains enabled"
+                if cls == OUTAGE_CLASS
+                else "automatic recovery: retry the durable health read and replay the local outbox"
+                if cls == ALARM_CLASS
+                else "correct the row and append it again; the refused request is final"
             ),
-            now=_stamp(now),
-        )
+            decision=False,
+        ),
+        now=_stamp(now),
     )
-    return ModelBusBindingResolution(
-        cls=cls, resolved=False, how=how, emitted=f"{emitted.status}:{emitted.id}"
-    )
+    return ModelBusBindingResolution(cls=cls, resolved=False, how=how, emitted=emitted)
 
 
 def settle_open_cases(

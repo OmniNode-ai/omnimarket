@@ -76,6 +76,9 @@ class ModelSourceCacheTally(BaseModel):
     bypassed: int = 0
     unavailable: int = 0
     source_reads: int = 0
+    # The missing-workflow lookups, kept apart so ``misses`` counts only reads of a source that were not in the cache.
+    absent_hits: int = 0
+    absent_misses: int = 0
     source_seconds: float = 0.0
     backend: str = ""
     disabled_reason: str = ""

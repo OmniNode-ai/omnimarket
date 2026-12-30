@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Board Truth Reconcile (dry run)
 #
-# Effect node: reads the rolling work ledger, merges its CLAIM/TERMINAL rows
+# Effect node: reads work-ledger rows from the work-ledger reader, merges its CLAIM/TERMINAL rows
 # into the supplied board fact bundles, runs the pure board-truth projection,
 # and renders the diff table that replaces the manual board sweep.
 #
@@ -32,10 +32,14 @@ contract_version:
   minor: 0
   patch: 0
 node_version: "1.0.0"
-description: "Effect node: dry-run board reconciliation — reads the ledger, derives board truth, renders the diff table. No writes."
+description: "Effect node: dry-run board reconciliation — reads work-ledger reader rows, derives board truth, renders the diff table. No writes."
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.board-truth-reconcile.v1
+  # OMN-28118: nothing in this repository publishes the command topic. A person or a lane starts the node with this command.
+  on_demand:
+    command: uv run onex node node_board_truth_reconcile_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # The runtime publishes the terminal event on the handler's behalf when a
 # dry-run reconciliation completes.
@@ -62,7 +66,7 @@ handler:
 input_model:
   name: "ModelBoardReconcileInput"
   module: "omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_reconcile_input"
-  description: "Board fact bundles, ledger path, evaluation instant, staleness window."
+  description: "Board fact bundles, ledger window hours, evaluation instant, staleness window."
 output_model:
   name: "ModelBoardReconcileOutput"
   module: "omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_reconcile_output"
@@ -75,8 +79,8 @@ handler_routing:
         name: "HandlerBoardTruthReconcile"
         module: "omnimarket.nodes.node_board_truth_reconcile_effect.handlers.handler_board_truth_reconcile"
 golden_path:
-  - step: "Publish onex.cmd.omnimarket.board-truth-reconcile.v1 with board fact bundles and a ledger path"
-  - step: "Handler reads the ledger and parses CLAIM/TERMINAL rows, dropping rows it cannot bind to a ticket"
+  - step: "Publish onex.cmd.omnimarket.board-truth-reconcile.v1 with board fact bundles and a ledger window in hours"
+  - step: "Handler asks the work-ledger reader and parses CLAIM/TERMINAL rows, dropping rows it cannot bind to a ticket"
   - step: "Parsed claims are merged into the fact bundles"
   - step: "HandlerBoardTruth derives one projected row per ticket"
   - step: "The diff table is rendered — FLIPS with citable evidence, then DISCREPANCIES"

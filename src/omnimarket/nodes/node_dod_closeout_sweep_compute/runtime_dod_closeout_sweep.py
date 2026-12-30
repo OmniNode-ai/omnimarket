@@ -99,6 +99,32 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.models.model_scope_bundle 
 )
 
 
+def read_refusals(path: Path | None) -> list[dict[str, JsonValue]]:
+    """The refusals file: a JSON array of {id, signature} strings; none given reads as none.
+
+    An unreadable file or a row of another shape is refused by name, never read as no refusal."""
+    if path is None:
+        return []
+    try:
+        data = json.loads(read_text_file(path))
+    except (OSError, ValueError) as exc:
+        raise ScopeInputUnreadableError(
+            f"--refusals {path}: unreadable: {exc}"
+        ) from exc
+    if not isinstance(data, list):
+        raise ScopeInputUnreadableError(f"--refusals {path}: not a JSON array")
+    for i, row in enumerate(data):
+        if not (
+            isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and isinstance(row.get("signature"), str)
+        ):
+            raise ScopeInputUnreadableError(
+                f"--refusals {path}: row {i} is not {{id, signature}} strings"
+            )
+    return data
+
+
 def read_rows[M: BaseModel](
     path: Path, name: str, model: type[M]
 ) -> list[dict[str, JsonValue]]:
@@ -255,6 +281,12 @@ def main(argv: list[str] | None = None) -> int:
     bundle.add_argument("--contract-state", type=Path)
     bundle.add_argument("--overlay", type=Path)
     bundle.add_argument("--examined-memory", type=Path)
+    bundle.add_argument(
+        "--refusals",
+        type=Path,
+        help="a JSON array of {id, signature}: the refusals the previous run reached; each is "
+        "recorded in the examined memory so an unchanged refusal is held (OMN-20521)",
+    )
     bundle.add_argument("--no-record", action="store_true")
     bundle.add_argument(
         "--now", help="the instant of the selection, ISO 8601 UTC; default the clock"
@@ -356,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             max_candidates=args.limit,
             scope_examined=examined,
             scope_now=now,
+            scope_refusals=read_refusals(args.refusals),
         )
         result = HandlerDodCloseoutSweep().handle(request)
         if result.scope_examined_next is not None and not args.no_record:

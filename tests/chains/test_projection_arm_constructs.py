@@ -66,6 +66,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.services.service_handler_resolver import ServiceHandlerResolver
 from omnibase_core.services.service_local_handler_ownership_query import (
     ServiceLocalHandlerOwnershipQuery,
@@ -239,7 +240,7 @@ def test_wiring_selects_the_typed_def_b_arm_under_every_topology_profile(
             local_node_names=frozenset({contract.name})
         ),
         event_bus=EventBusInmemory(environment="arm-probe", group="arm-probe"),
-        container=None,
+        container=ModelONEXContainer(),
         topology=load_topology_profile(profile_name),
     )
 

@@ -229,3 +229,12 @@ class ModelMergedRunningCountResult(BaseModel):
     lanes_on_unlisted_hosts: tuple[str, ...]
     ignored_evidence: int
     evidence_unread: tuple[str, ...] = ()
+
+
+class ModelMergedRunningSnapshot(BaseModel):
+    """One run's count and the adoption and deployment readings used to derive it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    count: ModelMergedRunningCountResult
+    evidence: ModelMrcEvidenceRead

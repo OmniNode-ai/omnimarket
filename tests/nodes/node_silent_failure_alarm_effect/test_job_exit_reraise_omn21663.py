@@ -75,7 +75,7 @@ def _run(tmp_path: Path, **update: object) -> tuple[str, list[str], Path]:
         }
     )
     (tmp_path / "alert.sh").write_text(
-        f'alert_channel_send() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
+        f'alert_channel_alarm() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
     )
     options.job_state_file.write_text(
         json.dumps({"streaks": [state.model_dump(mode="json")]}), encoding="utf-8"

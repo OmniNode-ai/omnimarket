@@ -7,18 +7,13 @@ from __future__ import annotations
 import ast
 import json
 import re
+import textwrap
 
 import yaml
 
 # Closing fences occupy their own line; backticks inside code are body text.
-_MARKDOWN_FENCE_RE = re.compile(
-    r"```(?:[^\r\n]*)\r?\n(.*?)^[ ]{0,3}```[ \t]*\r?$",
-    re.DOTALL | re.MULTILINE,
-)
-_MARKDOWN_FENCE_WITH_LANG_RE = re.compile(
-    r"```([A-Za-z0-9_-]*)[^\r\n]*\r?\n(.*?)^[ ]{0,3}```[ \t]*\r?$",
-    re.DOTALL | re.MULTILINE,
-)
+_MARKDOWN_FENCE_OPEN_RE = re.compile(r"````*([A-Za-z0-9_-]*)[^\r\n]*\r?\n")
+_MARKDOWN_FENCE_CLOSE_RE = re.compile(r"^[ ]{0,3}```+[ \t]*\r?$", re.MULTILINE)
 
 _SEARCH_REPLACE_EDIT_RE = re.compile(
     r"(?ms)^FILE:\s*(?P<file>[^\r\n]+)\r?\n"
@@ -43,6 +38,7 @@ _SEARCH_REPLACE_BLOCK_RE = re.compile(
     r"^<<<<<<< SEARCH[ \t]*\r?\n.*?^=======[ \t]*\r?\n.*?^>>>>>>> REPLACE[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
 )
+_LEADING_COMMENTS_RE = re.compile(r"\A(?:\s*#[^\n]*\n)*")
 
 
 def _remove_search_replace_blocks(content: str) -> str:
@@ -51,19 +47,86 @@ def _remove_search_replace_blocks(content: str) -> str:
 
 
 def _strip_markdown_code_fence(content: str) -> str:
-    """Return fenced code body when content is a single markdown code block."""
+    """The body of a single markdown code block, else content with bare methods dedented."""
     stripped = content.strip()
-    if not stripped.startswith("```"):
-        return content
     lines = stripped.splitlines()
-    if len(lines) >= 2 and lines[-1].strip() == "```":
+    if stripped.startswith("```") and len(lines) >= 2 and lines[-1].strip() == "```":
         return "\n".join(lines[1:-1])
-    return content
+    return _class_methods_body("", content)
+
+
+def _closing_fence(content: str, lang: str, body_start: int) -> re.Match[str] | None:
+    """Return the fence line that closes the block whose body starts here.
+
+    That is the first fence line, unless a Python body cut there leaves a
+    triple-quoted string open and a later fence line yields a body that parses:
+    the earlier line is then text inside the string (OMN-19530).
+    """
+    first = _MARKDOWN_FENCE_CLOSE_RE.search(content, body_start)
+    if first is None or lang not in _PYTHON_FENCE_LANG_TAGS:
+        return first
+    try:
+        ast.parse(content[body_start : first.start()])
+    except SyntaxError as error:
+        if not error.msg.startswith("unterminated triple-quoted"):
+            return first
+    else:
+        return first
+    for later in _MARKDOWN_FENCE_CLOSE_RE.finditer(content, first.end()):
+        try:
+            ast.parse(content[body_start : later.start()])
+        except SyntaxError:
+            continue
+        return later
+    return first
+
+
+def _takes_the_instance(node: ast.stmt) -> bool:
+    """Whether a statement is a method: a function whose first argument is self or cls."""
+    return (
+        isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and bool(node.args.args)
+        and node.args.args[0].arg in {"self", "cls"}
+    )
+
+
+def _class_methods_body(lang: str, body: str) -> str:
+    """The body without its common indent when it holds only methods of a class.
+
+    A request for one method of a class is answered with that method, indented as
+    it stands in the class, sometimes under a comment naming it. It is sound code
+    but not a module, so it was refused as "unexpected indent" on every attempt.
+    Any other indented body is returned as written and still fails to compile.
+    """
+    rest = _LEADING_COMMENTS_RE.sub("", body)
+    if lang not in _PYTHON_FENCE_LANG_TAGS or not rest[:1].isspace():
+        return body
+    methods = textwrap.dedent(rest)
+    try:
+        statements = ast.parse(methods).body
+    except SyntaxError:
+        return body
+    return methods if statements and all(map(_takes_the_instance, statements)) else body
+
+
+def _fenced_code_blocks(content: str) -> list[tuple[int, int, str, str]]:
+    """Return (start, end, lang, body) for every closed fence in mixed content."""
+    blocks: list[tuple[int, int, str, str]] = []
+    position = 0
+    while opening := _MARKDOWN_FENCE_OPEN_RE.search(content, position):
+        lang = opening.group(1).lower()
+        closing = _closing_fence(content, lang, opening.end())
+        if closing is None:
+            break
+        body = _class_methods_body(lang, content[opening.end() : closing.start()])
+        blocks.append((opening.start(), closing.end(), lang, body))
+        position = closing.end()
+    return blocks
 
 
 def _extract_fenced_code_blocks(content: str) -> list[str]:
     """Return all fenced code block bodies from mixed content."""
-    return _MARKDOWN_FENCE_RE.findall(content)
+    return [body for _, _, _, body in _fenced_code_blocks(content)]
 
 
 def _extract_fenced_code_blocks_with_lang(content: str) -> list[tuple[str, str]]:
@@ -72,10 +135,7 @@ def _extract_fenced_code_blocks_with_lang(content: str) -> list[tuple[str, str]]
     ``lang_tag`` is the lowercased fence-info-string token (e.g. ``"yaml"`` for
     ` ```yaml`), or ``""`` when the fence carries no language tag.
     """
-    return [
-        (lang.lower(), body)
-        for lang, body in _MARKDOWN_FENCE_WITH_LANG_RE.findall(content)
-    ]
+    return [(lang, body) for _, _, lang, body in _fenced_code_blocks(content)]
 
 
 def _declared_artifact_blocks(
@@ -107,14 +167,21 @@ def _compiles_without_errors_is_evaluable(content: str) -> bool:
     if not tagged_blocks:
         return content_without_edit_blocks == content
     supported = _PYTHON_FENCE_LANG_TAGS | _YAML_FENCE_LANG_TAGS | _JSON_FENCE_LANG_TAGS
-    if content_without_edit_blocks == content:
-        return any(lang in supported for lang, _ in tagged_blocks)
-    return any(lang in supported and body.strip() for lang, body in tagged_blocks)
+    unedited = content_without_edit_blocks == content
+    return any(
+        lang in supported and (unedited or body.strip()) for lang, body in tagged_blocks
+    )
 
 
 def _remove_fenced_code_blocks(content: str) -> str:
     """Return response text outside fenced code blocks."""
-    return _MARKDOWN_FENCE_RE.sub("", content).strip()
+    outside: list[str] = []
+    position = 0
+    for start, end, _, _ in _fenced_code_blocks(content):
+        outside.append(content[position:start])
+        position = end
+    outside.append(content[position:])
+    return "".join(outside).strip()
 
 
 def _is_search_replace_artifact(content: str) -> bool:

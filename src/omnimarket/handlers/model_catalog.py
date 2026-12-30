@@ -713,16 +713,25 @@ def stored_entries(
             elif listing is None:
                 # AC4: models.dev fills the facts, and the table says why.
                 expired = provider_listing_expired(provider)
-        stored: list[tuple[str, str | None, Any]] = (
+        stored: list[tuple[str, str | None, Any, str | None, bool]] = (
             [
-                (str(m["model"]), str(m["base_url"]), m.get("last_test"))
+                (
+                    str(m["model"]),
+                    str(m["base_url"]),
+                    m.get("last_test"),
+                    m.get("kept_in"),
+                    bool(m.get("not_used")),
+                )
                 for m in on_servers
                 if isinstance(m, dict) and m.get("model") and m.get("base_url")
             ]
             if isinstance(on_servers, list) and on_servers
-            else [(str(model), None, last) for model in row.get("models") or ()]
+            else [
+                (str(model), None, last, None, False)
+                for model in row.get("models") or ()
+            ]
         )
-        for model_id, url, tested in stored:
+        for model_id, url, tested, kept_in, not_used in stored:
             if url is None:
                 status, reason = stored_status_by_model(row, model_id)
             else:
@@ -774,6 +783,8 @@ def stored_entries(
                     update={
                         "provider_list_expired": expired,
                         "router_answered_by": answered_by,
+                        "kept_in": kept_in,
+                        "not_used": not_used,
                     }
                 )
             )

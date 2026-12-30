@@ -10,15 +10,32 @@ ONEX node type: COMPUTE — deterministic scan, no LLM calls.
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import os
-import shlex
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import overload
+from uuid import UUID
 
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import resolve_setting
+from omnimarket.handlers.declared_row_count import (
+    DeclaredRowCountError,
+    count_sweep_claim_rows,
+)
+from omnimarket.handlers.declared_table_sizes import (
+    ModelDatabaseSizes,
+    SizeConnect,
+    read_declared_table_sizes,
+    table_size_interval_seconds,
+)
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
 
 # Injectable probe seam (OMN-13676). The database sweep collects every signal it
 # classifies by shelling ``psql`` against live projection databases. To make the
@@ -107,6 +124,10 @@ class DatabaseSweepRequest(BaseModel):
         None  # table_name → hours; overrides global
     )
     dry_run: bool = False
+    # Set means the run answers only the claim row count for that delivery id.
+    claim_delivery_id: UUID | None = None
+    # Set means the run answers only the table sizes of the declared databases.
+    table_sizes: bool = False
 
 
 class DatabaseSweepResult(BaseModel):
@@ -131,6 +152,9 @@ class DatabaseSweepResult(BaseModel):
     # scan must never be reported as ``tables_empty=0`` — that is indistinguishable
     # from a clean scan and is how five empty ledger tables stayed invisible.
     table_scan_error: str = ""
+    claim_row_count: int | None = None
+    claim_read_error: str = ""
+    table_size_results: list[ModelDatabaseSizes] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -157,71 +181,22 @@ def _run(
 
 
 # ---------------------------------------------------------------------------
-# Connection target (OMN-13717)
+# Connection target
 # ---------------------------------------------------------------------------
-# database_sweep previously shelled bare ``psql -d <db>``, which connects to the
-# local unix socket. On a remote runtime lane there is no local Postgres, so
-# every probe failed with ``connection to server on socket "/tmp/.s.PGSQL.5432"
-# failed`` and the sweep discovered 0 tables and left every migration bucket at 0
-# — even though node_data_flow_sweep reached the same projection tables. The fix
-# aligns the transport with node_data_flow_sweep: run psql INSIDE the lane's
-# Postgres container (over SSH when a remote runtime host is configured). Host,
-# container, user, and ssh-user are env-overridable so the DSN is overlay-driven,
-# never a hardcoded local socket.
-
-# OMN-20935: the runtime host is a deployment fact, supplied by whoever runs the
-# sweep (an environment variable or the node overlay), never by this package.
-_NODE_NAME = "node_database_sweep"
-_OVERLAY_FIELDS = frozenset({"runtime_host"})
-_RUNTIME_HOST_ENV_VARS = (
-    "ONEX_DATABASE_SWEEP_RUNTIME_HOST",
-    "ONEX_DATA_FLOW_RUNTIME_HOST",
-)
-_DEFAULT_PG_CONTAINER = "omnibase-infra-postgres"
-_DEFAULT_PG_USER = "postgres"
-_DEFAULT_SSH_USER = "jonah"
-
-
-def _resolve_pg_runtime_host() -> str:
-    """Resolve the runtime host the projection Postgres lives on.
-
-    ``ONEX_DATABASE_SWEEP_RUNTIME_HOST`` then the shared
-    ``ONEX_DATA_FLOW_RUNTIME_HOST`` (so this sweep agrees with
-    node_data_flow_sweep) win, then the node overlay's ``runtime_host``. An empty
-    variable selects the local docker lane (psql via local ``docker exec``). With
-    none of them set the sweep refuses, naming how to supply the host.
-    """
-    for var in _RUNTIME_HOST_ENV_VARS:
-        if var in os.environ:
-            return os.environ[var].strip()
-    return resolve_setting(_NODE_NAME, "runtime_host", fields=_OVERLAY_FIELDS)
+# OMN-13717: a bare local-socket ``psql -d <db>`` found no database and reported
+# zero tables. The target is always the declared lab database (host, port, user).
 
 
 def _build_psql_argv(query: str, database: str) -> list[str]:
-    """Build the argv that runs ``query`` against ``database`` on the lane.
-
-    Mirrors the node_data_flow_sweep transport: ``[ssh <user>@<host>] docker exec
-    <postgres_container> psql -U <user> -d <database> -tAc <query>``. There is no
-    bare local-socket ``psql`` path — that was the OMN-13717 wrong/empty-DB bug.
-    """
-    container = os.environ.get(
-        "ONEX_DATABASE_SWEEP_PG_CONTAINER", _DEFAULT_PG_CONTAINER
-    )
-    pg_user = os.environ.get("ONEX_DATABASE_SWEEP_PG_USER", _DEFAULT_PG_USER)
-    inner = ["psql", "-U", pg_user, "-d", database, "-tAc", query]
-    docker_argv = ["docker", "exec", container, *inner]
-    host = _resolve_pg_runtime_host()
-    if host:
-        ssh_user = os.environ.get("ONEX_DATABASE_SWEEP_SSH_USER", _DEFAULT_SSH_USER)
-        return ["ssh", f"{ssh_user}@{host}", shlex.join(docker_argv)]
-    return docker_argv
+    """Build the argv that runs ``query`` against ``database`` on the lab database."""
+    return lab_database_psql_argv(database, ["-tAc", query])
 
 
 def _psql(
     query: str, database: str, env: dict[str, str] | None = None
 ) -> tuple[int, str, str]:
     """Run a psql query on the lane projection DB; return (rc, stdout, stderr)."""
-    pg_env = dict(os.environ)
+    pg_env = lab_database_psql_env()
     if env:
         pg_env.update(env)
     argv = _build_psql_argv(query, database)
@@ -677,7 +652,12 @@ def _classify_migration_buckets(
 class NodeDatabaseSweep:
     """Scan projection tables and migration state across all ONEX databases."""
 
-    def __init__(self, psql_runner: PsqlRunner | None = None) -> None:
+    def __init__(
+        self,
+        psql_runner: PsqlRunner | None = None,
+        claim_counter: Callable[[str], int] | None = None,
+        size_connect: SizeConnect | None = None,
+    ) -> None:
         """Wire the psql probe collaborator.
 
         Production leaves ``psql_runner`` None → the helpers resolve the live
@@ -688,8 +668,74 @@ class NodeDatabaseSweep:
         module global is still honored.
         """
         self._psql_runner: PsqlRunner | None = psql_runner
+        self._claim_counter: Callable[[str], int] | None = claim_counter
+        self._size_connect: SizeConnect | None = size_connect
+        # In-process stamp for the runtime-tick schedule, the idiom
+        # node_retention_cleanup uses.
+        self._last_size_run: dt.datetime | None = None
 
-    def handle(self, request: DatabaseSweepRequest) -> DatabaseSweepResult:
+    def _read_claim_row_count(
+        self, delivery_id: UUID, dry_run: bool
+    ) -> DatabaseSweepResult:
+        """Answer only the claim row count; a failed read is an error, not zero."""
+        counter = self._claim_counter or count_sweep_claim_rows
+        try:
+            count = counter(str(delivery_id))
+        except DeclaredRowCountError as exc:
+            return DatabaseSweepResult(
+                status="error", dry_run=dry_run, claim_read_error=str(exc)
+            )
+        return DatabaseSweepResult(
+            status="healthy", dry_run=dry_run, claim_row_count=count
+        )
+
+    def _read_table_sizes(self, dry_run: bool) -> DatabaseSweepResult:
+        """Answer only the declared databases' sizes; any unread one is an error."""
+        sizes = read_declared_table_sizes(connect=self._size_connect)
+        failed = any(s.alarm or s.error for s in sizes)
+        return DatabaseSweepResult(
+            status="error" if failed else "healthy",
+            dry_run=dry_run,
+            table_size_results=sizes,
+        )
+
+    def _size_run_is_due(self, now: dt.datetime) -> bool:
+        interval = dt.timedelta(seconds=table_size_interval_seconds())
+        if self._last_size_run is not None and now - self._last_size_run < interval:
+            return False
+        self._last_size_run = now
+        return True
+
+    async def handle_async(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        """Runtime entry point: the blocking reads run off the event loop."""
+        return await asyncio.to_thread(self._dispatch, request)
+
+    @overload
+    def handle(self, request: DatabaseSweepRequest) -> DatabaseSweepResult: ...
+
+    @overload
+    def handle(self, request: ModelRuntimeTick) -> DatabaseSweepResult | None: ...
+
+    def handle(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        return self._dispatch(request)
+
+    def _dispatch(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        if isinstance(request, ModelRuntimeTick):
+            if not self._size_run_is_due(request.now.astimezone(dt.UTC)):
+                return None
+            return self._read_table_sizes(dry_run=False)
+        if request.table_sizes:
+            return self._read_table_sizes(request.dry_run)
+        if request.claim_delivery_id is not None:
+            return self._read_claim_row_count(
+                request.claim_delivery_id, request.dry_run
+            )
         omni_home = request.omni_home or os.environ.get("OMNI_HOME", "")
         analytics_db = "omnidash_analytics"
 
@@ -718,11 +764,11 @@ class NodeDatabaseSweep:
 
         # Mark Drizzle-defined tables that are missing from DB
         db_table_names = {r.table_name for r in table_results}
-        for dt in drizzle_tables - db_table_names:
-            if request.table is None or request.table == dt:
+        for missing in drizzle_tables - db_table_names:
+            if request.table is None or request.table == missing:
                 table_results.append(
                     ModelTableHealthResult(
-                        table_name=dt,
+                        table_name=missing,
                         status="MISSING",
                         drizzle_defined=True,
                         message="defined in Drizzle schema but table does not exist in DB",

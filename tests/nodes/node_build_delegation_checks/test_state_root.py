@@ -39,7 +39,7 @@ from omnimarket.nodes.node_build_delegation_checks.models.model_build_delegation
     ModelBuildRecord,
     ModelRebuildCompletedObserved,
 )
-from omnimarket.nodes.node_build_delegation_checks.overlay import FILE_ENV
+from omnimarket.nodes.node_build_delegation_checks.overlay import NODE_NAME
 from omnimarket.nodes.node_build_delegation_checks.protocols.protocol_build_checks import (
     BuildStoreUnwritableError,
 )
@@ -62,7 +62,8 @@ def read_only_home(
     red = _git(clone, "rev-parse", "HEAD")
     replay = tmp_path / "recorded.json"
     _recorded(replay, green, red)
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "settings" / NODE_NAME / "overlay.yaml"
+    overlay.parent.mkdir(parents=True)
     overlay.write_text(
         yaml.safe_dump({"checks": ["C14", "C29"], "owner": "delegation-owner"}),
         encoding="utf-8",
@@ -71,7 +72,8 @@ def read_only_home(
     state.mkdir(parents=True)
     monkeypatch.setenv(OMNI_HOME_ENV, str(home))
     monkeypatch.setenv(REPLAY_ENV, str(replay))
-    monkeypatch.setenv(FILE_ENV, str(overlay))
+    # the roots-backed settings store of tests/conftest.py serves this document as the store's record
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "settings"))
     monkeypatch.setenv("ONEX_STATE_DIR", str(state))
     monkeypatch.delenv("ONEX_STATE_ROOT", raising=False)
 

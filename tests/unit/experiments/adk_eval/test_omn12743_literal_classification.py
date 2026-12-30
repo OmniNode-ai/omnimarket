@@ -8,7 +8,7 @@ Acceptance criteria (ticket part c):
     demo-path | experiment-only | dead-code | deferred
 
 This test file acts as the living classification table and enforces that:
-  1. Track A's gemini model is resolved from env var, not hardcoded.
+  1. Track A's gemini model is read from its model registry, not hardcoded.
   2. No new bare "gemini-flash-latest" literals appear in production source
      outside the experiment-only subtree.
   3. The classification table below is accurate (tested structurally).
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+import yaml
 
 # ---------------------------------------------------------------------------
 # Classification table (part c of OMN-12743)
@@ -46,7 +47,7 @@ LITERAL_CLASSIFICATION_TABLE: list[tuple[str, str, ClassificationKind]] = [
     # --- Track A ADK experiment (experiment-only) ---
     (
         "experiments/adk_eval/track_a_adk/app/agent.py",
-        "TRACK_A_GEMINI_MODEL default='gemini-flash-latest'",
+        "TRACK_A_GEMINI_MODEL = models.track_a of app/model_registry.yaml",
         "experiment-only",
     ),
     (
@@ -63,36 +64,36 @@ LITERAL_CLASSIFICATION_TABLE: list[tuple[str, str, ClassificationKind]] = [
     # --- Demo fanout golden chain test (experiment-only: preflight error test) ---
     (
         "src/omnimarket/nodes/node_demo_fanout_orchestrator/tests/test_golden_chain.py",
-        "model_id='gemini/gemini-2.0-flash' endpoint_url='...v1beta/openai' (preflight test fixture)",
+        "a gemini-family model_id with a v1beta/openai endpoint_url (preflight test fixture)",
         "experiment-only",
     ),
     # --- Demo runtime path test (demo-path: integration test exercising the live demo path) ---
     (
         "tests/test_demo_runtime_path.py",
-        "model_id='gemini/gemini-2.0-flash' endpoint_url='...v1beta/openai' (demo integration test)",
+        "a gemini-family model_id with a v1beta/openai endpoint_url (demo integration test)",
         "demo-path",
     ),
     # --- Config/registry YAML (deferred: model_name values in YAML data files) ---
     (
         "src/omnimarket/configs/bifrost_delegation.yaml",
-        "model_name: 'gemini-2.0-flash' (data file, endpoint_url resolved from overlay)",
+        "a gemini-family model_name (data file, endpoint_url resolved from overlay)",
         "deferred",
     ),
     (
         "src/omnimarket/data/model_registry/model_registry_v1.yaml",
-        "model_name: 'gemini-2.5-flash-lite' (registry data, endpoint resolved from GEMINI_API_URL env; OMN-12937)",
+        "a gemini-family model_name (registry data, endpoint resolved from GEMINI_API_URL env; OMN-12937)",
         "deferred",
     ),
     # --- tests/constants.py (experiment-only: test-only symbolic constant) ---
     (
         "tests/constants.py",
-        "MODEL_GEMINI_2_5_FLASH_LITE = 'gemini-2.5-flash-lite' (test constant module; OMN-12937)",
+        "MODEL_GEMINI_2_5_FLASH_LITE, a gemini-family model id (test constant module; OMN-12937)",
         "experiment-only",
     ),
     # --- Unit test using model registry (experiment-only: tests the registry itself) ---
     (
         "tests/unit/models/delegation/llm_cost_routing/test_model_registry_omn12492.py",
-        "'gemini-2.5-flash-lite' as registry lookup key in test (OMN-12937)",
+        "a gemini-family model id as registry lookup key in test (OMN-12937)",
         "experiment-only",
     ),
     # --- generation_consumer test (experiment-only: regression test for URL construction) ---
@@ -110,7 +111,7 @@ LITERAL_CLASSIFICATION_TABLE: list[tuple[str, str, ClassificationKind]] = [
     # --- nightly loop controller test (experiment-only: test fixture model) ---
     (
         "tests/test_golden_chain_nightly_loop_controller.py",
-        "model_id='gpt-4o' (test fixture, not runtime default)",
+        "an OpenAI-family model_id (test fixture, not runtime default)",
         "experiment-only",
     ),
     # --- test_node_model_router_contract_boundary.py (experiment-only: CI scanner) ---
@@ -177,7 +178,7 @@ class TestLiteralClassificationTable:
 
 @pytest.mark.unit
 class TestTrackAModelResolution:
-    """Track A must resolve its model from env var, not a bare hardcoded literal."""
+    """Track A must resolve its model from its model registry, not a code literal."""
 
     def test_track_a_agent_source_has_no_bare_model_literal(self) -> None:
         """agent.py must not contain a bare 'gemini-flash-latest' string literal
@@ -193,12 +194,12 @@ class TestTrackAModelResolution:
             "agent.py still contains model='gemini-flash-latest' hardcoded in the "
             "Agent() constructor. Replace with model=TRACK_A_GEMINI_MODEL."
         )
-        # The constant must be defined via os.environ.get.
+        # The constant must be defined, and not from an environment read.
         assert "TRACK_A_GEMINI_MODEL" in source, (
-            "agent.py must define TRACK_A_GEMINI_MODEL via os.environ.get."
+            "agent.py must define TRACK_A_GEMINI_MODEL from its model registry."
         )
-        assert "os.environ.get" in source, (
-            "agent.py must resolve the model from env via os.environ.get."
+        assert 'os.environ.get("TRACK_A_GEMINI_MODEL"' not in source, (
+            "agent.py must read the model from app/model_registry.yaml, not the environment."
         )
 
     def test_track_a_run_agent_uses_constant_not_literal(self) -> None:
@@ -223,32 +224,28 @@ class TestTrackAModelResolution:
             "run_agent.py must import and reference TRACK_A_GEMINI_MODEL from app.agent."
         )
 
-    def test_track_a_gemini_model_env_var_overrides_default(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Setting TRACK_A_GEMINI_MODEL env var before import changes the constant.
+    def test_track_a_gemini_model_comes_from_the_agent_model_registry(self) -> None:
+        """agent.py reads the model from model_registry.yaml and holds no default.
 
-        This test verifies the env-resolution contract without importing ADK
-        (which would require the track_a dedicated venv). We import only the
-        constant resolution logic via importlib after patching the env.
+        ADK is absent from the omnimarket venv, so the source is read, not imported.
         """
-        import sys
-
-        monkeypatch.setenv("TRACK_A_GEMINI_MODEL", "gemini-2.5-pro-preview-1234")
-        # Remove cached module so the env var is re-read.
-        sys.modules.pop("app.agent", None)
-
-        # We cannot actually import app.agent in the omnimarket venv (ADK is absent).
-        # Instead verify the contract by reading the source and checking the pattern.
         agent_path = (
             _REPO_ROOT / "experiments" / "adk_eval" / "track_a_adk" / "app" / "agent.py"
         )
         source = agent_path.read_text()
-        assert 'os.environ.get(\n    "TRACK_A_GEMINI_MODEL"' in source or (
-            'os.environ.get("TRACK_A_GEMINI_MODEL"' in source
-        ), (
-            "TRACK_A_GEMINI_MODEL must be assigned via os.environ.get('TRACK_A_GEMINI_MODEL', ...)"
+        registry = yaml.safe_load(
+            agent_path.with_name("model_registry.yaml").read_text()
         )
+        contract = yaml.safe_load(agent_path.with_name("contract.yaml").read_text())
+
+        model_id = registry["models"]["track_a"]["model_id"]
+        assert model_id
+        assert "model_id" not in contract
+        assert (
+            'TRACK_A_GEMINI_MODEL = _REGISTRY["models"]["track_a"]["model_id"]'
+            in source
+        )
+        assert model_id not in source
 
 
 @pytest.mark.unit

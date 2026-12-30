@@ -12,12 +12,15 @@ runs a headless agent session on a placed pool host.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import subprocess
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
+from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from pydantic import JsonValue
 
 from omnimarket.nodes.node_lab_placement_compute.models import (
@@ -319,3 +322,127 @@ def test_the_launcher_hands_the_joined_brief_to_the_agent_on_stdin(
     assert args[-2:] == ["--model", "sonnet"]
     assert brief == "first second"
     assert phase_agent_stdin.main(["sonnet"]) == 64
+
+
+BUS_TARGET: dict[str, JsonValue] = {
+    "labWork": {
+        "repo": "OmniNode-ai/omnimarket",
+        "commit_sha": SHA,
+        "bus_lane": "dev",
+    }
+}
+
+
+class LaneBus:
+    """Stands for the broker bus a lane opens; records its own open and close."""
+
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+        self.closed = 0
+
+    def open(
+        self, lane: str, workspace_root: str | None = None
+    ) -> contextlib.AbstractAsyncContextManager[object]:
+        self.opened.append(lane)
+        owner = self
+
+        @contextlib.asynccontextmanager
+        async def lane_bus() -> AsyncIterator[object]:
+            try:
+                yield owner
+            finally:
+                owner.closed += 1
+
+        return lane_bus()
+
+
+@pytest.mark.unit
+def test_a_run_naming_a_bus_lane_opens_that_lane_once_for_every_phase() -> None:
+    lane = LaneBus()
+    caller = Caller(json.dumps(STUB))
+    seen: list[object] = []
+
+    def factory(bus: object) -> Caller:
+        seen.append(bus)
+        return caller
+
+    async def two_phases() -> None:
+        gateway = HandlerMorningPhaseLabWork(
+            overlay=public_overlay(), bus_opener=lane.open, caller_factory=factory
+        )
+        await gateway.run(request(BUS_TARGET), _phase())
+        await gateway.run(request(BUS_TARGET), _phase("morning-triage"))
+        assert lane.closed == 0
+        await gateway.aclose()
+
+    asyncio.run(two_phases())
+    assert lane.opened == ["dev"]
+    assert seen == [lane]
+    assert caller.started == 1
+    assert len(caller.sent) == 2
+    assert lane.closed == 1
+
+
+@pytest.mark.unit
+def test_an_in_memory_runtime_bus_with_no_bus_lane_refuses_by_name_before_any_unit() -> (
+    None
+):
+    lane = LaneBus()
+    caller = Caller(json.dumps(STUB))
+    gateway = HandlerMorningPhaseLabWork(
+        EventBusInmemory(),
+        overlay=public_overlay(),
+        bus_opener=lane.open,
+        caller_factory=lambda _bus: caller,
+    )
+    refusal = "EventBusInmemory.*subscribe_ungrouped.*labWork.bus_lane"
+    with pytest.raises(MorningPhaseLabWorkError, match=refusal):
+        gateway.refuse_unusable_bus(request(TARGET))
+    with pytest.raises(MorningPhaseLabWorkError, match=refusal):
+        asyncio.run(gateway.run(request(TARGET), _phase()))
+    assert lane.opened == []
+    assert caller.started == 0
+    assert caller.sent == []
+
+
+@pytest.mark.unit
+def test_a_runtime_bus_that_can_read_ungrouped_is_used_when_no_bus_lane_is_named() -> (
+    None
+):
+    class UngroupedBus:
+        async def subscribe_ungrouped(self, topic: str, on_message: object) -> None:
+            return None
+
+    bus = UngroupedBus()
+    lane = LaneBus()
+    caller = Caller(json.dumps(STUB))
+    seen: list[object] = []
+
+    def factory(opened: object) -> Caller:
+        seen.append(opened)
+        return caller
+
+    gateway = HandlerMorningPhaseLabWork(
+        cast(Any, bus),
+        overlay=public_overlay(),
+        bus_opener=lane.open,
+        caller_factory=factory,
+    )
+    gateway.refuse_unusable_bus(request(TARGET))
+    asyncio.run(gateway.run(request(TARGET), _phase()))
+    assert seen == [bus]
+    assert lane.opened == []
+
+
+@pytest.mark.unit
+def test_the_request_accepts_a_bus_lane_and_refuses_a_malformed_one() -> None:
+    with_lane = request(BUS_TARGET).lab_work
+    without_lane = request(TARGET).lab_work
+    assert with_lane is not None
+    assert without_lane is not None
+    assert with_lane.bus_lane == "dev"
+    assert without_lane.bus_lane is None
+    with pytest.raises(ValueError, match="bus_lane"):
+        request(
+            {"labWork": {**cast(dict, BUS_TARGET["labWork"]), "bus_lane": "not a lane"}}
+        )

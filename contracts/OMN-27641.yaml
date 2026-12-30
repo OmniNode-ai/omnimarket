@@ -1,0 +1,45 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27641"
+title: "Every omnimarket dev merge reaches the lab registry on its own, built in the lab cluster, so the lab rollout moves the lab dev namespace to it"
+summary: >-
+  Adds the pure decision of the lab dev build (build, skip or hold the omnimarket dev head, under a tag the lab rollout ranks), the
+  anonymous git and registry reads it runs on, and the command a lab Kubernetes CronJob runs first. The CronJob and its
+  manifests are in the lab's infrastructure repository.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27641-ac5"
+    statement: "a new omnimarket dev head is built into the lab registry without a runner or a hand step"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the lab dev build decision builds a dev head that no build of ours records with the same pinned commits and infra base, skips one that is recorded, holds a base with no onex-api image of its tag, and names a build tag the lab rollout node ranks -- falsifier: uv run pytest tests/nodes/node_lab_dev_build_decision_compute -q fails at the merge base, where the node does not exist"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27641-dev-build-decision-tests"
+    description: >-
+      The decision cases (a new head builds, a recorded head skips, a changed pin or base rebuilds, a base without an onex-api tag
+      holds), the git ls-refs and registry reads, the shell answer, the command's exit codes (the command is the node's runtime_lab_dev_build_decide) and the contract's terminal event. Both test files fail at the merge
+      base, where neither the node nor the reads exist.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_dev_build_decision_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27641-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's test directory runs through the lab work unit. It repeats the
+      criterion's tests on a lab host; the lab proof (a merge built into the lab registry and rolled) is in the pull request.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27641 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_dev_build_decision_compute -q --no-cov -p no:randomly"
+        cwd: "."

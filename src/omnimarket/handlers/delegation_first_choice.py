@@ -16,6 +16,7 @@ resolved at the effect boundary like every other route.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -27,8 +28,10 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend,
 )
 from omnimarket.handlers.routing.local_byok_route import (
+    has_no_chosen_model,
     registered_local_model_routes,
     resolve_pinned_byok_route,
+    skipped_local_model_routes,
     with_byok_model,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
@@ -259,10 +262,9 @@ def selected_model_routes(
         if route is None:
             continue
         models = resolve_local_byok_credential_models(provider, db_path=db_path)
-        if not models:
-            routes.append(route)
-        for chosen in models:
-            routes.append(with_byok_model(route, chosen))
+        keyed = [with_byok_model(route, chosen) for chosen in models] or [route]
+        # OMN-21365: a key with no chosen model is not a selection.
+        routes.extend(r for r in keyed if not has_no_chosen_model(r, db_path=db_path))
     overlay = local_model_tests_path(db_path).with_name("bifrost_overrides.yaml")
     for row in read_named_connections(db_path=db_path):
         connection = ModelEndpointConnection.model_validate(row)
@@ -291,12 +293,27 @@ def selected_model_routes(
     return tuple(ordered)
 
 
+def only_failed_local_models(
+    task_type: str, may_answer: Callable[[ModelResolvedDelegationBackend], bool]
+) -> bool:
+    """Whether every model selected in onex that ``may_answer`` this run is a local one
+    that failed its last test.
+
+    OMN-26620 AC211: then no other model can answer, and its server is asked again at
+    once instead of after five minutes.
+    """
+    return bool(skipped_local_model_routes(task_type)) and not any(
+        map(may_answer, selected_model_routes(task_type))
+    )
+
+
 __all__: list[str] = [
     "FIRST_CHOICE_FILE",
     "clear_first_choice",
     "first_choice_path",
     "first_choice_route",
     "first_choice_routes",
+    "only_failed_local_models",
     "read_first_choice",
     "read_first_choice_url",
     "selected_model_routes",

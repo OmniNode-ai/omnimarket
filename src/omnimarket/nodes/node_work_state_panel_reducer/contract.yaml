@@ -43,6 +43,23 @@ state_io:
     module: "omnimarket.nodes.node_work_state_panel_reducer.state_codec"
     name: "StateIoCodec"
 
+# The panel the reducer folds into when the process supplies no panel overlay: no settings-store record and no overlay
+# file (OMN-27304, the dev runtime raised NodeOverlayNotFoundError on that). A store record or a file replaces it whole,
+# and a broken one still refuses. The topic is not repeated here: it is event_bus.subscribe_topics[0]. The reducer reads
+# the projector, the topic and max_future_skew_s; the other fields complete the panel entry. The floor answer node does
+# not read this block and still refuses without an overlay.
+default_panel:
+  panel_id: work_state_latest_run
+  projector: file_sources
+  max_age_s: 900
+  max_future_skew_s: 60
+  accept_deadline_s: 600
+  audience: team_service
+  allowed_readers: [work-state-panel-reader]
+  answer_writer: work-state-panel-writer
+  reducer_group: work-state-panel-reducer
+  start_position: latest
+
 input_model:
   name: ModelWorkStateProjectedEvent
   module: omnimarket.models.work_state_projection.model_work_state_projected_event

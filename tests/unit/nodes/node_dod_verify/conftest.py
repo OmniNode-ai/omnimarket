@@ -28,6 +28,7 @@ from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import 
 from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import (
     ModelRepoContractRead,
 )
+from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
@@ -84,6 +85,9 @@ def _no_host_local_source(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(hd_mod, "_REQUIRED_CONTEXTS_CACHE", {}, raising=False)
     monkeypatch.setattr(hd_mod, "_MERGED_CHECKS_GREEN_CACHE", {}, raising=False)
+    # OMN-27905: merged-PR facts are kept per process; each test builds its own
+    # world, so a fact kept by an earlier test must not answer this one.
+    monkeypatch.setattr(merged_pr_facts, "_KEPT", {})
 
 
 @pytest.fixture(autouse=True)

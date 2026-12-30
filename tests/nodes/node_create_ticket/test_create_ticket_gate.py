@@ -195,7 +195,7 @@ def test_create_ticket_gate_admits_stub_creates_once_in_backlog(
         }
     ]
     assert "project" not in client.calls[0]
-    assert result.description_body == description
+    assert result.description_body == ""
     recorded = json.loads(guard.with_suffix(".input.json").read_text(encoding="utf-8"))
     assert recorded["argv"] == ["--node"]
     assert recorded["payload"]["tool_input"] == {

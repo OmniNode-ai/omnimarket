@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values: the record in the settings store names the GPU host's serving unit, adapter and threshold.
+endpoint_url: "http://127.0.0.1:8765/predict"
+adapter_path: "/srv/example/ci-red-adapter"
+adapter_sha: "0000000000000000000000000000000000000000000000000000000000000000"
+threshold: 0.95
+request_timeout_s: 30

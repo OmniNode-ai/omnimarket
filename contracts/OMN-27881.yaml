@@ -1,0 +1,58 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27881"
+title: "The lab queue reopens a line whose start ended on a host-state exit 75 without spending one of its two sends"
+summary: "A placed line with no CLAIM whose lane wrote a STATUS row with exit=75 (a status other than no-host) newer than its send is reopened without spending a send and with the reason host-state: <status>; six such ends in a row refuse it naming the last status. The install on the running lab queue worker and its readback are not delivered by this change."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27881-host-state-end-not-counted:
+      - label: "AC1"
+        criterion_hash: "a306cefac6d30703c5a4d1d933fe6ff9b631c1adaed48ee6f8b14b007e8221d6"
+        proposed_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_at: "2026-12-18T19:40:00Z"
+      - label: "AC2"
+        criterion_hash: "264a70de90fd4daddcc67709e77adab88534f39483d6d9cae950904ae7b7a553"
+        proposed_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_at: "2026-12-18T19:40:00Z"
+      - label: "AC3"
+        criterion_hash: "cbbac89fcca756e1eca57874eb5fccb6083e5e4cf4eb64396cc1cebd8ccfe80a"
+        proposed_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_by: "lane=q-5wexit75nocount-0130cy"
+        accepted_at: "2026-12-18T19:40:00Z"
+requirements:
+  - id: "req-omn27881-host-state"
+    statement: "A start the launching host's own state refused is not a send the line spends."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a placed line whose lane wrote a STATUS row with exit=75 and no CLAIM is reopened without spending one of its sends, and the reopen reason carries that row's status text -- falsifier: uv run pytest -q -k host_state_end_not_counted in omnimarket, failing at the merge base (the line ends refused after 2 sends)"
+      - id: "AC2"
+        statement: "AC2: after 6 host-state ends in a row a line is refused with a reason naming the last status, so a permanent host fault cannot reopen it forever -- falsifier: uv run pytest -q -k host_state_end_cap in omnimarket, failing when the cap is removed"
+      - id: "AC3"
+        statement: "AC3: a regression test built from the recorded ledger rows of q-bkmkb-1055c (two exit 75 STATUS rows, no CLAIM; scrubbed fixture) fails on the broken code and passes on the fix -- falsifier: uv run pytest -q -k host_state_recorded_rows in omnimarket"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27881-host-state-end-not-counted"
+    description: "A line whose lane ended on an exit 75 STATUS row is reopened without a send spent, capped at six ends, and the recorded rows keep the line queued."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27881-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27881 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py -q --no-cov -p no:randomly"
+        cwd: "."

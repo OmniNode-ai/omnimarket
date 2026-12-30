@@ -35,6 +35,7 @@ from omnimarket.nodes.node_morning_ground_state_orchestrator.tools.phases import
     phase_note,
     phase_tools_contract,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 REPORT_PHASES = (
     "ground-state",
@@ -205,6 +206,7 @@ def _ctx(
         publish=publish,
         root=root,
         ledger_path=ledger,
+        rows_reader=FileRowsReader(ledger),
         kb_clone=tmp_path / "kb",
         kb_worktree=tmp_path / "worktree",
         kb_branch="automation/demo-2026-10-22",
@@ -756,7 +758,7 @@ def test_the_verifier_runs_only_on_a_closable_ticket_and_within_its_budget(
     out = _run("dod_verify", ctx, ticket="OMN-777")
     assert out["status"] == "verified"
     assert out["total_checks"] == 2
-    monkeypatch.setattr(effects, "DOD_VERIFY_BUDGET", 1)
+    monkeypatch.setattr(effects, "_dod_verify_budget", lambda: 1)
     with pytest.raises(MorningToolRefusalError, match="budget"):
         _run("dod_verify", ctx, ticket="OMN-777")
 

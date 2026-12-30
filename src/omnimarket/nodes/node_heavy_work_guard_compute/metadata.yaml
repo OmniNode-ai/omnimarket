@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_heavy_work_guard_compute
+version: "0.1.0"
+description: "Refuse heavy Bash work above the host's load bar and print the lab command for the directory the command runs in"
+omnibase_core_compat: ">=0.47.73,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_heavy_work_guard_compute: "omnimarket.nodes.node_heavy_work_guard_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.47.73"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "hook", "guard", "heavy-work"]
+pack: "core"
+display_name: "Heavy Work Guard Compute"
+node_role: "compute"

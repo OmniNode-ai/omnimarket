@@ -3,16 +3,20 @@
 """Host measurement and actions over a shell: local, or ssh to the profile's target."""
 
 import shlex
-import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 
+from omnimarket.handlers.adapter_host_bash import host_script_bound, run_bash
 from omnimarket.handlers.handler_host_profile import (
+    WATCHER_STATE_FIRST_PATH,
     HandlerHostProfileCompute,
+    carries_state_sync,
     prepush_target_files,
 )
 from omnimarket.models.model_host_profile import (
     EnumGapActionKind,
+    ModelClaudeSession,
     ModelGapAction,
     ModelHostMeasurement,
     ModelHostProfile,
@@ -20,24 +24,28 @@ from omnimarket.models.model_host_profile import (
     ModelHostStateRequest,
 )
 
+UNIT_LIMITS = ("MemoryHigh", "MemoryMax", "MemorySwapMax", "CPUWeight")
+"""The limits read back for a declared limit unit."""
+_SIZES = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
 ShellRunner = Callable[[ModelHostProfile, str], str]
 """Runs a script on the host named by the profile and returns its stdout."""
 
 
 def run_script(profile: ModelHostProfile, script: str) -> str:
     """Run a script through bash, locally or over the existing ssh transport."""
-    if profile.ssh_target is None:
-        argv = ["bash", "-s"]
-    else:
-        argv = ["ssh", "-o", "BatchMode=yes", profile.ssh_target, "bash", "-s"]
-    done = subprocess.run(
-        argv, input=script, text=True, capture_output=True, check=False, timeout=120
-    )
+    done = run_bash(profile.ssh_target, script, timeout=host_script_bound())
     if done.stderr:
         sys.stderr.write(done.stderr)
     if done.returncode != 0:
         raise RuntimeError(f"{profile.host}: host script exited {done.returncode}")
     return done.stdout
+
+
+def shown_limit(value: str) -> str:
+    """A unit file's value as ``systemctl show`` reports it: a size in bytes, any other value as written."""
+    size = _SIZES.get(value[-1:])
+    return str(int(value[:-1]) * size) if size and value[:-1].isdigit() else value
 
 
 def measure_script(profile: ModelHostProfile) -> str:
@@ -59,6 +67,16 @@ def measure_script(profile: ModelHostProfile) -> str:
         lines.append(
             f'[ -x {q(v.venv_path)}/bin/python ] && printf "V\\t%s\\n" {q(v.venv_path)}; true'
         )
+    if profile.watcher_venv is not None:
+        # The rule of lock_environment.install_record_damage, in shell so it runs over the ssh transport too.
+        venv = q(profile.resolve(profile.watcher_venv))
+        lines.append(f'[ -x {venv}/bin/python ] && printf "V\\t%s\\n" {venv}; true')
+        lines.append(
+            f"for d in {venv}/lib/python*/site-packages/*.dist-info; do "
+            '[ -d "$d" ] || continue; for f in METADATA RECORD; do '
+            f'[ -f "$d/$f" ] || printf "K\\t%s: %s lacks %s\\n" {venv} "${{d##*/}}" "$f"; '
+            "done; done; true"
+        )
     if derived.prepush_workroot is not None:
         lines.append(f'[ -d {q(derived.prepush_workroot)} ] && printf "W\\n"; true')
     for target in prepush_target_files(profile):
@@ -78,6 +96,35 @@ def measure_script(profile: ModelHostProfile) -> str:
             f'[ -z "$(git -C {oc} status --porcelain --untracked-files=no)" ] || printf "O\\tdirty\\n"; '
             f"else printf 'E\\t%s\\n' {q('overlay clone unreadable')}; fi"
         )
+    if profile.plugin_hooks_path is not None:
+        hooks = q(profile.resolve(profile.plugin_hooks_path))
+        # Running claude sessions (pid, start epoch) and the hooks file's mtime; both read-only.
+        lines.append(
+            "ps -eo pid=,lstart=,comm= | awk '$NF==\"claude\"{print $1}' | "
+            'while read -r p; do t=$(date -d "$(ps -o lstart= -p "$p")" +%s 2>/dev/null) '
+            '&& printf "S\\t%s\\t%s\\n" "$p" "$t"; done; true'
+        )
+        lines.append(
+            f'[ -f {hooks} ] && printf "H\\t%s\\n" "$(stat -c %Y {hooks})"; true'
+        )
+    if carries_state_sync(profile):
+        state = q(f"{profile.registry_root.rstrip('/')}/{WATCHER_STATE_FIRST_PATH}")
+        lines.append(
+            f'[ -f {state} ] && printf "A\\t%s\\n" "$(( $(date +%s) - $(stat -c %Y {state}) ))"; true'
+        )
+    for limit in profile.limit_units:
+        unit, declared = q(limit.unit), q(profile.resolve(limit.declared_path))
+        # A file with no limit is unread, not unlimited: grep then ends 1 and the error line is written.
+        lines.append(
+            f"(grep -E {q('^(' + '|'.join(UNIT_LIMITS) + ')=')} {declared} | "
+            f"while IFS= read -r l; do printf 'D\\t%s\\t%s\\n' {unit} \"$l\"; done) || "
+            f"printf 'E\\t%s\\n' {q(limit.unit + ' declared limits unreadable')}"
+        )
+        lines.append(
+            f"(systemctl show {unit} {' '.join('-p ' + name for name in UNIT_LIMITS)} | "
+            f"while IFS= read -r l; do printf 'M\\t%s\\t%s\\n' {unit} \"$l\"; done) || "
+            f"printf 'E\\t%s\\n' {q(limit.unit + ' live limits unreadable')}"
+        )
     glob = q(profile.unit_prefix + "*")
     for scope in ("--user", "--system"):
         lines.append(
@@ -96,10 +143,15 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     units: list[str] = []
     native_ids: list[str] = []
     rows: dict[str, list[str]] = {}
+    damaged: list[str] = []
     workroot = False
     overlay_measured = False
     overlay_behind = 0
     overlay_dirty = False
+    sessions: list[ModelClaudeSession] = []
+    hooks_changed: datetime | None = None
+    state_age: int | None = None
+    limits: dict[str, dict[str, dict[str, str]]] = {"D": {}, "M": {}}
     for raw in output.splitlines():
         tag, _, rest = raw.partition("\t")
         if tag == "E":
@@ -110,6 +162,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             clones.append(rest)
         elif tag == "V":
             venvs.append(rest)
+        elif tag == "K":
+            damaged.append(rest)
         elif tag == "W":
             workroot = True
         elif tag == "P":
@@ -117,8 +171,25 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             rows.setdefault(target, []).append(line)
         elif tag == "L":
             native_ids.append(rest.strip())
+        elif tag == "A":
+            state_age = int(rest)
         elif tag == "U":
             units.append(rest)
+        elif tag == "S":
+            pid, _, epoch = rest.partition("\t")
+            sessions.append(
+                ModelClaudeSession(
+                    pid=int(pid), started_at=datetime.fromtimestamp(int(epoch), UTC)
+                )
+            )
+        elif tag == "H":
+            hooks_changed = datetime.fromtimestamp(int(rest), UTC)
+        elif tag in limits:
+            unit, _, setting = rest.partition("\t")
+            name, _, value = setting.partition("=")
+            limits[tag].setdefault(unit, {})[name] = (
+                shown_limit(value) if tag == "D" else value
+            )
         elif tag == "O":
             kind, _, count = rest.partition("\t")
             if kind == "behind":
@@ -132,13 +203,19 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         git_dirs_in_registry=tuple(git_dirs),
         present_clone_paths=tuple(clones),
         present_venvs=tuple(venvs),
+        damaged_packages=tuple(sorted(damaged)),
         workroot_present=workroot,
         prepush_rows={k: tuple(v) for k, v in rows.items()},
         liveness_native_ids=tuple(native_ids),
         units=tuple(sorted(set(units))),
+        watcher_state_age_seconds=state_age,
         overlay_clone_measured=overlay_measured,
         overlay_clone_behind=overlay_behind,
         overlay_clone_dirty=overlay_dirty,
+        declared_limits=limits["D"],
+        live_limits=limits["M"],
+        claude_sessions=tuple(sessions),
+        plugin_hooks_changed_at=hooks_changed,
     )
 
 

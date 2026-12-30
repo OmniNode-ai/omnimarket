@@ -18,6 +18,7 @@ capabilities:
   side_effect_class: effectful
 dependencies:
   - "omnibase-infra>=0.38.3,<0.39.0"
+  - "omnibase-spi>=0.23.3,<0.24.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "ci", "pin", "receipt-gate", "OMN-20134"]

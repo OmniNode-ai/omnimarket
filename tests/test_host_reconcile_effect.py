@@ -217,9 +217,14 @@ def test_failures_publish_slack_command_before_completed_event(
     message = "\n".join(
         f"{s.surface}: {s.verdict} — {s.detail}" for s in result.surfaces if s.remedy
     )
+    receipt_line = (
+        f"receipt: {root / '.onex-workspace-reconcile.json'}\n"
+        if mode == "repair"
+        else ""
+    )
     assert slack.text == (
         f"*OmniNode workspace reconcile FAILED* ({result.host})\n{message}\n"
-        f"receipt: {root / receipt_name(mode)}\nhost root: {root}"
+        f"{receipt_line}host root: {root}"
     )
     assert publisher.events[-1][1] == result
 
@@ -319,7 +324,9 @@ def test_run_receipt_lock_and_publication(
     root = setup_workspace(tmp_path, monkeypatch, behind=behind)
     evaluator, publisher = RecordingEvaluator(), RecordingPublisher()
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    cmd = command(root, mode)
+    # A check writes a receipt only when one is requested.
+    requested = str(root / receipt_name(mode)) if mode == "check" else None
+    cmd = command(root, mode, receipt=requested)
     result = handler(evaluator, publisher).handle(cmd)
     assert result.exit_code == (2 if mode == "check" and behind else 0)
     assert result.correlation_id == cmd.correlation_id
@@ -1103,7 +1110,7 @@ def test_check_run_leaves_the_repair_receipt_intact(
     repair.write_text("last repair receipt\n")
     handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root, "check"))
     assert repair.read_text() == "last repair receipt\n"
-    assert (root / ".onex-workspace-reconcile.check.json").exists()
+    assert not (root / ".onex-workspace-reconcile.check.json").exists()
 
 
 def restoring_delegate(root: Path, proven: str, argv_log: Path) -> None:

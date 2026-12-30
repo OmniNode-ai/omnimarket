@@ -55,6 +55,26 @@ class ModelSigningKeyStoreOverlay(BaseModel):
     verify_env_key: StrictBool
 
 
+class ModelPreprSlotOverlay(BaseModel):
+    """Where a pr-form omnimarket head comes up on a pre-PR slot (OMN-26637). Paths and numbers only, no values.
+
+    ``script`` is the infra clone's prepr_verify_lane.sh, ``infra_clone`` and ``omnimarket_clone`` the host's clones
+    the two worktrees are cut from (the infra one at ``infra_ref``, the omnimarket one at the pull request head),
+    ``worktree_root`` the directory those worktrees live in for the build, ``slots`` the slot numbers tried in
+    order, ``timeout_seconds`` the longest one bring-up may take.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    script: str = Field(pattern=r"^/")
+    infra_clone: str = Field(pattern=r"^/")
+    infra_ref: str = Field(min_length=1)
+    omnimarket_clone: str = Field(pattern=r"^/")
+    worktree_root: str = Field(pattern=r"^/")
+    slots: tuple[int, ...] = Field(min_length=1)
+    timeout_seconds: int = Field(ge=1)
+
+
 class ModelBranchDeployCommandOverlay(BaseModel):
     """``hmac_secret_env`` is the env var name the runtime fills with the deploy agent's signing key (absent means the
     overlay does not name the signing key variable yet, tolerated only during the OMN-24085 transition); ``scope`` and
@@ -81,6 +101,8 @@ class ModelBranchDeployCommandOverlay(BaseModel):
     check_agent_key: StrictBool | None = None
     event_bus: ModelNodeEventBus | None = None
     signing_key_store: ModelSigningKeyStoreOverlay | None = None
+    # Where a pr-form omnimarket head runs (OMN-26637); absent, that form is refused as before (OMN-26781).
+    prepr_slot: ModelPreprSlotOverlay | None = None
 
     # These four keys belong to the retired subprocess trigger; they are read by nothing and are removed, with
     # hmac_secret_env made required again, in the change that follows the overlays change (OMN-24085 follow-up).

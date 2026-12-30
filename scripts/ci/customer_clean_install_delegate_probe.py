@@ -16,12 +16,11 @@ every command under an environment built from nothing -- ``HOME``, ``PATH``,
 The local model is an OpenAI-compatible stub on loopback that records every
 request, so "the delegation reached the customer's model" is a measurement.
 
-Since amendment 8 of OMN-25070 every onex command but a few needs a sign-in, so
-the probe starts signed out and then signs in the way a customer's machine holds it:
+A customer's local commands need no cloud sign-in unless the sign-in node's contract
+setting says so (OMN-27282), so the probe runs the whole way signed out:
 
-0. Signed out, ``onex delegate`` prints the sign-in sentence, exits 1 and reaches
-   no model. The run stops here if it does not. The probe then writes a test
-   sign-in (made-up values, in the fresh HOME only, never a real token).
+0. Signed out, ``onex delegate`` does not print the sign-in sentence. The run stops
+   here if it does.
 
 It asserts, in order:
 
@@ -103,22 +102,6 @@ FORBIDDEN_ENV_KEYS: Final[frozenset[str]] = frozenset(
 UNDECLARED_MODEL_MARKER: Final[str] = "No local model is declared"
 
 SIGN_IN_SENTENCE: Final[str] = "Sign in first: run onex login."
-
-#: Run by the venv's python in the fresh HOME: the stored sign-in `onex login` leaves,
-#: with made-up values that no server knows.
-_SIGN_IN_NODE: Final[str] = "omnimarket.nodes.node_onex_sign_in_effect"
-WRITE_TEST_SIGN_IN: Final[str] = (
-    "import datetime as d, pathlib; from pydantic import SecretStr as S; "
-    f"from {_SIGN_IN_NODE}.handlers.sign_in_environments import load_sign_in_environments as L; "
-    f"from {_SIGN_IN_NODE}.handlers.sign_in_session_store import StoreSignInSession as T; "
-    f"from {_SIGN_IN_NODE}.models.model_sign_in_session import ModelSignInSession as M; "
-    "n, k = L(); e = k[n]; "
-    "T(onex_home=pathlib.Path.home() / '.onex').save(M(environment=e.name, "
-    "issuer=e.issuer, client_id=e.client_id, email='probe@example.test', "
-    "subject='probe', token_endpoint=e.issuer + '/t', revocation_endpoint=e.issuer + '/r', "
-    "access_token=S('probe-access'), refresh_token=S('probe-refresh'), "
-    "access_expires_at=d.datetime.now(d.UTC) + d.timedelta(hours=1)))"
-)
 
 
 class ProbeError(RuntimeError):
@@ -302,19 +285,14 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
         with _StubModel() as model:
             signed_out = run("delegate", PROMPT, "--json")
             if (
-                signed_out.returncode != 1
-                or SIGN_IN_SENTENCE not in signed_out.stdout + signed_out.stderr
+                SIGN_IN_SENTENCE in signed_out.stdout + signed_out.stderr
                 or model.requests
             ):
                 return [
-                    f"signed out, onex delegate did not refuse with {SIGN_IN_SENTENCE!r}"
+                    f"signed out, onex delegate asked for a cloud sign-in ({SIGN_IN_SENTENCE!r});"
+                    " a local command needs none unless the contract setting says so"
                     f" (exit {signed_out.returncode}, model requests {model.requests})"
                 ]
-            python = str(onex.parent / "python")
-            if _run(
-                [python, "-c", WRITE_TEST_SIGN_IN], env=env, cwd=work, timeout=timeout
-            ).returncode:
-                raise ProbeError("could not write the test sign-in")
             init = run("local", "init", "--json")
             if init.returncode != 0:
                 failures.append(

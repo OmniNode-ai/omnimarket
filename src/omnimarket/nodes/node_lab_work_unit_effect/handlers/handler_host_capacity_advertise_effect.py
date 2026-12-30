@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -39,10 +41,13 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.errors import RuntimeHostError
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
+from omnimarket.handlers.admit_bars_overlay import AdmitLimitsUnreadError
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.lane_toolchain import load_lane_toolchain_table
+from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
@@ -55,6 +60,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     DISK_WATERMARK_PAGE_TOOL,
+    DISK_WATERMARK_VOLUME_TOOL_PREFIX,
     RUN_ROOT_WRITABLE_TOOL_PREFIX,
     HostReading,
     LocalHostReader,
@@ -62,18 +68,99 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     default_registry_root,
     default_run_root,
     read_clone_tools,
+    read_environment_tools,
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
+    _env as unit_environment,
+)
+
+#: Advertised beside ``disk-watermark:page`` when no volume past its mark holds a folder a unit writes (OMN-28167); the
+#: value names the needs and kinds that stay refused. Placement reads this prefix. It stays short: a longer
+#: ``disk-watermark-`` name matches the public boundary check's key pattern.
+_SPARE_TOOL_PREFIX = "disk-watermark-spare:"
 
 
-def _watermark_level(host_name: str) -> str | None:
-    """The level in this host's disk watermark reading file (OMN-23390); None when no watermark is deployed for it."""
+def _watermark_tools(host_name: str) -> tuple[str, ...]:
+    """The disk watermark pseudo-tools of this host's reading file: none below the page mark (or with no watermark deployed,
+    OMN-23390), else the page flag and one line per volume past its mark (OMN-28162)."""
     from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
         read_level,
+        read_paged_volumes,
     )
 
-    return read_level(host_name)
+    if read_level(host_name) != "page":
+        return ()
+    return (
+        DISK_WATERMARK_PAGE_TOOL,
+        *(
+            f"{DISK_WATERMARK_VOLUME_TOOL_PREFIX}{line}"
+            for line in read_paged_volumes(host_name)
+        ),
+    )
+
+
+def _served_work_root() -> Path | None:
+    """The ``--work-root`` this process was started with, the one its units run under; None for a process with none.
+    Read from the command line so any thread sees it; the installed serve unit always passes it."""
+    words = sys.argv
+    for index, word in enumerate(words):
+        name, joined, value = word.partition("=")
+        if name == "--work-root":
+            value = value if joined else "".join(words[index + 1 : index + 2])
+            return Path(value) if value else None
+    return None
+
+
+def _device_of(path: Path) -> int | None:
+    """The device ``path`` sits on, or that of its nearest existing parent; None when it cannot be read."""
+    for probe in (path, *path.parents):
+        try:
+            return os.stat(probe).st_dev
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return None
+
+
+def _spare_tool(
+    work_root: Path,
+    mark: tuple[str, ...],
+    environ: Mapping[str, str],
+    device_of: Callable[[Path], int | None],
+) -> str | None:
+    """The spare pseudo-tool when each volume line of ``mark`` names a mount that was read and holds no folder of the
+    node contract's ``disk_mark``; None refuses the whole host."""
+    # Each line begins with its mount: "<mount> has <n> GiB free, ..." (read_paged_volumes, OMN-28162).
+    lines = [
+        tool.removeprefix(DISK_WATERMARK_VOLUME_TOOL_PREFIX).partition(" has ")
+        for tool in mark
+        if tool.startswith(DISK_WATERMARK_VOLUME_TOOL_PREFIX)
+    ]
+    home = environ.get("HOME")
+    if not home or not lines:
+        return None
+    if not all(found and mount.startswith("/") for mount, found, _ in lines):
+        return None
+    rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
+    folders = (
+        work_root,
+        *(work_root / name for name in rule["unit_work_folders"]),
+        *(Path(home) / name for name in rule["unit_home_folders"]),
+        *(Path(name) for name in rule["unit_fixed_folders"]),
+        *(
+            Path(v)
+            for name in rule["unit_folder_variables"]
+            if (v := environ.get(name))
+        ),
+    )
+    marked = {device_of(Path(mount)) for mount, _, _ in lines}
+    written = {device_of(folder) for folder in folders}
+    if None in marked | written or marked & written:
+        return None
+    return _SPARE_TOOL_PREFIX + ",".join(rule["spare_excludes"])
 
 
 class HandlerHostCapacityAdvertiseEffect:
@@ -83,17 +170,22 @@ class HandlerHostCapacityAdvertiseEffect:
         self,
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
-        watermark: Callable[[str], str | None] | None = None,
+        limits: Callable[[], ModelHostCapacityBars] = load_host_capacity_limits,
+        watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
+        work_root: Callable[[], Path | None] = _served_work_root,
+        device_of: Callable[[Path], int | None] = _device_of,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
         self._limits = limits
-        self._watermark = watermark or _watermark_level
+        self._watermark = watermark
         self._run_root = run_root
         self._registry_root = registry_root
+        # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
+        self._work_root = work_root
+        self._device_of = device_of
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -106,14 +198,22 @@ class HandlerHostCapacityAdvertiseEffect:
     def handle(
         self, request: ModelHostCapacityProbeRequest
     ) -> ModelHostCapacityAdvertisement:
-        reading = self._reader.read(list(request.tools))
+        # The declared advertised tools (node and pnpm) are always probed, whatever the host overlay's probe list names (OMN-20266).
+        declared = load_lane_toolchain_table().advertised
+        reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        if self._watermark(request.host_name) == "page":
-            tools.add(DISK_WATERMARK_PAGE_TOOL)
+        mark = self._watermark(request.host_name)
+        tools.update(mark)
+        if mark and (root := self._work_root()) is not None:
+            spare = _spare_tool(root, mark, unit_environment(), self._device_of)
+            if spare:
+                tools.add(spare)
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
-        tools.update(read_clone_tools(self._registry_root()))
+        registry_root = self._registry_root()
+        tools.update(read_clone_tools(registry_root))
+        tools.update(read_environment_tools(registry_root, environment_layout()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
@@ -132,6 +232,8 @@ class HandlerHostCapacityAdvertiseEffect:
             mem_total_bytes=reading.mem_total_bytes,
             swap_in_kb_s=reading.swap_in_kb_s,
             swap_out_kb_s=reading.swap_out_kb_s,
+            cpu_psi_avg60=reading.cpu_psi_avg60,
+            io_psi_avg60=reading.io_psi_avg60,
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
@@ -153,6 +255,13 @@ class HandlerHostCapacityAdvertiseEffect:
             )
         try:
             limits = self._limits()
+        except AdmitLimitsUnreadError as exc:  # no unit is placed on an unjudged host
+            logger.warning("shared admission limits unread: %s", exc)
+            return (
+                request.max_units,
+                f"fixed max_units={request.max_units}: shared admission limits unread",
+                str(exc),
+            )
         except (
             NodeOverlayError
         ) as exc:  # the advertisement says the cap was not computed
@@ -173,6 +282,8 @@ class HandlerHostCapacityAdvertiseEffect:
                     swap_out_kb_s=reading.swap_out_kb_s,
                     load_one_minute=reading.load1,
                     running_lanes=request.running_units,
+                    cpu_psi_avg60=reading.cpu_psi_avg60,
+                    io_psi_avg60=reading.io_psi_avg60,
                 ),
                 limits=limits,
             )
@@ -188,6 +299,12 @@ class HandlerHostCapacityAdvertiseEffect:
 logger = logging.getLogger(__name__)
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+
+
+def environment_layout() -> ModelEnvironmentLayout:
+    """The node contract's ``capacity.test_environment``."""
+    declared = yaml.safe_load(CONTRACT_PATH.read_text())["capacity"]["test_environment"]
+    return ModelEnvironmentLayout.model_validate(declared)
 
 
 def silent_exit_seconds() -> int:

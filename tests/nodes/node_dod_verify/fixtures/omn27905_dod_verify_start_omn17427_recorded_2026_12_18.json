@@ -1,0 +1,22 @@
+{
+  "_provenance": "Recorded 2026-12-18 from the dev broker, topic onex.cmd.omnimarket.dod-verify-start.v1 partition 0, offset 132461, group lag 752. record_payload is the record's payload verbatim. merged_prs_per_repo is what the runtime's local source lists as merged pull requests naming OMN-17427, read inside the dev runtime container (565 in all). The per-read time is from a run of the budgeted listing inside that container: 560 gateway reads took 539.5 s (0.96 s a PR) before the 540 s budget stopped it; a second listing then read the 565 from the kept facts in 4.9 s.",
+  "record_payload": {
+    "ticket_id": "OMN-17427",
+    "correlation_id": "d31f8723-bf4d-5900-a66f-917dca34b5a6",
+    "delegation_correlation_id": "91762fbe-f95b-46e2-9166-6b9ce451d7a9",
+    "execution_audience": "hosted"
+  },
+  "dispatch_deadline_seconds": 600,
+  "declared_start_budget_seconds": 540,
+  "merged_prs_per_repo": {
+    "OmniNode-ai/omnibase_core": 58,
+    "OmniNode-ai/omnibase_infra": 168,
+    "OmniNode-ai/omnibase_spi": 3,
+    "OmniNode-ai/omniclaude": 83,
+    "OmniNode-ai/omnidash": 2,
+    "OmniNode-ai/omniintelligence": 10,
+    "OmniNode-ai/omnimarket": 235,
+    "OmniNode-ai/omnimemory": 6
+  },
+  "measured_gateway_read_seconds_per_pr": 0.96
+}

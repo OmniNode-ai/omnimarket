@@ -1003,7 +1003,7 @@ def run_guarded(
         ) and term_at is None:
             if notice_at is None and notice_s > 0:
                 notice_at, stop_phase, deadline_fired = now, "notice", not stop_signal
-                _signal_group(proc.pid, signal.SIGINT)
+                _send_notice(proc.pid, mode)
             if notice_at is None or now - notice_at >= notice_s:
                 deadline_fired = deadline_fired or not stop_signal
                 if stop_signal:
@@ -1094,6 +1094,30 @@ def run_guarded(
             end_info["end_record_error"] = type(exc).__name__
     _emit("LANE-GUARD-END", end_info)
     return end_exit_code(rc)
+
+
+# OMN-23900: GNU ``timeout`` leads the command's group in ``timeout-prlimit`` mode and forwards a SIGINT it receives to its
+# child and to the group, so a notice sent to the whole group reached the command a second time. A command that was already
+# exiting on the first one (its report written, its handlers gone) was killed by the second: rc -2 on 15 of 60 runs.
+def _send_notice(pid: int, mode: str) -> None:
+    """One SIGINT to every process of the command's group, and none to the ``timeout`` that leads it."""
+    members = _group_members(pid) if mode == MODE_TIMEOUT else []
+    if not members:  # no ``timeout`` in the way, or it has not started the command yet
+        _signal_group(pid, signal.SIGINT)
+    for member in members:
+        with contextlib.suppress(OSError):
+            os.kill(member, signal.SIGINT)
+
+
+def _group_members(leader: int) -> list[int]:
+    """The pids in ``leader``'s process group, without ``leader`` (Linux)."""
+    members = []
+    for name in os.listdir("/proc"):
+        if name.isdigit() and int(name) != leader:
+            with contextlib.suppress(OSError):
+                if os.getpgid(int(name)) == leader:
+                    members.append(int(name))
+    return members
 
 
 def _signal_group(pid: int, sig: int) -> None:

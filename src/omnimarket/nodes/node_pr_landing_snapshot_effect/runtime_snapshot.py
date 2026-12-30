@@ -12,8 +12,12 @@ the record topic. A tick already recorded is left alone and nothing is published
 takes a snapshot writes one chain (start, then success or failure) to the floor's emission
 journal under the request's correlation id.
 
+The pass holds its own time limit, counted from here (OMN-28101): the overlay's
+pass_limit_seconds. No limit is written in code (OMN-28340); an overlay that names none leaves the
+pass bounded only by whatever runs the program.
+
 Exit 0: recorded, or the tick was already recorded. Exit 1: the tick ended in the typed failed
-event. Exit 3: the overlay or the facts file could not be read; nothing was recorded.
+event, or the pass was stopped at its limit or by a signal. Exit 3: the overlay or the facts file could not be read; nothing was recorded.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from omnimarket.handlers.cycle_interrupt import CycleInterrupted, interruptible
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
@@ -36,6 +41,9 @@ from omnimarket.handlers.tick_unit_arguments import (
     write_tick_heartbeat,
 )
 from omnimarket.models.landing_decision import ModelLandingLivenessFacts
+from omnimarket.nodes.node_pr_landing_decision_compute.adapters.merged_tree_check import (
+    build_clone_merged_tree_reader,
+)
 from omnimarket.nodes.node_pr_landing_liveness_read_effect import (
     ModelLivenessReadRequest,
     build_liveness_read,
@@ -82,7 +90,7 @@ def run_once(
     facts, write, recorder, publisher_ = build_snapshot_ports(
         overlay, now=now, publisher=publisher
     )
-    controller = build_controller_source(overlay, now=now)
+    controller = build_controller_source(overlay, now=now, facts_source=facts)
     try:
         tick = facts.current_tick()
     except SnapshotSourceError as exc:
@@ -110,6 +118,11 @@ def run_once(
             ).liveness
 
         liveness_read = read_head
+    merged_tree_read = (
+        build_clone_merged_tree_reader(resolve_path(overlay.merged_tree_clone_root))
+        if overlay.merged_tree_clone_root is not None
+        else None
+    )
     request = ModelLandingSnapshotRequest(correlation_id=uuid4(), tick=tick)
     if (
         overlay.emission_journal is None
@@ -123,15 +136,20 @@ def run_once(
         origin="real",
     )
     chain.start()
-    result = HandlerPrLandingSnapshot(
-        overlay=overlay,
-        facts_source=facts,
-        write_source=write,
-        recorder=recorder,
-        publisher=publisher_,
-        controller_source=controller,
-        liveness_read=liveness_read,
-    ).handle(request)
+    try:
+        result = HandlerPrLandingSnapshot(
+            overlay=overlay,
+            facts_source=facts,
+            write_source=write,
+            recorder=recorder,
+            publisher=publisher_,
+            controller_source=controller,
+            liveness_read=liveness_read,
+            merged_tree_read=merged_tree_read,
+        ).handle(request)
+    except CycleInterrupted as exc:
+        chain.failure(exc.code, exc.detail)
+        raise
     line: dict[str, object] = {
         "status": result.status.value,
         "tick": tick,
@@ -186,7 +204,13 @@ def main(argv: list[str] | None = None) -> int:
         overlay = load_structured_overlay(
             OVERLAY_ID, ModelSnapshotOverlay, file_env=OVERLAY_FILE_ENV
         )
-        code, line = run_once(overlay)
+        # The template tests hand main() a stand-in overlay, which names no limit.
+        limit = getattr(overlay, "pass_limit_seconds", None)
+        # Zero arms no deadline; a termination signal still ends the pass as a typed failure.
+        with interruptible(limit or 0):
+            code, line = run_once(overlay)
+    except CycleInterrupted as exc:
+        code, line = 1, {"status": exc.code, "detail": exc.detail}
     except (NodeOverlayError, ValueError) as exc:
         code, line = 3, {"status": "overlay_refused", "detail": str(exc)}
     write_tick_heartbeat(args.state_dir, code=code, line=line)

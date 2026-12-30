@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27674
+title: omnimarket CI Summary declares the Delegation Health Check outside_service
+summary: The check-modes contract is version 2 with an outside_service mode. The overlay declares the Delegation
+  Health Check in it, so its red passes CI Summary and is printed with its service and owner. The resolver node
+  is taken from the base sha with the files it reads. AC3 (no sweep exclusion for the check) was already met on
+  dev by an earlier change and is not bound here.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27674-ac1-outside-service:
+    - label: AC1
+      criterion_hash: 33819989ae6d991034d9dffe8c001f730304b6e65bc445d10326a7a80dd53104
+      proposed_by: lane=q-lf-omn-27674
+      accepted_by: lane=q-lf-omn-27674
+      accepted_at: '2026-12-22T21:00:00Z'
+    dod-omn27674-ac2-default-deny-holds:
+    - label: AC2
+      criterion_hash: 3fe7450a2b05bad640f43abb7e6d54ee9b681b65be2c8c8450c98d5240814579
+      proposed_by: lane=q-lf-omn-27674
+      accepted_by: lane=q-lf-omn-27674
+      accepted_at: '2026-12-22T21:00:00Z'
+requirements:
+- id: req-omn27674-outside-service
+  statement: CI Summary passes a declared outside_service red and names its service and owner; everything else stays
+    denied by default.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a Delegation Health Check row with conclusion failure on a pull_request head and on a merge_group
+      head reads CI Summary green with a line naming service and owner -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py
+      -k outside_service fails at the unfixed base commit and passes on the fix'
+  - id: AC2
+    statement: 'AC2: an undeclared red check still fails CI Summary, and a head whose own overlay adds an outside_service
+      entry for a check it turns red reads red -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py
+      -k "undeclared or head_overlay" reports either case green'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27674-ac1-outside-service
+  description: A red Delegation Health Check row passes on pull_request and merge_group heads and is printed with
+    service and owner.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov
+      -p no:randomly -k outside_service
+    cwd: .
+- id: dod-omn27674-ac2-default-deny-holds
+  description: An undeclared red row still fails, and a head overlay declaring its own red check is not read.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov
+      -p no:randomly -k "undeclared or head_overlay"
+    cwd: .
+- id: dod-omn27674-integration-proof
+  description: 'Deploy probe: the pushed head, run on a lab host, passes the outside_service tests. Only the local
+    Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse
+      HEAD)" --lane dod-deploy-proof-27674 --kind test -- uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py
+      -q --no-cov -k outside_service
+    cwd: .

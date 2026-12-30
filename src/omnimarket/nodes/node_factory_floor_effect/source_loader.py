@@ -989,7 +989,14 @@ def load_plans(
         }
 
     def wanted(relative: str) -> bool:
-        return not contains or any(value in relative for value in contains)
+        # The compute draws two classes. An exact daily selection must reach it
+        # even when the plan does not match a declared substring. Otherwise a
+        # readable plan is reported as an undrawn, stopped line.
+        return (
+            not contains
+            or relative in entries
+            or any(value in relative for value in contains)
+        )
 
     plans: list[ModelFloorPlanInput] = []
     for path in paths:

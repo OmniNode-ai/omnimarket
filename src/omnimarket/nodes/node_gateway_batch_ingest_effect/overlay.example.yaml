@@ -15,6 +15,19 @@ claims:
       crv: P-256
       x: REPLACE_WITH_PUBLIC_X
       y: REPLACE_WITH_PUBLIC_Y
+# Optional. The sign-in issuer whose attach token a customer's machine holds, admitted beside `claims` by both gateway
+# doors. Its issuer must differ from the one above. Leave the block out to trust `claims` alone.
+sign_in_claims:
+  verifier: issuer-jwks
+  jwks_url: https://sign-in.example.invalid/realms/lab/protocol/openid-connect/certs
+  issuer: https://sign-in.example.invalid/realms/lab
+  audience: gateway-attach
+  algorithms: [RS256]
+  tenant_id_claim: tenant_id
+  tenant_slug_claim: tenant_slug
+  jwks_cache_seconds: 300
+  leeway_seconds: 5
+  max_lifetime_seconds: 900
 tenants:
   - tenant_id: 00000000-0000-0000-0000-000000000001
     tenant_slug: example-tenant
@@ -24,6 +37,16 @@ topics:
     topic_max_message_bytes: 1048588
   - topic: onex.evt.omniclaude.tool-executed.v1
     topic_max_message_bytes: 524288
+  - topic: onex.evt.omnibase-infra.delegation-completed.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.delegation-failed.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.inference-response.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.inference-response-failed.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.gateway-heartbeat.v1
+    topic_max_message_bytes: 1048588
 proxy_headers:
   - name: x-forwarded-for
     max_value_bytes: 256

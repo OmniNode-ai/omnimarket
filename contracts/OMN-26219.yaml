@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26219
 title: "node_llm_delegation_call_effect declares claude-glm and codex as kind: harness handlers, so 20 real delegations on dev take the harness handler with a cost record each"
 summary: "Part A of the harness handler set: the delegation call effect gains a harness backend handler that walks the overlay-declared harness rungs of a task class for the house tenant on the internal surface, judges each answer with the delegation gates, climbs on a rejection and records one cost per attempt. The declaration itself is in the overlays repository (delegation_routing overlay). The live criteria AC4, AC5 and AC6 are read from dev after the merged revision runs and are not bound to a hosted check here."
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 context:
   ac_binding_provenance:
@@ -162,3 +163,10 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omn26219_ac_bindings.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn26219-failure-cause-on-terminal
+    description: "A failed harness call's terminal names why it failed: the typed per-attempt exit cause rides on the terminal's attempts and the error message is built from enum tokens, so the error sanitizer no longer blanks it. The test is red at the merge base (the terminal had no attempts key and the message held only the runner detail) and green on the change."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_harness_terminal_failure_cause_omn26219.py -q --no-cov -n 0 -p no:randomly

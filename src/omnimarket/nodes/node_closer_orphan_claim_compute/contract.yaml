@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeCloserOrphanClaimCompute
+#
+# The pure judge of a killed dod-closeout-sweep run's own CLAIM (OMN-20655):
+#
+#   handle(ModelCloserOrphanClaimRequest) -> ModelCloserOrphanClaimResult
+#
+# Given how the fire ended (workflow, phase, exit, duration, fire id, run log) and the ledger rows,
+# it says whether the run's CLAIM is still open and, when it is, returns the FRICTION and TERMINAL
+# rows that close it. It ports, behaviour for behaviour, terminalize_orphan_claim of
+# morning_workflows_tick.sh and failure_rows of the closeout-completion handler (the frozen
+# repository). The TERMINAL names the run in failed_run=, never run=.
+#
+# Called in process by the morning tick through the node's own command line (stdin JSON in, one
+# JSON line out); nothing publishes a command and no runtime subscribes to one, so the contract
+# declares no topic and no runtime profile.
+name: "node_closer_orphan_claim_compute"
+contract_name: "node_closer_orphan_claim_compute"
+node_name: "node_closer_orphan_claim_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The pure judge of a killed dod-closeout-sweep run's own CLAIM. A run the driver ended (timeout,
+  abandoned_background, failed) never reached the workflow's catch, so its CLAIM stayed open for the
+  next run's whole 110 minute window. Given the fire and the ledger rows it returns not_applicable,
+  no_run_key, no_open_claim or terminalize, and for terminalize the two ledger rows that close the
+  CLAIM. Deterministic; no clock, no I/O, no side effect.
+input_model:
+  name: "ModelCloserOrphanClaimRequest"
+  module: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim"
+  description: "One fire as the morning tick saw it, with the ledger rows to read."
+output_model:
+  name: "ModelCloserOrphanClaimResult"
+  module: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim"
+  description: "The state of the run's CLAIM and, for terminalize, the rows that close it."
+handler:
+  module: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim"
+  class: "HandlerCloserOrphanClaim"
+  input_model: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim.ModelCloserOrphanClaimRequest"
+  output_model: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim.ModelCloserOrphanClaimResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim:HandlerCloserOrphanClaim"
+  handlers:
+    - operation: "judge_closer_orphan_claim"
+      handler:
+        name: "HandlerCloserOrphanClaim"
+        module: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim"
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the morning tick through the node's own command line; no bus topic reaches it.
+  external_trigger: The morning tick calls the node in process through its own command line.
+  on_demand:
+    command: python -m omnimarket.nodes.node_closer_orphan_claim_compute, request JSON on stdin and one result JSON line on stdout
+    owner: OmniNode Platform Team
+terminal_event: onex.evt.omnimarket.closer-orphan-claim-judged.v1
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_profiles: []
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Pure judge of a killed closer run's open CLAIM and the rows that close it."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - closer
+    - morning-workflows
+    - pure

@@ -39,7 +39,7 @@ name: product-readiness-shadow
 on:
   pull_request:
     branches: [main, dev]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 permissions:
@@ -56,6 +56,7 @@ env:
 jobs:
   # --- Product subchecks — each INDEPENDENT of occ-preflight ---------------
   lint-shadow:
+    if: ${{ !github.event.pull_request.draft }}
     name: lint (shadow)
     runs-on: ubuntu-latest
     steps:
@@ -80,6 +81,7 @@ jobs:
         run: uv run ruff format --check src/ tests/
 
   typecheck-shadow:
+    if: ${{ !github.event.pull_request.draft }}
     name: typecheck (shadow)
     runs-on: ubuntu-latest
     steps:
@@ -100,6 +102,7 @@ jobs:
         run: uv run mypy src/omnimarket/ --strict
 
   tests-shadow:
+    if: ${{ !github.event.pull_request.draft }}
     # Fast, hermetic unit slice (no kafka/integration services). The coverage
     # dimension is folded into this job for the canary — its conclusion is passed
     # as BOTH tests_conclusion and coverage_conclusion below.
@@ -191,7 +194,7 @@ jobs:
   # conclusions only. Surfaced NON-required context: `product-readiness / evaluate`.
   product-readiness:
     needs: [lint-shadow, typecheck-shadow, tests-shadow]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     uses: ./.github/workflows/product-readiness.yml
     with:
       # change-detection is trivially satisfied on a PR head (this canary does
@@ -221,7 +224,7 @@ jobs:
   reason-graph:
     name: reason-graph
     needs: [lint-shadow, typecheck-shadow, tests-shadow]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

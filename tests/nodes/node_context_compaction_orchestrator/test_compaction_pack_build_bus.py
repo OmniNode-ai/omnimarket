@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -121,10 +122,19 @@ async def test_compaction_pack_build_bus_failed_reply_is_native(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("open_delay_s", [0.0, 0.05], ids=["prompt_host", "slow_host"])
 async def test_compaction_pack_build_bus_deadline_falls_back_once(
-    compaction_bus, caplog
+    compaction_bus, caplog, open_delay_s
 ):
     bus = compaction_bus(silent=True)
+    open_session = bus.consumer.open
+
+    def delayed_open(topic):
+        # 0.05 s is longer than the whole 0.03 s reply budget below.
+        time.sleep(open_delay_s)
+        return open_session(topic)
+
+    bus.consumer.open = delayed_open
     from omnimarket.nodes.node_context_compaction_orchestrator.handlers.compaction_runtime_binding import (
         load_compaction_runtime_binding,
     )
@@ -132,12 +142,29 @@ async def test_compaction_pack_build_bus_deadline_falls_back_once(
     binding = load_compaction_runtime_binding().model_copy(
         update={"tenant_id": "tenant-a", "barrier_deadline_s": 0.03}
     )
-    handler = bus.handler(binding=binding)
+
+    def publish_and_await_delivery(topic, payload):
+        # The bus publisher returns before delivery, so wait until the command
+        # is recorded. A slow host must not decide whether it was sent.
+        bus.publisher(topic, payload)
+        give_up = time.monotonic() + 30
+        while not bus.commands and time.monotonic() < give_up:
+            time.sleep(0.001)
+
+    # A frozen deadline clock: real time spent before the publish cannot expire
+    # the budget, and the reply wait still gets exactly the 0.03 s deadline.
+    handler = bus.handler(
+        binding=binding,
+        monotonic=lambda: 0.0,
+        event_publisher=publish_and_await_delivery,
+    )
     request = _request()
     output = await handler.handle_async(request)
     assert emitted(output.events[-1]).status == "native"
     assert emitted(output.events[0]).failure_class.value == "pack_builder_unavailable"
     assert len(bus.commands) == 1
+    ((_, waited_s),) = bus.consumer.waits
+    assert waited_s == 0.03
     (warning,) = _warnings(caplog)
     assert str(request.invocation_id) in warning.getMessage()
 

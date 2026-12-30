@@ -2658,3 +2658,38 @@ def test_the_request_is_validated() -> None:
         )
     with pytest.raises(ValidationError):
         _request({"now": "2026-10-09T12:00:00", "actions": []})
+
+
+@pytest.mark.unit
+def test_a_strict_base_with_a_merge_queue_plans_no_update_branch() -> None:
+    raw = CASES_BY_NAME["one_merge_and_three_updates_take_one_slot"][1]
+    queued = _plan({**raw, "merge_queue_of": {"omnimarket:dev": True}})
+    assert sorted(queued["deferred_updates"]) == [1, 2, 3]
+    assert queued["order"] == [0, 1, 2, 3]
+    assert queued["ordered"] == {}
+    assert queued["base_of"] == {}
+    # control: the same tick on a strict base with no merge queue still plans one update
+    plain = _plan(raw)
+    assert sorted(plain["deferred_updates"]) == [2, 3]
+
+
+@pytest.mark.unit
+def test_a_merge_queue_base_defers_a_lone_update_and_leaves_merges_alone() -> None:
+    raw = dict(CASES_BY_NAME["one_merge_and_three_updates_take_one_slot"][1])
+    raw["actions"] = [
+        {"kind": "merge", "subject": "OmniNode-ai/omnimarket#1"},
+        {"kind": "update_branch", "subject": "OmniNode-ai/omnimarket#2"},
+    ]
+    queued = _plan({**raw, "merge_queue_of": {"omnimarket:dev": True}})
+    assert sorted(queued["deferred_updates"]) == [1]
+    assert queued["order"] == [0, 1]
+    assert queued["held"] == {}
+
+
+@pytest.mark.unit
+def test_a_base_that_reads_no_merge_queue_keeps_todays_plan() -> None:
+    raw = CASES_BY_NAME["one_merge_and_three_updates_take_one_slot"][1]
+    base = _plan(raw)
+    assert _plan({**raw, "merge_queue_of": {"omnimarket:dev": False}}) == base
+    assert _plan({**raw, "merge_queue_of": {"omnimarket:dev": None}}) == base
+    assert _plan({**raw, "merge_queue_of": {}}) == base

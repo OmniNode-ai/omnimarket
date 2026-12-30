@@ -10,6 +10,7 @@ from omnimarket.models.claude_code_binding import (
     ModelAdditiveClientBinding,
     ModelClientBinding,
     ModelCompactionClientBinding,
+    ModelSessionRecoveryClientBinding,
 )
 
 
@@ -19,6 +20,9 @@ class ModelHookAdapterRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     binding: (
-        ModelAdditiveClientBinding | ModelCompactionClientBinding | ModelClientBinding
+        ModelAdditiveClientBinding
+        | ModelSessionRecoveryClientBinding
+        | ModelCompactionClientBinding
+        | ModelClientBinding
     )
     hook_input: dict[str, JsonValue]

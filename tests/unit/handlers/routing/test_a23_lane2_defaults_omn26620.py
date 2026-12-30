@@ -12,9 +12,7 @@ Failure modes this file catches:
   (https://platform.claude.com/docs/en/api/models-list, `lifecycle`), or
   `temperature` is sent to a claude-* model that rejects it
   (https://platform.claude.com/docs/en/build-with-claude/working-with-messages);
-* item 14 (AC126): Hopscotch's default is a hard-coded id the docs no longer use
-  (https://docs.hopscotchlabs.ai/get-started/quickstart.md names
-  `openai-main/gpt-4o-mini`; the row said `openai/gpt-4o-mini`);
+* item 14 (AC126): a server with no declared defaults suggests a stale model;
 * item 15 (AC127): OpenCode's list URLs are not the documented ones
   (https://opencode.ai/docs/console/models, https://opencode.ai/docs/go);
 * item 18 (AC130): a Gemini "AQ." key is not recognised as a Gemini key.
@@ -151,8 +149,8 @@ def test_temperature_is_not_sent_to_a_claude_model_on_the_native_route() -> None
 # ------------------------------------------------------------------ item 14
 
 
-def test_hopscotch_default_is_not_a_stale_hard_coded_id() -> None:
-    row = _row("hopscotch")
+def test_by_url_default_is_not_a_stale_hard_coded_id() -> None:
+    row = _row("openai_compatible")
     assert "openai/gpt-4o-mini" not in row.default_models
     assert row.default_models == ()
     # The suggestion is built from what the key's own list returned.

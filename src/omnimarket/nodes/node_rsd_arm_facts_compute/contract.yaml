@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - RSD Arm Facts Compute (OMN-28005, the plan's T3 and T4)
+# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# handle(ModelRsdArmFactsRequest) -> ModelRsdArmFactsResult. The request carries the PR watcher's merges, open pull requests, last head check reads and
+# base-branch protection, the ledger rows, and an optional ticket history, each with its read time; the handler reads no clock, file, network or protocol.
+name: "node_rsd_arm_facts_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Produces the two sources node_rsd_arm_outcomes_compute reads and cannot make. Merge facts (T4): per merged pull request that names a ticket,
+  whether every required check was green at its merge, read as "merged through the protected path with no bypass" (a required context red on the
+  head when the watcher read it at or after the merge is red; every required context green on the head is green; a base branch that enforces its
+  required contexts on administrators is green; anything else is unknown, with the reason), and the reds after the first hand-off row (a lower
+  bound, since the watcher keeps each context's latest run). Reopen facts (T3): per ticket whose recorded state changes were read, the first move
+  out of a completed state into an open one after its first merge. A fact nobody established is None and prints as unread; it is never green and
+  never zero.
+
+input_model:
+  name: "ModelRsdArmFactsRequest"
+  module: "omnimarket.nodes.node_rsd_arm_facts_compute.models.model_rsd_arm_facts"
+  description: "The watcher's merges, open pull requests, head check reads and base-branch protection, the ledger rows, the ticket history and now."
+output_model:
+  name: "ModelRsdArmFactsResult"
+  module: "omnimarket.nodes.node_rsd_arm_facts_compute.models.model_rsd_arm_facts"
+  description: "The pull request source and the reopen source in the shapes of the outcomes node's ModelPrSource and ModelReopenSource, with a classification and its evidence per merged pull request."
+handler:
+  module: "omnimarket.nodes.node_rsd_arm_facts_compute.handlers.handler_rsd_arm_facts"
+  class: "HandlerRsdArmFacts"
+  input_model: "omnimarket.nodes.node_rsd_arm_facts_compute.models.model_rsd_arm_facts.ModelRsdArmFactsRequest"
+  output_model: "omnimarket.nodes.node_rsd_arm_facts_compute.models.model_rsd_arm_facts.ModelRsdArmFactsResult"
+dependency_ownership:
+  sources: "Owned by the command entry point, which reads the watcher state file, the ledger rows and the ticket history file."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_rsd_arm_facts_compute, or direct invocation of the handler. An operator or a lane runs it before reading the outcomes report; it never runs on a timer."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_rsd_arm_facts_compute --watcher-state PATH --rows PATH --rows-covers-from STAMP --pr-facts-out PATH
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 60000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+
+metadata:
+  ticket: OMN-28005
+  transport_type: local
+  description: "RSD Arm Facts Compute: merge facts and reopen facts for the arm outcomes report."
+  author: "OmniNode Team"
+  created: "2026-12-21"
+  tags: ['compute', 'rsd-arm-facts']

@@ -210,6 +210,23 @@ config:
     description: "Root directory for git worktrees; used by assemble_live to locate per-ticket worktrees"
     required: false
 
+# Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): every bound this node puts on a call or a program it runs is its own default,
+# read through load_packaged_contract_section (the timeouts and budgets sections); the code holds none of its own.
+timeouts:
+  linear_graphql_s: 30
+  classify_llm_s: 60
+  codegen_llm_s: 120
+  git_cleanup_s: 15
+  git_pull_s: 30
+  git_worktree_add_s: 30
+  source_scan_s: 10
+  git_stage_s: 30
+  ruff_s: 60
+  git_diff_check_s: 10
+  git_commit_s: 60
+  git_push_s: 60
+  pr_create_s: 30
+
 sub_handler_dependencies:
   - name: closeout
     protocol: omnimarket.nodes.node_build_loop_orchestrator.protocols.protocol_sub_handlers.ProtocolCloseoutHandler

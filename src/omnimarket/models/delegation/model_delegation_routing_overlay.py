@@ -16,6 +16,9 @@ from omnimarket.enums.enum_deployment_fact_kind import EnumDeploymentFactKind
 from omnimarket.models.delegation.model_class_escalation_chain import (
     ModelClassEscalationChain,
 )
+from omnimarket.models.delegation.model_claude_api_overlay import (
+    ModelClaudeApiOverlay,
+)
 from omnimarket.models.delegation.model_deployment_fact_marker import deployment_fact
 from omnimarket.models.delegation.model_eval_arms_overlay import ModelEvalArmsOverlay
 from omnimarket.models.delegation.model_harness_tier import ModelHarnessTier
@@ -98,6 +101,11 @@ class ModelDelegationRoutingOverlay(BaseModel):
     endpoint and the served model of each, bound onto the routing contract's local
     rungs by the bifrost loaders; an absent section changes nothing.
 
+    ``claude_api`` (OMN-27099) declares the Claude API backends: each one's model,
+    endpoint and ordered key slots (a store key NAME and its workspace id). Every
+    one is pinned-only and house-scoped, appended by the bifrost loaders like an
+    eval arm; an absent section declares none.
+
     ``task_kind_rungs`` (OMN-24296) pins individual question kinds to a rung: a
     kind may run on the route's local backend once it has measured at least the
     route's ``min_f1``, or stay on its current rung, the class's escalation
@@ -115,6 +123,7 @@ class ModelDelegationRoutingOverlay(BaseModel):
     paid_rungs: ModelPaidRungsOverlay | None = None
     local_endpoints: ModelLocalEndpointsOverlay | None = None
     task_kind_rungs: ModelTaskKindRungsOverlay | None = None
+    claude_api: ModelClaudeApiOverlay | None = None
 
     @model_validator(mode="after")
     def _validate_references(self) -> ModelDelegationRoutingOverlay:
@@ -182,6 +191,18 @@ class ModelDelegationRoutingOverlay(BaseModel):
                     problems.append(
                         f"task_class {chain.task_class!r} chain names paid tier {rung!r}; "
                         "paid tiers join the ladder through paid_rungs.after_tier"
+                    )
+        if self.claude_api is not None:
+            taken = set(backend_ids)
+            if self.eval_arms is not None:
+                taken |= {b.backend_id for b in self.eval_arms.backends}
+            if self.paid_rungs is not None:
+                taken |= {b.backend_id for b in self.paid_rungs.backends}
+            for claude_backend in self.claude_api.backends:
+                if claude_backend.backend_id in taken:
+                    problems.append(
+                        f"claude_api backend {claude_backend.backend_id!r} reuses another "
+                        "overlay section's backend_id"
                     )
         if self.local_endpoints is not None:
             local_eval_ids = (
@@ -267,6 +288,12 @@ class ModelDelegationRoutingOverlay(BaseModel):
         if self.paid_rungs is None:
             return []
         return self.paid_rungs.backend_rows()
+
+    def claude_api_backend_rows(self) -> list[dict[str, object]]:
+        """The Claude API backends as contract rows (pin-only); empty when absent."""
+        if self.claude_api is None:
+            return []
+        return self.claude_api.backend_rows()
 
     def local_endpoint_backend_rows(self) -> list[dict[str, object]]:
         """The local endpoints' backends as contract rows; empty when absent."""

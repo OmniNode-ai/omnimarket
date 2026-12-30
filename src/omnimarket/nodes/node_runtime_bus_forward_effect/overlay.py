@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The overlay of node_runtime_bus_forward_effect: every forward setting, none in code.
 
-Found at ``<root>/node_runtime_bus_forward_effect/overlay.yaml`` under a root named in ``ONEX_SKILL_OVERLAY_ROOTS``. The
+Read from the injected settings store (OMN-27465), never from an overlay file or root. The
 package ships ``overlay.example.yaml`` with synthetic values. Nothing here has a default: an absent key refuses the load.
 """
 
@@ -12,9 +12,12 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Annotated, Literal
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_runtime_bus_forward_effect.models.model_https_event_bus import (
     ModelHttpsEventBus,
 )
@@ -74,5 +77,10 @@ class ModelRuntimeBusForwardOverlay(BaseModel):
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelRuntimeBusForwardOverlay:
-    return load_structured_overlay(NODE_NAME, ModelRuntimeBusForwardOverlay, environ)
+    """The forward settings from the settings store; a store with no record refuses."""
+    return load_store_setting(
+        NODE_NAME, ModelRuntimeBusForwardOverlay, environ, store=store
+    )

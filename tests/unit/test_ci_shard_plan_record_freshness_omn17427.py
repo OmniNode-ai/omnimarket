@@ -53,7 +53,7 @@ OMN_23054_RECORDED_FILES = (
     "tests/nodes/node_delegation_code_budget_compute/test_input_ceiling.py",
     "tests/nodes/node_delegation_code_budget_compute/test_seam_input_ceiling_overlay_routing.py",
     "tests/nodes/node_dev_deploy_reading_compute/test_deploy_agent_source.py",
-    "tests/nodes/node_dev_deploy_reading_effect/test_dev_deploy_agent_source.py",
+    "tests/nodes/node_dev_deploy_reading_effect/test_dev_deploy_onex_dev_source.py",
     "tests/nodes/node_factory_floor_effect/test_ledger_source_named.py",
     "tests/nodes/node_factory_floor_publish_effect/test_friction_paging_seam.py",
     "tests/nodes/node_factory_floor_publish_effect/test_page_readiness_seam_omn23522.py",

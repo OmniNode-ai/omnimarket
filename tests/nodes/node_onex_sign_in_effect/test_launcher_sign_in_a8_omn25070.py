@@ -48,6 +48,7 @@ from typing import Any
 
 import click
 import pytest
+import yaml
 from click.testing import CliRunner
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -69,6 +70,10 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store im
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
     ModelSignInSession,
 )
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = pytest.mark.unit
 
@@ -105,6 +110,26 @@ class HandOver:
 
     def __call__(self, args: list[str]) -> None:
         self.calls.append(list(args))
+
+
+@pytest.fixture(autouse=True)
+def _setting_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """These cases are the gate itself: turn the contract setting on (OMN-27282; default off)."""
+    contract = REPO / "src/omnimarket/nodes/node_onex_sign_in_effect/contract.yaml"
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    document["config"]["sign_in"]["require_cloud_sign_in_for_local_commands"] = True
+    document["config"]["sign_in"]["require_browser_login"] = (
+        True  # OMN-26044: the browser path
+    )
+    path = tmp_path / "contract_setting_on.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setattr(
+        importlib.import_module(
+            "omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings"
+        ),
+        "CONTRACT_PATH",
+        path,
+    )
 
 
 @pytest.fixture
@@ -221,9 +246,21 @@ def test_ac36_a_new_command_nobody_listed_is_refused(
 
 
 def test_ac36_a_signed_out_delegate_stops_in_a_real_process(tmp_path: Path) -> None:
-    """The customer launcher as a process, in an empty HOME: nothing else runs."""
+    """The customer launcher as a process, in an empty HOME: nothing else runs.
+
+    The contract setting is on for this case, as in every case of this file.
+    """
+    setting = importlib.import_module(
+        "omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings"
+    ).CONTRACT_PATH
+    program = (
+        "import sys, pathlib;"
+        "import omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings as s;"
+        f"s.CONTRACT_PATH = pathlib.Path({str(setting)!r});"
+        f"import {LAUNCHER} as m; m.main(['delegate', 'task'])"
+    )
     result = subprocess.run(
-        [sys.executable, "-m", LAUNCHER, "delegate", "task"],
+        [sys.executable, "-c", program],
         capture_output=True,
         text=True,
         timeout=120,
@@ -264,8 +301,19 @@ def test_ac37_signed_out_an_allowed_path_is_handed_over(
     assert handed.calls == [[*path, "--flag-of-its-own"]]
 
 
-@pytest.mark.parametrize("args", [["--version"], ["--help"], []], ids=str)
-def test_ac37_signed_out_version_help_and_the_bare_command_are_handed_over(
+# Amended 2026-12-23 (OMN-26620 AC194): the launcher writes the help page itself.
+def test_ac37_signed_out_the_help_page_is_shown(
+    home: Path, handed: HandOver, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, shown = _run(["--help"], capsys)
+    assert code == 0
+    assert LINE not in shown
+    assert "Everyday commands:" in shown
+    assert handed.calls == []
+
+
+@pytest.mark.parametrize("args", [["--version"], []], ids=str)
+def test_ac37_signed_out_version_and_the_bare_command_are_handed_over(
     args: list[str],
     home: Path,
     handed: HandOver,
@@ -350,7 +398,8 @@ def test_ac36_a_help_word_that_is_an_option_value_or_no_help_flag_is_refused(
         ["delegate", "--help"],
         ["delegate", "task", "--help"],
         ["models", "--help"],
-        ["--help"],
+        # Amended 2026-12-23 (OMN-26620 AC194): ["--help"] alone is no longer handed
+        # over; test_ac37_signed_out_the_help_page_is_shown covers it.
         ["secret", "register-tenant-key", "--help"],
     ],
     ids=" ".join,

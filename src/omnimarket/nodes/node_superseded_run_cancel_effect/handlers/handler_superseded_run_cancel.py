@@ -11,7 +11,8 @@ read cancels nothing. A cancel GitHub refuses (the run finished first) is
 reported in the result, not raised.
 
 Every GitHub call goes through the shared landing transport
-(``omnimarket.github_landing``).
+(``omnimarket.github_landing``), the reads as the reader App and the cancels as
+the person (OMN-28211): the contract's ``github_identity`` block decides.
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ from omnimarket.github_landing.github_landing_transport import (
     GithubLandingTransportError,
     UrllibGithubLandingTransport,
 )
-from omnimarket.inference.secret_store_resolver import resolve_api_key_async
-from omnimarket.nodes.contract_topics import (
-    contract_publish_topics,
-    contract_secret_ref,
+from omnimarket.handlers.github_app_installation_token import (
+    GithubCredential,
+    github_credential_async,
 )
+from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_superseded_run_cancel_effect.handlers.decide_superseded_runs import (
     decide_superseded_runs,
     merge_group_bases,
@@ -56,7 +57,9 @@ from omnimarket.nodes.node_superseded_run_cancel_effect.protocols import (
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
-_SECRET_NAME = "GITHUB_TOKEN"
+# The operation names the contract's github_identity block judges.
+_READ_OPERATION = "list_live_runs"
+_CANCEL_OPERATION = "cancel_run"
 # Read in this order: a run that moves queued -> in_progress between the two
 # reads shows up in the second, so no live run slips both.
 _LIVE_STATUSES = ("queued", "in_progress")
@@ -86,7 +89,12 @@ class HandlerSupersededRunCancel:
     async def handle(
         self, request: ModelSupersededRunSweepRequest
     ) -> ModelSupersededRunSweepResult:
-        transport = self._transport or await self._live_transport()
+        transport = self._transport
+        reader_identity = ""
+        if transport is None:
+            reader = await self._credential(_READ_OPERATION, request.repo)
+            reader_identity = f"{reader.identity.value}: {reader.reason}"
+            transport = UrllibGithubLandingTransport(reader.token)
         try:
             runs = await self._read_runs(transport, request.repo)
         except (_RunListUnreadError, GithubLandingTransportError) as exc:
@@ -99,6 +107,7 @@ class HandlerSupersededRunCancel:
                 dry_run=request.dry_run,
                 runs_read=0,
                 read_error=str(exc),
+                reader_identity=reader_identity,
             )
             await self._publish_result(unread)
             return unread
@@ -107,11 +116,15 @@ class HandlerSupersededRunCancel:
             for base in merge_group_bases(runs)
         ]
         selected = decide_superseded_runs(runs, queues)
+        canceller = self._transport
+        if canceller is None and selected and not request.dry_run:
+            login = await self._credential(_CANCEL_OPERATION, request.repo)
+            canceller = UrllibGithubLandingTransport(login.token)
         cancelled: list[ModelSupersededRunCancelledEvent] = []
         refused: list[ModelSupersededRunSkip] = []
         for run in selected:
-            if not request.dry_run:
-                status, detail = await self._cancel(transport, request.repo, run.run_id)
+            if canceller is not None and not request.dry_run:
+                status, detail = await self._cancel(canceller, request.repo, run.run_id)
                 if status != _CANCEL_ACCEPTED:
                     refused.append(
                         ModelSupersededRunSkip(
@@ -135,12 +148,13 @@ class HandlerSupersededRunCancel:
                 )
             )
         _log.info(
-            "superseded-run sweep %s: read=%d cancelled=%d refused=%d dry_run=%s",
+            "superseded-run sweep %s: read=%d cancelled=%d refused=%d dry_run=%s reader=%s",
             request.repo,
             len(runs),
             len(cancelled),
             len(refused),
             request.dry_run,
+            reader_identity,
         )
         result = ModelSupersededRunSweepResult(
             correlation_id=request.correlation_id,
@@ -150,6 +164,7 @@ class HandlerSupersededRunCancel:
             cancelled=tuple(cancelled),
             not_cancelled=tuple(refused),
             unjudged_merge_group_runs=unjudged_merge_group_runs(runs, queues),
+            reader_identity=reader_identity,
         )
         await self._publish_result(result)
         return result
@@ -175,14 +190,8 @@ class HandlerSupersededRunCancel:
             except Exception:
                 _log.exception("superseded-run sweep: failed to publish on %s", topic)
 
-    async def _live_transport(self) -> UrllibGithubLandingTransport:
-        ref = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)
-        secret = await resolve_api_key_async(ref, env_var_fallback=ref)
-        if secret is None:
-            raise RuntimeError(
-                f"api_key_ref {ref!r} resolved to None; set it in the secret store"
-            )
-        return UrllibGithubLandingTransport(secret)
+    async def _credential(self, operation: str, repo: str) -> GithubCredential:
+        return await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
 
     async def _read_runs(
         self, transport: ProtocolRunCancelTransport, repo: str

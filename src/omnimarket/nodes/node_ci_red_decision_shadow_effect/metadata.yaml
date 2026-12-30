@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_ci_red_decision_shadow_effect
+version: "0.1.0"
+description: "Ask the red-check decision model in shadow and publish one record per failed check attempt"
+omnibase_core_compat: ">=0.47.73,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_ci_red_decision_shadow_effect: "omnimarket.nodes.node_ci_red_decision_shadow_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+dependencies:
+  - "omnibase_core>=0.47.73"
+  - "httpx>=0.27.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "ci-red", "shadow", "serving"]
+pack: "core"
+display_name: "CI Red Decision Shadow Effect"
+node_role: "effect"

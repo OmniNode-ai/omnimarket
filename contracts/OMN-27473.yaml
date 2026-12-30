@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27473"
+title: "The onex self-host stack screen reads a running Docker as running, waits on readiness and refreshes by itself"
+summary: >-
+  The onex stack screen asks the Docker engine whether it answers before it calls the stack unreadable, names a starting
+  service as starting, waits for Docker until it answers (with a progress line every ten seconds, ten minutes at most)
+  instead of giving up at two minutes, reads the daemon and stack again by itself every few seconds, and says one plain
+  sentence when Docker is not running.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27473-ac1"
+    statement: "with a Docker daemon that answers, the stack screen never shows \"could not read the stack\" or \"Docker did not start\", and shows each service's real state"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: with a Docker daemon that answers, the stack screen never shows \"could not read the stack\" or \"Docker did not start\", and shows each service's real state -- falsifier: uv run pytest pilot test with a fake runner whose docker info succeeds and whose compose ps returns running, starting and exited rows, asserting the shown text names each state"
+  - id: "req-omn27473-ac2"
+    statement: "the wait for the stack to start follows the daemon and service readiness and not a fixed two minutes, and shows progress while it waits"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the wait for the stack to start follows the daemon and service readiness and not a fixed two minutes, and shows progress while it waits -- falsifier: uv run pytest pilot test with a fake clock where the daemon answers after 150 seconds, asserting success and a progress line, which fails on the two-minute timeout"
+  - id: "req-omn27473-ac3"
+    statement: "the screen refreshes the daemon and stack state by itself when Docker goes from not running to running, without leaving and re-entering the screen"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the screen refreshes the daemon and stack state by itself when Docker goes from not running to running, without leaving and re-entering the screen -- falsifier: uv run pytest pilot test that flips the fake daemon from down to up, advances the fake clock one refresh interval and asserts the text changed with no key press"
+  - id: "req-omn27473-ac4"
+    statement: "with Docker not running, the screen names the cause and the fix in one plain sentence and no raw error text"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: with Docker not running, the screen names the cause and the fix in one plain sentence and no raw error text -- falsifier: uv run pytest pilot test with a fake runner returning daemon-down and docker-not-found"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27473-ac1-stack-screen"
+    description: "AC1: the pilot test for this criterion in the stack screen test file passes with fake runners and a fake clock."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_screen_omn27473.py -q --no-cov -k ac1"
+    binds_ac: ["AC1"]
+  - id: "dod-omn27473-ac2-stack-screen"
+    description: "AC2: the pilot test for this criterion in the stack screen test file passes with fake runners and a fake clock."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_screen_omn27473.py -q --no-cov -k ac2"
+    binds_ac: ["AC2"]
+  - id: "dod-omn27473-ac3-stack-screen"
+    description: "AC3: the pilot test for this criterion in the stack screen test file passes with fake runners and a fake clock."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_screen_omn27473.py -q --no-cov -k ac3"
+    binds_ac: ["AC3"]
+  - id: "dod-omn27473-ac4-stack-screen"
+    description: "AC4: the pilot test for this criterion in the stack screen test file passes with fake runners and a fake clock."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_screen_omn27473.py -q --no-cov -k ac4"
+    binds_ac: ["AC4"]
+  - id: "dod-omn27473-integration-proof"
+    description: "On a lab host, at the pushed sha, run the stack screen pilot tests: a fake daemon answers, a wait past two minutes ends when it answers, and the screen refreshes by itself when Docker comes up. It binds no acceptance criterion; the Lab line of the pull request carries the reading."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27473 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_stack_screen_omn27473.py -q --no-cov"
+        cwd: "."

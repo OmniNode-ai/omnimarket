@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
 
+from omnimarket.handlers.work_ledger_append_thread import run_on_append_thread_blocking
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -275,7 +276,9 @@ def accepted_ledger_appender(
             requesting_host=host_name,
             requested_at=datetime.now(UTC),
         )
-        receipt = handler.handle(request, writer_principal=principal)
+        receipt = run_on_append_thread_blocking(
+            handler.handle, request, writer_principal=principal
+        )
         if receipt.status in (
             EnumWorkLedgerAppendStatus.ACCEPTED,
             EnumWorkLedgerAppendStatus.DUPLICATE,

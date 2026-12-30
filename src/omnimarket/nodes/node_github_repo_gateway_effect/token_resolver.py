@@ -21,6 +21,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from omnimarket.handlers.github_app_installation_token import (
+    GithubCredential,
+    github_credential,
+    github_credential_async,
+)
 from omnimarket.inference.secret_store_resolver import (
     resolve_api_key,
     resolve_api_key_async,
@@ -55,4 +60,24 @@ async def resolve_github_token_async() -> str:
     return secret.get_secret_value()
 
 
-__all__: list[str] = ["resolve_github_token", "resolve_github_token_async"]
+def resolve_read_credential(operation: str, repo: str) -> GithubCredential:
+    """The credential one gateway read is sent with (OMN-27927), from a sync CLI.
+
+    The reader App's installation token unless the contract's
+    ``github_identity.personal_operations`` names ``operation`` or the App's refs
+    are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
+    """
+    return github_credential(_CONTRACT_PATH, operation, repo=repo)
+
+
+async def resolve_read_credential_async(operation: str, repo: str) -> GithubCredential:
+    """The credential one gateway read is sent with (OMN-27927), from the effect."""
+    return await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
+
+
+__all__: list[str] = [
+    "resolve_github_token",
+    "resolve_github_token_async",
+    "resolve_read_credential",
+    "resolve_read_credential_async",
+]

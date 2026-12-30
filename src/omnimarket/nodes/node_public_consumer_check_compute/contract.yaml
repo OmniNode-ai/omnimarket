@@ -42,6 +42,9 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.public-consumer-checked.v1
     failure: onex.evt.omnimarket.public-consumer-check-failed.v1
+  on_demand:
+    command: the removal-batch gate publishes onex.cmd.omnimarket.public-consumer-check-requested.v1 before any entity is removed
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.public-consumer-check-requested.v1

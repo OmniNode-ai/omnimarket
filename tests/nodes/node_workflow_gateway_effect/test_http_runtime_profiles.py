@@ -34,6 +34,7 @@ from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import 
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
 from omnibase_infra.services.health_checker import ServiceHealth
 
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -109,7 +110,8 @@ async def test_runtime_mount_publishes_a_command_the_consumer_model_accepts(
             ).apply_environment_overrides()
         )
         publisher = KafkaWorkflowPublisher(
-            bootstrap_servers_env=BROKER_ENV, timeout_seconds=30
+            bus_provider=LazyKafkaBusProvider(bootstrap_servers_env=BROKER_ENV),
+            timeout_seconds=30,
         )
     await bus.start()
     await bus.subscribe(

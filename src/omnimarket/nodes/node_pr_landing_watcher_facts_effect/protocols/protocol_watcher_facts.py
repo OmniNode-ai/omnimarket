@@ -4,11 +4,20 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
+from omnimarket.models.goal_scope_admission import (
+    ModelGoalCandidate,
+    ModelGoalScopeAdmissionRequest,
+    ModelGoalScopeAdmissionResult,
+)
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    ModelGoalRuleNotLoaded,
+)
 
 
 @runtime_checkable
@@ -24,6 +33,10 @@ class ProtocolLandingFactsSink(Protocol):
 
     def write(self, facts: ModelLandingFacts) -> str: ...
 
+    def standing(self) -> tuple[str, datetime] | None:
+        """Where the facts in force are and when they were written; None when unread."""
+        ...
+
 
 @runtime_checkable
 class ProtocolWatcherFactsPublisher(Protocol):
@@ -32,7 +45,34 @@ class ProtocolWatcherFactsPublisher(Protocol):
     def publish(self, topic: str, event: BaseModel) -> None: ...
 
 
+@runtime_checkable
+class ProtocolGoalAdmissionSource(Protocol):
+    """What the goal-scope rule needs, read by the caller of the one rule (OMN-28008)."""
+
+    def declared_write_logins(self) -> frozenset[str]:
+        """The write logins the settings store declares; empty when none or unreadable."""
+        ...
+
+    def admission_request(
+        self, candidates: dict[str, ModelGoalCandidate]
+    ) -> ModelGoalScopeAdmissionRequest | ModelGoalRuleNotLoaded | None:
+        """The rule, scope and ticket facts for these candidates.
+
+        ModelGoalRuleNotLoaded when neither rule nor scope was found, which holds every
+        candidate. None only when the rule is switched off on purpose, which only the
+        in-memory default says.
+        """
+        ...
+
+    def admit(
+        self, request: ModelGoalScopeAdmissionRequest
+    ) -> ModelGoalScopeAdmissionResult:
+        """The one goal-scope admission rule's answer."""
+        ...
+
+
 __all__: list[str] = [
+    "ProtocolGoalAdmissionSource",
     "ProtocolLandingFactsSink",
     "ProtocolWatcherFactsPublisher",
     "ProtocolWatcherStateSource",

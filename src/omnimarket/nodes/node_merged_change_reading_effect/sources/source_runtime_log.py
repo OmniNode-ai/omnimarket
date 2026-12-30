@@ -28,8 +28,12 @@ from omnimarket.models.model_merged_change_reading import (
 )
 from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
 from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_change_reading_run import (
+    ModelMcrKubernetesRead,
     ModelMcrLogLabels,
     ModelMcrUnitHost,
+)
+from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_kubernetes import (
+    read_kubernetes_log,
 )
 
 Runner = Callable[
@@ -89,10 +93,16 @@ def parse_runtime_log(text: str, labels: ModelMcrLogLabels) -> ModelMcrRuntimeFa
             last, count = published.get(hit["topic"], (at, 0))
             published[hit["topic"]] = (max(last, at), count + 1)
     # A runtime that is booting or degraded has not attached every consumer: what it has not joined or published yet
-    # is not a fact. The facts it did show still count; only their absence is unread.
+    # is not a fact. The facts it did show still count; only their absence is unread. A settled runtime with no
+    # publish line carries no publish evidence either: the dev runtime writes publish lines at DEBUG level.
     settled = health == labels.healthy_status
+    unread = (
+        ("subscriptions", "published")
+        if not settled
+        else (("published",) if not published else ())
+    )
     return ModelMcrRuntimeFacts(
-        unread=() if settled else ("subscriptions", "published"),
+        unread=unread,
         loaded_nodes=tuple(
             ModelMcrLoadedNode(node=n, loaded_at=at) for n, at in sorted(loaded.items())
         ),
@@ -132,7 +142,11 @@ def parse_unit_state(
 
 
 class SourceRuntimeFacts:
-    """Reads the runtime container's log and the units' last runs over ssh."""
+    """Reads the runtime's log and build start and the units' last runs.
+
+    With ``kubernetes`` set the log and the build start come from the dev deployment (kubectl ``get`` and ``logs``
+    only, no ssh or docker); the manifest and checkout-ancestry reads and the units still go over ssh.
+    """
 
     def __init__(
         self,
@@ -142,8 +156,10 @@ class SourceRuntimeFacts:
         unit_hosts: Sequence[ModelMcrUnitHost],
         environ: Mapping[str, str],
         manifest_url: str = "",
+        kubernetes: ModelMcrKubernetesRead | None = None,
         run: Runner = run_process,
     ) -> None:
+        self._kubernetes = kubernetes
         self._manifest_url = manifest_url
         self._overlay = overlay
         self._labels = labels
@@ -276,6 +292,24 @@ class SourceRuntimeFacts:
                 answers[sha] = code.strip() == "0"
         return answers
 
+    def _read_log(self) -> tuple[ModelMcrRuntimeFacts, datetime]:
+        """The runtime log's facts and the build start: from the dev deployment, or the Docker copy over ssh."""
+        if self._kubernetes is not None:
+            kube = read_kubernetes_log(self._kubernetes, self._labels, self._run)
+            facts = parse_runtime_log(kube.text, self._labels).model_copy(
+                update={"log_first_at": kube.first_at, "log_last_at": kube.last_at}
+            )
+            return facts, kube.started_at
+        script = (
+            "set -eu\n"
+            + self._container()
+            + f'docker logs "$RT" 2>&1 | grep -E {shlex.quote(self._labels.filter_regex)} || true\n'
+        )
+        text = self._ssh(
+            self._overlay.ssh_host_env, script, self._labels.docker_timeout_seconds
+        )
+        return parse_runtime_log(text, self._labels), self.build_started_at()
+
     def read(
         self, runners: Sequence[ModelMcrRunner]
     ) -> tuple[ModelMcrRuntimeFacts, datetime | None]:
@@ -283,20 +317,13 @@ class SourceRuntimeFacts:
         unread: list[str] = []
         facts = ModelMcrRuntimeFacts()
         started: datetime | None = None
+        cause = ""
         try:
-            script = (
-                "set -eu\n"
-                + self._container()
-                + f'docker logs "$RT" 2>&1 | grep -E {shlex.quote(self._labels.filter_regex)} || true\n'
-            )
-            text = self._ssh(
-                self._overlay.ssh_host_env, script, self._labels.docker_timeout_seconds
-            )
-            facts = parse_runtime_log(text, self._labels)
+            facts, started = self._read_log()
             unread.extend(facts.unread)
-            started = self.build_started_at()
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             unread.extend(("loaded_nodes", "subscriptions", "published"))
+            cause = f"{type(exc).__name__}: {exc}"
         if self._manifest_url:
             try:
                 aliases, declared = self._manifest()
@@ -335,6 +362,8 @@ class SourceRuntimeFacts:
                     subscriptions=tuple(subscriptions),
                     topics_in_subscription=facts.topics_in_subscription,
                     published=facts.published,
+                    log_first_at=facts.log_first_at,
+                    log_last_at=facts.log_last_at,
                 )
                 if "loaded_nodes" in unread:
                     unread.remove("loaded_nodes")
@@ -374,6 +403,9 @@ class SourceRuntimeFacts:
                 published=facts.published,
                 unit_runs=tuple(units),
                 unread=tuple(unread),
+                unread_cause=cause,
+                log_first_at=facts.log_first_at,
+                log_last_at=facts.log_last_at,
             ),
             started,
         )

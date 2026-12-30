@@ -778,3 +778,24 @@ def test_every_launcher_status_reaches_retention_or_is_kept_with_a_reason(
             retain_run(link, receipt, ledger, delete=True)
         assert trees["rlane-ended-aaa111"][0].exists()
     assert trees["rlane-live-bbb222"][0].exists()
+
+
+@pytest.mark.parametrize("name", ["result.json", "result.txt", "report.md"])
+def test_unreferenced_result_file_under_run_tree_is_archived(run, name):
+    root, tree, _ctx, receipt, ledger = run
+    nested = tree / "out"
+    nested.mkdir()
+    (nested / name).write_text("kept")
+    retain_run(root, receipt, ledger, delete=True)
+    archive = root / "reports/lane-1/run-1"
+    assert (archive / "files/runs/run-1/out" / name).read_text() == "kept"
+    assert not tree.exists()
+
+
+def test_unreferenced_result_file_under_context_subfolder_is_archived(run):
+    root, _tree, ctx, receipt, ledger = run
+    (ctx / "scratch").mkdir()
+    (ctx / "scratch" / "result.json").write_text("kept")
+    retain_run(root, receipt, ledger, delete=True)
+    archive = root / "reports/lane-1/run-1"
+    assert (archive / "files/runs/run-1.ctx/scratch/result.json").read_text() == "kept"

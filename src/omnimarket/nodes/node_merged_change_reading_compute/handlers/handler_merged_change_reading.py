@@ -136,6 +136,11 @@ class HandlerMergedChangeReading:
                 missing_step = item.missing_step
                 next_action = item.next_action
                 detail = f"{name} not met"
+                if runtime.log_first_at and runtime.log_last_at:
+                    detail += (
+                        f"; runtime log window {runtime.log_first_at.isoformat()}"
+                        f" to {runtime.log_last_at.isoformat()}"
+                    )
                 break
         return ModelMcrReading(
             repo=change.repo,

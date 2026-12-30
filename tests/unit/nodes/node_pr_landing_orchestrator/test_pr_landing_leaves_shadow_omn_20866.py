@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,7 +25,6 @@ import pytest
 from pydantic import BaseModel
 
 from omnimarket.events.pr_arm_gate import EnumArmActionMode
-from omnimarket.events.pr_landing_companion import ModelPrLandingCompanionOutcome
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -47,7 +46,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models import (
     ModelPrLandingTransitioned,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
-    ModelPrLandingCompanionOutcomeIngress,
     ModelPrLandingGithubCompletedIngress,
     ModelPrLandingObservedPrompt,
 )
@@ -62,9 +60,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     PrLandingOrchestratorConfig,
+    _check_run_refs,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.head_checks import (
     TriageHeadCheckClassifier,
+    head_check_facts,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingHeadCheckClassifier,
@@ -88,6 +88,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
     FixedClassifier,
+    admit_goal,
     answer,
     only_request,
     passing_gate_facts,
@@ -205,6 +206,7 @@ async def _canary_to_head_check_read(
     pr, head = recorded["pr_number"], recorded["head_sha"]
     read = only_request(await handler.handle(_observed(CANARY, pr, head)))
     assert read.operation is EnumPrLandingGithubOperation.READ_PR_STATE
+    await admit_goal(handler, CANARY, pr, head)
     emitted = await handler.handle(
         answer(read, pr_state=_pr_state(pr, head, mergeable_state=mergeable_state))
     )
@@ -221,8 +223,6 @@ def test_config_the_contract_declares_the_canary() -> None:
     assert config.github_mode is EnumPrLandingGithubMode.DRY_RUN
     assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
     assert config.github_mode_for(OTHER) is EnumPrLandingGithubMode.DRY_RUN
-    assert not config.companion_required(CANARY)
-    assert config.companion_required(OTHER)
     assert config.dry_run_operations == {
         EnumPrLandingGithubOperation.RERUN_RUNS,
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
@@ -246,22 +246,21 @@ async def test_config_the_handler_sends_the_contracts_mode_for_each_repository()
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
     assert arm.mode is EnumPrLandingGithubMode.ENFORCE
 
-    # Any other repository keeps dry_run, its companion command included.
+    # Any other repository keeps dry_run for its arm, and no companion is asked.
     other = _contract_handler(classifier=FixedClassifier())
     read = only_request(await other.handle(prompt(repo=OTHER)))
-    emitted = await other.handle(
-        answer(read, pr_state=_pr_state(4242, "1" * 40).model_copy())
-    )
-    (command,) = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert command.repo == OTHER
-    assert command.dry_run is True
+    await admit_goal(other, OTHER, 4242, "1" * 40)
+    emitted = await other.handle(answer(read, pr_state=_pr_state(4242, "1" * 40)))
+    assert [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)] == []
+    other_arm = only_request(await other.handle(answer(only_request(emitted))))
+    assert other_arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    assert other_arm.mode is EnumPrLandingGithubMode.DRY_RUN
 
 
 async def test_config_a_dry_run_declared_for_the_canary_is_obeyed() -> None:
     block = {
         "github_mode": "dry_run",
         "github_mode_by_repository": {CANARY: "dry_run"},
-        "companion_exempt_repositories": [CANARY],
         "observed_prompt_repositories": [CANARY],
         "arm_policy": {"action_mode": "enforce", "kill_switch": False},
     }
@@ -290,8 +289,12 @@ async def test_config_a_dry_run_declared_for_the_canary_is_obeyed() -> None:
             "reads are always sent",
         ),
         (
-            {"github_mode": "dry_run", "companion_exempt_repositories": ["omnimarket"]},
+            {"github_mode": "dry_run", "queue_repositories": ["omnimarket"]},
             "owner/name",
+        ),
+        (
+            {"github_mode": "dry_run", "companion_exempt_repositories": [CANARY]},
+            "unknown keys",
         ),
     ],
 )
@@ -377,41 +380,6 @@ class _RerunClassifier:
         )
 
 
-@pytest.mark.parametrize("mode", ["dry_run", "enforce"])
-async def test_enforce_a_declined_companion_outside_the_exempt_set_needs_an_agent(
-    mode: str,
-) -> None:
-    """A repository that still needs a companion is paged on a decline, either mode."""
-    config = config_from_block(
-        {"github_mode": "dry_run", "github_mode_by_repository": {OTHER: mode}}
-    )
-    store = InMemoryPrLandingRowStore()
-    handler = _contract_handler(
-        classifier=FixedClassifier(), config=config, store=store
-    )
-    read = only_request(await handler.handle(prompt(repo=OTHER)))
-    emitted = await handler.handle(answer(read, pr_state=_pr_state(4242, "1" * 40)))
-    assert _states(emitted)[-1] is EnumPrLandingState.COMPANION_PENDING
-    (command,) = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert command.dry_run is (mode == "dry_run")
-    outcome = ModelPrLandingCompanionOutcomeIngress.model_validate(
-        ModelPrLandingCompanionOutcome(
-            kind="DECLINED",
-            op="derive",
-            repository=OTHER,
-            pr_number=4242,
-            head_sha="1" * 40,
-            correlation_id=command.correlation_id,
-            decline_code="UNCLASSIFIED",
-            decline_reason="OCC companion NOT verified",
-        ).model_dump()
-    )
-    emitted = await handler.handle(outcome)
-    assert _states(emitted) == [EnumPrLandingState.NEEDS_AGENT]
-    agents = [e for e in emitted if isinstance(e, ModelPrLandingAgentNeeded)]
-    assert [a.reason for a in agents] == [EnumPrLandingAgentReason.COMPANION_DECLINED]
-
-
 # --------------------------------------------------------- observed prompts (I3)
 
 
@@ -467,6 +435,51 @@ async def test_the_classifier_replays_recorded_check_runs(
     assert got.head_sha == recorded["head_sha"]
 
 
+def test_enforce_retains_check_start_across_the_landing_event() -> None:
+    """Four copies on one head. The latest start ties, and the largest id is older."""
+    head = "90a16926d1c933c08bea99a2bbab514a45ce4b90"
+    request = ModelPrLandingGithubRequest(
+        correlation_id=uuid4(),
+        operation=EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
+        mode=EnumPrLandingGithubMode.ENFORCE,
+        repository=CANARY,
+        pr_number=8372,
+        head_sha=head,
+        base_ref="dev",
+    )
+    name = "Repo Evidence Dependency"
+    runs = [
+        {
+            "id": job,
+            "name": name,
+            "head_sha": head,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": start,
+            "details_url": f"https://github.com/{CANARY}/actions/runs/{run}/job/{job}",
+        }
+        for job, run, start in (
+            (156475967383, 50709318791, "2026-12-21T01:43:17Z"),
+            (156475965993, 50709318576, "2026-12-21T01:43:16Z"),
+            (156475965352, 50709318442, "2026-12-21T01:43:18Z"),
+            (156475965242, 50709318389, "2026-12-21T01:43:18Z"),
+        )
+    ]
+    observed = _head_checks_answer(
+        request, {"check_runs_body": {"check_runs": runs}, "required_contexts": [name]}
+    )
+    event = ModelPrLandingGithubCompletedIngress.model_validate_json(
+        observed.model_dump_json()
+    )
+    facts = head_check_facts(event, _row_for(8372))
+    assert [check.started_at for check in facts.checks] == [
+        datetime.fromisoformat(str(run["started_at"])) for run in runs
+    ]
+    (target,) = _check_run_refs(event)
+    assert target.check == name
+    assert target.run_id == 50709318442
+
+
 async def test_a_required_context_with_no_check_run_yet_is_pending() -> None:
     recorded = _recorded(3639)
     request = ModelPrLandingGithubRequest(
@@ -509,15 +522,21 @@ _READ_OPERATIONS = {
     EnumPrLandingGithubOperation.READ_PR_STATE,
     EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
 }
-# The block as it was declared before the act values took a lane overlay.
+# The block as the contract's inline defaults expand it: no lane overlay.
 _SHIPPED_BLOCK: dict[str, object] = {
     "github_mode": "dry_run",
-    "github_mode_by_repository": {CANARY: "enforce"},
+    "github_mode_by_repository": {CANARY: "dry_run"},
     "dry_run_operations": ["rerun_runs", "update_branch", "disarm"],
-    "companion_exempt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
     "queue_repositories": ["OmniNode-ai/omnibase_infra"],
+    "main_without_grant_repositories": [
+        CANARY,
+        "OmniNode-ai/omnibase_infra",
+        "OmniNode-ai/omnibase_core",
+        "OmniNode-ai/omniclaude",
+        "OmniNode-ai/omnidash",
+    ],
     "observed_prompt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
-    "arm_policy": {"action_mode": "enforce", "kill_switch": False},
+    "arm_policy": {"action_mode": "report_only", "kill_switch": False},
 }
 # The landing_gate_facts block beside it (OMN-20866), which takes no overlay.
 _SHIPPED_GATE_FACTS_BLOCK: dict[str, object] = {
@@ -541,6 +560,7 @@ async def _ready_canary_requests(
     sent: list[ModelPrLandingGithubRequest] = []
     emitted = await handler.handle(_observed(CANARY, pr, head))
     sent += [e for e in emitted if isinstance(e, ModelPrLandingGithubRequest)]
+    await admit_goal(handler, CANARY, pr, head)
     emitted = await handler.handle(answer(sent[-1], pr_state=_pr_state(pr, head)))
     sent += [e for e in emitted if isinstance(e, ModelPrLandingGithubRequest)]
     assert sent[-1].operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
@@ -550,7 +570,7 @@ async def _ready_canary_requests(
     return sent
 
 
-def test_overlay_unset_the_contract_declares_todays_config(
+def test_overlay_unset_the_contract_declares_a_non_acting_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(MODE_ENV, raising=False)
@@ -558,6 +578,7 @@ def test_overlay_unset_the_contract_declares_todays_config(
     assert load_contract_config() == replace(
         config_from_block(_SHIPPED_BLOCK),
         gate_facts=gate_facts_from_block(_SHIPPED_GATE_FACTS_BLOCK),
+        goal_fact_max_age=timedelta(seconds=900),
     )
 
 
@@ -577,17 +598,25 @@ async def test_overlay_non_acting_sends_only_reads_for_a_ready_pr(
     assert {r.operation for r in sent} <= _READ_OPERATIONS
 
 
-@pytest.mark.parametrize("bound", [False, True])
-async def test_overlay_acting_arms_a_ready_pr(
-    monkeypatch: pytest.MonkeyPatch, bound: bool
+async def test_overlay_unset_sends_only_reads_for_a_ready_pr(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The positive control: unset, or bound to acting, the canary is armed."""
-    if bound:
-        monkeypatch.setenv(MODE_ENV, "enforce")
-        monkeypatch.setenv(ARM_ENV, "enforce")
-    else:
-        monkeypatch.delenv(MODE_ENV, raising=False)
-        monkeypatch.delenv(ARM_ENV, raising=False)
+    """With neither name set the shipped contract sends no write (OMN-20866)."""
+    monkeypatch.delenv(MODE_ENV, raising=False)
+    monkeypatch.delenv(ARM_ENV, raising=False)
+    config = load_contract_config()
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
+    sent = await _ready_canary_requests(_contract_handler())
+    assert {r.operation for r in sent} <= _READ_OPERATIONS
+
+
+async def test_overlay_acting_arms_a_ready_pr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The positive control: bound to acting, the canary is armed."""
+    monkeypatch.setenv(MODE_ENV, "enforce")
+    monkeypatch.setenv(ARM_ENV, "enforce")
     sent = await _ready_canary_requests(_contract_handler())
     arm = sent[-1]
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
@@ -633,19 +662,19 @@ def test_overlay_refs_expand_in_a_block_and_an_unbound_ref_fails(
 def test_overlay_mode_binds_only_the_canary_and_leaves_the_arm_gate_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(MODE_ENV, "dry_run")
+    monkeypatch.setenv(MODE_ENV, "enforce")
     monkeypatch.delenv(ARM_ENV, raising=False)
     config = load_contract_config()
-    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
     assert config.github_mode_for(OTHER) is EnumPrLandingGithubMode.DRY_RUN
-    assert config.arm_policy.action_mode is EnumArmActionMode.ENFORCE
+    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
 
 
 def test_overlay_arm_mode_binds_only_the_arm_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(MODE_ENV, raising=False)
-    monkeypatch.setenv(ARM_ENV, "report_only")
+    monkeypatch.setenv(ARM_ENV, "enforce")
     config = load_contract_config()
-    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
-    assert config.arm_policy.action_mode is EnumArmActionMode.REPORT_ONLY
+    assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.DRY_RUN
+    assert config.arm_policy.action_mode is EnumArmActionMode.ENFORCE

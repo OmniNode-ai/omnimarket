@@ -31,6 +31,7 @@ from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setu
 pytestmark = pytest.mark.unit
 
 _RUN_ID = "1207feb0-1cca-4d28-b1ce-82d391fec71a"
+_CORRELATION_ID = "5b0f1c2e-3d4a-4e6f-8a9b-0c1d2e3f4a5b"
 _PLAIN_LINE = "No model answered: it did not answer."
 
 # name -> (cause, reason, error, attempt failure_class, expected reason, throttled)
@@ -87,20 +88,30 @@ def _stdout(cause: str, reason: str, error: str, failure_class: str | None) -> s
         if failure_class
         else []
     )
+    # The line the CLI prints (OMN-27610): the typed envelope names the node it ran
+    # and both ids, and a dispatched failure carries the event envelope that delivered
+    # the terminal (it has ``envelope_id``) in ``result.terminal_payload``.
     envelope = {
+        "skill_name": "node_delegate_skill_orchestrator",
+        "node_name": "node_delegate_skill_orchestrator",
         "status": "failed",
         "run_id": _RUN_ID,
+        "correlation_id": _CORRELATION_ID,
         "exit_code": 1,
+        "result_model": (
+            "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary"
+        ),
         "result": {
             "workflow_result": "failed",
             "terminal_payload": {
+                "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
                 "payload": {
                     "attempts": attempts,
                     "status": "failed",
                     "terminal_failure_cause": cause,
                     "terminal_failure_reason": reason,
                     "error_message": error,
-                }
+                },
             },
         },
     }
@@ -117,7 +128,14 @@ def state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     run = root / "runs" / _RUN_ID
     run.mkdir(parents=True)
     (run / "receipt.json").write_text(
-        json.dumps({"status": "failed", "backend_id": "b1", "run_id": _RUN_ID})
+        json.dumps(
+            {
+                "status": "failed",
+                "backend_id": "b1",
+                "run_id": _RUN_ID,
+                "correlation_id": _CORRELATION_ID,
+            }
+        )
     )
     return root
 

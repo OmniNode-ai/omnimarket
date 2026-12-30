@@ -1,0 +1,7 @@
+# The settings-store document of node_rsd_read_first_effect (overlay id node_rsd_read_first_effect).
+# Each field is optional and replaces the contract default. Every runner is a pytest invocation given as its
+# argv prefix.
+time_limit_seconds: 540
+allowed_runners:
+  - [uv, run, pytest]
+  - [uv, run, python, -m, pytest]

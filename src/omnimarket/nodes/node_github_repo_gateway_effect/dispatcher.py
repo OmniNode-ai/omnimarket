@@ -10,12 +10,16 @@ to calling that read function directly.
 
 from __future__ import annotations
 
-from omnimarket.models.github_landing.model_transport_error import GitHubNotFoundError
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubNotFoundError,
+    GitHubRateLimitedError,
+)
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     GithubGatewayResult,
     ModelGithubGatewayRequest,
     ModelNotFoundResult,
+    ModelRateLimitedResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_artifacts,
@@ -132,12 +136,28 @@ def not_found_result(
     )
 
 
+def rate_limited_result(
+    request: ModelGithubGatewayRequest, error: GitHubRateLimitedError
+) -> ModelRateLimitedResult:
+    """The typed answer for a read GitHub's quota refused (OMN-26674)."""
+    return ModelRateLimitedResult(
+        http_status=error.http_status,
+        requested_operation=request.operation.value,
+        repo=request.repo,
+        retry_after_seconds=error.retry_after_seconds,
+        remaining=error.remaining,
+        detail=str(error),
+    )
+
+
 def dispatch_typed(
     request: ModelGithubGatewayRequest,
     transport: GitHubReadTransportProtocol,
 ) -> GithubGatewayResult:
-    """Dispatch, answering an expected 404 as a typed not_found result."""
+    """Dispatch, answering an expected 404 as not_found and a quota refusal as rate_limited."""
     try:
         return dispatch(request, transport)
     except GitHubNotFoundError as exc:
         return not_found_result(request, exc)
+    except GitHubRateLimitedError as exc:
+        return rate_limited_result(request, exc)

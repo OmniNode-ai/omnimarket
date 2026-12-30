@@ -164,14 +164,14 @@ def build_canonical_factor_matrix() -> tuple[ModelFactorArm, ...]:
 
 
 def build_code_eval_context_arms() -> tuple[ModelFactorArm, ...]:
-    """The three context arms a code-eval trial is sent with (OMN-23629).
+    """The registered context arms a code-eval trial can use (OMN-23629).
 
     Kept apart from the canonical matrix on purpose: the context-ROI battery runs
     every canonical arm, so a code-eval arm added there would change what the
     battery runs. The baseline arm is the canonical ``off`` arm, reused, so the
     two sets share one vocabulary: ``EnumArmLabel`` over ``EnumContextFactor``.
 
-    Order: off, exemplar_only, tiered_pack.
+    Order: off, exemplar_only, tiered_pack, distractor.
     """
     return (
         arm_by_label(build_canonical_factor_matrix(), EnumArmLabel.OFF),
@@ -206,6 +206,13 @@ def build_code_eval_context_arms() -> tuple[ModelFactorArm, ...]:
                 "The delegation_payload_local tiers (code-eval arm, OMN-23629). "
                 "EXEMPLAR required; the other tiers optional (warn if absent)."
             ),
+        ),
+        ModelFactorArm(
+            label=EnumArmLabel.DISTRACTOR,
+            factors=(EnumContextFactor.EXEMPLAR,),
+            required_factors=(EnumContextFactor.EXEMPLAR,),
+            is_negative_control=True,
+            notes="Unrelated length-matched example, supplied by the frozen suite.",
         ),
     )
 

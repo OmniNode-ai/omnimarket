@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,15 @@ from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,
 )
-from omnimarket.models.model_merged_change_reading import ModelMcrChange, ModelMcrConfig
+from omnimarket.models.model_merged_change_reading import (
+    ModelMcrChange,
+    ModelMcrConfig,
+    ModelMcrRunRecord,
+)
 from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
+from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
+    load_overlay as load_dev_deploy_overlay,
+)
 from omnimarket.nodes.node_merged_change_reading_effect.handlers.handler_merged_change_reading_effect import (
     HandlerMergedChangeReadingEffect,
 )
@@ -37,6 +45,7 @@ from omnimarket.nodes.node_merged_change_reading_effect.handlers.schedule import
     load_schedule,
 )
 from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_change_reading_run import (
+    ModelMcrKubernetesRead,
     ModelMcrLogLabels,
     ModelMcrRunnerOverlay,
     ModelMcrRunRequest,
@@ -48,8 +57,12 @@ from omnimarket.nodes.node_merged_change_reading_effect.overlay import (
 from omnimarket.nodes.node_merged_change_reading_effect.sources.source_merged_change_reading import (
     SourceMergedChangeReading,
 )
+from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_kubernetes import (
+    pod_image_provenance,
+)
 from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_log import (
     SourceRuntimeFacts,
+    run_process,
 )
 from omnimarket.nodes.node_merged_running_count_effect.sources.source_deployed_provenance import (
     ModelProvenanceLabels,
@@ -119,6 +132,18 @@ def build_sources(
     recorded: tuple[str, ...] = ()
     if host_reads is not None:
         declared = rt["deployed_provenance"]
+        kubernetes = _kubernetes_read(environ)
+        document = None
+        if kubernetes is not None:
+            # A Kubernetes dev runtime has no container to exec into: the build is the one its pod's image names.
+            document = partial(
+                pod_image_provenance,
+                kubernetes,
+                host_reads.repo_refs,
+                registry,
+                declared["git_timeout_seconds"],
+                run_process,
+            )
         provenance = SourceDeployedProvenance(
             overlay=host_reads,
             labels=ModelProvenanceLabels(
@@ -129,6 +154,7 @@ def build_sources(
             environ=environ,
             home=registry,
             now=now,
+            document=document,
         )
         recorded = tuple(entry.repo for entry in host_reads.repo_refs)
         runtime = SourceRuntimeFacts(
@@ -137,6 +163,7 @@ def build_sources(
             unit_hosts=runners.unit_hosts,
             environ=environ,
             manifest_url=runners.manifest_url,
+            kubernetes=kubernetes,
         )
     return SourceMergedChangeReading(
         runners=runners,
@@ -145,6 +172,22 @@ def build_sources(
         runtime=runtime,
         labels=labels,
         home=registry,
+    )
+
+
+def _kubernetes_read(environ: Mapping[str, str]) -> ModelMcrKubernetesRead | None:
+    """The dev deployment read, from the dev deploy overlay's settings (the ready-edge sampler's); none when the overlay names no reader."""
+    try:
+        agent = load_dev_deploy_overlay(environ).deploy_agent
+    except NodeOverlayError:
+        return None
+    if not (agent.kubectl_command and agent.namespace and agent.deployment):
+        return None
+    return ModelMcrKubernetesRead(
+        kubectl_command=agent.kubectl_command,
+        namespace=agent.namespace,
+        deployment=agent.deployment,
+        timeout_seconds=agent.timeout_seconds,
     )
 
 
@@ -232,6 +275,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Resolve the supplied changes to merge SHAs without reading the runtime",
     )
+    ap.add_argument(
+        "--run-record",
+        action="store_true",
+        help="Print the build facts and the runtime's last output events for the supplied changes",
+    )
     ap.add_argument("--overlay", help="a YAML file holding a full ModelMcrConfig")
     args = ap.parse_args(arguments)
     if not args.change and not args.all_runners:
@@ -247,6 +295,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(
             json.dumps([change.model_dump(mode="json") for change in resolved]) + "\n"
         )
+        return 0
+
+    if args.run_record:
+        wanted = tuple(parse_change(c) for c in args.change)
+        facts, build_unread, _ = sources.read_build(wanted)
+        runtime = sources.read_runtime(())
+        record = ModelMcrRunRecord(
+            build_facts=facts,
+            build_unread=build_unread,
+            published=runtime.published,
+            published_unread="published" in runtime.unread,
+        )
+        sys.stdout.write(record.model_dump_json() + "\n")
         return 0
 
     config = (

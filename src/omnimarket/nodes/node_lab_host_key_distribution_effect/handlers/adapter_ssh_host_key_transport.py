@@ -81,6 +81,38 @@ printf '%s\n' "$line" >> "$file"
 printf 'added\n'
 """
 
+_ALIAS_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+# One managed block per alias, between its own begin and end lines at the top of ~/.ssh/config: ssh takes the first value it
+# finds for a keyword, so a block at the top wins over a hand-set ``Host`` entry of the same name further down. A changed block is
+# rewritten in place of its old text and everything outside the markers is kept. Standard input: apply, begin, end, then the block.
+_ENSURE_ALIAS_SCRIPT = r"""set -eu
+IFS= read -r apply
+IFS= read -r begin
+IFS= read -r end
+block=$(cat)
+file="$HOME/.ssh/config"
+current=""
+if [ -e "$file" ]; then
+    current=$(awk -v b="$begin" -v e="$end" '$0==b{f=1} f{print} $0==e{f=0}' "$file")
+fi
+if [ "$current" = "$block" ]; then printf 'present\n'; exit 0; fi
+if [ "$apply" != yes ]; then printf 'absent\n'; exit 0; fi
+umask 077
+mkdir -p -- "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+tmp=$(mktemp "$HOME/.ssh/config.onex.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n\n' "$block" > "$tmp"
+if [ -e "$file" ]; then
+    if [ ! -e "$file.bak-omn27502" ]; then cp -p -- "$file" "$file.bak-omn27502"; fi
+    awk -v b="$begin" -v e="$end" '$0==b{s=1} s{if($0==e){s=0;sb=1} next} sb&&$0==""{sb=0;next} {sb=0;print}' "$file" >> "$tmp"
+fi
+cat -- "$tmp" > "$file"
+chmod 600 "$file"
+printf 'added\n'
+"""
+
 
 class SshHostKeyTransport:
     """Send fixed scripts with all variable data on standard input."""
@@ -174,6 +206,30 @@ class SshHostKeyTransport:
             raise HostTransportError("key lines must be nonempty single lines")
         stdin = "\n".join((file.value, needle, line, "yes" if apply else "no", ""))
         output = self._run(host, _ENSURE_SCRIPT, stdin).strip()
+        try:
+            return EnumLineState(output)
+        except ValueError:
+            raise HostTransportError("invalid append result from transport") from None
+
+    def ensure_ssh_alias(
+        self,
+        host: ModelLabHostRow,
+        name: str,
+        body: str,
+        *,
+        apply: bool,
+    ) -> EnumLineState:
+        if _ALIAS_NAME.fullmatch(name) is None:
+            raise HostTransportError("invalid alias name")
+        if not body or any(char in body for char in "\r\0"):
+            raise HostTransportError("alias body must be nonempty text")
+        begin = f"# BEGIN onex lab host alias {name}"
+        end = f"# END onex lab host alias {name}"
+        if any(line in (begin, end) for line in body.split("\n")):
+            raise HostTransportError("alias body holds a marker line")
+        block = "\n".join((begin, body, end))
+        stdin = "\n".join(("yes" if apply else "no", begin, end, block, ""))
+        output = self._run(host, _ENSURE_ALIAS_SCRIPT, stdin).strip()
         try:
             return EnumLineState(output)
         except ValueError:

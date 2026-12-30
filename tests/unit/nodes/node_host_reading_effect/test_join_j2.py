@@ -56,7 +56,7 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import HostReading
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 SHA = "4c3985a451847571e2cebd06a6edf1940069946e"
 POOLED = ("h-a", "h-b")

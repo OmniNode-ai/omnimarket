@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27962"
+title: "The alarm unit on the dev host reads its hook event table from the lab k3s postgres, not a removed container"
+summary: >-
+  The silent-failure alarm unit declares the psql invocation of its hook-event read as a host-data install input
+  (request field or ONEX_ALARM_HOOK_EVENTS_PSQL), so the contract holds no host command literal.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27962-hook-events-host-input"
+    statement: >-
+      The hook-event read of the silent-failure alarm unit takes its psql invocation from a declared install input.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the silent-failure alarm unit's hook-event read names no host command literal in the omnimarket contract and takes the k3s postgres read as a declared host-data input from the overlay or settings store, and the public-repo hygiene gate passes on it -- falsifier: uv run pytest tests -q -k hook_events_command fails at the merge base, where the contract still holds the docker exec literal"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27962-hook-events-host-input"
+    description: >-
+      The focused tests hold that the contract's hook-event command has no docker or kubectl literal, takes the
+      psql invocation from the declared input, and refuses an install that sets none. They fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_alarm_config_omn22778.py -q --no-cov -p no:randomly -k hook_events_command"
+        cwd: "."
+  - id: "dod-omn27962-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the focused hook-event tests run through the lab work unit (hosted CI holds no
+      lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27962 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_alarm_config_omn22778.py -q --no-cov -p no:randomly -k hook_events_command"
+        cwd: "."

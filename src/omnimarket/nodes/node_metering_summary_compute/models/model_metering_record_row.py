@@ -33,9 +33,24 @@ METERING_COLUMNS = (
     "cost_usd",
     "cost_savings_usd",
 )
+#: OMN-27585: the columns that name a stored cost's price source. Only the shared
+#: lanes' Postgres read selects them (every row there has them, since 0018); a store
+#: that does not select them leaves a BYOK run's priced cost unnamed, as before.
+METERING_PRICE_SOURCE_COLUMNS = ("cost_tier_name", "cost_measurement_source")
 #: OMN-21264: read where the store has it. A local store written before the
 #: column existed holds no run handed back to its caller.
 METERING_CAUSE_COLUMN = "terminal_failure_cause"
+#: The columns the shared Postgres read selects beyond METERING_COLUMNS. OMN-27474 AC7:
+#: cost_tier_type among them (NOT NULL on every Postgres row), so the shared refresh reads
+#: a run's recorded tier type as migration 103's savings view does.
+METERING_SHARED_STORE_COLUMNS = (
+    METERING_CAUSE_COLUMN,
+    *METERING_PRICE_SOURCE_COLUMNS,
+    "cost_tier_type",
+)
+#: OMN-27474 AC2: the local read takes the same columns where the store has them, so a
+#: run on the free_local route reaches priced_spend with its route.
+METERING_LOCAL_OPTIONAL_COLUMNS = METERING_SHARED_STORE_COLUMNS
 RETURNED_TO_CALLER = "returned_to_caller"
 #: OMN-24615 AC1, AC5: the run's provider usage over its calls, where the reader
 #: has it. No call record (NULL) means its tokens are unknown, as usage-by-model-day
@@ -160,6 +175,9 @@ __all__ = [
     "METERING_CALLS_PRESENT",
     "METERING_CAUSE_COLUMN",
     "METERING_COLUMNS",
+    "METERING_LOCAL_OPTIONAL_COLUMNS",
+    "METERING_PRICE_SOURCE_COLUMNS",
+    "METERING_SHARED_STORE_COLUMNS",
     "METERING_USAGE_COLUMN",
     "RETURNED_TO_CALLER",
     "metering_events_select",

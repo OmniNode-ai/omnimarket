@@ -67,7 +67,7 @@ from omnimarket.nodes.node_floor_task_ticket_payload_compute.handlers.handler_fl
     HandlerFloorTaskTicketPayload,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
-    ACCOUNTS_UNREAD_PREFIX,
+    UNREAD_REFUSAL_PREFIXES,
 )
 
 #: The stop class (the andon registry's ``repository-without-lander``) whose refusal holds new lanes: landing is stuck.
@@ -110,7 +110,9 @@ class LiveFloorPool:
         unread = [
             f"{reading.name}: {reading.lane_admission_refusal}"
             for reading in snapshot.readings
-            if (reading.lane_admission_refusal or "").startswith(ACCOUNTS_UNREAD_PREFIX)
+            if (reading.lane_admission_refusal or "").startswith(
+                UNREAD_REFUSAL_PREFIXES
+            )
         ]
         if unread:
             raise FloorFillUnreadableError(f"pool-snapshot:{'; '.join(unread)}")

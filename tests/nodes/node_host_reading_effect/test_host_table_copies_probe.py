@@ -190,6 +190,7 @@ def test_golden_chain_copies_agree_appends_a_working_row_and_a_golden_event(
     assert written["verdict"] == "WORKING"
     assert written["outcome"] == "read"
     assert written["cells"] == {
+        "drill": "no",
         "copies": "3",
         "hosts": "2",
         "differing_hosts": "0",
@@ -616,3 +617,59 @@ def test_seam_a_real_drift_result_has_the_values_the_probe_maps() -> None:
         ("host-a", "target"),
     }
     assert result.differing_hosts == 1
+
+
+# -- the drill cell (OMN-23588) ----------------------------------------------------------------
+# The overlay of the hourly reading requires cells src=host-reading, probe=host-table-copies,
+# drill=no of the probe row; a reading with no drill cell is read as a missing row every hour.
+
+
+def test_the_reading_carries_a_drill_cell_no_by_default() -> None:
+    healthy = read_host_table_copies(
+        ScriptedCopies(TableWorld().source()), TABLE_HOST, lambda: RUN_AT
+    )
+    assert healthy.cells["drill"] == "no"
+
+    drifting_world = TableWorld()
+    drifting_world.break_change_a_cap()
+    drifting = read_host_table_copies(
+        ScriptedCopies(drifting_world.source()), TABLE_HOST, lambda: RUN_AT
+    )
+    assert drifting.cells["drill"] == "no"
+
+
+def test_the_reading_carries_drill_yes_when_the_settings_set_drill() -> None:
+    healthy = read_host_table_copies(
+        ScriptedCopies(TableWorld().source()), TABLE_HOST, lambda: RUN_AT, drill=True
+    )
+    assert healthy.cells["drill"] == "yes"
+
+    drifting_world = TableWorld()
+    drifting_world.break_change_a_cap()
+    drifting = read_host_table_copies(
+        ScriptedCopies(drifting_world.source()), TABLE_HOST, lambda: RUN_AT, drill=True
+    )
+    assert drifting.cells["drill"] == "yes"
+
+
+def test_an_unknown_reading_of_the_drift_node_still_carries_the_drill_cell() -> None:
+    reading = read_host_table_copies(
+        ScriptedCopies(
+            TableWorld().source(), overlay_error=NodeOverlayNotFoundError("none")
+        ),
+        TABLE_HOST,
+        lambda: RUN_AT,
+    )
+    assert reading.verdict is EnumReadingVerdict.UNKNOWN
+    assert reading.cells.get("drill") == "no"
+
+
+def test_the_handler_passes_the_settings_drill_flag_to_the_probe(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_host_reading_effect.overlay import (
+        ModelHostTableCopiesProbeSettings,
+    )
+
+    assert ModelHostTableCopiesProbeSettings(injected_fault="x").drill is False
+    assert ModelHostTableCopiesProbeSettings(injected_fault="x", drill=True).drill

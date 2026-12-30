@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The same per-host observation and installer boundary for local and remote drainers."""
 
+from datetime import datetime
 from typing import Protocol
 
 from omnimarket.models.silent_failure_alarm import (
@@ -23,6 +24,9 @@ class ProtocolAlarmLedger(Protocol):
 
     def read_rows(self, window_hours: int) -> str:
         """Return the ledger rows of the last ``window_hours`` hours, one row per line."""
+
+    def read_range(self, since: datetime, until: datetime, kind: str) -> str:
+        """Return the ``kind`` rows stamped from ``since`` to ``until`` (inclusive), at any age the store holds."""
 
     def append(self, row: str) -> tuple[bool, str]:
         """Append one row; return whether it was accepted and the reason it was or was not."""

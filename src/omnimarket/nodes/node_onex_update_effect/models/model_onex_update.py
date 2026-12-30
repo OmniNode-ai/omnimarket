@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Request, plan and result of node_onex_update_effect (OMN-25070)."""
+"""The result of node_onex_update_effect, and the plan that the onex TUI shows too (OMN-25070)."""
 
 from __future__ import annotations
 
@@ -8,34 +8,27 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.models.model_onex_update_plan import (
+    ModelOnexExactParts,
+    ModelOnexPinChange,
+    ModelOnexUpdatePlan,
+)
 from omnimarket.models.onex_update import EnumOnexUpdateStatus
+
+__all__ = [
+    "EnumOnexDashboardAfterUpdate",
+    "EnumOnexUpdateStatus",
+    "ModelOnexExactParts",
+    "ModelOnexPinChange",
+    "ModelOnexUpdatePlan",
+    "ModelOnexUpdateResult",
+]
 
 
 class EnumOnexDashboardAfterUpdate(StrEnum):
     NOT_RUNNING = "not_running"
     RESTARTED = "restarted"
     RESTART_FAILED = "restart_failed"
-
-
-class ModelOnexPinChange(BaseModel):
-    """One distribution the update moves."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    name: str
-    installed: str | None
-    target: str
-
-
-class ModelOnexUpdatePlan(BaseModel):
-    """The installed version, the target and what differs."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    status: EnumOnexUpdateStatus
-    installed: str
-    target: str
-    changes: tuple[ModelOnexPinChange, ...] = ()
 
 
 class ModelOnexUpdateResult(BaseModel):

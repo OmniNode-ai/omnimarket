@@ -11,8 +11,8 @@ live Linear anyway, found no credential and ended every contract that records cr
 * A contract with a ``requirements`` acceptance list verifies in the hosted run with no
   credential, builds no tracker, and says on its verdict that the comparison is delegated.
 * A contract that records no criteria is not marked delegated: there was nothing to delegate.
-* The local Done gate is not hosted: with no reader it reads through the project tracker, and
-  an unbuildable tracker (no credential in the key store) is still ``ticket_unavailable``.
+* The local Done gate is not hosted: with no reader it reads over the bus (OMN-21146), and a
+  bus that cannot answer is still ``ticket_unavailable``.
 * An injected reader is always used, hosted or not, so a trusted caller keeps the drift check.
 """
 
@@ -93,6 +93,16 @@ def test_a_contract_recording_no_criteria_is_not_marked_delegated(
 def test_the_local_done_gate_still_refuses_an_unreadable_ticket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker_builds: list[str]
 ) -> None:
+    opened: list[str] = []
+
+    def _no_bus(*, bus_lane: str, **_kwargs: Any) -> Any:
+        opened.append(bus_lane)
+        raise RuntimeError("broker login resolved to None")
+
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call.bus_ticket_call",
+        _no_bus,
+    )
     state = _run(
         tmp_path,
         monkeypatch,
@@ -103,9 +113,9 @@ def test_the_local_done_gate_still_refuses_an_unreadable_ticket(
     assert state.status is EnumDodVerifyStatus.UNRESOLVED
     assert state.unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
     assert state.criteria_delegated is False
-    # It asked the project tracker, through the verifier's own contract, and no credential
-    # reached the message.
-    assert set(tracker_builds) == {"node_dod_verify"}
+    # It asked over the bus, built no tracker, and no exception text reached the message.
+    assert set(opened) == {"dev"}
+    assert tracker_builds == []
     assert "resolved to None" not in (state.error_message or "")
 
 

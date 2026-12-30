@@ -28,10 +28,15 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.model_message_meta import MessageMeta
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
+    DelegationProjectionWriter,
+)
+from omnimarket.projection.snapshot_publisher import SnapshotPayloadTooLargeError
 
 pytestmark = pytest.mark.unit
 
@@ -43,8 +48,10 @@ WINDOW_MS = 60
 class _RuntimeHarness:
     """A runner fed through ``project_runtime_event``, its write instant and its view read slow."""
 
+    runner_type: type[DelegationProjectionRunner] = DelegationProjectionRunner
+
     def __init__(self, *, window_ms: int | None = WINDOW_MS) -> None:
-        runner: Any = DelegationProjectionRunner(publish_fn=AsyncMock())
+        runner: Any = self.runner_type(publish_fn=AsyncMock())
         if window_ms is not None:
             runner._coalescer.window_s = window_ms / 1000
         self.runner = runner
@@ -176,12 +183,194 @@ class TestTheErrorChain:
             await h.runner.close_runtime_resources()
 
 
-class TestAContractWithoutAWindowKeepsTheInlineRepublish:
+class _Store:
+    """The settings store, holding one record of the republish interval or none."""
+
+    def __init__(
+        self, interval_s: float | None = None, *, answers: bool = True
+    ) -> None:
+        self.interval_s = interval_s
+        self.answers = answers
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        self.asked.append(overlay_id)
+        if not self.answers:
+            raise ConnectionError("injected: the settings store is down")
+        if self.interval_s is None:
+            return None
+        return {"document": {"interval_seconds": self.interval_s}}
+
+
+def _declare(monkeypatch: pytest.MonkeyPatch, store: _Store) -> _Store:
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_: store,
+    )
+    return store
+
+
+async def _published_within(h: _RuntimeHarness, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while len(h.published) < h.views() and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return len(h.published) >= h.views()
+
+
+class TestTheIntervalComesFromTheSettingsStore:
     @pytest.mark.asyncio
-    async def test_no_declared_window_republishes_inside_the_delivery(self) -> None:
+    async def test_rows_inside_one_stored_interval_read_each_view_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = _declare(monkeypatch, _Store(0.4))
         h = _RuntimeHarness(window_ms=None)
-        h.runner._coalescer.window_s = None
-        held = await h.deliver(0)
-        assert held >= h.views() * AGGREGATE_READ_S * 0.9
-        assert len(h.published) == h.views()
-        assert h.runner._coalescer.enabled is False
+        try:
+            for offset in range(5):
+                await h.deliver(offset)
+            await asyncio.sleep(0.1)
+            assert h.reads == [], "a view was read before the stored interval ended"
+            assert await _published_within(h, 2.0), (
+                "the tenant's rows were not published by the end of the stored interval"
+            )
+            assert len(h.reads) == h.views()
+            assert store.asked == ["delegation_aggregate_republish"]
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_with_no_record_a_delivery_still_does_not_wait_and_publishes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _declare(monkeypatch, _Store(None))
+        h = _RuntimeHarness(window_ms=None)
+        try:
+            assert await h.deliver(0) < AGGREGATE_READ_S
+            assert await _published_within(h, 1.5)
+            assert h.runner._coalescer.window_s is None, "a missing record was kept"
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_a_store_that_does_not_answer_never_fails_a_delivery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = _declare(monkeypatch, _Store(answers=False))
+        h = _RuntimeHarness(window_ms=None)
+        try:
+            assert await h.deliver(0) < AGGREGATE_READ_S
+            assert await _published_within(h, 1.5)
+            # A failed read is not kept: the next interval asks again.
+            store.answers, store.interval_s = True, 0.05
+            h.published.clear()
+            await h.deliver(1)
+            assert await _published_within(h, 1.5)
+            assert len(store.asked) == 2
+        finally:
+            await h.runner.close_runtime_resources()
+
+    def test_the_contract_holds_no_interval(self) -> None:
+        runner: Any = DelegationProjectionRunner(publish_fn=AsyncMock())
+        assert "aggregate_republish" not in runner._contract
+        assert runner._coalescer.window_s is None
+
+
+class _Producer:
+    """The runner's Kafka producer: records the topics it sends, fails on request."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.fail_sends = 0
+
+    async def send_and_wait(self, topic: str, **kwargs: Any) -> None:
+        if self.fail_sends:
+            self.fail_sends -= 1
+            raise ConnectionError("injected: the broker did not answer")
+        self.sent.append(topic)
+
+
+class _PublishingHarness(_RuntimeHarness):
+    """The deployed writer's runner with its own publish, so the record bound applies."""
+
+    runner_type = DelegationProjectionWriter.runner_type
+
+    def __init__(self, *, oversize_index: int | None = None) -> None:
+        super().__init__(window_ms=30)
+        del self.runner.publish_snapshot_delta
+        self.producer = _Producer()
+        self.runner._producer = self.producer
+        exposures = self.runner._aggregate_exposures
+        self.oversize = (
+            None if oversize_index is None else exposures[oversize_index].topic
+        )
+        read = self.runner._db.execute
+
+        async def _execute(sql: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            rows = await read(sql, *args, **kwargs)
+            if not rows:
+                return rows
+            cells = "x" * 20_000 if args[0] == self.oversize else ""
+            return [{**rows[0], "snapshot_grain": args[0], "cells": cells}]
+
+        self.runner._db.execute = _execute
+
+
+class TestAViewTooBigToPublishIsNotReadAgainAndAgain:
+    @pytest.fixture(autouse=True)
+    def _small_record_bound(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", "10000")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("oversize_index", [0, -1])
+    async def test_each_view_is_read_once_per_write_and_the_others_publish(
+        self, oversize_index: int, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        h = _PublishingHarness(oversize_index=oversize_index)
+        try:
+            await h.deliver(0)
+            # Room for several retries of the pass, were the tenant kept dirty.
+            await asyncio.sleep(2 * h.views() * AGGREGATE_READ_S)
+            assert len(h.reads) == h.views(), "the views were read again with no write"
+            assert len(h.producer.sent) == h.views() - 1
+            assert not any(h.oversize in topic for topic in h.producer.sent)
+            assert h.oversize in caplog.text, "the view left out was not named"
+
+            # The view is not written off: the next write reads it again.
+            await h.deliver(1)
+            await asyncio.sleep(2 * h.views() * AGGREGATE_READ_S)
+            assert len(h.reads) == 2 * h.views()
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_a_publish_that_fails_for_now_is_still_retried(self) -> None:
+        h = _PublishingHarness()
+        h.producer.fail_sends = 1
+        try:
+            await h.deliver(0)
+            deadline = time.monotonic() + 5
+            while len(h.producer.sent) < h.views() and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            assert len(h.producer.sent) == h.views()
+        finally:
+            await h.runner.close_runtime_resources()
+
+    @pytest.mark.asyncio
+    async def test_a_row_too_big_to_publish_still_raises(self) -> None:
+        h = _PublishingHarness()
+        exposure = h.runner._row_exposures[0]
+        row = dict.fromkeys(exposure.key_columns, "k") | {"prompt_text": "x" * 20_000}
+        try:
+            with pytest.raises(SnapshotPayloadTooLargeError):
+                await h.runner.publish_snapshot_delta(
+                    exposure,
+                    op="upsert",
+                    row=row,
+                    source_event_id="e",
+                    source_topic="t",
+                    source_partition=0,
+                    source_offset=0,
+                    tenant_id=TENANT,
+                )
+        finally:
+            await h.runner.close_runtime_resources()

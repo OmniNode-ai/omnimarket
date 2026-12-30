@@ -31,6 +31,10 @@ from omnimarket.github_landing.github_landing_transport import (
     _read_window,
     step_second,
 )
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
@@ -986,9 +990,10 @@ def _pull(
     }
 
 
-def _pr_heads_exchange(limit: int) -> JsonExchange:
+def _pr_heads_exchange(limit: int, *, head: str = "") -> JsonExchange:
+    narrowed = f"&head={head}" if head else ""
     return JsonExchange(
-        get(f"{_BASE}/pulls?state=all&per_page={limit}"),
+        get(f"{_BASE}/pulls?state=all{narrowed}&per_page={limit}"),
         json_response(
             [
                 _pull(12, head=HEAD, ref="jonah/omn-1-open", state="open"),
@@ -1028,7 +1033,7 @@ def test_pr_heads_narrows_to_a_branch_or_a_head() -> None:
         _req(
             EnumGithubGatewayOperation.PR_HEADS, limit=50, branch="jonah/omn-1-merged"
         ),
-        [_pr_heads_exchange(50)],
+        [_pr_heads_exchange(50, head="OmniNode-ai%3Ajonah%2Fomn-1-merged")],
     )
     assert isinstance(by_branch, ModelPrHeadsResult)
     assert [pr.number for pr in by_branch.prs] == [11]
@@ -1201,7 +1206,11 @@ def test_cli_passes_check_name_to_the_commit_read(
         ]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport
@@ -1235,7 +1244,11 @@ def test_cli_passes_the_window_and_step_to_the_job_log_read(
         [_deploy_job(), _window_exchange(_JOB, log, start=0, length=2048)]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport

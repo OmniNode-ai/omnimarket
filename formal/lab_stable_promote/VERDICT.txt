@@ -1,0 +1,41 @@
+LabStablePromote design verdict (OMN-27239, task T2 of the lab rings plan, section 4.3)
+=====================================================================================
+Model: formal/lab_stable_promote/LabStablePromote.tla   Results: formal/lab_stable_promote/results/SUMMARY.txt
+Run: the tlc2.TLC command in README.txt, once per config (TLC, Temurin 21 JRE), -deadlock because finished
+and crashed actors are terminal on purpose.
+
+What it covers
+  interrupted promotion   Crash at any step of a promoter; the lease expires; the host watchdog reverts a
+                          flipping record; a later promoter or rollback acts only after that.
+  interrupted rollback    Crash after the quiesce, before the enable; the watchdog rolls forward to the
+                          verified prior pin.
+  stalled holder          Lease expiry for a live holder; the resumed holder's effects are refused by the
+                          host agent (record token and monotone host token).
+  rollback at quota       base_rollback_at_quota: quota used up (count = QuotaMax), rollback completes.
+
+Design result (both pass: TypeOK, OneConsumer, SettledConsistent, QuotaRespected, TokenMonotone, Settles)
+  base, base_rollback_at_quota
+
+Mutants (each knob removed must violate the one property it protects)
+  M1_no_fence        host agent accepts a stale holder's effect        -> OneConsumer violated
+  M2_no_watchdog     nothing reverts a record left in flipping         -> Settles violated
+  M3_no_quiesce      candidate consumers start before the old stop     -> OneConsumer violated
+  M4_no_rollforward  nothing completes a rollback left in rolling      -> Settles violated
+
+Witnesses (each invariant must be violated, so the passing runs are not vacuous)
+  wit_promoted, wit_restored, wit_stale_refused, wit_watchdog_used, wit_rolled_back_at_quota
+
+Requirements the building lane (node_lab_stable_promote_effect) must meet
+  R1 every host effect (write record, quiesce, enable, commit, restore) carries the fencing token and is
+     refused when the record was written by another token or the token is below the highest accepted.
+  R2 the previous build's consumers stop before the candidate's start (never both).
+  R3 a record left in flipping or rolling is closed by the host watchdog, not an operator.
+  R4 a promotion needs the quota and the lock; rollback needs only the lock and a verified prior pin.
+  R5 a refused stale actor stops and changes nothing.
+
+Reviewer's verdict
+  Author verdict (lane q-ringt2-0230c, model sonnet): design APPROVED for the safety and settle properties
+  above under the stated abstractions. An independent reviewer's verdict is PENDING and must be added
+  below before the T2 ticket is called ready; this file does not claim it.
+  Independent review: pending
+Not covered: smoke operations, migrations (T2 AC8), multi host rollout (T5), the quota window, real time.

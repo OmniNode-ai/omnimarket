@@ -72,6 +72,12 @@ def resolve_repo(
         return aliases[lowered]
     if raw in clones:
         return raw
+    # A hyphen and an underscore spell one repository: a clone directory is
+    # `sample-repo-name` where a ledger row says `sample_repo_name`.
+    underscored = lowered.replace("-", "_")
+    for name in clones:
+        if name.lower().replace("-", "_") == underscored:
+            return name
     return None
 
 

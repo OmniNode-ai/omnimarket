@@ -15,7 +15,10 @@ description: Reads an installed compaction out of a session transcript. The newe
   compact_boundary record and every record after it are returned exactly as the
   harness wrote them, so the content capture journals them unmodified. A boundary
   quoted inside a tool result is not one. PostCompact can fire before the harness
-  has flushed the transcript, so the read polls briefly. The onex plugin's
+  has flushed the transcript, so the compact read polls briefly. The precompact
+  mode instead reads the whole transcript once, without a tail bound or polling,
+  returning the newest boundary and every record after it, or every record from
+  the first when there is none. The onex plugin's
   hook_content_capture.py loads the handler module by file path, because a
   per-tool-call hook cannot pay a package import or a bus round-trip; the module
   level imports the standard library only.
@@ -49,6 +52,11 @@ event_bus:
   - onex.evt.omnimarket.compact-package-read-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.compact-package-read-start.v1
+  # Runs when a session compacts, never on a timer (OMN-26490).
+  on_demand:
+    command: the onex plugin's hook_content_capture.py --kind compact, run at
+      PostCompact, which loads this node's handler by file path
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.compact-package-read-completed.v1
 metadata:
@@ -70,14 +78,23 @@ inputs:
     type: number
     required: false
     description: Seconds between reads.
+  mode:
+    type: string
+    required: false
+    description: 'Read mode: "compact" (default) searches the tail for the newest
+      boundary, polling briefly; "precompact" reads the whole transcript and
+      returns the newest boundary and every record after it, or every record
+      from the first when there is none, without polling.'
 outputs:
   found:
     type: boolean
-    description: True when the tail holds a compact_boundary record.
+    description: 'True when a package was read. In compact mode the tail holds a
+      compact_boundary record; in precompact mode the transcript holds any record.'
   package:
     type: string
     description: The newest boundary line and every line after it, verbatim, each
-      ending in a newline; empty when none was found.
+      ending in a newline; in precompact mode, every record from the first when
+      there is no boundary; empty when none was found.
   detail:
     type: string
     description: What was found, or why nothing was.

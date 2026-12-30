@@ -1,15 +1,20 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Check a read request and ask the agent message node for the messages."""
+"""Check a read request, ask the agent message node for the messages, and fold retracts and upvotes into the answer."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from omnimarket.enums.enum_agent_message_kind import TARGETED_KINDS
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
+    READ_WINDOW,
     check_recipient,
+    kind_names,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
+    EnumAgentMessageKind,
+    ModelAgentMessage,
     ModelAgentMessageQuery,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
@@ -41,8 +46,34 @@ def parse_since(raw: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def fold_references(
+    messages: tuple[ModelAgentMessage, ...],
+) -> tuple[frozenset[str], dict[str, int]]:
+    """The ids of retracted messages and the vote count per message id.
+
+    A retract counts only when its sender is the sender of the message it names, so a forged retract on the topic
+    changes nothing. An upvote counts once per sender per message; a retract or upvote naming a message not in
+    ``messages`` is ignored.
+    """
+    originals = {m.message_id: m for m in messages if m.kind not in TARGETED_KINDS}
+    retracted = {
+        m.target_message_id
+        for m in messages
+        if m.kind is EnumAgentMessageKind.RETRACT
+        and m.target_message_id in originals
+        and originals[m.target_message_id].sender == m.sender
+    }
+    voters: dict[str, set[str]] = {}
+    for m in messages:
+        if m.kind is EnumAgentMessageKind.UPVOTE and m.target_message_id in originals:
+            voters.setdefault(m.target_message_id, set()).add(m.sender)
+    return frozenset(t for t in retracted if t), {
+        target: len(senders) for target, senders in voters.items()
+    }
+
+
 class HandlerAgentMessageRead:
-    """Read the messages addressed to one recipient, oldest first."""
+    """Read the messages addressed to one recipient, oldest first, with vote counts and retracted ones hidden."""
 
     def __init__(self, node: ProtocolAgentMessageNode) -> None:
         self._node = node
@@ -56,16 +87,37 @@ class HandlerAgentMessageRead:
                 EnumAgentMessageRefusal.BAD_LIMIT,
                 f"--limit is between 1 and {_MAX_LIMIT}; got {request.limit}",
             )
+        kind: EnumAgentMessageKind | None = None
+        raw_kind = (request.kind or "").strip()
+        if raw_kind:
+            try:
+                kind = EnumAgentMessageKind(raw_kind)
+            except ValueError:
+                raise AgentMessageRefusalError(
+                    EnumAgentMessageRefusal.UNKNOWN_KIND,
+                    f"{request.kind!r} is not a kind; one of {kind_names()}",
+                ) from None
         thread = (request.thread or "").strip() or None
         since = parse_since(request.since) if request.since else None
+        # The node's answer is cut by count, so ask for its whole window: a vote or retract past the cut would be lost.
         report = self._node.read(
-            ModelAgentMessageQuery(
-                to=to, thread=thread, since=since, limit=request.limit
-            )
+            ModelAgentMessageQuery(to=to, thread=thread, since=since, limit=READ_WINDOW)
         )
         ordered = tuple(sorted(report.messages, key=lambda m: m.sent_at))
+        retracted, votes = fold_references(ordered)
+        shown = tuple(
+            m
+            for m in ordered
+            if (m.kind is kind if kind is not None else m.kind not in TARGETED_KINDS)
+            and m.message_id not in retracted
+        )
+        kept = shown[-request.limit :]
         return ModelAgentMessageReadResult(
-            messages=ordered[-request.limit :],
+            messages=kept,
+            votes={
+                m.message_id: votes[m.message_id] for m in kept if m.message_id in votes
+            },
+            retracted=len(retracted),
             unverified=report.unverified,
             rejections=report.rejections,
         )

@@ -33,7 +33,7 @@ import stat
 import tempfile
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -46,9 +46,6 @@ from omnibase_infra.handlers.handler_workspace_config_root_resolve import (
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.handlers.model_failure_words import plain_failure
-from omnimarket.handlers.routing.byok_provider_backends import (
-    customer_provider_catalogue,
-)
 from omnimarket.nodes.node_onex_setup_effect.models import (
     ModelOnexSetupFailure,
     ModelOnexSetupReceipt,
@@ -68,10 +65,12 @@ SETUP_STEPS: tuple[str, ...] = (
     "runtime_config",
     "model",
 )
-#: Hosted choices come from the canonical provider registry. A Local Model is an
-#: endpoint-only setup mode (any model server, by URL); it provisions no software.
+#: The ten providers the onex TUI's /config offers (operator 2026-12-17, YES
+#: PROVIDERS-10-A): setup takes exactly these, as ``onex models add`` does. A
+#: Local Provider is an endpoint-only setup mode (a server you run, by URL); it
+#: provisions no software.
 SETUP_PROVIDERS: tuple[str, ...] = tuple(
-    dict.fromkeys((*customer_provider_catalogue(), "local"))
+    p.provider for p in setup_provider_traits().offered()
 )
 #: Providers setup refuses, each with its problem and the way to reach it instead.
 REFUSED_PROVIDERS: dict[str, tuple[str, str]] = {}
@@ -235,6 +234,29 @@ def _refuse(
             retry=retry_command(request.workspace, request.install_path, retry_with),
         ),
     )
+
+
+def of_the_ten(
+    names: Iterable[str], refusal: str = "setup_provider_outside"
+) -> tuple[str, ...]:
+    """``names`` as onex stores them. The first one setup does not offer ends the
+    command (OMN-27629, OMN-26688 AC7) with the sentence called ``refusal``: call it
+    before a key is read."""
+    from omnimarket.handlers.model_provider_labels import _ALIASES, SHOWN_ADDABLE
+
+    typed = [name.strip().lower() for name in names]
+    named = tuple(_ALIASES.get(name, name) for name in typed)
+    outside = next((n for n in named if n and n not in SETUP_PROVIDERS), None)
+    if outside is not None:
+        from omnimarket.handlers import cli_failure
+
+        cli_failure.fail(
+            refusal,
+            command="setup",
+            provider=outside,
+            providers=", ".join(SHOWN_ADDABLE),
+        )
+    return named
 
 
 def refused_before_any_step(
@@ -791,6 +813,7 @@ __all__ = [
     "HandlerOnexSetup",
     "StepFailedError",
     "discard_key",
+    "of_the_ten",
     "park_key",
     "prove_model",
     "recorded_state",

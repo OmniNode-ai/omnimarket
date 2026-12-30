@@ -156,6 +156,11 @@ def bus_appender(
     return append
 
 
+def process_environment() -> dict[str, str]:
+    """A copy of the process environment, for a scenario entry point to hand to its wiring."""
+    return dict(os.environ)  # ONEX_FLAG_EXEMPT
+
+
 def write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")

@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         "closed_complete": sum(1 for r in result.closed if r.complete),
         "closed_kept": sum(1 for r in result.closed if not r.complete),
         "skipped_live": list(result.skipped_live),
+        "receipts_lost": len(result.receipts_lost),
         "read_only": result.read_only,
     }
     line = json.dumps(reading, sort_keys=True)

@@ -17,6 +17,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 )
 
 from omnimarket.cli import cli_code_edit
+from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
 
@@ -43,11 +44,7 @@ def _tree(tmp_path: Path) -> Path:
 def _scripted(state: Path, replies: list[dict[str, object]], seen: list[list[str]]):  # type: ignore[no-untyped-def]
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
-        run_id = str(uuid.uuid4())
-        run_dir = state / "runs" / run_id
-        run_dir.mkdir(parents=True)
-        (run_dir / "result.txt").write_text(json.dumps(replies[len(seen) - 1]))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(state, argv, json.dumps(replies[len(seen) - 1]))
 
     return runner
 
@@ -427,3 +424,47 @@ def test_run_refuses_a_file_list_that_leaves_the_worktree(tmp_path: Path) -> Non
     )
     assert result.exit_code == 1
     assert "invalid request" in result.output
+
+
+def test_a_receipt_without_a_graded_response_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree(tmp_path)
+    task = tmp_path / "task.md"
+    task.write_text("set VALUE to 1")
+    state = tmp_path / "state"
+    reply = {
+        "actions": [
+            {"tool": "edit", "path": "src/m.py", "search": "= 0", "replace": "= 1"}
+        ]
+    }
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        return write_run(state, argv, json.dumps(reply), graded_response=False)
+
+    monkeypatch.setattr(cli_code_edit, "delegate_runner", lambda: runner)
+    result = CliRunner().invoke(
+        cli_code_edit.code_edit_group,
+        [
+            "run",
+            "--worktree",
+            str(tree),
+            "--task-file",
+            str(task),
+            "--writable",
+            "src/*.py",
+            "--check",
+            "value=grep -q 'VALUE = 1' src/m.py",
+            "--state-root",
+            str(state),
+            "--onex",
+            "/bin/onex",
+            "--max-turns",
+            "1",
+        ],
+    )
+    assert result.exit_code == 3, result.output
+    assert (tree / "src" / "m.py").read_text() == "VALUE = 0\n"
+    line = json.loads(result.output.strip().splitlines()[-1])
+    loop = state / "runs" / line["loop_run_id"] / "loop_receipt.json"
+    assert "the receipt has no graded response" in loop.read_text()

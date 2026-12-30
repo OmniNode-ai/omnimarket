@@ -72,13 +72,21 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         for r in handler.requests
     ] == [
         ("h-test", ("lane_results",), False, True),
+        ("h-test", ("runner_work",), False, True),
         ("h-test", ("pre_commit_store",), False, True),
         ("h-test", ("uv_cache",), False, True),
+        ("h-test", ("superseded_cache",), False, True),
     ]
     line = _line(capsys)
     assert line["status"] == "ok"
     assert line["host"] == "h-test"
-    assert line["classes"] == ["lane_results", "pre_commit_store", "uv_cache"]
+    assert line["classes"] == [
+        "lane_results",
+        "runner_work",
+        "pre_commit_store",
+        "uv_cache",
+        "superseded_cache",
+    ]
 
 
 def test_the_cheapest_largest_gain_class_runs_first_and_each_class_has_its_own_budget(
@@ -113,8 +121,10 @@ def test_a_class_that_fails_does_not_stop_the_classes_after_it(
     assert main([], handler=_as_handler(handler)) == 3
     assert [r.classes for r in handler.requests] == [
         ("lane_results",),
+        ("runner_work",),
         ("pre_commit_store",),
         ("uv_cache",),
+        ("superseded_cache",),
     ]
     line = _line(capsys)
     assert line["errors"] == ["lane-runs: time budget spent"]
@@ -211,7 +221,8 @@ def test_an_unreadable_overlay_is_a_refusal_exit_2_without_a_traceback(
     monkeypatch.setenv("ONEX_HOST_RETENTION_OVERLAY", str(tmp_path / "absent.yaml"))
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
     assert main([]) == 2
-    line = _line(capsys)
+    # The pass's line comes first; the folder read's own line follows it.
+    line = json.loads(capsys.readouterr().out.splitlines()[0])
     assert line["status"] == "refused"
     assert "unreadable" in str(line["refusals"])
 

@@ -9,7 +9,8 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * a fresh process read before removal finds no working directory, command, environment or open file
   that holds it,
 * nothing under it has a modification or change time inside the retention window,
-* it contains no declared lock name or kernel-locked inode, and
+* its own name is no declared lock name and it contains no kernel-locked inode (a lock name inside it is not a
+  lock, OMN-26097), and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there.
 
 The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
@@ -24,6 +25,7 @@ Retention requires a readable process and kernel lock table.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fnmatch
 import os
 import re
@@ -291,6 +293,15 @@ def validate_declarations(
     return patterns
 
 
+class ScanBudgetSpentError(OSError):
+    """A tree walk stopped because the time it was allowed ran out; nothing under the tree was judged."""
+
+
+def _check_deadline(deadline: Callable[[], bool] | None, path: object) -> None:
+    if deadline is not None and deadline():
+        raise ScanBudgetSpentError(errno.ETIMEDOUT, "time budget spent", str(path))
+
+
 @dataclass
 class _Scan:
     newest: float
@@ -304,10 +315,15 @@ def _scan(
     stop_after: float,
     locks: frozenset[tuple[int, int]] = frozenset(),
     lock_patterns: tuple[re.Pattern[str], ...] = (),
+    spent: Callable[[], bool] | None = None,
 ) -> _Scan:
     """The newest of the times that apply anywhere under ``path`` (symlinks not followed), read until it
     passes ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside;
-    ``locked`` when any inode under it holds a kernel lock or a name matches a lock pattern."""
+    ``locked`` when any inode under it holds a kernel lock, or when the entry's own name matches a lock pattern.
+
+    A lock name is matched on the entry itself only, never on a file inside it (OMN-26097): a repository copy left in
+    an ended lane's temp folder holds a ``uv.lock`` that is no lock, and matching it kept every such folder forever.
+    A file inside that a live process holds is still found through the kernel lock table."""
     try:
         info = path.lstat()
     except OSError:
@@ -320,6 +336,7 @@ def _scan(
     stack = [path] if stat.S_ISDIR(info.st_mode) else []
     while stack and newest < stop_after:
         directory = stack.pop()
+        _check_deadline(spent, directory)
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -333,9 +350,7 @@ def _scan(
                     newest = max(newest, child.st_mtime, child.st_ctime)
                     if child.st_dev != root_device or _is_special(child.st_mode):
                         special = True
-                    if (child.st_dev, child.st_ino) in locks or any(
-                        p.fullmatch(entry.name) for p in lock_patterns
-                    ):
+                    if (child.st_dev, child.st_ino) in locks:
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append(Path(entry.path))
@@ -353,24 +368,41 @@ def _is_special(mode: int) -> bool:
     )
 
 
-def tree_bytes(path: Path) -> int:
-    """Allocated bytes under ``path``, each inode once, symlinks not followed (as ``du -s``)."""
+def tree_bytes(path: Path, spent: Callable[[], bool] | None = None) -> int:
+    """Allocated bytes under ``path``, each inode once, symlinks not followed (as ``du -s``).
+
+    Only an inode with more than one link is remembered, so a tree of millions of files holds no per-file set.
+    ``spent`` is asked once per folder; true raises ``ScanBudgetSpentError``.
+    """
     seen: set[tuple[int, int]] = set()
     total = 0
-    stack = [path]
+    try:
+        info = path.lstat()
+    except OSError:
+        return 0
+    total += info.st_blocks * 512
+    seen.add((info.st_dev, info.st_ino))
+    stack = [str(path)] if stat.S_ISDIR(info.st_mode) else []
     while stack:
-        current = stack.pop()
+        directory = stack.pop()
+        _check_deadline(spent, directory)
         try:
-            info = current.lstat()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        child = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if child.st_nlink > 1 and not stat.S_ISDIR(child.st_mode):
+                        key = (child.st_dev, child.st_ino)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                    total += child.st_blocks * 512
+                    if stat.S_ISDIR(child.st_mode):
+                        stack.append(entry.path)
         except OSError:
             continue
-        key = (info.st_dev, info.st_ino)
-        if key not in seen:
-            seen.add(key)
-            total += info.st_blocks * 512
-        if stat.S_ISDIR(info.st_mode):
-            with contextlib.suppress(OSError):
-                stack.extend(current.iterdir())
     return total
 
 
@@ -435,6 +467,15 @@ def _remove(path: Path, uid: int) -> None:
     except PermissionError:
         _make_owned_directories_writable(path, uid)
         shutil.rmtree(path)
+
+
+def _holds_foreign(path: Path, uid: int) -> bool:
+    """True when something under ``path`` belongs to another user, so this one cannot empty it."""
+    return any(
+        os.lstat(os.path.join(folder, name)).st_uid != uid
+        for folder, folders, files in os.walk(path)
+        for name in (*folders, *files)
+    )
 
 
 # ------------------------------------------------------------------------------------------ passes
@@ -515,6 +556,10 @@ def _pass_root(
             try:
                 _remove(entry, uid)
             except OSError as exc:
+                if isinstance(exc, PermissionError) and _holds_foreign(entry, uid):
+                    # A test ran a tool as root and left its files here. They are not this user's to remove (OMN-28189).
+                    out["kept"] += 1
+                    continue
                 out["errors"].append(f"{entry}: {type(exc).__name__}"[:300])
                 if os.path.lexists(entry):
                     continue

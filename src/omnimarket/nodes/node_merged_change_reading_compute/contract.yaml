@@ -36,6 +36,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: node_merged_change_reading_effect reads the sources and calls HandlerMergedChangeReading.handle with this contract's config block.
+  on_demand:
+    command: node_merged_change_reading_effect builds HandlerMergedChangeReading in process and calls handle with the runtime facts it read and this contract's config block
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

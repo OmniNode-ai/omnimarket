@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Approved-folder write guard (OMN-27167, operator ruling 2026-12-10T14:20:16Z). Answers allow or refuse, with a plain
+# reason, for one agent file-write path. The approved folders are a setting read from the settings store, never a list in code.
+name: node_approved_folder_write_guard_compute
+contract_name: node_approved_folder_write_guard_compute
+node_name: node_approved_folder_write_guard_compute
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Refuses an agent file write whose resolved path sits outside every approved folder, naming the reason. The approved
+  folders are the approved_folders setting of the agent-write-guard folder of the settings store; an unreadable setting refuses.
+input_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardRequest
+output_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: check_write_path
+      handler:
+        name: HandlerWritePathGuard
+        module: omnimarket.nodes.node_approved_folder_write_guard_compute.handlers.handler_write_path_guard
+# HandlerWritePathGuard defaults its folder settings to the settings store; the plugin hook also runs it through the node's own CLI.
+descriptor:
+  runtime_profiles: [main]
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+settings:
+  folder: agent-write-guard
+  names: [approved_folders]
+terminal_event: onex.evt.omnimarket.write-path-checked.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.write-path-check-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.write-path-check-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.write-path-checked.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.write-path-checked.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.write-path-check-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.write-path-check-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.write-path-checked.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.write-path-checked.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  related_tickets: [OMN-27167]

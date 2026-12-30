@@ -101,8 +101,6 @@ def _runtime(
         registry=directory,
         signing_keys=directory,
         login_principal=lambda: login,
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
     )
     opened = bus_runtime(
         BusSettings(bus="inmemory"),

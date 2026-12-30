@@ -16,6 +16,15 @@ from rich.text import Text
 
 from omnimarket.handlers.routing.openrouter_routers import FREE_ROUTER
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
+_DOT = tui_design().glyphs.dot_on
+_DOT_AND_SPACE = f"{_DOT} "
+#: The ellipsis between a key's start and its last four characters.
+_GAP = tui_design().drawing.ellipsis
+_BETWEEN = tui_design().footer.separator
 
 Say = Callable[..., str]
 Style = Callable[[str], str]
@@ -106,12 +115,12 @@ def why(reason: str | None, hosted: bool, say: Say) -> str | None:
 def model_state(model: GivenModel) -> tuple[str, str, str]:
     """A model's dot, the words key of its status and its colour."""
     if model.status == "ready":
-        return ("\u25cf", "config_ready", "success")
+        return (_DOT, "config_ready", "success")
     if model.status == "failed":
         if _cause(model.reason) == "key":
-            return ("\u25cf", "config_key_refused", "error")
-        return ("\u25cf", "config_not_working", "error")
-    return ("\u25cf", "config_not_tested", "warning")
+            return (_DOT, "config_key_refused", "error")
+        return (_DOT, "config_not_working", "error")
+    return (_DOT, "config_not_tested", "warning")
 
 
 def provider_state(models: Sequence[GivenModel], say: Say) -> tuple[str, str]:
@@ -152,10 +161,6 @@ _WIDTH = 50
 _LABEL = 12
 
 
-#: The ellipsis between a key's start and its last four characters.
-_GAP = "\u2026"
-
-
 def key_hint(value: str) -> str:
     """A key as the Details panel may show it: its start up to the last dash
     in its first ten characters, and its last four (``sk-or-v1-\u2026a1b2``);
@@ -192,6 +197,34 @@ async def read_keys(
         if value:
             hints[provider] = key_hint(value)
     return store.source is EnumSecretSource.LOCAL_STORE, hints
+
+
+def found_details(
+    name: str,
+    address: str,
+    models: Sequence[str],
+    *,
+    say: Say,
+    style: Style,
+    width: int = _WIDTH,
+) -> Text:
+    """The Details of a model server that answers on this computer, before a model is
+    added from it (AC190): what it is, its address and the models it has."""
+    text = Text()
+
+    def said(words: str, role: str) -> None:
+        text.append(words + "\n", style=style(role))
+
+    about = say("config_here_about" if models else "config_here_empty", server=name)
+    said("\n".join(textwrap.wrap(about, width=width)) + "\n", "foreground")
+    text.append(say("config_address").ljust(_LABEL), style=style("muted"))
+    said(address, "foreground")
+    if models:
+        said("\n" + say("config_models_title"), "muted")
+    for model in models:
+        said("\n".join(id_lines(model, width)), "foreground")
+    text.rstrip()
+    return text
 
 
 def details(
@@ -246,7 +279,7 @@ def details(
         text.rstrip()
         return text
     word, role = provider_state(models, say)
-    line(("\u25cf ", role), (word, role))
+    line((_DOT_AND_SPACE, role), (word, role))
     names = titles(models)
     failing = [
         (name, model)
@@ -299,7 +332,7 @@ def details(
                 "config_router_free" if model.name == FREE_ROUTER else "config_router"
             )
             if model.answered_by:
-                said += " \u00b7 " + say(
+                said += _BETWEEN + say(
                     "config_router_answered", model=model.answered_by
                 )
             wrapped(said, 2, "muted")

@@ -15,7 +15,9 @@ Layout under the store directory (``ONEX_OPERATOR_CAPTURE_DIR``, else
   so a redelivered record is taken in once;
 * ``replies/<session>.json``: the session's last few assistant replies with the time each was
   taken in, so a prompt is joined to the reply it answered (OMN-19513);
-* ``captures.jsonl``: one record per processed prompt (text, classification, rows written);
+* ``captures.jsonl``: a projection derived from ledger rows (raw and classified), never a source;
+* ``dead-letter/``: inbox records whose append failed ``dead_letter_after_attempts`` times;
+* ``machine.jsonl``: machine injections taken out of the inbox;
 * ``pushed.json``: which overdue asks were pushed on which day;
 * ``lock``: the fcntl lock one worker holds while it processes the inbox.
 """
@@ -34,6 +36,22 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from omnimarket.handlers.operator_capture_raw_rows import (
+    STAMP_FORMAT,
+    build_raw_rows,
+    read_captures,
+)
+from omnimarket.models.operator_capture import (
+    ModelCaptureProcessRequest,
+    ModelCapturesReadRequest,
+    ModelRawRowsRequest,
+    ModelUtterance,
+    ModelUtteranceClassification,
+)
+from omnimarket.nodes.node_operator_capture_effect.handlers.capture_ports import (
+    LedgerAppender,
+)
 
 STORE_ENV = "ONEX_OPERATOR_CAPTURE_DIR"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -123,8 +141,13 @@ def ingest(
         "origin_event": origin_event,
         "transcript_path": transcript_path,
         "digest": digest,
+        "prompt_id": prompt_id,
     }
-    path = root / "inbox" / f"{stamp}-{os.getpid()}-{secrets.token_hex(3)}.json"
+    # Same-second prompts sort by prompt id, the order the projection derived from ledger rows uses.
+    tiebreak = _SAFE.sub("_", prompt_id or digest)
+    path = (
+        root / "inbox" / f"{stamp}-{tiebreak}-{os.getpid()}-{secrets.token_hex(3)}.json"
+    )
     _atomic_write(path, json.dumps(record, ensure_ascii=False))
     _append_line(root / "sessions" / f"{_SAFE.sub('_', session_id)}.digests", digest)
     return path
@@ -187,9 +210,176 @@ def rewrite_pending(path: Path, record: Mapping[str, Any]) -> None:
     _atomic_write(path, json.dumps(dict(record), ensure_ascii=False, default=str))
 
 
-def record_capture(root: Path, record: Mapping[str, Any]) -> None:
+def record_machine(root: Path, record: Mapping[str, Any]) -> None:
+    """A machine injection, kept apart: ``captures.jsonl`` holds only what ledger rows hold."""
     _append_line(
-        root / "captures.jsonl", json.dumps(record, ensure_ascii=False, default=str)
+        root / "machine.jsonl", json.dumps(record, ensure_ascii=False, default=str)
+    )
+
+
+def _classification_from_rows(rows: list[dict[str, str]]) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    classifier = "heuristic"
+    for cells in rows:
+        classifier = cells.get("classifier", classifier).split(":")[0]
+        if "item" not in cells or "kind" not in cells:
+            continue
+        items.append(
+            {
+                "item_id": cells["item"],
+                "kind": cells["kind"],
+                "quote": cells["words"],
+                "subject": cells.get("subject", ""),
+                "confidence": float(cells.get("confidence", "0") or 0),
+            }
+        )
+    return {"origin": "human", "classifier": classifier, "items": items}
+
+
+def derive_captures(rows: tuple[str, ...]) -> list[str]:
+    """The ``captures.jsonl`` lines, a function of ledger rows alone (OMN-27481, RC.3)."""
+    captures = read_captures(
+        ModelCapturesReadRequest(rows=rows, since=datetime.min.replace(tzinfo=UTC))
+    ).captures
+    classified: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        cells = row.split(" | ")
+        if len(cells) < 4 or cells[1] != "STATUS" or "kind=raw" in cells:
+            continue
+        parsed: dict[str, str] = {}
+        for cell in cells[2:-1]:
+            key, _, value = cell.partition("=")
+            parsed[key] = value
+        last = cells[-1]
+        if (
+            parsed.get("lane") == "operator-capture"
+            and "capture" in parsed
+            and last.startswith('"')
+        ):
+            parsed["words"] = last.strip('"')
+            classified.setdefault(parsed["capture"], []).append(parsed)
+    return [
+        json.dumps(
+            {
+                "capture_id": c.capture_id,
+                "prompt_id": c.prompt_id,
+                "session_id": c.session_id,
+                "source": c.source,
+                "received_at": c.said.isoformat(),
+                "text": c.text,
+                "status": "recorded",
+                "complete": c.complete,
+                "classification": _classification_from_rows(
+                    classified.get(c.capture_id, [])
+                ),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        for c in captures
+    ]
+
+
+def rebuild_captures(root: Path, rows: tuple[str, ...]) -> None:
+    """Write ``captures.jsonl`` again from ledger rows; deleting the file loses nothing."""
+    lines = derive_captures(rows)
+    _atomic_write(root / "captures.jsonl", "".join(f"{line}\n" for line in lines))
+
+
+def _projection_order(line: str) -> tuple[str, str]:
+    """The key ``derive_captures`` orders lines by: when it was said, then the prompt id."""
+    try:
+        record = json.loads(line)
+        return str(record["received_at"]), str(record.get("prompt_id", ""))
+    except (ValueError, KeyError, TypeError):
+        return "", ""
+
+
+def record_capture(root: Path, rows: tuple[str, ...]) -> None:
+    """Add the lines the ``rows`` of one just-appended prompt derive to ``captures.jsonl``.
+
+    A prompt whose append was retried lands after later ones, so its line is put where a
+    re-derive would put it, not at the end.
+    """
+    path = root / "captures.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except FileNotFoundError:
+        lines = []
+    lines = [line for line in lines if line]
+    for line in derive_captures(rows):
+        key = _projection_order(line)
+        at = len(lines)
+        while at and _projection_order(lines[at - 1]) > key:
+            at -= 1
+        lines.insert(at, line)
+    _atomic_write(path, "".join(f"{line}\n" for line in lines))
+
+
+def raw_rows(
+    request: ModelCaptureProcessRequest,
+    utterance: ModelUtterance,
+    prompt_id: str,
+    stamp: datetime,
+) -> tuple[str, ...]:
+    """The raw ledger rows of one prompt; a record with no prompt id uses its capture id."""
+    return build_raw_rows(
+        ModelRawRowsRequest(
+            utterance=utterance,
+            prompt_id=prompt_id or utterance.capture_id,
+            stamp=stamp,
+            row_cap_chars=request.row_cap_chars,
+        )
+    ).rows
+
+
+def restamp(row: str, stamp: str) -> str:
+    """The planned row stamped now; a message's id carries its stamp, so it moves with it."""
+    old = row[:20]
+    out = stamp + row[20:]
+    return out.replace(f" | id={old}-", f" | id={stamp}-", 1)
+
+
+def classification_summary(
+    classification: ModelUtteranceClassification | None,
+) -> dict[str, Any] | None:
+    """The classification as the pending record keeps it between runs."""
+    if classification is None:
+        return None
+    return {
+        "origin": classification.origin.value,
+        "classifier": classification.classifier.value,
+        "classifier_model": classification.classifier_model,
+        "reason": classification.reason,
+        "items": [i.model_dump(mode="json") for i in classification.items],
+        "drops": list(classification.drops),
+    }
+
+
+def dead_letter(
+    root: Path,
+    path: Path,
+    record: dict[str, Any],
+    *,
+    capture_id: str,
+    now: datetime,
+    friction_existing: str,
+    append: LedgerAppender,
+) -> str:
+    """Move a prompt that failed its last allowed append out of the inbox, with a FRICTION row."""
+    friction = (
+        f"{now.strftime(STAMP_FORMAT)} | FRICTION | lane=operator-capture | existing={friction_existing} "
+        f"| class=capture-dead-letter | cost=~0.1 lane-hours per stuck prompt | "
+        f"capture {capture_id} moved to dead-letter after "
+        f"{record['attempts']} failed appends"
+    )
+    ok, detail = append(friction)
+    record["friction_row"] = None if ok else friction
+    target = root / "dead-letter" / path.name
+    _atomic_write(target, json.dumps(record, ensure_ascii=False, default=str))
+    path.unlink(missing_ok=True)
+    return f"{path.name}: dead-lettered after {record['attempts']} attempts" + (
+        "" if ok else f" (FRICTION row not appended: {detail})"
     )
 
 
@@ -228,13 +418,20 @@ def worker_lock(root: Path) -> Iterator[bool]:
 
 __all__ = [
     "STORE_ENV",
+    "classification_summary",
+    "dead_letter",
+    "derive_captures",
     "ingest",
     "pending",
+    "raw_rows",
     "read_pending",
     "read_pushed",
+    "rebuild_captures",
     "record_capture",
+    "record_machine",
     "remember_reply",
     "reply_before",
+    "restamp",
     "rewrite_pending",
     "session_digests",
     "store_dir",

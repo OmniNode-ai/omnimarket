@@ -5,6 +5,9 @@
 ``run``    replay the eligible dead letters and raise the alarm for the unalarmed losses.
 ``probe``  the same reads and the same alarm, moving no record; the reading says what is owed.
 
+The host installer renders the unit as ``python -m <this module> --omni-home <root> --state-dir <dir>`` with no verb, so a
+bare run is ``run`` and the run writes the unit heartbeat ``last-run.json`` into the state directory (the probe writes none).
+
 Exit codes: 0 the run was ok; 1 the run was not ok; 3 a deployment fact is missing (INDETERMINATE).
 """
 
@@ -20,6 +23,10 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.emission_sink import JsonlEmissionSink
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.tick_unit_arguments import (
+    add_tick_arguments,
+    write_tick_heartbeat,
+)
 from omnimarket.nodes.node_hook_spool_reconcile_effect.handlers.handler_hook_spool_reconcile import (
     HandlerHookSpoolReconcile,
 )
@@ -59,21 +66,46 @@ def _run(args: argparse.Namespace) -> int:
         f"alarmed_losses={result.alarmed_losses}"
         f"{' reason=' + result.reason if result.reason else ''}\n"
     )
-    return 0 if result.ok else 1
+    code = 0 if result.ok else 1
+    if args.verb == "run":
+        write_tick_heartbeat(
+            args.state_dir,
+            code=code,
+            line={
+                "status": result.status,
+                "before_pending": result.before.pending,
+                "before_dead_lettered": result.before.dead_lettered,
+                "after_pending": result.after.pending,
+                "after_dead_lettered": result.after.dead_lettered,
+                "replayed": result.replayed,
+                "held_refused": result.held_refused,
+                "alarmed_losses": result.alarmed_losses,
+            },
+        )
+    return code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=NODE_NAME, description=__doc__)
-    parser.add_argument("verb", choices=("run", "probe"))
+    parser.add_argument("verb", nargs="?", choices=("run", "probe"), default="run")
+    add_tick_arguments(parser)
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
-        return _run(parser.parse_args(list(sys.argv[1:] if argv is None else argv)))
+        return _run(args)
     except (
         NodeOverlayError,
         ValidationError,
         ValueError,
         OSError,
     ) as exc:
-        sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
+        detail = f"{type(exc).__name__}: {exc}"
+        sys.stderr.write(f"INDETERMINATE: {detail}\n")
+        if args.verb == "run":
+            write_tick_heartbeat(
+                args.state_dir,
+                code=3,
+                line={"status": "indeterminate", "detail": detail},
+            )
         return 3
 
 

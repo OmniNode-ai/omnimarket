@@ -52,10 +52,12 @@ def test_item1_the_fix_key_names_a_command_that_works_on_the_home_screen() -> No
 
 def test_item5_one_name_for_the_service_in_the_onex_tui_words() -> None:
     for key in ("gate_failed_offline", "gate_failed_server"):
-        said = _say(key)
+        # Amended 2026-12-24 (OMN-26620 AC216): the sentence names the choice that stands there.
+        said = _say(key, choice="With OmniNode")
         assert "omninode.ai" not in said, said
         assert "OmniNode" in said, said
-    assert _say("gate_failed_offline").startswith("Could not reach OmniNode.")
+    offline = _say("gate_failed_offline", choice="With OmniNode")
+    assert offline.startswith("Could not reach OmniNode.")
 
 
 def test_item6_each_word_names_the_command_that_does_it() -> None:

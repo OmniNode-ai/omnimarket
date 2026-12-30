@@ -34,7 +34,7 @@ class ModelAcceptedRowEvent(BaseModel):
     raw_row: str = Field(min_length=1)
     source: EnumAcceptedRowSource
     ledger_seq: int | None = Field(default=None, ge=1)
-    legacy_ordinal: int | None = Field(default=None, ge=1)
+    legacy_ordinal: int | None = None
     req: str | None = Field(
         default=None, description="The command's req= cell, when it had one."
     )

@@ -258,7 +258,7 @@ details.more[open] summary{margin-bottom:8px}
 .chart-scroll .chart{min-width:640px}
 .unread{color:var(--muted);font-style:italic}
 .age-stale{color:var(--stop-text);font-weight:600}
-.banner{background:var(--stop-soft);color:var(--ink);border:1px solid var(--stop);border-radius:4px;padding:10px 14px;font-size:.9375rem}
+.banner{overflow-wrap:anywhere;background:var(--stop-soft);color:var(--ink);border:1px solid var(--stop);border-radius:4px;padding:10px 14px;font-size:.9375rem}
 .banner[hidden]{display:none}
 .empty{color:var(--muted);font-size:.9rem}
 .list li small{color:var(--muted);font-size:.8125rem}
@@ -336,6 +336,18 @@ html.embed .wrap{padding-block:14px 48px}
   </section>
 
 
+  <section class="card" aria-labelledby="msgH" id="agentMessages">
+    <div><div class="eyebrow">Agents talking to each other</div><h2 id="msgH">Agent messages</h2><p class="sub">The newest messages agents of any platform sent each other. Pick an agent, a thread or a platform to narrow the list; one thread is read oldest first.</p></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end">
+      <label class="muted">Agent <select id="msgAgent"><option value="">All agents</option></select></label>
+      <label class="muted">Thread <select id="msgThread"><option value="">All threads</option></select></label>
+      <label class="muted">Platform <select id="msgPlatform"><option value="">All platforms</option></select></label>
+    </div>
+    <p class="muted" id="msgRefused" role="status">Reading the agent messages.</p>
+    <p class="muted" id="msgNote" style="font-size:.86rem"></p>
+    <ul class="list" id="msgBody"></ul>
+  </section>
+
   <section class="card" aria-labelledby="sources" id="sourcesCard">
     <div><div class="eyebrow">What the record was computed from</div><h2 id="sources">Sources</h2><p class="sub">Where each figure comes from and how fresh it is.</p></div>
     <ul class="list" id="sourceList"></ul>
@@ -356,7 +368,25 @@ const STATUS_FILE = "publish-status.json";
 const HEALTH_FILE = "process-health.json";
 const DELEGATION_FILE = "delegation.json";
 const POLL_MS = 60000;
-const STALE_MIN = 90;
+const STALE_MIN = 90; // Independent report sources retain their own threshold.
+// A refusal is added to the last successful status. Its steps describe that earlier record.
+function publisherNotice(status){
+  const r = status && status.refused;
+  if (r) {
+    const since = clock(r.since || r.at);
+    return "Refreshes have failed at " + (r.step || "an unknown step") + (since ? " since " + since : "") +
+      (r.detail ? " (" + r.detail + ")" : "") + ". Showing the last published record.";
+  }
+  return status && Number.isFinite(Date.parse(status.published_at)) ? "" : "Publisher status unavailable. The latest refresh cannot be confirmed.";
+}
+// Match the simple floor's record limit. Do not use the source-report threshold for this record.
+function recordNotice(rec, status){
+  const age = Date.now() - Date.parse(rec.generated_at);
+  const limit = rec.freshness_max_age_s || 900;
+  const expired = !Number.isFinite(age) ? "Record time unreadable."
+    : age > limit * 1000 ? `This record is ${ageText(age)} old (limit ${Math.floor(limit / 60)} min). Readings are out of date.` : "";
+  return [publisherNotice(status), expired].filter(Boolean).join(" ");
+}
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 const STATE_LABEL = {done:"Done",active:"Being built",prep:"Parts staged",wait:"Waiting",stop:"Stopped"};
@@ -618,7 +648,7 @@ function renderLines(slots, declared, reason){
 }
 
 // One line only: the Dashboard tab is the summary, this tab opens on the lines.
-function renderVerdict(slots, floor, bayState, health){
+function renderVerdict(slots, floor, bayState, health, notice){
   const real = slots.filter(x => x.line).map(x => lineFacts(x.line));
   const stopped = real.filter(x => x.stopped).length;
   const unreadLines = real.filter(x => x.unread).length;
@@ -633,9 +663,9 @@ function renderVerdict(slots, floor, bayState, health){
   const sm = health && health.summary;
   if (sm && sm.measured !== false) parts.push(`process: ${num(sm.improved)} better, ${num(sm.worse)} worse, ${num(sm.flat)} flat, ${num(sm.unmeasured)} not yet measured`);
   const v = el("verdict");
-  v.textContent = parts.join(" · ") + ".";
+  v.textContent = (notice ? "Last reading: " : "") + parts.join(" · ") + ".";
   // No line read at all is never green.
-  v.className = "verdict " + (stopped || bayState.stalled ? "c-stop" : unreadLines || !real.length ? "c-warn" : "c-ok");
+  v.className = "verdict " + (stopped || bayState.stalled ? "c-stop" : notice || unreadLines || !real.length ? "c-warn" : "c-ok");
 }
 
 // ---- Machines, lanes and the cloud bay. Every figure comes from floor.machines, floor.lanes and floor.cloud.
@@ -1044,13 +1074,14 @@ function renderSources(s, status){
     ["Placement markers", s.placement_markers_read ? "read" : `<span class="unread">unread</span>`],
     ["Remote worker receipts", s.receipts_read ? "read" : `<span class="unread">unread</span>`],
     ["Cloud accounts", s.cloud_accounts_read ? "read" : `<span class="unread">unread</span>`],
+    ["Deployment evidence", s.running_evidence_read === true ? "read" : `<span class="unread">unread (${esc(s.merged_running_cause || "no deployment observation available")})</span>`],
     ["Check runner fleet", s.runner_fleet_read ? "read" : `<span class="unread">unread</span>`],
     ["Friction report", s.stoppage_report ? "read" : `<span class="unread">not supplied</span>`]
   ];
   if (status && Array.isArray(status.steps)){
     rows.push(["Published", ageSpan(status.published_at)]);
     if (!status.steps.length) rows.push(["Input steps", `<span class="unread">skipped in this publish</span>`]);
-    status.steps.forEach(st => rows.push([`Input step: ${st.name}`, st.status === "ok" ? "ok" : st.status === "unread" ? `<span class="unread">unread (${esc(st.detail)})</span>` : `<span class="age-stale">failed (${esc(st.detail)})</span>`]));
+    status.steps.forEach(st => rows.push([`${status.refused ? "Last successful publish · " : ""}Input step: ${st.name}`, st.status === "ok" ? "ok" : st.status === "unread" ? `<span class="unread">unread (${esc(st.detail)})</span>` : `<span class="age-stale">failed (${esc(st.detail)})</span>`]));
     const d = status.lines_declared;
     rows.push(["Lines planned", d && d.state === "read" ? esc(d.plan_path_contains.length) : `<span class="unread">unread</span>`]);
   } else {
@@ -1062,15 +1093,15 @@ function renderSources(s, status){
 let last = "";
 function render(parts){
   const rec = parts.record;
-  const key = JSON.stringify([rec, parts.status, parts.health && parts.health.generated_at, parts.delegation, Math.floor(Date.now() / 60000)]);
+  const notice = recordNotice(rec, parts.status);
+  const key = JSON.stringify([rec, parts.status, notice, parts.health && parts.health.generated_at, parts.delegation, Math.floor(Date.now() / 60000)]);
   const gen = Date.parse(rec.generated_at);
   recordAt = gen;
-  const age = Number.isNaN(gen) ? null : Date.now() - gen;
   el("stamp").textContent = Number.isNaN(gen) ? "Record time unreadable" : `Record computed ${whenText(rec.generated_at)}`;
   if (!Number.isNaN(gen)) el("stamp").title = new Date(gen).toISOString().slice(0, 16).replace("T", " ") + " UTC";
   const banner = el("banner");
-  if (age != null && age > STALE_MIN * 60000){ banner.hidden = false; banner.textContent = `This record is ${ageText(age)} old. The tick that refreshes it has not published since; what follows may be out of date.`; }
-  else { banner.hidden = true; }
+  banner.textContent = notice;
+  banner.hidden = !notice;
   if (key === last) return;
   last = key;
   const lines = rec.lines || [];
@@ -1079,7 +1110,7 @@ function render(parts){
   const bayState = machineFacts(floor);
   indexLines(built.slots);
   indexLanes(floor.lanes);
-  renderVerdict(built.slots, floor, bayState, parts.health);
+  renderVerdict(built.slots, floor, bayState, parts.health, notice);
   renderLines(built.slots, built.declared, built.reason);
   renderMachines(floor);
   renderMergedRunning(floor);
@@ -1093,31 +1124,112 @@ function render(parts){
   el("stopsNote").textContent = floor.stoppages.length ? "Amber bars are causes that came back; grey ones did not. A cause with no ticket says so." : "";
 }
 
+// Read optional fields independently. Keep the last refusal, even when a step is malformed.
+function readPublisher(value){
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const lines = value.lines_declared;
+  const declared = lines && lines.state === "read" && Array.isArray(lines.plan_path_contains)
+    && lines.plan_path_contains.every(p => typeof p === "string" && p.length > 0);
+  const steps = Array.isArray(value.steps) ? value.steps.map(step =>
+    step && typeof step.name === "string" && ["ok","failed","unread"].includes(step.status)
+      ? step : {name:"Unknown", status:"unread", detail:"Malformed input step"}) : null;
+  return {...value, steps, lines_declared:declared ? lines : {state:"unread", reason:lines?.reason || "Missing or invalid plan list"}};
+}
 async function fetchOptional(name){
   try {
-    const r = await fetch(SITE + name, {cache: "no-store"});
+    const r = await fetch(SITE + name, {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(5000)});
     if (r.status === 404) return {data: null, error: "not published"};
     if (!r.ok) return {data: null, error: "HTTP " + r.status};
     return {data: await r.json(), error: ""};
   } catch (e) { return {data: null, error: e.message}; }
 }
 
+let readId = 0;
 async function load(){
+  const id = ++readId;
   try {
-    const [r, st] = await Promise.all([fetch(SITE + DATA_FILE, {cache: "no-store"}), fetchOptional(STATUS_FILE)]);
-    // A file the status says was not published is not requested, so a quiet absence is not a failed request.
-    const none = {data: null, error: "not published"};
-    const [ph, dg] = await Promise.all([fetchOptional(HEALTH_FILE), st.data && st.data.delegation === "absent" ? none : fetchOptional(DELEGATION_FILE)]);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    render({record: await r.json(), status: st.data, health: ph.data, delegation: dg.data, delegationError: dg.error});
+    const response = await fetch(SITE + DATA_FILE, {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(10000)});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const record = await response.json();
+    if (id !== readId) return;
+    // The main record is independent of publisher metadata and the optional reports.
+    const view = {record, status:null, health:null, delegation:null, delegationError:"not published"};
+    render(view);
+    async function add(name, field){
+      const result = await fetchOptional(name);
+      if (id !== readId) return;
+      if (field === "delegation") view.delegationError = result.error;
+      else if (!result.data) return;
+      view[field] = field === "status" ? readPublisher(result.data) : result.data;
+      try { render({...view}); }
+      catch { view[field] = null; render({...view}); }
+    }
+    const status = add(STATUS_FILE, "status").then(() =>
+      id === readId && view.status?.delegation !== "absent" ? add(DELEGATION_FILE, "delegation") : undefined);
+    await Promise.all([status, add(HEALTH_FILE, "health")]);
   } catch (e) {
     const banner = el("banner");
     banner.hidden = false;
+    last = "";
+    el("verdict").className = "verdict c-warn";
+    el("verdict").textContent = "Factory status unknown.";
     banner.textContent = "The factory record could not be read (" + e.message + "). Trying again every minute.";
   }
 }
+// Agent messages: the projection of the agent message topic, read from the projection API this site is served beside.
+// The sender is shown unverified on every row the projection does not mark verified; the page never decides that itself.
+const MESSAGES_URL = "../projection-api/projection/onex.snapshot.projection.agent-message.v1?limit=500";
+let msgRows = [];
+const msgFilter = () => ({agent: el("msgAgent").value || "", thread: el("msgThread").value || "", platform: el("msgPlatform").value || ""});
+const msgTime = r => { const t = Date.parse(r.sent_at || ""); return Number.isNaN(t) ? 0 : t; };
+function msgOrder(a, b){ return msgTime(a) - msgTime(b) || num(a.source_partition) - num(b.source_partition) || num(a.source_offset) - num(b.source_offset); }
+function msgOptions(id, label, values){
+  const sel = el(id), keep = sel.value || "";
+  sel.innerHTML = `<option value="">${esc(label)}</option>` + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  sel.value = values.includes(keep) ? keep : "";
+}
+function messageRow(r){
+  const verified = r.sender_verified === true, votes = num(r.vote_count);
+  return `<li class="msg" id="msg-${safeId(r.source_partition)}-${safeId(r.source_offset)}"><span>
+    <strong class="mono">${esc(r.from_agent)} → ${esc(r.to_agent)}</strong>
+    <span class="chips"><span class="chip">${esc(r.kind)}</span><span class="chip">${esc(r.platform)}</span><span class="chip">${esc(r.thread)}</span>
+    <span class="chip ${verified ? "ci-green" : "ci-pending"}">${verified ? "sender verified" : "sender unverified"}</span>${votes > 0 ? `<span class="chip">${votes} ${votes === 1 ? "vote" : "votes"}</span>` : ""}</span>
+    <p class="msgtext" style="white-space:pre-wrap;margin:6px 0 0">${esc(r.text)}</p></span>
+    <span title="partition ${esc(r.source_partition)}, offset ${esc(r.source_offset)}${r.broker_at ? ", broker time " + esc(r.broker_at) : ""}">${esc(clock(r.sent_at) || "time unread")}</span></li>`;
+}
+function renderMessages(){
+  const ok = msgRows.filter(r => r.status === "ok"), refused = msgRows.filter(r => r.status !== "ok");
+  const by = reason => refused.filter(r => r.refusal_reason === reason).length;
+  el("msgRefused").textContent = `${refused.length} ${refused.length === 1 ? "message" : "messages"} the model refused (dropped ${by("dropped")}, unreadable ${by("unreadable")}, refused ${by("refused")}).`;
+  msgOptions("msgAgent", "All agents", [...new Set(ok.flatMap(r => [r.from_agent, r.to_agent]))].sort());
+  msgOptions("msgThread", "All threads", [...new Set(ok.map(r => r.thread))].sort());
+  msgOptions("msgPlatform", "All platforms", [...new Set(ok.map(r => r.platform))].sort());
+  const f = msgFilter();
+  const shown = ok.filter(r => (!f.agent || r.from_agent === f.agent || r.to_agent === f.agent) && (!f.thread || r.thread === f.thread) && (!f.platform || r.platform === f.platform))
+    .sort(f.thread ? msgOrder : (a, b) => msgOrder(b, a));
+  el("msgBody").innerHTML = shown.length ? shown.map(messageRow).join("") : `<li><span class="empty">No messages match.</span><span></span></li>`;
+  el("msgNote").textContent = `${shown.length} of ${ok.length} readable messages shown${f.thread ? ", oldest first" : ", newest first"}. The newest ${msgRows.length} rows the projection holds are read.`;
+}
+async function loadMessages(){
+  try {
+    const r = await fetch(MESSAGES_URL, {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const doc = await r.json();
+    msgRows = Array.isArray(doc.rows) ? doc.rows : [];
+    renderMessages();
+  } catch (e) {
+    msgRows = [];
+    el("msgBody").innerHTML = "";
+    el("msgRefused").textContent = "The refused count is unread.";
+    el("msgNote").textContent = "The agent messages could not be read (" + e.message + "). Trying again every minute.";
+  }
+}
+for (const id of ["msgAgent", "msgThread", "msgPlatform"]) el(id).addEventListener("change", renderMessages);
+
 load();
+loadMessages();
 setInterval(load, POLL_MS);
+setInterval(loadMessages, POLL_MS);
 </script>
 </body>
 </html>

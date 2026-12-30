@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_quiet_job_report_effect
+node_type: EFFECT_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+lifecycle: experimental
+description: >
+  Read each declared job's own record of its last run, last result, last report and last alarm
+  delivery, and return one finding for each job that did not run, failed, reported nothing for
+  longer than its setting, had its alarm refused or suppressed, or has no readable record.
+  The job list and the record directory are declared here; a request names neither. The node
+  reads local files only and sends nothing.
+input_model:
+  name: ModelQuietJobReportRequest
+  module: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report
+output_model:
+  name: ModelQuietJobReportResult
+  module: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report
+handler:
+  module: omnimarket.nodes.node_quiet_job_report_effect.handlers.handler_quiet_job_report
+  class: HandlerQuietJobReport
+  input_model: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report.ModelQuietJobReportRequest
+  output_model: omnimarket.nodes.node_quiet_job_report_effect.models.model_quiet_job_report.ModelQuietJobReportResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: report_quiet_jobs
+      handler:
+        name: HandlerQuietJobReport
+        module: omnimarket.nodes.node_quiet_job_report_effect.handlers.handler_quiet_job_report
+terminal_event: onex.evt.omnimarket.quiet-job-report-completed.v1
+event_bus:
+  subscribe_topics: [onex.cmd.omnimarket.quiet-job-report-requested.v1]
+  publish_topics: [onex.evt.omnimarket.quiet-job-report-completed.v1]
+# OMN-28248 AC3 adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-28248
+  criterion: AC3
+externally_consumed_topics: [onex.evt.omnimarket.quiet-job-report-completed.v1]
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.quiet-job-report-requested.v1
+    producer: "a scheduled caller on the host that holds the job records; none is wired yet"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.quiet-job-report-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.quiet-job-report-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quiet-job-report-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quiet-job-report-completed.v1, operation: DESCRIBE}
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
+  runtime_profiles: [effects]
+metadata:
+  ticket: OMN-28248
+  transport_type: inmemory
+
+# The jobs that must report. Each writes <records_dir>/<job_id>.json.
+quiet_job_report:
+  records_dir: ~/.onex_state/job-records
+  jobs:
+    - job_id: install-check-agent-machine
+      expected_interval_seconds: 86400
+      grace_seconds: 21600
+      max_silent_seconds: 172800
+    - job_id: install-check-second-machine
+      expected_interval_seconds: 86400
+      grace_seconds: 21600
+      max_silent_seconds: 172800
+    - job_id: waiting-on-you-list
+      expected_interval_seconds: 86400
+      grace_seconds: 21600
+      max_silent_seconds: 172800
+    - job_id: new-customer-check
+      expected_interval_seconds: 86400
+      grace_seconds: 21600

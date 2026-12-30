@@ -35,10 +35,11 @@ class ModelCiSummaryExclusion(BaseModel):
 
 
 class ModelCiSummaryRegistry(BaseModel):
-    """What the gate reads: the exclusions, each declared check's added conclusions, refusals."""
+    """What the gate reads: exclusions, each declared check's added conclusions and note, refusals."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     exclusions: dict[str, ModelCiSummaryExclusion]
     check_modes: dict[str, list[str]]
+    mode_notes: dict[str, str]
     refusals: list[str]

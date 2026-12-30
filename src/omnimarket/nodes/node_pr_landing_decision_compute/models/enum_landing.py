@@ -87,6 +87,7 @@ class EnumLandingSuspension(StrEnum):
     DRAFT = "draft"
     DO_NOT_LAND = "do_not_land"
     OWNED = "owned"
+    BASE_UNREAD = "base_unread"
 
 
 class EnumLandingGateReason(StrEnum):
@@ -145,7 +146,8 @@ class EnumLandingLandSkipReason(StrEnum):
     ``review_unread``. A PR into a repository other repositories install (omnibase_core, omnibase_spi, OMN-26513)
     is held by name while its downstream check is a break (``downstream_break``), unread (``downstream_unread``) or
     of another head (``downstream_other_head``). A PR whose newest Lab line names another head, or none, is held as
-    ``lab_line_needs_proof`` (OMN-26736).
+    ``lab_line_needs_proof`` (OMN-26736). A head on which a recorded verdict refuses
+    a binding is held as ``binding_refused`` (OMN-20497).
     """
 
     HOLD = "hold"
@@ -163,6 +165,7 @@ class EnumLandingLandSkipReason(StrEnum):
     LAB_CHECK_FAILED = "lab_check_failed"
     LAB_CHECK_PENDING = "lab_check_pending"
     LIVENESS_UNDECLARED = "liveness_undeclared"
+    BINDING_REFUSED = "binding_refused"
     REVIEW_MISSING = "review_missing"
     REVIEW_CHANGES_NEEDED = "review_changes_needed"
     REVIEW_SUPERSEDED = "review_superseded"
@@ -175,6 +178,11 @@ class EnumLandingLandSkipReason(StrEnum):
     DOWNSTREAM_UNREAD = "downstream_unread"
     DOWNSTREAM_OTHER_HEAD = "downstream_other_head"
     LAB_LINE_NEEDS_PROOF = "lab_line_needs_proof"
+    MERGED_TREE_NEEDED = "merged_tree_needed"
+    MERGED_TREE_SUPERSEDED = "merged_tree_superseded"
+    MERGED_TREE_FAILED = "merged_tree_failed"
+    MERGED_TREE_INCOMPLETE = "merged_tree_incomplete"
+    MERGED_TREE_UNREAD = "merged_tree_unread"
 
 
 # A person's hold, a draft and do-not-land keep a PR out of every shared cause;
@@ -184,6 +192,7 @@ CAUSE_EXCLUDED_SUSPENSIONS: frozenset[EnumLandingSuspension] = frozenset(
         EnumLandingSuspension.HOLD,
         EnumLandingSuspension.DRAFT,
         EnumLandingSuspension.DO_NOT_LAND,
+        EnumLandingSuspension.BASE_UNREAD,
     }
 )
 
@@ -322,6 +331,7 @@ class EnumLandingBriefClass(StrEnum):
     SHARED_CAUSE = "shared_cause"
     CAUSE_DIAGNOSIS = "cause_diagnosis"
     PROOF = "proof"
+    MERGED_TREE = "merged_tree"
 
 
 class EnumLandingActionKind(StrEnum):
@@ -393,7 +403,8 @@ class EnumLandingDegradedReason(StrEnum):
 
     ``stale_refresh_exhausted``: a PR held at BLOCKED by stale cancelled check
     copies was refreshed ``max_stale_refreshes`` times and the class came back;
-    no further refresh, no fix worker and no escalation (a person looks).
+    no further refresh, no fix worker and no escalation (a person looks). On a
+    merge-queue base, which takes no update, it is named on first sight (OMN-20497).
     """
 
     LEASE_STUCK = "lease_stuck"

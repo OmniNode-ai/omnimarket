@@ -232,11 +232,18 @@ def test_billing_launch_failure_is_runtime_error(monkeypatch, failure):
         module.read_billing_usage("OmniNode-ai", 2026, 10)
 
 
+TARGET = ModelHostedMinutesOverlay(
+    included_minutes=50,
+    alert_fraction=0.5,
+    alert_channel_lib="/fake/alert-channel.sh",
+    alert_channel_env_file="/fake/alerts.env",
+)
+
+
 def test_unconfigured_alert_never_runs_subprocess(monkeypatch):
-    monkeypatch.delenv("ONEX_ALERT_CHANNEL_LIB", raising=False)
     run = Mock(side_effect=AssertionError("unexpected process"))
     monkeypatch.setattr(module.subprocess, "run", run)
-    assert module.send_alert("text") == "unconfigured"
+    assert module.send_alert("text", OVERLAY) == "unconfigured"
     run.assert_not_called()
 
 
@@ -244,11 +251,9 @@ def test_unconfigured_alert_never_runs_subprocess(monkeypatch):
     ("rc", "expected"), [(0, "sent"), (1, "dead"), (2, "unconfigured"), (3, "failed")]
 )
 def test_alert_channel_command_and_outcome(monkeypatch, rc, expected):
-    monkeypatch.setenv("ONEX_ALERT_CHANNEL_LIB", "/fake/alert-channel.sh")
-    monkeypatch.setenv("ONEX_ALERT_CHANNEL_ENV_FILE", "/fake/alerts.env")
     run = Mock(return_value=subprocess.CompletedProcess([], rc, "", ""))
     monkeypatch.setattr(module.subprocess, "run", run)
-    assert module.send_alert("a text") == expected
+    assert module.send_alert("a text", TARGET) == expected
     run.assert_called_once_with(
         [
             "bash",
@@ -271,9 +276,8 @@ def test_alert_channel_command_and_outcome(monkeypatch, rc, expected):
     "failure", [OSError("missing"), subprocess.TimeoutExpired("bash", 60)]
 )
 def test_alert_launch_failure(monkeypatch, failure):
-    monkeypatch.setenv("ONEX_ALERT_CHANNEL_LIB", "/fake/alert-channel.sh")
     monkeypatch.setattr(module.subprocess, "run", Mock(side_effect=failure))
-    assert module.send_alert("text") == "failed"
+    assert module.send_alert("text", TARGET) == "failed"
 
 
 @pytest.mark.parametrize("rc", [0, 4])

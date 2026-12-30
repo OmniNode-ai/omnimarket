@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Self
@@ -82,6 +83,25 @@ def ci_red_claim_holds(lease_expires_at: object, now: datetime) -> bool:
     if expires.tzinfo is None:
         raise ValueError(f"lease expiry has no timezone: {lease_expires_at!r}")
     return now < expires
+
+
+_OWNER_CLAIM_EVIDENCE = re.compile(r"^claim=owner owner_key=(\S+) ")
+
+
+def ci_red_bus_owner_of_row(
+    row: Mapping[str, object], now: datetime
+) -> tuple[str, int, str] | None:
+    """``(repo, pr_number, owner_key)`` of a live owner claim row, else ``None``.
+
+    Reads the rows ``build_ci_red_claim_rows`` writes: evidence starting
+    ``claim=owner owner_key=<key> `` and a lease (``next_check_at``) not yet
+    expired. Any other ledger row, or an expired claim, owns nothing. An
+    unreadable lease raises ValueError, as every owner read does.
+    """
+    match = _OWNER_CLAIM_EVIDENCE.match(str(row.get("evidence", "")))
+    if match is None or not ci_red_claim_holds(row.get("next_check_at"), now):
+        return None
+    return str(row["repo"]), int(str(row["pr_number"])), match.group(1)
 
 
 class EnumCiRedClass(StrEnum):

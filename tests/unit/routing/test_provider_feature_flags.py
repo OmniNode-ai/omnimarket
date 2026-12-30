@@ -1,29 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-26688: a provider kept off by a feature flag until the flag is set.
-
-Operator 2026-11-26, passing on a cofounder's request in the team thread: turn
-Hopscotch off until an agreement with the provider is in place; "a simple
-feature flag should work". Off by default, ONEX_ENABLE_HOPSCOTCH=1 turns it on.
-
-Failure modes, each with a test:
-  F1 with the flag unset the provider still shows or still routes: in the
-     provider list, the Config tab's choices, the backend catalog (which mints
-     the route a saved key would use), or the backend looked up by id.
-  F2 the flag set does not bring every one of those back.
-  F3 a key for the provider is still stored while the flag is unset (or the
-     refusal comes after the store was touched).
-  F4 a key saved earlier still shows in `onex models list`, which is also what
-     the TUI reads for its Configured tab and its Model tab.
-  F5 the flag reads a value that means "off" as on, or "on" as off.
-"""
+"""A retired provider cannot be re-enabled by an old environment."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 
 import pytest
-from click.testing import CliRunner
 
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers.routing import (
@@ -71,29 +54,25 @@ def _shown() -> dict[str, bool]:
     }
 
 
-def test_hopscotch_is_off_until_the_flag_is_set(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("value", [None, "1", "true", "YES", "on", "0", "", "no"])
+def test_hopscotch_is_unavailable_regardless_of_the_old_flag(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
 ) -> None:
-    """F1."""
-    monkeypatch.delenv(FLAG, raising=False)
-    assert provider_feature_flags.provider_turned_off("hopscotch") == FLAG
-    assert provider_feature_flags.provider_turned_off("openai") is None  # the control
+    if value is None:
+        monkeypatch.delenv(FLAG, raising=False)
+    else:
+        monkeypatch.setenv(FLAG, value)
+    assert "openai" in byok_provider_backends.customer_provider_catalogue()
+    assert "hopscotch" not in provider_feature_flags.provider_flags()
     shown = _shown()
     assert not any(shown.values()), shown
-
-
-def test_the_flag_brings_it_all_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    """F2."""
-    monkeypatch.setenv(FLAG, "1")
-    shown = _shown()
-    assert all(shown.values()), shown
 
 
 def test_a_key_is_refused_before_anything_is_touched(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """F3."""
-    monkeypatch.delenv(FLAG, raising=False)
+    monkeypatch.setenv(FLAG, "1")
 
     def touched(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("the credential store was touched")
@@ -102,47 +81,7 @@ def test_a_key_is_refused_before_anything_is_touched(
     monkeypatch.setattr(model_keys, "store_key", touched)
     with pytest.raises(model_keys.ModelKeyRefusedError) as refused:
         model_keys.add_key("hopscotch", "ub_live_example", ("openai/gpt-4o-mini",))
-    assert (
-        str(refused.value)
-        == "Hopscotch is not available in onex yet. Nothing was stored."
-    )
-
-
-class _Row:
-    def __init__(self, provider: str) -> None:
-        self.provider = provider
-
-    def model_dump_json(self) -> str:
-        return f'{{"provider": "{self.provider}"}}'
-
-
-def test_a_saved_key_is_hidden_from_the_models_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """F4."""
-    import types
-
-    from omnimarket.cli import cli_secret
-    from omnimarket.handlers import models_only_command
-
-    monkeypatch.delenv(FLAG, raising=False)
-
-    def _handle(_request: object) -> types.SimpleNamespace:
-        return types.SimpleNamespace(
-            only=None,
-            providers=(_Row("openai"), _Row("hopscotch")),
-        )
-
-    monkeypatch.setattr(
-        models_only_command,
-        "model_handler",
-        lambda: types.SimpleNamespace(handle=_handle),
-    )
-
-    result = CliRunner().invoke(cli_secret.list_models, ["--json"])
-    assert result.exit_code == 0, result.output
-    assert '"openai"' in result.output
-    assert "hopscotch" not in result.output
+    assert "Nothing was stored" in str(refused.value)
 
 
 @pytest.mark.parametrize(
@@ -161,5 +100,7 @@ def test_the_flag_reads_on_and_off(
     monkeypatch: pytest.MonkeyPatch, value: str, off: bool
 ) -> None:
     """F5."""
-    monkeypatch.setenv(FLAG, value)
-    assert (provider_feature_flags.provider_turned_off("hopscotch") == FLAG) is off
+    flag = "ONEX_ENABLE_EXAMPLE"
+    monkeypatch.setitem(provider_feature_flags.provider_flags(), "example", flag)
+    monkeypatch.setenv(flag, value)
+    assert (provider_feature_flags.provider_turned_off("example") == flag) is off

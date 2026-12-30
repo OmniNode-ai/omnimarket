@@ -310,7 +310,9 @@ class TestTheCauseComesFromTheLadder:
             failure_message=_QUOTA_SHAPED_TEXT,
             content=None,
         )
-        assert row["terminal_failure_cause"] == "quality_gate_refused"
+        # OMN-26690: every rung answered and none passed, so the run went back
+        # to its caller and the row says so. Still not a quota failure.
+        assert row["terminal_failure_cause"] == "returned_to_caller"
         assert row["terminal_ok"] == 0
 
     def test_positive_control_an_empty_ladder_still_types_from_the_text(

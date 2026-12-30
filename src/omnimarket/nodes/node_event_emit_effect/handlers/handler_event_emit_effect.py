@@ -48,14 +48,33 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from omnibase_core.enums.enum_delegation_traffic_class import (
+    EnumDelegationTrafficClass,
+)
+from omnibase_core.models.bootstrap.model_environment_bootstrap import (
+    ModelEnvironmentBootstrap,
+)
+from omnibase_core.models.delegation.wire.model_delegation_provenance import (
+    ModelDelegationProvenance,
+)
+from omnibase_infra.enums.enum_kafka_permanent_failure import EnumKafkaPermanentFailure
+from omnibase_infra.handlers.kafka_permanent_failure import (
+    classify_permanent_kafka_failure,
+)
+
+from omnimarket.nodes.contract_topics import (
+    codex_topic,
+    lab_alarm_delivery_requested_topic,
+)
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
     content_event_id,
@@ -77,6 +96,9 @@ from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.quarantine_report import (
+    report_quarantine,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import (
     SpoolFile,
@@ -139,51 +161,23 @@ _LOOP_HANDOFF_MARGIN_SECONDS = 1.0  # extra slack given to the background-loop
 _SPOOL_ONLY_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_ONLY"
 _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
+# OMN-18925: declared in contract.yaml's test_run_provenance block.
+_TEST_RUN_SIGNALS = ("PYTEST_CURRENT_TEST", "ONEX_TEST_CONTEXT")
+_TEST_RUN_TERMINALS = ("delegate_skill_completed", "delegate_skill_failed")
+_TEST_RUN_SURFACE = "test_run"
 
-def _is_topic_authorization_refusal(exc: BaseException) -> bool:
-    """Is this failure a broker ACL refusal, anywhere in its cause chain?
-
-    Keyed on the AIOKAFKA error type, walking ``__cause__``/``__context__``,
-    and deliberately NOT on any wrapper type the transport happens to raise
-    today (OMN-18627).
-
-    Three reasons, in order of how much they cost to learn:
-
-    1. It is what is actually true across the boundary. The transport wraps the
-       refusal (``raise EventTopicAuthorizationError(...) from last_exception``),
-       so the aiokafka error is reachable from the wrapper in the fixed
-       transport AND is the bare exception in any path that does not wrap. One
-       predicate covers both without this node knowing which it is talking to.
-    2. Never by message text. A string match is a second definition of the same
-       fact that diverges silently the first time a broker rewords a response,
-       and the transport sanitizes its messages before they get here anyway.
-    3. This node must not import ``node_emit_daemon``'s modules, and it
-       resolves its transport through a Protocol rather than a concrete class,
-       so binding the classification to a specific transport's exception type
-       would put a second, tighter coupling where the file's own docstring says
-       there is none.
-
-    The bound is depth: a chain is walked with a visited set, because
-    ``__cause__`` and ``__context__`` can form a cycle and this runs inside the
-    drain's publish budget.
-    """
-    from aiokafka.errors import TopicAuthorizationFailedError
-
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        if isinstance(current, TopicAuthorizationFailedError):
-            return True
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__
-    return False
+# OMN-28158: what the handler calls its refusal of a test run, and what it reads
+# to make it. pytest sets the first two, and a child process inherits them.
+_TEST_SPOOL_REFUSAL = "emit-test-spool-refused"
+_PYTEST_SIGNALS = ("PYTEST_VERSION", "PYTEST_CURRENT_TEST")
+_SPOOL_DIR_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_DIR"
 
 
 def _is_payload_too_large_refusal(exc: BaseException) -> bool:
     """Is this failure the producer's size refusal, anywhere in its cause chain?
 
     OMN-19513: a record over the producer's request limit is refused on every
-    attempt, so it is a verdict exactly like the ACL refusal above and takes the
+    attempt, so it is a verdict exactly like the ACL refusal and takes the
     same quarantine. Keyed on the aiokafka error types, walked the same way.
     """
     from aiokafka.errors import MessageSizeTooLargeError, RecordTooLargeError
@@ -411,6 +405,18 @@ class KafkaEventPublisher:
             except Exception:
                 logger.warning("Failed to close Kafka publish session", exc_info=True)
 
+    @property
+    def max_request_size(self) -> int:
+        """The producer's request limit as the bus config resolves it.
+
+        Read from the same settings-driven config the publish uses
+        (``KAFKA_MAX_REQUEST_SIZE``), never a number in this module (OMN-27212).
+        """
+        config = self._bus_config_cls(
+            bootstrap_servers=self._bootstrap_servers,
+        ).apply_environment_overrides()
+        return int(config.max_request_size)
+
     def _build_default_bus(self) -> Any:
         # OMN-16049: do NOT seed ``environment`` from a bespoke, omniclaude-
         # namespaced variable. ``os.environ.get(..., "")`` returned "" on every
@@ -531,8 +537,18 @@ class KafkaEventPublisher:
                 await bus.close()
 
 
-def _default_spool_dir() -> Path:
+#: Where the default folder stands when the computer names no run folder.
+_SHARED_PLACE = Path("/tmp")  # local-path-ok: documented fallback
+
+#: Windows has no rights of this kind.
+_HAS_RIGHTS = os.name == "posix"
+
+
+def _default_spool_dir() -> tuple[Path, bool]:
     """Default spool directory: env override, else XDG_RUNTIME_DIR, else /tmp.
+
+    With it, whether onex chose it itself: then only its owner may read it
+    (OMN-28240). A folder that somebody set is used as it is.
 
     Deliberately a *new* directory name (``event-emit-effect-spool``),
     distinct from ``node_emit_daemon``'s existing ``event-spool`` /
@@ -541,13 +557,31 @@ def _default_spool_dir() -> Path:
     """
     override = os.environ.get("ONEX_EMIT_EFFECT_SPOOL_DIR")
     if override:
-        return Path(override)
+        return Path(override), False
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     if xdg:
-        return Path(xdg) / "onex" / "event-emit-effect-spool"
-    return (
-        Path("/tmp") / "onex-event-emit-effect-spool"
-    )  # local-path-ok: documented fallback
+        return Path(xdg) / "onex" / "event-emit-effect-spool", _HAS_RIGHTS
+    return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
+
+
+def _runs_under_pytest_with_no_spool_folder() -> bool:
+    """Whether pytest started this process, or one above it, and no folder is set.
+
+    A loaded ``pytest`` module is no sign: the long-lived runtime imports it
+    (OMN-17427).
+    """
+    env = ModelEnvironmentBootstrap.capture_process_environment(
+        declared_keys=(*_PYTEST_SIGNALS, _SPOOL_DIR_ENV_VAR)
+    ).environment
+    return not env.optional(_SPOOL_DIR_ENV_VAR) and any(
+        env.optional(name) for name in _PYTEST_SIGNALS
+    )
+
+
+def event_folder() -> tuple[Path, bool]:
+    """The folder of this computer in which each event is kept, and whether onex lets
+    only its owner read it (OMN-26620 AC220)."""
+    return _default_spool_dir()
 
 
 class HandlerEventEmitEffect:
@@ -796,11 +830,71 @@ class HandlerEventEmitEffect:
             update={"event_id": str(event_id), "payload": payload}
         )
 
+    def _refuse_default_spool_under_pytest(self, event_type: str) -> None:
+        """A test run keeps and sends nothing unless it declares a folder (OMN-28158).
+
+        What the default folder holds is sent by the next process that has a
+        broker, so a test run without its own folder would reach the live record.
+        """
+        if self._spool is not None or self._spool_dir is not None:
+            return
+        if _runs_under_pytest_with_no_spool_folder():
+            raise ValueError(
+                f"{_TEST_SPOOL_REFUSAL}: event {event_type!r} was not stored or "
+                "published: this process runs under pytest and declares no spool "
+                f"folder. Set {_SPOOL_DIR_ENV_VAR} to a folder of the test's own, "
+                "or pass spool_dir."
+            )
+
+    @staticmethod
+    def _test_run_request(
+        request: ModelEmitRequest, targets: tuple[ResolvedTopic, ...]
+    ) -> ModelEmitRequest:
+        """Declare a delegation terminal that a test run sends as synthetic (OMN-18925).
+
+        pytest sets its variable for every test, with or without the repository's
+        conftest, and a subprocess inherits it. An imported pytest module is not a
+        signal: the runtime imports pytest (OMN-17427). The mark is set before the
+        event is spooled, so a later drain sends it marked. A declared organic,
+        shadow or synthetic class is kept.
+        """
+        payload = request.payload
+        signals = ModelEnvironmentBootstrap.capture_process_environment(
+            declared_keys=_TEST_RUN_SIGNALS
+        ).environment
+        if not (
+            isinstance(payload, dict)
+            and any((signals.optional(n) or "").strip() for n in _TEST_RUN_SIGNALS)
+            and {target.topic for target in targets}
+            & {codex_topic(key) for key in _TEST_RUN_TERMINALS}
+        ):
+            return request
+        declared = payload.get("provenance")
+        if not isinstance(declared, dict):
+            declared = {"source": _TEST_RUN_SURFACE}
+        unclassified = EnumDelegationTrafficClass.UNCLASSIFIED.value
+        if declared.get("traffic_class", unclassified) != unclassified:
+            return request
+        marked = ModelDelegationProvenance.model_validate(
+            {
+                **declared,
+                "traffic_class": EnumDelegationTrafficClass.SYNTHETIC,
+                "source_surface": declared.get("source_surface") or _TEST_RUN_SURFACE,
+            }
+        )
+        return request.model_copy(
+            update={
+                "payload": {**payload, "provenance": marked.model_dump(mode="json")}
+            }
+        )
+
     def handle(self, request: ModelEmitRequest) -> ModelEmitResult:
+        self._refuse_default_spool_under_pytest(request.event_type)
         request = self._work_ledger_request(request)
         spool = self._spool if self._spool is not None else self._build_default_spool()
 
         targets, partition_key_field = self._resolve_targets(request)
+        request = self._test_run_request(request, targets)
         tier = resolve_tier(targets)
         messages = self._build_messages(request, targets, partition_key_field)
         queued_at = self._clock()
@@ -963,7 +1057,9 @@ class HandlerEventEmitEffect:
             # the broker is reachable, so the pre-existing backlog still gets its
             # opportunistic drain.
             drained_count = 0
+            requeued_count = 0
             if not publish_failed:
+                requeued_count = self._requeue_size_refusals(adapter, spool)
                 drained_count, backlog_quarantined, publish_failed = (
                     self._drain_backlog(
                         adapter,
@@ -973,6 +1069,18 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+            if not publish_failed:
+                report_quarantine(
+                    spool.quarantine_dir,
+                    spool.spool_dir / "alarms" / "quarantine.alarm.json",
+                    host=socket.gethostname(),
+                    topic=lab_alarm_delivery_requested_topic(),
+                    publish=adapter.publish,
+                    now=datetime.now(UTC),
+                    # A refused request waits as long as an unreachable broker does.
+                    retry_after=timedelta(seconds=self._unreachable_backoff_seconds),
+                )
+        self._write_size_alarm(spool)
 
         failure_count: int | None = None
         circuit_open = False
@@ -995,7 +1103,58 @@ class HandlerEventEmitEffect:
             drained_count=drained_count,
             dropped_count=dropped_count,
             quarantined_count=quarantined_count,
+            requeued_count=requeued_count,
             correlation_id=result_correlation_id,
+        )
+
+    def _requeue_size_refusals(
+        self, adapter: ProtocolPublishAdapter, spool: SpoolOutbox
+    ) -> int:
+        """Return size-quarantined records to pending once the limit admits them."""
+        limit = getattr(adapter, "max_request_size", None)
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            return 0
+        try:
+            return spool.requeue_quarantined(
+                "payload_too_large", fits_within_bytes=limit
+            )
+        except OSError:
+            logger.warning("Requeue of size-refused records failed", exc_info=True)
+            return 0
+
+    def _write_size_alarm(self, spool: SpoolOutbox) -> None:
+        """Keep one alarm row, with a count, while records wait for a bigger limit.
+
+        One file, rewritten in place: the count is the number of records now
+        quarantined for size, so the alarm clears itself (file removed) when the
+        last one is resent (OMN-27212).
+        """
+        alarm = spool.spool_dir / "alarms" / "payload_too_large.alarm.json"
+        count = spool.quarantined_count_for("payload_too_large")
+        try:
+            if count == 0:
+                alarm.unlink(missing_ok=True)
+                return
+            alarm.parent.mkdir(parents=True, exist_ok=True)
+            tmp = alarm.with_suffix(f".tmp-{os.getpid()}")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "alarm": "payload_too_large",
+                        "count": count,
+                        "updated_at": datetime.now(UTC).isoformat(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, alarm)
+        except OSError:
+            logger.warning("Could not write the size-refusal alarm", exc_info=True)
+            return
+        logger.error(
+            "ALARM payload_too_large: %d record(s) refused for size are kept "
+            "quarantined and resent when the producer limit admits them",
+            count,
         )
 
     @staticmethod
@@ -1140,7 +1299,8 @@ class HandlerEventEmitEffect:
         except Exception as exc:
             refusal = (
                 "topic_authorization_denied"
-                if _is_topic_authorization_refusal(exc)
+                if classify_permanent_kafka_failure(exc)
+                is EnumKafkaPermanentFailure.TOPIC_AUTHORIZATION_REFUSED
                 else "payload_too_large"
                 if _is_payload_too_large_refusal(exc)
                 else None
@@ -1233,10 +1393,10 @@ class HandlerEventEmitEffect:
         return drained, quarantined, False
 
     def _build_default_spool(self) -> SpoolOutbox:
-        spool_dir = (
-            self._spool_dir if self._spool_dir is not None else _default_spool_dir()
-        )
-        return SpoolOutbox(spool_dir)
+        if self._spool_dir is not None:
+            return SpoolOutbox(self._spool_dir)
+        spool_dir, owner_only = _default_spool_dir()
+        return SpoolOutbox(spool_dir, owner_only=owner_only)
 
     def _build_default_adapter(self) -> ProtocolPublishAdapter | None:
         """Resolve the Kafka publish target via the shared config model (OMN-16167).
@@ -1278,6 +1438,20 @@ class HandlerEventEmitEffect:
             ),
         )
 
+    @classmethod
+    def message_server(cls) -> str:
+        """The message server that gets each event as well, "" when none is named
+        (OMN-26620 AC220): the one ``_build_default_adapter`` sends to."""
+        if cls._spool_only_opt_out():
+            return ""
+        from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+
+        try:
+            config = ModelKafkaEventBusConfig().apply_environment_overrides()
+        except KeyError:  # none is named: the events stay in the folder
+            return ""
+        return config.bootstrap_servers
+
     @staticmethod
     def _spool_only_opt_out() -> bool:
         raw = os.environ.get(_SPOOL_ONLY_ENV_VAR, "")
@@ -1288,4 +1462,5 @@ __all__: list[str] = [
     "HandlerEventEmitEffect",
     "KafkaEventPublisher",
     "ProtocolPublishAdapter",
+    "event_folder",
 ]

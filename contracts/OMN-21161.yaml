@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-21161
+title: 'usage_by_model_day keys each day by its route: the contract step of OMN-21015'
+summary: 'Migration 0005 makes (tenant_id, usage_day, model_id, cost_tier_name) the primary key of usage_by_model_day by turning the four-column unique index 0003 built into the key, inside one guarded DO block with a 5 second lock timeout, so the writer that follows the key in force (omnimarket v0.4.316 onward) splits each day by route on Postgres as it already does on SQLite. Rows stored before it are unchanged. The omnibase_infra copy, its ledger row and contract class, the per-lane trigger readback and the kernel-path probe are the ticket''s other parts.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn21161-route-is-the-key
+  statement: usage_by_model_day keys each day by its route, and rows stored before stay as they were.
+  acceptance:
+  - id: AC1
+    statement: 'AC1 (omnimarket part): node_projection_usage_by_model_day migration 0005 makes (tenant_id, usage_day, model_id, cost_tier_name) the primary key of usage_by_model_day, leaves no separate unique index on those columns, and a second run changes nothing; with a writer holding the table it fails within its 5 second lock timeout and changes nothing -- falsifier: tests/test_omn21161_usage_tier_key_real_postgres.py on real Postgres, both tests failing without the migration'
+  - id: AC2
+    statement: 'AC2: after the migration one model under two routes on one day is two rows, and writes under either route through the writer''s own statements never raise -- falsifier: the same file, failing without the migration'
+  - id: AC3
+    statement: 'AC3: rows stored before the migration read back identical after it and after a second run -- falsifier: the same file, failing without the migration'
+evidence_requirements:
+- kind: tests
+  description: The real-Postgres test for the key swap passes at the pushed head against a configured INTEGRATION_POSTGRES_* database.
+  command: uv run pytest -q tests/test_omn21161_usage_tier_key_real_postgres.py
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn21161-ac1-ac3-route-is-the-key
+  description: 'AC1 to AC3: migration 0005 swaps the key to the four columns once and idempotently, splits a new day by route through the writer, leaves stored rows unchanged, and fails fast without change while a writer holds the table.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn21161_usage_tier_key_real_postgres.py
+    cwd: .
+- id: dod-omn21161-integration-proof-lab-postgres
+  description: Migration 0005 and the writer run against real Postgres on a lab host at the pushed head (the key moves once, a rerun changes nothing, stored rows stay, a new day splits by route, and a held table makes the migration fail fast without change). The per-environment writer version readback is recorded on the ticket and is not part of this check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21161 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn21161_usage_tier_key_real_postgres.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

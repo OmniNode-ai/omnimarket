@@ -61,10 +61,18 @@ jobs:
     steps:
       - name: Fail when no arch-amd64 runner is online
         env:
-          GH_TOKEN: ${{ secrets.RUNNER_READ_TOKEN || github.token }}
+          # OMN-19311: the Actions job token cannot list ORG runners (HTTP 403,
+          # run 48947703685), and RUNNER_READ_TOKEN is set at no scope. The org
+          # secret RUNNER_FLEET_STATUS_TOKEN is the token the infra runner gates
+          # read this same listing with; CROSS_REPO_PAT is their fallback.
+          GH_TOKEN: ${{ secrets.RUNNER_FLEET_STATUS_TOKEN || secrets.CROSS_REPO_PAT }}
           RUNNER_ORG: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::No token can read the org runner registry: RUNNER_FLEET_STATUS_TOKEN and CROSS_REPO_PAT are both unset for this repository. That is red, not a skip."
+            exit 1
+          fi
           runners="$(gh api --paginate "/orgs/${RUNNER_ORG}/actions/runners?per_page=100" --jq '.runners[]' | jq -s '.')"
           online="$(printf '%s' "${runners}" | jq '[.[] | select(.status == "online") | select(any(.labels[]; .name == "arch-amd64")) | select(any(.labels[]; .name == "omnibase-ci"))] | length')"
           echo "online arch-amd64 omnibase-ci runners: ${online}"

@@ -32,9 +32,6 @@ from omnibase_infra.nodes.node_registration_orchestrator.dispatchers._util_envel
 from omnibase_infra.utils import sanitize_error_message
 from pydantic import BaseModel, ValidationError
 
-from omnimarket.models.delegation.wire.model_quality_gate_record import (
-    ModelQualityGateRecord,
-)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_COMPLETED,
     TOPIC_ID_DELEGATION_COMPLETED_V2,
@@ -50,6 +47,10 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_termi
     ModelDelegationTerminalCompletedV2,
     ModelDelegationTerminalFailedRoutedV2,
     ModelDelegationTerminalFailedUnroutedV2,
+)
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    publish_run_steps,
+    run_steps_for_terminal,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
     ModelQualityGateResult,
@@ -114,8 +115,6 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
         is wired, all routable events are published here and output_events is
         returned empty to prevent double-publish.
         """
-        if self._event_bus is None:
-            return events
 
         # OMN-17228: same envelope-construction site, same omission, same carry
         # as DispatcherDelegationWorkflow. The terminals published here do name
@@ -125,6 +124,15 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
         # happens to read from, which is how this seam drifted in the first
         # place.
         tenant_id = self._handler.recorded_tenant_id(correlation_id)
+        # OMN-27474 AC28: a terminal in this batch also carries its run's steps.
+        steps = run_steps_for_terminal(
+            events,
+            handler=self._handler,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
+        if self._event_bus is None:
+            return [*events, *steps]
 
         unpublished: list[BaseModel] = []
         for idx, event in enumerate(events):
@@ -151,6 +159,12 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
                 topic,
                 str(correlation_id),
             )
+        await publish_run_steps(
+            self._event_bus,
+            steps,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
         return unpublished
 
     @property
@@ -181,24 +195,6 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
                 await self._check_circuit_breaker("handle", correlation_id)
 
             payload = raw_payload
-            if isinstance(payload, dict) and "record_key" in payload:
-                # The in-process port publishes its own decision record to this
-                # topic. It describes a decision already made on a run this
-                # workflow does not hold, so it is read and acknowledged, never
-                # fed to the workflow.
-                ModelQualityGateRecord.model_validate(payload)
-                completed_at = datetime.now(UTC)
-                return ModelDispatchResult(
-                    dispatch_id=uuid4(),
-                    status=EnumDispatchStatus.SUCCESS,
-                    topic=TOPIC_ID_QUALITY_GATE_RESULT,
-                    dispatcher_id=self.dispatcher_id,
-                    started_at=started_at,
-                    completed_at=completed_at,
-                    duration_ms=(completed_at - started_at).total_seconds() * 1000,
-                    correlation_id=correlation_id,
-                    output_events=[],
-                )
             if not isinstance(payload, ModelQualityGateResult):
                 if isinstance(payload, dict):
                     payload = ModelQualityGateResult.model_validate(payload)

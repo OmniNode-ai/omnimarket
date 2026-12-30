@@ -7,8 +7,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
+from omnimarket.models.model_delegation_model_failure_share import (
+    ModelModelAttemptCount,
+    ModelModelFailureBound,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelChange,
     ModelProbeRun,
@@ -19,6 +23,23 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
 
 class ProbeRunsUnreadableError(Exception):
     """A check's finished runs could not be read; the check is reported unread, never counted green or red."""
+
+
+class ModelModelFailureReading(BaseModel):
+    """One read of the attempt records: the stored bound and the counts, or why they could not be read (OMN-18925)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    unreadable: str = ""
+    bound: ModelModelFailureBound | None = None
+    counts: tuple[ModelModelAttemptCount, ...] = ()
+    window_minutes: int = 0
+
+
+class ProtocolModelFailureSource(Protocol):
+    def read(self, now: datetime) -> ModelModelFailureReading:
+        """The window's attempts per model and backend with the stored bound; a miss is ``unreadable``, never raised."""
+        ...
 
 
 class ProtocolProbeRunSource(Protocol):

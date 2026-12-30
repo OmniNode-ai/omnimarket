@@ -9,6 +9,11 @@ into the gateway's job-log cache, after a cache-only probe that skips a log alre
 so a pass makes one GitHub read per missing log and none for a log it holds. Lane
 ``job-log`` reads then answer from the cache.
 
+A run with no pull request (scheduled or on the default branch) is not in that state. For
+the workflows the overlay's ``scheduled_workflows`` names, the pass lists the newest failed
+runs and their jobs through the gateway's ``workflow_runs`` and ``run_jobs`` reads and fills
+the failed jobs' logs the same way.
+
 Distinct from node_repo_state_query_effect (OMN-23033), whose ``job_log`` want answers a
 job's *record* from the same watcher state: that node never fetches a log.
 """
@@ -33,14 +38,20 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.model_github_gateway_io import (
     MAX_LOG_TAIL_BYTES,
+    EnumGithubGatewayOperation,
+    ModelGithubGatewayRequest,
     ModelJobLogTailResult,
+    ModelRunJobsResult,
+    ModelWorkflowRunsResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
     cache_policy,
 )
 from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_job_log_readers import (
     BusJobLogReader,
+    GatewayRoute,
     InMemoryJobLogReader,
+    build_gateway_reader,
 )
 from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
     RedFactsStore,
@@ -58,6 +69,7 @@ from omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler imp
     ModelJobLogFillResult,
     ModelJobLogHold,
     ModelMergeRelevantRun,
+    ModelScheduledWorkflow,
 )
 from omnimarket.nodes.node_job_log_filler_effect.protocols.protocol_job_log_reader import (
     JobLogCacheMissError,
@@ -67,6 +79,8 @@ from omnimarket.nodes.node_job_log_filler_effect.protocols.protocol_job_log_read
 )
 
 _HANDLER_ID = "node_job_log_filler_effect"
+_PULL_REQUEST_EVENTS = frozenset({"pull_request", "pull_request_target", "merge_group"})
+_FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 
 
 def load_overlay(path: Path | None = None) -> ModelJobLogFillerOverlay:
@@ -101,6 +115,70 @@ def build_reader(
         ttl_seconds=policy.ttl_seconds,
         tail_bytes=overlay.reply_tail_bytes,
     )
+
+
+def _workflow_failed_jobs(
+    read: GatewayRoute, entry: ModelScheduledWorkflow
+) -> list[tuple[str, ModelMergeRelevantRun]]:
+    """(completed_at, run) for each failed job of the workflow's newest failed runs with no pull request."""
+    listed = read(
+        ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.WORKFLOW_RUNS,
+            repo=entry.repo,
+            workflow=entry.workflow,
+            branch=entry.default_branch,
+            status="failure",
+            limit=entry.max_runs,
+        )
+    )
+    if not isinstance(listed, ModelWorkflowRunsResult):
+        raise TypeError(f"gateway workflow_runs answered {type(listed).__name__}")
+    found: list[tuple[str, ModelMergeRelevantRun]] = []
+    for workflow_run in listed.runs:
+        if workflow_run.event in _PULL_REQUEST_EVENTS:
+            continue
+        jobs = read(
+            ModelGithubGatewayRequest(
+                operation=EnumGithubGatewayOperation.RUN_JOBS,
+                repo=entry.repo,
+                run_id=workflow_run.id,
+            )
+        )
+        if not isinstance(jobs, ModelRunJobsResult):
+            raise TypeError(f"gateway run_jobs answered {type(jobs).__name__}")
+        found.extend(
+            (
+                job.completed_at or "",
+                ModelMergeRelevantRun(
+                    repo=entry.repo,
+                    run_id=workflow_run.id,
+                    head_sha=workflow_run.head_sha,
+                    job_name=job.name,
+                    job_id=job.id,
+                    reason=EnumJobLogFillReason.SCHEDULED,
+                ),
+            )
+            for job in jobs.jobs
+            if job.conclusion in _FAILED_CONCLUSIONS
+        )
+    return found
+
+
+def _with_scheduled(
+    pr_runs: list[ModelMergeRelevantRun],
+    scheduled: list[tuple[str, ModelMergeRelevantRun]],
+) -> list[ModelMergeRelevantRun]:
+    """Red pull request jobs, then scheduled jobs (newest first), then named jobs; each job id once."""
+    newest = sorted(scheduled, key=lambda item: item[0], reverse=True)
+    ordered = [
+        *(r for r in pr_runs if r.reason is EnumJobLogFillReason.RED),
+        *(run for _, run in newest),
+        *(r for r in pr_runs if r.reason is not EnumJobLogFillReason.RED),
+    ]
+    unique: dict[int, ModelMergeRelevantRun] = {}
+    for run in ordered:
+        unique.setdefault(run.job_id, run)
+    return list(unique.values())
 
 
 def _record_text(
@@ -139,7 +217,21 @@ def _record_text(
     return "".join(parts)
 
 
-def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
+class WatcherStateStaleError(ValueError):
+    """The watcher state's ``last_tick`` is older than the overlay's ``max_state_age_seconds`` (OMN-27139)."""
+
+    def __init__(self, path: str, age_seconds: int, bound: int) -> None:
+        super().__init__(
+            f"the PR watcher state {path} is {age_seconds} s old (last_tick), "
+            f"over max_state_age_seconds {bound}; its writer has stopped"
+        )
+        self.path = path
+        self.age_seconds = age_seconds
+
+
+def read_watcher_state(
+    overlay: ModelJobLogFillerOverlay, now: float | None = None
+) -> Mapping[str, Any]:
     path = os.environ.get(overlay.watcher_state_env, "").strip()
     if not path:
         raise ValueError(
@@ -147,6 +239,20 @@ def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
             "and it is unset on this host"
         )
     state: Mapping[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    bound = overlay.max_state_age_seconds
+    if bound is not None:
+        stamp = state.get("last_tick")
+        try:
+            ticked = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"the PR watcher state {path} has no readable last_tick ({stamp!r})"
+            ) from None
+        if ticked.tzinfo is None:
+            ticked = ticked.replace(tzinfo=UTC)
+        age = max(0, int((time.time() if now is None else now) - ticked.timestamp()))
+        if age > bound:
+            raise WatcherStateStaleError(path, age, bound)
     return state
 
 
@@ -260,7 +366,9 @@ class HandlerJobLogFiller:
         clock: Callable[[], float] = time.time,
         record_store: RedFactsStore | None = None,
         owned_reader: Callable[[], Collection[str]] | None = None,
+        gateway_reader: GatewayRoute | None = None,
     ) -> None:
+        self._gateway_reader = gateway_reader
         self._owned_reader = owned_reader
         self._record_store = record_store
         self._held: MutableMapping[int, float] = {} if held is None else held
@@ -288,6 +396,41 @@ class HandlerJobLogFiller:
             self._overlay = load_overlay()
         return self._overlay
 
+    def _discover_scheduled(
+        self, request: ModelJobLogFillRequest, deadline: float
+    ) -> tuple[list[tuple[str, ModelMergeRelevantRun]], list[str], bool]:
+        """The named workflows' failed jobs, the listings that failed, and whether the pass budget cut it short."""
+        overlay = self.overlay
+        wanted = {r.lower() for r in request.repos}
+        entries = [
+            e
+            for e in overlay.scheduled_workflows
+            if not wanted or e.repo.lower() in wanted
+        ]
+        found: list[tuple[str, ModelMergeRelevantRun]] = []
+        errors: list[str] = []
+        if not entries:
+            return found, errors, False
+        read = self._gateway_reader
+        if read is None:
+            profile = overlay.profile(request.profile)
+            if profile.kind == "kafka" and profile.lane is None:
+                raise ValueError("a kafka profile names its lane")
+            read = build_gateway_reader(
+                lane=profile.lane if profile.kind == "kafka" else None,
+                timeout_seconds=overlay.reply_timeout_seconds,
+            )
+        for entry in entries:
+            if self._clock() >= deadline:
+                return found, errors, True
+            try:
+                found.extend(_workflow_failed_jobs(read, entry))
+            except Exception as exc:
+                errors.append(
+                    f"{entry.repo} {entry.workflow}: {type(exc).__name__}: {exc}"[:500]
+                )
+        return found, errors, False
+
     def fill(self, request: ModelJobLogFillRequest) -> ModelJobLogFillResult:
         overlay = self.overlay
         overlay.profile(request.profile)  # an unknown profile refuses before any read
@@ -296,7 +439,7 @@ class HandlerJobLogFiller:
             state = (
                 self._state_reader()
                 if self._state_reader
-                else read_watcher_state(overlay)
+                else read_watcher_state(overlay, self._clock())
             )
             reader = (
                 self._reader_factory(request.profile)
@@ -305,6 +448,7 @@ class HandlerJobLogFiller:
             )
             store = self._record_store or RedFactsStore.from_overlay(overlay)
         except Exception as exc:
+            stale_exc = exc if isinstance(exc, WatcherStateStaleError) else None
             return ModelJobLogFillResult(
                 correlation_id=request.correlation_id,
                 status=EnumJobLogFillStatus.FAILED,
@@ -315,6 +459,8 @@ class HandlerJobLogFiller:
                 failed=0,
                 deferred=0,
                 stale_skipped=0,
+                state_file=stale_exc.path if stale_exc else None,
+                state_age_seconds=stale_exc.age_seconds if stale_exc else None,
                 error=f"{type(exc).__name__}: {exc}"[-2000:],
             )
         owned = self._owned_reader() if self._owned_reader else read_owned_prs(overlay)
@@ -325,6 +471,12 @@ class HandlerJobLogFiller:
             if r.reason is EnumJobLogFillReason.RED
             and f"{r.repo}#{r.pr_number}".lower() in {o.lower() for o in owned}
         )
+        now = self._clock()
+        deadline = now + overlay.pass_budget_seconds
+        scheduled, scheduled_errors, budget_exhausted = self._discover_scheduled(
+            request, deadline
+        )
+        runs = _with_scheduled(runs, scheduled)
         cap = min(
             overlay.max_reads_per_pass, request.max_reads or overlay.max_reads_per_pass
         )
@@ -338,9 +490,6 @@ class HandlerJobLogFiller:
         lock = threading.Lock()
         live_reads = 0
         deferred = 0
-        now = self._clock()
-        deadline = now + overlay.pass_budget_seconds
-        budget_exhausted = False
         memo = self._held
         records_written = 0
         records_failed = 0
@@ -348,8 +497,10 @@ class HandlerJobLogFiller:
 
         def needs_record(run: ModelMergeRelevantRun) -> bool:
             """A red job with no record yet; its log is read again even when the memo holds it."""
-            return run.reason is EnumJobLogFillReason.RED and not store.has(
-                run.repo, run.pr_number, run.head_sha, run.job_id
+            return (
+                run.reason is EnumJobLogFillReason.RED
+                and run.pr_number is not None
+                and not store.has(run.repo, run.pr_number, run.head_sha, run.job_id)
             )
 
         remembered = [
@@ -395,6 +546,8 @@ class HandlerJobLogFiller:
 
         def record(run: ModelMergeRelevantRun, log: ModelJobLogTailResult) -> None:
             nonlocal records_written, records_failed
+            if run.pr_number is None:
+                return
             try:
                 store.write(
                     build_record(
@@ -551,7 +704,7 @@ class HandlerJobLogFiller:
         failed = sum(i.outcome is EnumJobLogFillOutcome.FAILED for i in items)
         status = (
             EnumJobLogFillStatus.COMPLETED
-            if not failed
+            if not failed and not scheduled_errors
             else EnumJobLogFillStatus.FAILED
             if not (filled or cached)
             else EnumJobLogFillStatus.PARTIAL
@@ -577,6 +730,7 @@ class HandlerJobLogFiller:
             records_written=records_written,
             records_failed=records_failed,
             owned_first=owned_first,
+            scheduled_errors=tuple(scheduled_errors),
             items=tuple(items),
         )
 
@@ -601,6 +755,7 @@ class HandlerJobLogFiller:
 
 __all__ = [
     "HandlerJobLogFiller",
+    "WatcherStateStaleError",
     "build_reader",
     "load_overlay",
     "read_owned_prs",

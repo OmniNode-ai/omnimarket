@@ -449,17 +449,6 @@ class ProtocolBatteryBus(Protocol):
     ) -> dict[str, Any] | None: ...
 
 
-def _build_runner(bus: ProtocolBatteryBus | None) -> HandlerContextRoiRunner:
-    if bus is None:
-        # No bus wired: the runner falls back to its noop publisher/consumer
-        # (used only on the dry-run path, which never calls handle()).
-        return HandlerContextRoiRunner()
-    return HandlerContextRoiRunner(
-        event_publisher=bus.publish,
-        event_consumer=bus.consume,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Orchestration entry point
 # ---------------------------------------------------------------------------
@@ -475,6 +464,8 @@ def run_battery(
     output_dir: Path | None = None,
     artifact_content_map: dict[str, str] | None = None,
     bus_factory: Callable[[], ProtocolBatteryBus] | None = None,
+    runner_factory: type[HandlerContextRoiRunner] = HandlerContextRoiRunner,
+    scorer_factory: Callable[[], HandlerContextRoi] = HandlerContextRoi,
     run_id: str | None = None,
     target_endpoint: str = "",
 ) -> ModelBatteryReport:
@@ -512,11 +503,18 @@ def run_battery(
         )
 
     bus = (bus_factory or _default_bus_factory)()
-    runner = _build_runner(bus)
+    # An injected adapter supplies both ports. An explicit None keeps the
+    # runner's noop defaults. The default live factory refuses a missing bus.
+    runner = (
+        runner_factory()
+        if bus is None
+        else runner_factory(event_publisher=bus.publish, event_consumer=bus.consume)
+    )
     run_result = runner.handle(request)
 
     scorer_rows = runner_rows_to_scorer_rows(run_result)
-    score_result = HandlerContextRoi().handle(
+    scorer = scorer_factory()
+    score_result = scorer.handle(
         ModelContextRoiRequest(
             run_id=run_result.run_id,
             manifest_id=experiment_id,

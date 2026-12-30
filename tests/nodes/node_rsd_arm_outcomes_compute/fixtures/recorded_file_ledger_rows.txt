@@ -1,0 +1,8 @@
+2026-12-07T13:24:08Z | CLAIM | lane=q-prov582-1325 | ticket=OMN-27015 | actor=script:onex-remote-lane | parent=integration:act582
+2026-12-07T13:26:14Z | TERMINAL | lane=q-prov582-1325 | ticket=OMN-27015 | actor=claude:lane | outcome=partial
+2026-12-07T16:16:46Z | CLAIM | lane=q-fix7464-1605c | ticket=OMN-27019 | actor=script:onex-remote-lane | parent=orchestrator-31d9-swarm
+2026-12-07T17:03:52Z | TERMINAL | lane=q-fix7464-1605c | ticket=OMN-27019 | outcome=handed-off
+2026-12-07T17:41:02Z | CLAIM | lane=q-p586a-1710c | ticket=OMN-27022 | actor=script:onex-remote-lane | parent=orchestrator-31d9-swarm
+2026-12-07T18:10:46Z | TERMINAL | lane=q-p586a-1710c | ticket=OMN-27022 | actor=claude:sonnet:remote-lane | closes-CLAIM=2026-12-07T17:41:02Z | outcome=blocked
+2026-12-08T09:42:44Z | CLAIM | lane=q-pr7464-0940c | ticket=OMN-27019 | actor=script:onex-remote-lane | parent=orchestrator-31d9-swarm
+2026-12-08T09:44:49Z | TERMINAL | lane=q-pr7464-0940c | ticket=OMN-27019 | actor=claude:sonnet:lane | outcome=done

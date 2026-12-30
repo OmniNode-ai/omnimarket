@@ -12,6 +12,7 @@ from omnimarket.models.delegation.wire.model_tests_outcome import (
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.workflow_receipt_render import (
     decode_rule_evaluations,
+    priced_cost,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.models.enum_workflow_refusal_code import (
     EnumWorkflowRefusalCode,
@@ -66,6 +67,7 @@ class HandlerWorkflowStatusRead:
             )
 
         rule_evaluations = decode_rule_evaluations(row.terminal_rule_evaluations)
+        cost_usd, _ = priced_cost(row)
         status = ModelWorkflowStatus(
             workflow_id=row.workflow_id,
             workflow_type=row.workflow_type,
@@ -78,6 +80,9 @@ class HandlerWorkflowStatusRead:
             terminal_model_used=row.terminal_model_used,
             terminal_total_tokens=row.terminal_total_tokens,
             terminal_latency_ms=row.terminal_latency_ms,
+            prompt_tokens=row.terminal_prompt_tokens,
+            completion_tokens=row.terminal_completion_tokens,
+            cost_usd=cost_usd,
             terminal_failure_class=row.terminal_failure_class,
             terminal_failure_code=row.terminal_failure_code,
             terminal_failure_reason=row.terminal_failure_reason,

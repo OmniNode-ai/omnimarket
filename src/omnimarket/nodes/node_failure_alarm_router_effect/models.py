@@ -10,6 +10,19 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 class ModelFailureAlarmRequest(BaseModel):
     """One fire of the router: where to read failure rows from and where to deliver an alarm.
 
+    ``job_runs_command`` is an argv whose stdout is the recent runs of each scheduled workflow, one JSON object per
+    line (the Temporal CLI's ``workflow list --output jsonl`` shape, or ``job``/``status``/``close_time``/``error``);
+    ``workflow_runs_command`` is an argv whose stdout lists a workflow's runs (the ``onex scm run-list`` envelope,
+    or one ``name``/``created_at`` object per line). ``workflow_max_age_hours`` is the age past which the newest run
+    of a listed workflow is overdue; it is a limit, so it comes from the settings the overlay carries and has no
+    default here. Either one empty is a named gap.
+    ``unit_journal_command`` is an argv whose stdout is the worker unit's journal as JSON lines
+    (``journalctl --output json``, or ``unit``/``at``/``message``). An empty command is a named gap, not a clean read.
+
+    ``host_units_files`` are ``host_net_units.v1`` documents; the journal of every unit they declare is read, one
+    command per host. ``host_unit_journal_command`` is that command, ``{host}`` standing for the host's name; empty
+    means the contract's default. The window and the units are appended to it.
+
     ``ledger_rows_file`` (or ``ledger_rows_command``, an argv whose stdout is the rows) is the ledger the
     failure classes are read from. ``controller_ticks_path`` is the landing controller's ticks.jsonl. The
     operator push channel is ``alert_command``, the command field the host reconcile alarm already uses:
@@ -24,6 +37,12 @@ class ModelFailureAlarmRequest(BaseModel):
     ledger_rows_file: str = ""
     ledger_rows_command: str = ""
     controller_ticks_path: str = ""
+    job_runs_command: str = ""
+    unit_journal_command: str = ""
+    workflow_runs_command: str = ""
+    workflow_max_age_hours: float | None = Field(default=None, gt=0)
+    host_units_files: tuple[str, ...] = ()
+    host_unit_journal_command: str = ""
     controller_tick_tail: int = Field(default=500, ge=3)
     controller_subject: str = "landing-controller"
     consecutive_refusals: int = Field(default=3, ge=2)

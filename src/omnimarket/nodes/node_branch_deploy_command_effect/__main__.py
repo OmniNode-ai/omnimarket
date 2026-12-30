@@ -36,6 +36,7 @@ from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettings
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_signing_key_store import (
@@ -103,7 +104,7 @@ def _overlay_store(environ: Mapping[str, str]) -> ProtocolOverlayStore | None:
         return None
     return build_overlay_store(
         environ,
-        fetch_secrets=lambda names: {name: environ.get(name, "") for name in names},
+        fetch_secrets=environ_secrets(environ),
     )
 
 

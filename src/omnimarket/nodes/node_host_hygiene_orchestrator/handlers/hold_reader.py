@@ -25,7 +25,8 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.protocols.protocol_poo
 class InMemoryHostHoldReader:
     """Returns a copy of the holds it was given.
 
-    The test double and the default when nothing is wired: nobody is held.
+    The test double. A run built without a hold reader reads the advertisements
+    the node recorded instead (AdvertisedHostHoldReader).
     """
 
     def __init__(self, held: Mapping[str, str] | None = None) -> None:

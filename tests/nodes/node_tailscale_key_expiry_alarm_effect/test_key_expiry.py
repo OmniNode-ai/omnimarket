@@ -17,6 +17,13 @@ import pytest
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 
+from omnimarket.models.lab_alarm_delivery import (
+    EnumDeliveryOutcome,
+    EnumDeliveryStep,
+    ModelAlarmDelivery,
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     HandlerRegistryUnits,
     load_units,
@@ -79,9 +86,7 @@ def _rig(
     roots = tmp_path / "overlays"
     node_overlay = roots / "node_tailscale_key_expiry_alarm_effect" / "overlay.yaml"
     node_overlay.parent.mkdir(parents=True)
-    node_overlay.write_text(
-        "owner: lab-host-pool-owner\nchannel_library: alert-channel.sh\n"
-    )
+    node_overlay.write_text("owner: lab-host-pool-owner\n")
     table = roots / "lab_hosts" / "overlay.yaml"
     table.parent.mkdir()
     table.write_text(
@@ -92,10 +97,37 @@ def _rig(
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(roots))
     state = tmp_path / "state"
     log = tmp_path / "push.log"
-    (tmp_path / "alert-channel.sh").write_text(
-        'alert_channel_alarm() { printf "%s\\n" "$2" >> '
-        f"{shlex.quote(str(log))}; printf '1795093200.000001\\n'; }}\n"
-    )
+    refuse = tmp_path / "refuse-push"
+
+    def deliver(request: ModelLabAlarmDeliveryRequest) -> ModelLabAlarmDeliveryResult:
+        sent = not refuse.exists()
+        if sent:
+            with log.open("a", encoding="utf-8") as handle:
+                handle.writelines(f"{alarm.detail}\n" for alarm in request.alarms)
+        return ModelLabAlarmDeliveryResult(
+            correlation_id=request.correlation_id,
+            condition=request.condition,
+            outcome=EnumDeliveryOutcome.DELIVERED
+            if sent
+            else EnumDeliveryOutcome.FAILED,
+            deliveries=tuple(
+                ModelAlarmDelivery(
+                    key=alarm.key,
+                    channel=EnumDeliveryStep.DELIVERED
+                    if sent
+                    else EnumDeliveryStep.FAILED,
+                    channel_ref="1795093200.000001" if sent else "",
+                    ledger=EnumDeliveryStep.FAILED,
+                    failure="" if sent else "channel refused",
+                )
+                for alarm in request.alarms
+            ),
+            cleared=(),
+            retried=(),
+            state_kept=True,
+        )
+
+    monkeypatch.setattr(tick, "build_deliver", lambda: deliver)
     return ["--omni-home", str(tmp_path), "--state-dir", str(state)], state, log
 
 
@@ -171,7 +203,7 @@ def test_key_expiry_delivery_from_cache_when_status_command_fails(
     assert log.read_text().count("ALARM") == 1
     run = json.loads((state / "last-run.json").read_text())
     assert run["source"] == "cache"
-    assert run["cached_hosts"] == ["lab-1"]
+    assert run["cached_hosts"] == ["lab-1", "watching-host"]
 
     monkeypatch.setattr(tick, "utc_now", lambda: NOW + timedelta(hours=49))
     assert tick.main(args) == 3
@@ -182,9 +214,8 @@ def test_key_expiry_delivery_retries_refusal_without_raising_another_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     args, state, log = _rig(tmp_path, monkeypatch)
-    library = tmp_path / "alert-channel.sh"
-    success = library.read_text()
-    library.write_text("alert_channel_alarm() { return 1; }\n")
+    refuse = tmp_path / "refuse-push"
+    refuse.write_text("")
     monkeypatch.setattr(tick, "read_tailscale_status", lambda: _status(("peer-1", 13)))
     monkeypatch.setattr(tick, "utc_now", lambda: NOW)
     assert tick.main(args) == 2
@@ -192,7 +223,7 @@ def test_key_expiry_delivery_retries_refusal_without_raising_another_row(
     assert json.loads(row.read_text())["message_ref"] is None
     assert not log.exists()
 
-    library.write_text(success)
+    refuse.unlink()
     assert tick.main(args) == 0
     assert list((state / "alarms").glob("*.json")) == [row]
     assert json.loads(row.read_text())["message_ref"] == "1795093200.000001"

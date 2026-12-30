@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
     create_handler_standup_milestone,
@@ -63,7 +64,14 @@ def http(cid: str, url: str, **more: Any) -> dict[str, Any]:
     }
 
 
-def overlay(tmp_path: Path, name: str, steps: list[str], extra: str = "") -> Path:
+P0_ITEMS = (
+    "p0_items:\n"
+    '- {"id": "prod", "name": "Delegation works in production", "keywords": ["production"], '
+    '"not_built": "no check reads production yet"}\n'
+)
+
+
+def overlay(tmp_path: Path, name: str, steps: list[str], extra: str = P0_ITEMS) -> Path:
     path = tmp_path / f"{name}.yaml"
     path.write_text(
         f"overlay_version: 1\nname: {name}\nmilestone_key: {name.lower().replace(' ', '-')}\n"
@@ -108,7 +116,9 @@ def test_milestone_setting_missing_is_loud(tmp_path: Path) -> None:
     assert result.errors[0].startswith(
         "MILESTONE SETTING MISSING: no standup_milestone overlay found"
     )
-    assert result.lines[0].startswith("current milestone: SETTING MISSING")
+    assert any(
+        line.startswith("current milestone: SETTING MISSING") for line in result.lines
+    )
     assert result.milestone_work["read"] is False
 
 
@@ -689,6 +699,7 @@ def test_the_cli_reads_one_request_and_prints_one_result(
     result = json.loads(capsys.readouterr().out)
     assert result["current_milestone"]["overall"] == "works"
     assert set(result) == {
+        "p0",
         "current_milestone",
         "milestone_work",
         "blockers",
@@ -764,4 +775,429 @@ def test_a_setting_is_only_found_through_the_named_roots(tmp_path: Path) -> None
     assert (
         "ONEX_SKILL_OVERLAY_ROOTS and ONEX_STANDUP_MILESTONE_OVERLAY are unset"
         in str(result.current_milestone["problem"])
+    )
+
+
+# --- the P0 list the people decided (OMN-27788, RULING 2026-12-17T15:49:29Z) -----------------------------------
+
+
+P0_TWO = (
+    "p0_items:\n"
+    '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "when": "today", "check_ids": ["health"]}\n'
+    '- {"id": "prod", "name": "Delegation works in production", "keywords": ["production"], "when": "tomorrow, if dev testing passes", '
+    '"not_built": "no check reads production yet"}\n'
+    "fast_follow:\n"
+    '- {"id": "key-leak", "name": "Key-leak testing", "keywords": ["key-leak"]}\n'
+)
+
+
+def p0_read(
+    tmp_path: Path, extra: str, status: int = 200
+) -> ModelStandupMilestoneResult:
+    path = overlay(
+        tmp_path,
+        "P0 test",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        extra,
+    )
+    return read(path, fetch=fetcher({"https://a.test/health": (status, "", "")}))
+
+
+def test_p0_items_carry_the_live_state_of_the_checks_they_name(tmp_path: Path) -> None:
+    result = p0_read(tmp_path, P0_TWO)
+    p0 = cast(dict[str, Any], result.p0)
+    assert p0["configured"] is True
+    states = {i["id"]: i["state"] for i in p0["items"]}
+    assert states == {"dev": "works", "prod": "not_built"}
+    prod = next(i for i in p0["items"] if i["id"] == "prod")
+    assert prod["reason"] == "no check reads production yet"
+    assert [f["id"] for f in p0["fast_follow"]] == ["key-leak"]
+    assert not result.errors
+
+
+def test_a_failing_check_makes_its_p0_item_fail_with_the_checks_own_reason(
+    tmp_path: Path,
+) -> None:
+    result = p0_read(tmp_path, P0_TWO, status=503)
+    dev = next(i for i in cast(dict[str, Any], result.p0)["items"] if i["id"] == "dev")
+    assert dev["state"] == "fails"
+    assert "answered 503" in dev["reason"]
+
+
+def test_the_report_facts_lead_with_the_p0_list_before_the_milestone(
+    tmp_path: Path,
+) -> None:
+    lines = p0_read(tmp_path, P0_TWO).lines
+    assert lines[0].startswith("P0 (decided by people;")
+    assert any(
+        "prod Delegation works in production (tomorrow, if dev testing passes): NOT_BUILT"
+        in x
+        for x in lines
+    )
+    assert any("fast follow, not a blocker: Key-leak testing" in x for x in lines)
+    assert next(i for i, x in enumerate(lines) if x.startswith("current milestone")) > 2
+
+
+def test_a_missing_p0_list_is_loud_never_an_empty_list_that_passes(
+    tmp_path: Path,
+) -> None:
+    result = p0_read(tmp_path, "")
+    assert result.p0["configured"] is False
+    assert any(
+        e.startswith(
+            "P0 LIST UNREAD: the standup_milestone overlay declares no p0_items"
+        )
+        for e in result.errors
+    )
+    assert result.lines[0].startswith("P0 list: SETTING MISSING")
+
+
+def test_a_p0_item_naming_an_undeclared_check_is_an_error(tmp_path: Path) -> None:
+    extra = (
+        "p0_items:\n"
+        '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "check_ids": ["nope"]}\n'
+    )
+    result = p0_read(tmp_path, extra)
+    assert cast(dict[str, Any], result.p0)["items"][0]["state"] == "error"
+    assert any(
+        "names checks the milestone does not declare: nope" in e for e in result.errors
+    )
+
+
+def test_an_item_with_no_check_and_no_reason_is_refused(tmp_path: Path) -> None:
+    extra = 'p0_items:\n- {"id": "dev", "name": "Delegation works on dev", "keywords": ["dev"]}\n'
+    result = p0_read(tmp_path, extra)
+    assert result.p0["configured"] is False
+    assert "p0_items" in str(result.p0["problem"])
+
+
+def test_the_settings_store_wins_over_the_overlay_file() -> None:
+    """A store that holds the overlay is the source; the overlay file only bootstraps while the store holds no record."""
+    import asyncio
+
+    class FakeStore:
+        async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+            await asyncio.sleep(0)
+            assert overlay_id == "standup_milestone"
+            return {
+                "document": {
+                    "p0_items": [
+                        {
+                            "id": "prod",
+                            "name": "Delegation works in production",
+                            "keywords": ["production"],
+                            "not_built": "no check reads production yet",
+                        }
+                    ]
+                }
+            }
+
+    p0 = node.read_p0(None, {}, store=cast(Any, FakeStore()))
+    assert p0["configured"] is True
+    assert [i["id"] for i in p0["items"]] == ["prod"]
+
+
+def test_the_overlay_file_the_settings_command_rewrites_still_loads(
+    tmp_path: Path,
+) -> None:
+    """`onex settings set` rewrites an overlay's local file with a YAML dump (block style, indented); the reader keeps working."""
+    import yaml
+
+    source = overlay(
+        tmp_path,
+        "Rewritten",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        P0_TWO,
+    )
+    rewritten = tmp_path / "rewritten.yaml"
+    rewritten.write_text(
+        "# set by the settings command\n"
+        + yaml.safe_dump(
+            yaml.safe_load(source.read_text(encoding="utf-8")), sort_keys=False
+        ),
+        encoding="utf-8",
+    )
+    assert "\n  " in rewritten.read_text(
+        encoding="utf-8"
+    )  # indented, as the dump writes it
+    result = read(rewritten, fetch=fetcher({"https://a.test/health": (200, "", "")}))
+    assert result.current_milestone["name"] == "Rewritten"
+    assert [i["id"] for i in cast(dict[str, Any], result.p0)["items"]] == [
+        "dev",
+        "prod",
+    ]
+
+
+def test_read_p0_answers_a_dict_that_does_not_pass_as_configured_without_a_list() -> (
+    None
+):
+    from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
+        read_p0,
+    )
+
+    p0 = read_p0({})
+    assert isinstance(p0, dict)
+    assert p0.get("configured") is not True
+
+
+def hand_run_runner(conclusion: str | None, at: str = "2026-12-06T20:00:00Z") -> Any:
+    """A listing empty for the declared event, holding one hand run without it."""
+
+    def runner(args: list[str]) -> tuple[int, str, str]:
+        if "event=" in args[1] or conclusion is None:
+            return 0, '{"workflow_runs": []}', ""
+        run = {"created_at": at, "conclusion": conclusion, "event": "workflow_dispatch"}
+        return 0, json.dumps({"workflow_runs": [run]}), ""
+
+    return runner
+
+
+def test_workflow_check_hand_run_failed_dispatch_reads_fails() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("failure"), NOW, "t"
+    )
+    assert result["state"] == "fails"
+    assert "workflow_dispatch" in result["reason"]
+    assert "2026-12-06T20:00:00Z" in result["reason"]
+    assert "the proof fails" in result["reason"]
+
+
+def test_workflow_check_hand_run_passed_dispatch_reads_not_built() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("success"), NOW, "t"
+    )
+    assert result["state"] == "not_built"
+    assert "workflow_dispatch" in result["reason"]
+
+
+def test_workflow_check_hand_run_empty_branch_reads_not_built() -> None:
+    result = node._check_workflow(wf(event="schedule"), hand_run_runner(None), NOW, "t")
+    assert result["state"] == "not_built"
+
+
+def test_workflow_check_hand_run_failed_but_older_than_max_age_reads_error() -> None:
+    result = node._check_workflow(
+        wf(event="schedule", max_age_hours=1),
+        hand_run_runner("failure", "2026-12-06T18:00:00Z"),
+        NOW,
+        "t",
+    )
+    assert result["state"] == "error"
+    assert "older than 1 hours" in result["reason"]
+
+
+# --- the P0 items' own checks, declared as a setting (OMN-28115) -------------------------------------------------
+
+P0_CHECKS = (
+    "p0_items:\n"
+    '- {"id": "staging", "name": "Delegation works on staging", "keywords": ["staging"], "check_ids": ["staging-delegation"]}\n'
+    '- {"id": "production", "name": "Delegation works in production", "keywords": ["production"], "check_ids": ["prod-deploy"]}\n'
+    "p0_checks:\n"
+    '- {"id": "staging-delegation", "kind": "workflow_run", "repo": "OmniNode-ai/x", "workflow": "staging.yml", "event": "schedule", '
+    '"covers": "a delegation through the staging gateway reaches its routing record", "plain_fail": "a delegation on staging does not complete"}\n'
+    '- {"id": "prod-deploy", "kind": "board_probe", "probe": "deploy-onex-prod", '
+    '"covers": "the cloud is deployed on production", "plain_fail": "the cloud is not deployed on production"}\n'
+)
+
+
+def p0_checks_read(
+    tmp_path: Path, conclusion: str, probes: dict[str, Any] | None = None
+) -> ModelStandupMilestoneResult:
+    path = overlay(
+        tmp_path,
+        "P0 checks",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        P0_CHECKS,
+    )
+    run = {"created_at": "2026-12-06T20:00:00Z", "conclusion": conclusion}
+
+    def runner(args: list[str]) -> tuple[int, str, str]:
+        return 0, json.dumps({"workflow_runs": [run]}), ""
+
+    return read(
+        path,
+        runner=runner,
+        fetch=fetcher({"https://a.test/health": (200, "", "")}),
+        board_probes=probes
+        if probes is not None
+        else {"deploy-onex-prod": {"state": "red", "last_ok": "2026-09-19"}},
+    )
+
+
+def test_a_p0_item_takes_its_state_from_a_declared_p0_check(tmp_path: Path) -> None:
+    p0 = cast(dict[str, Any], p0_checks_read(tmp_path, "failure").p0)
+    by_id = {i["id"]: i for i in p0["items"]}
+    assert by_id["staging"]["state"] == "fails"
+    assert "a delegation on staging does not complete" in by_id["staging"]["reason"]
+    assert "newest run failure at 2026-12-06T20:00:00Z" in by_id["staging"]["reason"]
+    assert by_id["production"]["state"] == "fails"
+    assert "the cloud is not deployed on production" in by_id["production"]["reason"]
+    assert "last passed 2026-09-19" in by_id["production"]["reason"]
+
+
+def test_a_passing_p0_check_makes_its_item_work_with_what_it_covers(
+    tmp_path: Path,
+) -> None:
+    result = p0_checks_read(
+        tmp_path,
+        "success",
+        {"deploy-onex-prod": {"state": "green", "last_ok": "2026-12-06"}},
+    )
+    items = {i["id"]: i for i in cast(dict[str, Any], result.p0)["items"]}
+    assert items["staging"]["state"] == "works"
+    assert (
+        items["staging"]["reason"]
+        == "a delegation through the staging gateway reaches its routing record"
+    )
+    assert items["production"]["state"] == "works"
+    assert not result.errors
+
+
+def test_a_p0_check_never_changes_the_milestones_own_state(tmp_path: Path) -> None:
+    result = p0_checks_read(tmp_path, "failure")
+    assert result.current_milestone["overall"] == "works"
+    assert [s["id"] for s in result.current_milestone["steps"]] == ["up"]
+
+
+def test_a_p0_check_that_shares_an_id_with_a_step_check_is_an_error(
+    tmp_path: Path,
+) -> None:
+    extra = (
+        "p0_items:\n"
+        '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "check_ids": ["health"]}\n'
+        "p0_checks:\n"
+        '- {"id": "health", "kind": "board_probe", "probe": "x", "covers": "a probe"}\n'
+    )
+    result = p0_read(tmp_path, extra)
+    assert any(
+        "the id health is also a check of a milestone step" in e for e in result.errors
+    )
+
+
+def test_read_p0_carries_the_checks_of_the_store_document() -> None:
+    import asyncio
+
+    class FakeStore:
+        async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+            await asyncio.sleep(0)
+            return {
+                "document": {
+                    "p0_items": [
+                        {
+                            "id": "production",
+                            "name": "Delegation works in production",
+                            "keywords": ["production"],
+                            "check_ids": ["prod-deploy"],
+                        }
+                    ],
+                    "p0_checks": [
+                        {
+                            "id": "prod-deploy",
+                            "kind": "board_probe",
+                            "probe": "deploy-onex-prod",
+                            "covers": "the cloud is deployed on production",
+                        }
+                    ],
+                }
+            }
+
+    p0 = node.read_p0(None, {}, store=cast(Any, FakeStore()))
+    assert [c["id"] for c in p0["checks"]] == ["prod-deploy"]
+    assert p0["checks"][0]["probe"] == "deploy-onex-prod"
+
+
+# --- the newest RSD version row ends the lines (OMN-28205) ------------------------------------
+
+
+def _rsd_row(at: str, share: str) -> str:
+    return (
+        f"{at} | STATUS | lane=rsd-arm-outcomes | state=rsd-versions "
+        f"| version rsd=2 tickets=1; share={share} | rsd versions verdict; verdict=none; needed | req=x"
+    )
+
+
+def _rsd_lines(
+    tmp_path: Path, answer: tuple[int, str, str] | None, *, configured: bool = True
+) -> list[str]:
+    asked: list[str] = []
+
+    def rows(reader: list[str], grep: str, since: str) -> tuple[int, str, str]:
+        asked.append(f"{grep} {since}")
+        assert answer is not None
+        return answer
+
+    handler = create_handler_standup_milestone(
+        no_gh, fetcher({}), no_linear, lambda _r, _g: (0, "", ""), rsd_rows=rows
+    )
+    up = step("a", "A", http("a", "https://a.test"))
+    result = handler.handle(
+        ModelStandupMilestoneRequest(
+            overlay=str(overlay(tmp_path, "Rsd", [up])) if configured else None,
+            now=NOW_TEXT,
+            ledger_reader=[] if answer is None else ["reader"],
+        )
+    )
+    if answer is not None:
+        assert asked == ["state=rsd-versions 2026-12-05T19:00:00Z"]
+    return result.lines
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_rsd_versions_newest_row_ends_the_lines(
+    tmp_path: Path, configured: bool
+) -> None:
+    out = "\n".join(
+        (
+            "ROWS n=3",
+            _rsd_row("2026-12-05T20:00:00Z", "0.1000"),
+            _rsd_row("2026-12-06T20:00:00Z", "0.2000"),
+            # a row that only quotes the state is not a version row
+            "2026-12-06T20:30:00Z | MSG | from=x | text about state=rsd-versions",
+        )
+    )
+    lines = _rsd_lines(tmp_path, (0, out, ""), configured=configured)
+    assert lines[-3:] == [
+        "rsd versions, row of 2026-12-06T20:00:00Z:",
+        "  rsd=2 tickets=1; share=0.2000",
+        "  rsd versions verdict; verdict=none; needed",
+    ]
+
+
+def test_rsd_versions_says_when_none_was_written_in_26_hours(tmp_path: Path) -> None:
+    old = _rsd_row("2026-12-05T18:59:59Z", "0.1000")  # 26 hours and a second before NOW
+    for out in (old, "ROWS n=0"):
+        lines = _rsd_lines(tmp_path, (0, out, ""))
+        assert lines[-1] == "rsd versions: no row was written in the last 26 hours"
+    just = _rsd_row("2026-12-05T19:00:00Z", "0.3000")
+    assert "  rsd=2 tickets=1; share=0.3000" in _rsd_lines(tmp_path, (0, just, ""))
+
+
+def test_rsd_versions_unread_ledger_is_not_reported_as_no_row(tmp_path: Path) -> None:
+    for answer in ((1, "", "boom"), (0, "fault: no source", ""), None):
+        assert _rsd_lines(tmp_path, answer)[-1].startswith("rsd versions: unread, ")
+
+
+def test_rsd_versions_default_read_asks_for_the_writers_lane_and_window(
+    tmp_path: Path,
+) -> None:
+    kept = tmp_path / "argv.txt"
+    script = f"import sys, pathlib; pathlib.Path({str(kept)!r}).write_text(' '.join(sys.argv[1:]))"
+    handler = create_handler_standup_milestone(no_gh, fetcher({}), no_linear)
+    handler.handle(
+        ModelStandupMilestoneRequest(
+            env={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)},
+            now=NOW_TEXT,
+            ledger_reader=[sys.executable, "-c", script],
+        )
+    )
+    writer = yaml.safe_load(
+        (
+            Path(node.__file__).parents[2]
+            / "node_rsd_arm_outcomes_compute"
+            / "contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    assert kept.read_text(encoding="utf-8") == (
+        f"query --kind STATUS --lane {writer['ledger_append']['lane']} --grep state=rsd-versions "
+        "--since 2026-12-05T19:00:00Z --limit 20 --cut 4000"
     )

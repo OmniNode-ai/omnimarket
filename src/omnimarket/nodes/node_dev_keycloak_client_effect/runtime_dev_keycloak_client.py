@@ -4,7 +4,8 @@
 
 ``run``   ensure the confidential dev service-account client, grant its realm-management roles, ensure the sign-in
           client's tenant claim mappers, prove the client_credentials token.
-``probe`` read only: the bootstrap credential present is the ready answer; nothing is written and nothing is called.
+``probe`` read only: the bootstrap password present in the store is the ready answer; nothing is written and
+          Keycloak is not called.
 
 Exit codes: 0 the run ensured the client or the probe was ready; 1 a typed failure; 3 a deployment fact is
 missing (INDETERMINATE).
@@ -23,7 +24,6 @@ from pydantic import ValidationError
 from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_dev_keycloak_client_effect.adapters import (
-    HostEnvCredentialSource,
     StoreKeyGenerator,
     UrllibKeycloakTransport,
 )
@@ -48,9 +48,6 @@ def _run(args: argparse.Namespace) -> int:
         transport=UrllibKeycloakTransport(),
         settings_store=SecretStoreSettingsReader(overlay=overlay.secret_store),
         key_generator=StoreKeyGenerator(overlay=overlay.secret_store),
-        credential_source=HostEnvCredentialSource(
-            Path.home() / overlay.bootstrap.env_file
-        ),
         contract_path=_CONTRACT_PATH,
     )
     result = asyncio.run(

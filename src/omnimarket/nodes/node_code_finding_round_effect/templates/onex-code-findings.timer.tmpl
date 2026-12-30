@@ -1,0 +1,10 @@
+# Written by node_code_finding_round_effect install (OMN-28236). Re-run it; do not hand-edit.
+[Unit]
+Description=Offer a code finding round each hour; the node keeps the quiet hours and the daily count
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

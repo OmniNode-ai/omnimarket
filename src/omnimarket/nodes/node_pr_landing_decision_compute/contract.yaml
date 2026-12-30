@@ -45,6 +45,9 @@
 # Effects must collect these new optional facts; absent facts keep the
 # previous behavior. This compute performs no collection or GitHub effects.
 #
+# 0.5.0 (OMN-20497) holds a green head on which a recorded verdict refuses a
+# binding (binding_refused), until a newer verdict accepts it or the head moves.
+#
 # Exhausted PRs and causes retain a typed exhaustion_owner in next_state,
 # and their degraded rows carry that owner on every tick. Cause park actions
 # carry it too. A live cause claimant takes precedence; otherwise a parked
@@ -54,6 +57,13 @@
 # At composition, an explicit policy owner wins over the optional
 # <root>/node_pr_landing_decision_compute/overlay.yaml (kind and name), then
 # the exhaustion_owner declared below. The pure tick reads no overlay.
+#
+# 0.5.1 (OMN-27211): the caller leaves its gate for running checks off a PR
+# under a lease. When a lease ends on a tick and a required context of a red
+# head has neither passed, failed nor been cancelled, that tick sends the head
+# no worker, rerun or update and puts it in no shared cause; the next tick's
+# facts, gathered without the lease, carry the caller's gate. An unread
+# required set holds nothing.
 #
 # The landing controller calls it in process, so it has no event_bus; it is
 # addressable through runtime_dispatch like the other directly-invoked compute
@@ -65,12 +75,12 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 4
-  patch: 0
+  minor: 5
+  patch: 1
 node_version:
   major: 0
-  minor: 4
-  patch: 0
+  minor: 5
+  patch: 1
 description: >
   Pure definition-B decision of one landing-controller tick. Reads one
   consistent snapshot (GitHub truth, the process-table probe of every lease,
@@ -130,6 +140,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-decision-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-decision-failed.v1"
+  # The landing tick's compute node runs this decision in process on each tick.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_tick_compute/handlers/handler_pr_landing_tick.py
 # The dev runtime's per-contract provisioning (ONEX_BOOT_UNIVERSE_PROVISION=0) reads only
 # this section: event_bus.subscribe_topics, publish_topics and dlq_topics, the same
 # section that creates the topics of node_pr_landing_github_effect. consumed_events and
@@ -179,6 +192,10 @@ config:
   exhaustion_owner:
     kind: lane
     name: landing-controller
+  # OMN-28126: a head read red with a base update owed, and no worker, for longer than
+  # this is given its worker ahead of that update, which the controller may defer
+  # tick after tick. The clock restarts on a green head, a lease or a hold.
+  unworked_red_seconds: 3600
 # OMN-24484: the lease arithmetic (allocation, release, revoke, the discard of a worker result) is
 # node_lease_receipt_reducer's, called in process through the adapter. The kind and the caller name are the
 # reducer overlay's entry for this node; the holder prefix names the worker of a subject (landing identifies a

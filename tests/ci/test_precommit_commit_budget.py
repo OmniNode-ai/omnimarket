@@ -254,9 +254,6 @@ MOVED: Mapping[str, Home] = {
             "--delta-mode",
         ),
     ),
-    "canonical-file-shape": Home(
-        "ci.yml", "canonical-file-shape", ("--rules file-shape",)
-    ),
     "check-url-authority": Home(
         "url-authority-gate.yml",
         "url-authority-gate",
@@ -269,10 +266,24 @@ MOVED: Mapping[str, Home] = {
         "canonical-inference-gate.yml",
         "canonical-inference-gate",
         (
-            "omnibase_core.validation.validator_canonical_inference",
+            "omnibase_core.nodes.node_canonical_inference_check_compute.runtime_canonical_inference_check",
             "--all --repo omnimarket --repo-root .",
         ),
     ),
+    "check-direct-model-call": Home(
+        "ci.yml",
+        "direct-model-call-gate",
+        (
+            "omnibase_core.nodes.node_direct_model_call_check_effect.runtime_direct_model_call",
+            ".onex_ratchets/direct_model_call_baseline.yaml",
+        ),
+    ),
+    "effect-bypass-ratchet": Home(
+        "ci.yml",
+        "effect-bypass-ratchet",
+        ("tests/unit/nodes/node_effect_bypass_scan_effect",),
+    ),
+    "topic-naming-lint": Home("ci.yml", "topic-naming-lint", ("lint_topic_names.py",)),
     "validate-validator-requirements": Home(
         "validate-validator-requirements.yml",
         "validate-validator-requirements",
@@ -302,8 +313,6 @@ def _hook_entries() -> list[dict[str, Any]]:
 
 def _job(workflow: str, job_id: str) -> dict[str, Any]:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    jobs: dict[str, Any] = document["jobs"]
-    assert job_id in jobs, f"{workflow} has no job {job_id}"
     job: dict[str, Any] = job_with_lint_steps(document, job_id)
     return job
 
@@ -343,9 +352,12 @@ def test_moved_hook_has_a_gated_ci_job_that_runs_its_command(hook_id: str) -> No
         f"{home.workflow}:{home.job} ({name!r}) is not a CI Summary gate, so "
         f"moving {hook_id} out of the commit stage would leave it unenforced"
     )
-    assert job.get("if") in (None, "always()"), (
-        f"{home.workflow}:{home.job} can be skipped by {job.get('if')!r}"
-    )
+    assert job.get("if") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    ), f"{home.workflow}:{home.job} can be skipped by {job.get('if')!r}"
     assert job.get("continue-on-error") is not True
     text = _run_text(job)
     for needle in home.needles:

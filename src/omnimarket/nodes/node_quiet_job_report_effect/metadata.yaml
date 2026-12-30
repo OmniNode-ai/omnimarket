@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_quiet_job_report_effect
+version: 1.0.0
+description: Reports each declared job that did not run, failed, reported nothing or could not deliver its alarm.
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+pack: core
+node_role: effect
+display_name: Quiet Job Report Effect
+entry_points:
+  onex.nodes:
+    node_quiet_job_report_effect: omnimarket.nodes.node_quiet_job_report_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - omnibase_core>=0.39.0
+  - pydantic>=2.0
+  - pyyaml>=6.0
+license: MIT
+tags: [effect, alarm, liveness]

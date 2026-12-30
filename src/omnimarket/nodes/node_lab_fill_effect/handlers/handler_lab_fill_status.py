@@ -11,11 +11,9 @@ run before STATUS, because a failed alarm must not pass the next fire's precheck
 
 from __future__ import annotations
 
-import re
 import socket
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
 
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
@@ -30,25 +28,15 @@ from ..protocols import (
     ProtocolLabFillResultWriter,
     ProtocolLabFillStatusAppender,
 )
-from .helpers_lab_fill_effect import default_clock, iso_utc
+from .helpers_lab_fill_effect import (
+    default_clock,
+    iso_utc,
+    request_id,
+    stamp_row,
+)
 
 DEFAULT_TIMEOUT_S = 60.0
-_FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*=")
 _ACCEPTED = (EnumWorkLedgerAppendStatus.ACCEPTED, EnumWorkLedgerAppendStatus.DUPLICATE)
-
-
-def request_id(kind: str, run_key: str, attempt: int = 1) -> UUID:
-    """The same fire's same row always has the same id."""
-    return uuid5(NAMESPACE_URL, f"onex:lab-fill:{kind}:{run_key}:{attempt}")
-
-
-def stamp_row(row: str, req: UUID, host: str) -> str:
-    """``req=`` and ``via=bus:`` before the row's free text, or at its end when it has none."""
-    parts = row.split(" | ")
-    cells = [f"req={req}", f"via=bus:{host}"]
-    if len(parts) > 2 and not _FIELD.match(parts[-1].strip()):
-        return " | ".join([*parts[:-1], *cells, parts[-1]])
-    return " | ".join([*parts, *cells])
 
 
 class HandlerLabFillStatus:

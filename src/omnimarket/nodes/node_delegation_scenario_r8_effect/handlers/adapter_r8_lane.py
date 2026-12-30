@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -133,6 +134,16 @@ class ModelLaneSettings(_Frozen):
     delegate_failed_status: str = Field(min_length=1)
     #: Dotted paths of the failure reason in the output, read in order until one is a non-empty string.
     delegate_reason_keys: tuple[str, ...] = Field(min_length=1)
+    #: Text in the failure reason that marks the admission rule's typed refusal of a probe run.
+    probe_not_admitted_marker: str = Field(min_length=1)
+    #: Seconds the send step waits before its one retry of a refused probe run; at least the probe minimum interval.
+    probe_retry_wait_seconds: float = Field(ge=0)
+    #: Text in a not-admitted reason that says lane work is in flight: the refusal is a retry, never a verdict (OMN-27757).
+    probe_organic_flight_marker: str = Field(min_length=1)
+    #: Seconds between two sends of a probe run that was refused because organic work is in flight.
+    probe_organic_flight_poll_seconds: float = Field(gt=0)
+    #: Total seconds the send step waits out an organic flight before the refusal is a failure of the check.
+    probe_organic_flight_wait_seconds: float = Field(ge=0)
     #: The bus sub-block, required when the backend is ``bus``.
     bus: ModelBusSettings | None = None
 
@@ -356,22 +367,45 @@ def send_delegate(
     if request.backend_id is not None:
         argv += ["--backend-id", request.backend_id]
     argv += list(transport_args)
-    code, out = run_command(argv, settings.delegate_timeout_seconds)
-    try:
-        parsed = json.loads(out)
-    except ValueError as exc:
-        raise LaneReadError(
-            f"the delegate command (exit {code}) printed no JSON"
-        ) from exc
-    if isinstance(parsed, dict) and (
-        parsed.get(settings.delegate_status_key) == settings.delegate_failed_status
-    ):
+    flight_waited = 0.0
+    interval_retried = False
+    while True:
+        code, out = run_command(argv, settings.delegate_timeout_seconds)
+        try:
+            parsed = json.loads(out)
+        except ValueError as exc:
+            raise LaneReadError(
+                f"the delegate command (exit {code}) printed no JSON"
+            ) from exc
+        if not (
+            isinstance(parsed, dict)
+            and parsed.get(settings.delegate_status_key)
+            == settings.delegate_failed_status
+        ):
+            break
         reason = "no reason given"
         for reason_path in settings.delegate_reason_keys:
             value = _dig(parsed, reason_path)
             if isinstance(value, str) and value:
                 reason = value
                 break
+        refused = settings.probe_not_admitted_marker in reason
+        in_flight = settings.probe_organic_flight_marker in reason
+        if (
+            refused
+            and in_flight
+            and flight_waited < settings.probe_organic_flight_wait_seconds
+        ):
+            # The admission rule never starts a probe run ahead of lane work. Lane work is in flight most of the time, so a
+            # refusal for that reason is not a reading of the check: send again until the flight ends or the budget runs out.
+            time.sleep(settings.probe_organic_flight_poll_seconds)
+            flight_waited += settings.probe_organic_flight_poll_seconds
+            continue
+        if refused and not in_flight and not interval_retried:
+            # The admission rule refuses a probe run inside its check's minimum interval; wait it out and retry once.
+            time.sleep(settings.probe_retry_wait_seconds)
+            interval_retried = True
+            continue
         raise LaneReadError(
             f"the delegate command (exit {code}) ended failed: {reason}"
         )

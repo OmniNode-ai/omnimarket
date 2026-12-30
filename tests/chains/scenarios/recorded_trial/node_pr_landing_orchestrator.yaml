@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Sources: contract comments, message model docstrings, the landing ticket contract.
+---
+node: node_pr_landing_orchestrator
+scenario:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.pr-landing-merged.v1
+  failures: []
+  bindings:
+  - name: store
+    target: CONSTRUCTOR_KWARG
+    attribute: store
+    in_memory_factory: tests.chains.scenarios.recorded_trial_doubles:plo_store
+  - name: gate
+    target: CONSTRUCTOR_KWARG
+    attribute: gate_facts
+    in_memory_factory: tests.chains.scenarios.recorded_trial_doubles:plo_gate
+  cases:
+  - case_name: o1_push_prompt_reads_the_pr
+    kind: GOLDEN
+    input:
+      topic: onex.cmd.omnimarket.occ-autobind.v1
+      payload:
+        block_reason: receipt_evidence_source_autobind
+        correlation_id: 00000000-0000-4000-8000-000000000001
+        pr_number: 7001
+        repo: OmniNode-ai/omnimarket
+        requested_at: '2026-12-20T12:00:00Z'
+        ticket_id: OMN-20866
+      correlation_field: correlation_id
+    expected_events:
+    - topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
+      fields:
+        operation: read_pr_state
+        repository: OmniNode-ai/omnimarket
+        pr_number: 7001
+        correlation_id: 7fc7827e-a351-5cb9-a1c0-18744176b508
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'autobind command is a prompt, not a snapshot: answered with a read_pr_state (plan 5.1
+        section 6)'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+  - case_name: o2_watcher_observation_reads_the_pr
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omnimarket.pr-state-observed.v1
+      payload:
+        repo: OmniNode-ai/omnimarket
+        pr_number: 7002
+        state: open
+        head_sha: '1111111111111111111111111111111111111111'
+        observed_at: '2026-12-20T12:00:00Z'
+    expected_events:
+    - topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
+      fields:
+        operation: read_pr_state
+        repository: OmniNode-ai/omnimarket
+        pr_number: 7002
+        correlation_id: e9447917-a9ca-5d15-9496-6d94ff235269
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'I3: the watcher observation is a prompt for the repositories the contract names'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+  - case_name: o4_merged_event_closes_a_known_row
+    kind: GOLDEN
+    input:
+      topic: onex.evt.github.pr-merged.v1
+      payload:
+        event_id: merged-7004
+        repo: OmniNode-ai/omnimarket
+        branch: dev
+        pr_number: 7004
+        ticket: OMN-20866
+        merged_at: '2026-12-20T13:00:00Z'
+    expected_events:
+    - topic: onex.evt.omnimarket.pr-landing-transitioned.v1
+      fields:
+        pr_number: 7004
+    - topic: onex.evt.omnimarket.pr-landing-merged.v1
+      fields:
+        pr_number: 7004
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'fsm row 37 and published_events: one transition per transition, one merged terminal
+        per (PR, episode); row 7004 is preloaded CHECKS_PENDING'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+  refusals: []

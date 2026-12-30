@@ -38,5 +38,8 @@ class EnumRequestedResponseShape(StrEnum):
     LENGTH_CONSTRAINED = "length_constrained"
     """Constrain the response to a specific length or word count."""
 
+    CONVERSATIONAL = "conversational"
+    """The prompt states no task: one or two words, or one short plain question (OMN-26044)."""
+
 
 __all__: list[str] = ["EnumRequestedResponseShape"]

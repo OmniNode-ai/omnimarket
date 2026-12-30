@@ -85,7 +85,8 @@ def resolved_of(result: ModelSecretStoreResult) -> ModelResolvedSecret:
             outcome=EnumSecretProbeOutcome.RESOLVED, value=result.value
         )
     return ModelResolvedSecret(
-        outcome=_STORE_TO_PROBE.get(result.outcome, EnumSecretProbeOutcome.FAILED)
+        outcome=_STORE_TO_PROBE.get(result.outcome, EnumSecretProbeOutcome.FAILED),
+        detail=result.detail,
     )
 
 

@@ -149,19 +149,19 @@ def _number(config: dict[str, object], key: str, default: float) -> float:
     return float(value) if isinstance(value, (int, float)) else default
 
 
+def fixture_path(fixtures: Path, name: str) -> Path:
+    # Preserve the committed R6-03 prompt's logical filename. Its pre-fix test is frozen text.
+    return fixtures / ("r6_03_test.py.txt" if name == "r6_03_test.py" else name)
+
+
 def _fixture_text(
     config: dict[str, object], fixtures: Path, file_key: str, text_key: str
 ) -> str:
-    """A fixture's text: inline in the bundle when it carries it, else from a file.
-
-    The mined tasks (OMN-20844) carry their sources inside the bundle, so a task
-    drawn from a real merged change is one JSON file that can be read, diffed and
-    rescored without a sibling fixture; the hand-built rungs keep their files.
-    """
+    """Mined tasks (OMN-20844) embed sources. Hand-built tasks refer to fixture files."""
     inline = config.get(text_key)
     if isinstance(inline, str):
         return inline
-    return (fixtures / _text(config, file_key)).read_text(encoding="utf-8")
+    return fixture_path(fixtures, _text(config, file_key)).read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------

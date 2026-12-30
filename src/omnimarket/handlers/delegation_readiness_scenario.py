@@ -30,7 +30,7 @@ from typing import Literal, Protocol
 from urllib.error import URLError
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers import delegation_scenario_runtime as runtime_parts
 from omnimarket.handlers.delegation_readiness_probe import (
@@ -65,7 +65,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
-DETAIL_LIMIT = 240
+DETAIL_LIMIT = 2000
 Clock = Callable[[], datetime]
 
 
@@ -76,7 +76,8 @@ class ModelDevReadiness(BaseModel):
 
     #: Name of the environment variable that carries the lab host-table row name of the dev host.
     host_env: str = Field(min_length=1)
-    port: int = Field(gt=0, le=65535)
+    #: Name of the environment variable that carries the port dev answers /ready on (OMN-27963): no port is typed here.
+    port_env: str = Field(min_length=1)
     wait_seconds: int = Field(gt=0)
     poll_seconds: int = Field(gt=0)
 
@@ -89,6 +90,9 @@ class ModelReadinessRuntime(BaseModel):
     home_env: str = Field(min_length=1)
     ledger_append_command_env: str = Field(min_length=1)
     ledger_append_timeout_seconds: int = Field(ge=1)
+    #: The append command's receipt wait (``--timeout-s``), below the limit above so the command answers pending
+    #: before that limit kills it (OMN-27963). Absent, the command keeps its own default.
+    ledger_append_receipt_wait_seconds: int | None = Field(default=None, ge=1)
     host_env: str = Field(min_length=1)
     bus_emit_command_env: str = Field(min_length=1)
     event_journal_relpath: str = Field(min_length=1)
@@ -110,6 +114,24 @@ class ModelReadinessRuntime(BaseModel):
     #: The settings overlay (OMN-23602), relative to the node directory: where each run variable is found by existing name.
     settings_overlay_relpath: str | None = None
     dev_readiness: ModelDevReadiness | None = None
+
+    @model_validator(mode="after")
+    def _receipt_wait_ends_inside_the_limit(self) -> ModelReadinessRuntime:
+        wait = self.ledger_append_receipt_wait_seconds
+        if wait is not None and wait >= self.ledger_append_timeout_seconds:
+            raise ValueError(
+                "ledger_append_receipt_wait_seconds must be below ledger_append_timeout_seconds"
+            )
+        return self
+
+
+def with_receipt_wait(argv: Sequence[str], wait_seconds: int | None) -> list[str]:
+    """The append command with its receipt wait, unless none is declared or the command names its own."""
+    if wait_seconds is None or any(
+        arg.split("=", 1)[0] == "--timeout-s" for arg in argv
+    ):
+        return list(argv)
+    return [*argv, "--timeout-s", str(wait_seconds)]
 
 
 def read_contract(path: Path) -> dict[str, object]:
@@ -161,10 +183,21 @@ def wait_for_dev_readiness(
     and records its own failure instead of hiding an outage as ``dev-not-ready``.
     """
     host_name = environment.get(settings.host_env, "").strip()
-    if not host_name:
-        raise RuntimeError(
-            f"dev readiness host is not configured: set {settings.host_env}"
+    port_text = environment.get(settings.port_env, "").strip()
+    missing = [
+        name
+        for name, value in (
+            (settings.host_env, host_name),
+            (settings.port_env, port_text),
         )
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(
+            f"dev readiness address is not configured: set {' and '.join(missing)}"
+        )
+    if not (port_text.isdecimal() and 0 < int(port_text) <= 65535):
+        raise RuntimeError(f"{settings.port_env} {port_text!r} is not a port")
     try:
         hosts = resolve_lab_hosts_table(environment).hosts
     except NodeOverlayError as exc:
@@ -173,7 +206,7 @@ def wait_for_dev_readiness(
     if host is None:
         raise RuntimeError(f"dev readiness host {host_name} is undeclared")
     urls = [
-        f"http://{target}:{settings.port}/ready"
+        f"http://{target}:{int(port_text)}/ready"
         for target in (host.target, *host.fallback_targets)
     ]
     deadline = time.monotonic() + settings.wait_seconds
@@ -332,7 +365,12 @@ def build_scenario(
         environment=environment,
         appender=bus_appender(
             CommandLedgerAppender(
-                append_argv, runtime.lane, host, runtime.ledger_append_timeout_seconds
+                with_receipt_wait(
+                    append_argv, runtime.ledger_append_receipt_wait_seconds
+                ),
+                runtime.lane,
+                host,
+                runtime.ledger_append_timeout_seconds,
             )
         ),
         sink=build_event_sink(
@@ -355,7 +393,7 @@ def scenario_main(
     node_module: str,
     scenario_id: str,
     schedule: ModelScenarioSchedule,
-    build: Callable[[EnumScenarioTrigger], ReadinessScenarioBase],
+    build: Callable[[EnumScenarioTrigger], ProtocolScenarioRunner],
 ) -> int:
     """``run`` runs the scenario once; ``schedule install|uninstall`` manages the node's own timer."""
     parser = argparse.ArgumentParser(prog=prog)

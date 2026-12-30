@@ -16,6 +16,9 @@ from datetime import UTC, datetime
 from omnimarket.models.overlay_store.model_overlay_setting_audit import (
     ModelOverlaySettingAudit,
 )
+from omnimarket.nodes.node_delegation_check_regression_effect.adapters.unread_source import (
+    UnreadCheckSource,
+)
 from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_check_regression import (
     HandlerCheckRegression,
 )
@@ -26,6 +29,7 @@ from omnimarket.nodes.node_delegation_check_regression_effect.models.model_check
 )
 from omnimarket.nodes.node_delegation_check_regression_effect.overlay import (
     ModelCheckRegressionSettings,
+    load_settings,
 )
 from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
     ProtocolAlarmDelivery,
@@ -33,19 +37,26 @@ from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
     ProtocolCheckRunner,
 )
 
+#: The node's declared default settings, loaded as the replay command loads them.
+_DECLARED_SETTINGS = load_settings()
+#: The check source of a process with no live one.
+_UNREAD = UnreadCheckSource()
+
 
 class HandlerCheckRegressionOnSettingSet:
-    """Auto-wiring builds this with no arguments; the deployment supplies the settings, runner and history.
+    """Auto-wiring builds this with no arguments, so each dependency it does not pass is the declared default.
 
-    A missing dependency is a RuntimeError when an audit row arrives, never a silent skip.
+    The settings are the node's declared defaults. There is no live check source yet, so a runner or history not passed
+    reads every check as unread, and a result that selected checks says so in ``failure``: an audit row is handled, and
+    it is never reported as a set of checks that read green.
     """
 
     def __init__(
         self,
         *,
-        settings: ModelCheckRegressionSettings | None = None,
-        runner: ProtocolCheckRunner | None = None,
-        history: ProtocolCheckHistory | None = None,
+        settings: ModelCheckRegressionSettings = _DECLARED_SETTINGS,
+        runner: ProtocolCheckRunner = _UNREAD,
+        history: ProtocolCheckHistory = _UNREAD,
         delivery: ProtocolAlarmDelivery | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -56,25 +67,11 @@ class HandlerCheckRegressionOnSettingSet:
         self._clock = clock
 
     def handle(self, request: ModelOverlaySettingAudit) -> ModelCheckRegressionResult:
-        settings, runner, history = self._settings, self._runner, self._history
-        missing = [
-            name
-            for name, value in (
-                ("settings", settings),
-                ("runner", runner),
-                ("history", history),
-            )
-            if value is None
-        ]
-        if settings is None or runner is None or history is None:
-            raise RuntimeError(
-                "HandlerCheckRegressionOnSettingSet was built without "
-                f"{', '.join(missing)}; the deployment must supply them before a settings audit row can run the checks"
-            )
-        return HandlerCheckRegression(
+        settings = self._settings
+        result = HandlerCheckRegression(
             settings=settings,
-            runner=runner,
-            history=history,
+            runner=self._runner,
+            history=self._history,
             delivery=self._delivery,
             clock=self._clock,
         ).handle(
@@ -87,6 +84,19 @@ class HandlerCheckRegressionOnSettingSet:
                 actor=request.actor,
                 target=settings.trigger_target,
             )
+        )
+        unread = [
+            name
+            for name, source in (("runner", self._runner), ("history", self._history))
+            if source is _UNREAD
+        ]
+        if not unread or not result.selected_checks:
+            return result
+        return result.model_copy(
+            update={
+                "failure": f"no-live-check-source: {', '.join(unread)} not supplied, "
+                f"so {len(result.selected_checks)} selected checks were not read and no alarm can be raised"
+            }
         )
 
 

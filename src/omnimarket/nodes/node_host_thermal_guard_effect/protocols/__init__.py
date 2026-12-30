@@ -8,12 +8,16 @@ from typing import Any, Protocol, runtime_checkable
 
 from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOutcome
 
-from ..models import ModelHoldRecord, ModelThermalReading
+from ..models import ModelCardProcess, ModelHoldRecord, ModelThermalReading
 
 
 @runtime_checkable
 class ProtocolThermalSensors(Protocol):
     def read(self) -> ModelThermalReading: ...
+
+    def card_processes(self, above_c: float) -> tuple[ModelCardProcess, ...] | None:
+        """The processes on every graphics card hotter than ``above_c``; None when they cannot be read."""
+        ...
 
 
 @runtime_checkable
@@ -40,9 +44,19 @@ class ProtocolEpisodeStore(Protocol):
 
 @runtime_checkable
 class ProtocolLaneCutter(Protocol):
-    def cut(self) -> tuple[str, ...]:
-        """Stop the lane scopes and the processes carrying the lane tag; the names of what was stopped."""
+    def cut(self, only_pids: frozenset[int] | None) -> tuple[str, ...]:
+        """Stop the lane scopes and the processes carrying the lane tag; the names of what was stopped. ``only_pids`` limits
+        the cut to the scopes that hold one of those processes and the tagged processes among them; None cuts every lane."""
         ...
+
+
+@runtime_checkable
+class ProtocolThermalAlarm(Protocol):
+    """The alarm path a person reads. Each call returns the failure, empty when the path took it."""
+
+    def raised(self, host: str, detail: str) -> str: ...
+
+    def cleared(self, host: str, detail: str) -> str: ...
 
 
 @runtime_checkable
@@ -57,5 +71,6 @@ __all__ = [
     "ProtocolHoldStore",
     "ProtocolLaneCutter",
     "ProtocolLedgerAppender",
+    "ProtocolThermalAlarm",
     "ProtocolThermalSensors",
 ]

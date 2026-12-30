@@ -272,6 +272,25 @@ def test_delegation_uses_explicit_deployment_values_and_neutral_server_text() ->
     )
 
 
+def test_delegation_shows_the_delegate_command_with_json_and_the_run_rule() -> None:
+    """OMN-27620: without --json stdout is only the answer, so the brief tells the lane to pass it."""
+    body = " ".join(delegation(knowledge_base="kb_repo_example").split())
+    command = re.search(
+        r'"\$[A-Z_]+/omnibase_infra/scripts/onex" delegate [^`\n]*', body
+    )
+    assert command is not None
+    assert "--json" in command.group(0).split()
+    assert "keep `--json`" in body
+    for fragment in (
+        "last non-blank stdout line alone",
+        "never from the model's answer or any other JSON line",
+        "never from the newest directory under `.onex_state/runs/`",
+        "lowercase UUID",
+        "names the same `run_id` and `correlation_id`",
+    ):
+        assert fragment in body, fragment
+
+
 def test_missing_overlay_names_the_setting() -> None:
     with pytest.raises(NodeOverlayError, match="knowledge_base"):
         delegation(environ={})

@@ -44,6 +44,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler with one host capacity reading and the host_capacity overlay limits."
+  on_demand:
+    command: "the lab-work host capacity advertisement (node_lab_work_unit_effect, HandlerHostCapacityAdvertiseEffect) builds HandlerHostCapacity in process with each reading it takes and the overlay limits"
+    owner: "OmniNode Platform Team"
 descriptor:
   node_archetype: compute
   purity: pure

@@ -1,0 +1,2 @@
+### ANSWER
+The platform operates two execution planes: the first consists of four local compose lanes on a lab host, including a mutable development lane, an isolated stability lane, a read-only judge lane, and a collaborator lane. The second execution plane includes two cloud Kubernetes clusters. In one measured window, discovering a defect on the promotion surface consumed twelve full staging deploys, which a lab pass would have shown in minutes.

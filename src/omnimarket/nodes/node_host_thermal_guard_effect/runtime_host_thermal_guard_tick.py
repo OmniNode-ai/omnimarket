@@ -36,6 +36,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
 )
 
 from .adapters import (
+    DeliveryThermalAlarm,
     FileEpisodeStore,
     FileHoldStore,
     HostLaneCutter,
@@ -43,6 +44,7 @@ from .adapters import (
     InMemoryLaneCutter,
     InMemoryLedgerAppender,
     InMemorySensors,
+    InMemoryThermalAlarm,
 )
 from .handlers import HandlerHostThermalGuard
 from .models import ModelHostThermalGuardRequest, ModelThermalReading
@@ -107,6 +109,7 @@ def simulate(
                 episodes,
                 ledger,
                 InMemoryLaneCutter(),
+                InMemoryThermalAlarm(),
                 lambda: clock[0],
             )
             result = handler.handle(
@@ -164,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
             command, row.lane, ledger_host, overlay.ledger_append.timeout_seconds
         ),
         HostLaneCutter(overlay.lane_scope_pattern, overlay.lane_tag_env),
+        DeliveryThermalAlarm(),
     )
     result = handler.handle(
         ModelHostThermalGuardRequest(host=host, overlay=overlay, dry_run=args.dry_run)

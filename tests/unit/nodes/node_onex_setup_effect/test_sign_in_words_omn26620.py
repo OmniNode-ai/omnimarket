@@ -41,7 +41,9 @@ def test_no_login_word_on_any_screen() -> None:
 
 
 def test_first_screen_offers_sign_in_and_quit() -> None:
-    """W2. AC49: the signed-out first screen offers Sign in and Quit."""
+    """W2. AC49: the signed-out first screen offers Sign in and Quit. Amended
+    2026-12-24 (AC216): the sign-in is the choice "With OmniNode"."""
     words = tui_design().words
-    assert words["gate_sign_in"] == "Sign in"
+    assert words["gate_sign_in"] == "With OmniNode"
+    assert words["gate_sign_in_text"].startswith("Sign in ")
     assert words["gate_exit"] == "Quit"

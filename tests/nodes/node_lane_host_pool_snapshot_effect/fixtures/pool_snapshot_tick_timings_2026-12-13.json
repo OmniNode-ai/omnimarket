@@ -1,0 +1,12 @@
+{
+  "recorded": "2026-12-13",
+  "source": "five whys fivewhys-1930 and the node's recorded read timings (host-measured seconds)",
+  "unit_run_timeout_seconds": 50,
+  "tick_budget_seconds": 40,
+  "read_seconds": {
+    "advertisements": 28,
+    "accounts": 6.5,
+    "open_claims": 60
+  },
+  "scale": 0.01
+}

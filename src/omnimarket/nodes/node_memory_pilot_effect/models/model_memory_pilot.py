@@ -159,6 +159,9 @@ class ModelBackendRequirements(BaseModel):
     ingest_batch: bool
     storage_root: bool
     answerer: bool
+    #: The overlay is refused without ``lab_max_in_flight``. Cognee needs it too, but a document stored before
+    #: it did carries none, so its ingest refuses instead of the overlay's load (``cognify_batches``).
+    in_flight_cap: bool = False
 
 
 #: Per-backend overlay requirements. A backend absent here cannot be named by an overlay.
@@ -180,10 +183,19 @@ BACKEND_REQUIREMENTS: Final[
         answerer=True,
     ),
     EnumMemoryPilotBackend.COGNEE: ModelBackendRequirements(
-        chat=True, embeddings=True, ingest_batch=True, storage_root=True, answerer=False
+        chat=True,
+        embeddings=True,
+        ingest_batch=True,
+        storage_root=True,
+        answerer=False,
     ),
     EnumMemoryPilotBackend.GRAPHITI: ModelBackendRequirements(
-        chat=True, embeddings=True, ingest_batch=False, storage_root=True, answerer=True
+        chat=True,
+        embeddings=True,
+        ingest_batch=False,
+        storage_root=True,
+        answerer=True,
+        in_flight_cap=True,
     ),
 }
 
@@ -254,15 +266,16 @@ class ModelMemoryPilotOverlay(BaseModel):
             self.storage_root is None or not self.storage_root.is_absolute()
         ):
             raise ValueError(f"{name} needs an absolute storage_root")
-        if self.backend is EnumMemoryPilotBackend.GRAPHITI:
-            if self.lab_max_in_flight is None:
-                raise ValueError(
-                    "graphiti needs lab_max_in_flight (how many model calls it may hold open on the shared lab model)"
-                )
-            if self.graphiti_chunk_chars is None or self.graphiti_num_results is None:
-                raise ValueError(
-                    "graphiti needs graphiti_chunk_chars and graphiti_num_results"
-                )
+        if need.in_flight_cap and self.lab_max_in_flight is None:
+            raise ValueError(
+                f"{name} needs lab_max_in_flight (how many model calls it may hold open on the shared lab model)"
+            )
+        if self.backend is EnumMemoryPilotBackend.GRAPHITI and (
+            self.graphiti_chunk_chars is None or self.graphiti_num_results is None
+        ):
+            raise ValueError(
+                "graphiti needs graphiti_chunk_chars and graphiti_num_results"
+            )
         return self
 
     def endpoints(self) -> tuple[ModelLabEndpoint, ...]:

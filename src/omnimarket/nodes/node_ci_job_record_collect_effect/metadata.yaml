@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_ci_job_record_collect_effect
+version: 1.0.0
+description: Collects finished CI job records from lab runner worker logs on a host timer and alarms jobs cut at their limit.
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+pack: core
+node_role: effect
+display_name: CI Job Record Collect Effect
+entry_points:
+  onex.nodes:
+    node_ci_job_record_collect_effect: omnimarket.nodes.node_ci_job_record_collect_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: true
+  requires_secrets: true
+  requires_docker: true
+  side_effect_class: publish_event
+dependencies:
+  - omnibase_core>=0.39.0
+  - pydantic>=2.0
+  - pyyaml>=6.0
+license: MIT
+tags:
+  - effect
+  - alarm

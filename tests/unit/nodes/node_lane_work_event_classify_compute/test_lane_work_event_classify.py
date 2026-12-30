@@ -426,28 +426,52 @@ def test_failed_delegation_is_help_failed() -> None:
 
 
 def test_lab_work_unit_results_map_by_action_id_and_exit() -> None:
-    aid = "omninode-ai-omnimarket-6904-1-3-0"
+    aid = f"{WORKFLOW_ID}-3-1"
+    reported = HEAD[:12]
+    proving = state(
+        state=EnumLaneWorkState.PROVING,
+        outstanding_action_ids=(f"{WORKFLOW_ID}-3-0", aid),
+    )
     ok = make().classify_typed(
         "lab_work_unit_result",
-        {"action_id": aid, "status": "completed", "exit_code": 0, "head_sha": HEAD},
-        state=state(state=EnumLaneWorkState.PROVING),
+        {"action_id": aid, "status": "completed", "exit_code": 0, "head_sha": reported},
+        state=proving,
     )
     bad = make().classify_typed(
         "lab_work_unit_result",
         {"action_id": aid, "status": "completed", "exit_code": 1, "head_sha": HEAD},
-        state=state(state=EnumLaneWorkState.PROVING),
+        state=proving,
     )
     infra = make().classify_typed(
         "lab_work_unit_result",
         {"action_id": aid, "status": "failed", "head_sha": HEAD},
-        state=state(state=EnumLaneWorkState.PROVING),
+        state=proving,
     )
     assert ok is not None
-    assert (ok.kind, ok.action_id) == (E.PROOF_PASSED, aid)
+    assert (ok.kind, ok.action_id, ok.head_sha) == (E.PROOF_PASSED, aid, reported)
     assert bad is not None
     assert (bad.kind, bad.event_class) == (E.PROOF_FAILED, "tests")
     assert infra is not None
     assert (infra.kind, infra.event_class) == (E.PROOF_FAILED, "infra")
+
+
+@pytest.mark.parametrize(
+    "head", [{}, {"head_sha": None}, {"head_sha": ""}, {"head_sha": 1234567}]
+)
+def test_lab_proof_requires_a_reported_head(head: dict[str, object]) -> None:
+    aid = f"{WORKFLOW_ID}-3-0"
+    event = make().classify_typed(
+        "lab_work_unit_result",
+        {
+            "action_id": aid,
+            "status": "completed",
+            "exit_code": 0,
+            **head,
+        },
+        state=state(state=EnumLaneWorkState.PROVING, outstanding_action_ids=(aid,)),
+    )
+    assert isinstance(event, ModelLaneWorkEvent)
+    assert event.kind is E.UNCLASSIFIED
 
 
 def test_github_write_results() -> None:

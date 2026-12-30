@@ -78,7 +78,7 @@ CHILD = textwrap.dedent(
             time.sleep(600)
 
     tick.tick_deadline_s = lambda: {deadline}
-    tick.load_structured_overlay = lambda *args: object()
+    tick.load_structured_overlay = lambda *args, **kwargs: object()
     tick.build_handler = lambda *args: Handler()
     started = time.monotonic()
     tick.main(["--omni-home", sys.argv[1], "--state-dir", sys.argv[1]])
@@ -245,7 +245,7 @@ def test_the_tick_leaves_no_watchdog_running_when_main_returns(
     The loader is stubbed to refuse, so ``main`` returns at once whatever the host's overlay sources hold, and the
     deadline is long: a watchdog that was not disarmed is still alive when the thread is joined."""
 
-    def refuse(*_: object) -> None:
+    def refuse(*_: object, **__: object) -> None:
         raise NodeOverlayError("no overlay in this test")
 
     exited: list[int] = []

@@ -15,8 +15,12 @@ from typing import cast
 
 import pytest
 from click.testing import CliRunner
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.handlers.scm.handler_scm_dispatch import SCM_VERBS
 from omnimarket.handlers.scm.scm_cli import scm_group
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
@@ -71,11 +75,13 @@ def _cache_at(tmp_path, monkeypatch) -> None:
 def _wire_gateway(monkeypatch, transport: RecordedGatewayTransport) -> list[str]:
     credentials: list[str] = []
 
-    async def token() -> str:
+    async def token(_operation: str, _repo: str) -> GithubCredential:
         credentials.append("resolved")
-        return "token-not-printed"
+        return GithubCredential(
+            SecretStr("token-not-printed"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     return credentials
 

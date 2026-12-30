@@ -8,9 +8,12 @@ The verifier script still owns health, refusal ownership, observation and floor 
 
 from __future__ import annotations
 
+import argparse
 import errno
+import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -19,17 +22,24 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from types import FrameType
-from typing import Literal
+from typing import IO, Any, Literal
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.flock_wait import wait_for_flock
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
+from omnimarket.models.host_installer_registry_units import (
+    ModelRegistryUnitsRequest,
+    ModelRegistryUnitsResult,
+)
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -40,6 +50,7 @@ from omnimarket.models.model_host_reconcile import (
     ModelHostReconcileRunResult,
     ModelHostReconcileSlackCommand,
     ModelPathShadowFact,
+    ModelPinnedTreeRow,
     ModelSurfaceDecision,
     ModelSurfaceFact,
     ModelSurfaceIndeterminateFact,
@@ -47,11 +58,22 @@ from omnimarket.models.model_host_reconcile import (
     ModelSurfaceUncoveredFact,
     ModelSurfaceUnhealthyFact,
 )
+from omnimarket.models.model_host_units_sweep import (
+    ModelHostUnitRow,
+    ModelHostUnitsPolicy,
+    ModelHostUnitsRead,
+    ModelHostUnitsReport,
+    ModelHostUnitsTarget,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
+    units_missing_inputs,
+)
 from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEvaluator,
     ProtocolHostReconcileEventPublisher,
 )
 
+from . import pinned_trees as trees
 from .adapter_holder import (
     ReconcileStopError,
     _live,
@@ -60,6 +82,7 @@ from .adapter_holder import (
     read_holder,
     terminate_holder,
 )
+from .adapter_schedule_cli import host_unit_targets
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
 from .reconcile_failure_alarm import (
     append_friction,
@@ -70,9 +93,402 @@ from .retired_repositories import retired_repository_findings
 from .venv_build_lock_facts import venv_build_lock_fact
 from .venv_floor_facts import venv_floor_fact
 
+_INSTALLER_MODULE = "omnimarket.nodes.node_host_installer_registry_units"
+_UNITS_MODULE = "omnimarket.nodes.node_host_reconcile_effect.runtime_host_units"
+
 # What creating or reclaiming the lock raises on a root mounted read-only or
 # denied to the caller.
 _UNWRITABLE_ROOT_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+
+
+_INSTALLER_PACKAGE = "omnimarket.nodes.node_host_installer_registry_units"
+# The installer's status lines that say the installed unit is not what the merged tree renders.
+_DIFFERS = (
+    "UNIT DIFFERS FROM RENDER",
+    "RETIRED DROP-IN PRESENT",
+    "DROP-IN SYNCS AN ENVIRONMENT",
+)
+_NOT_COMPARED = "UNIT TEXT NOT COMPARED"
+_IN_SYNC = "UNIT TEXT IN SYNC"
+
+Installer = Callable[[ModelRegistryUnitsRequest], ModelRegistryUnitsResult]
+Runner = Callable[[Sequence[str], int], "subprocess.CompletedProcess[str]"]
+
+
+def contract_text() -> str:
+    return (
+        resources.files(_INSTALLER_PACKAGE)
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+
+
+def contract_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_policy(text: str) -> tuple[ModelHostUnitsPolicy, dict[str, dict[str, Any]]]:
+    contract = yaml.safe_load(text)
+    policy = ModelHostUnitsPolicy.model_validate(contract["host_units_reconcile"])
+    return policy, contract["units"]
+
+
+def _record(root: Path, unit: str) -> Path | None:
+    return next(
+        iter(sorted((root / ".onex_state").glob(f"*/{unit}.installed.json"))), None
+    )
+
+
+def _held_back(
+    root: Path,
+    unit: str,
+    spec: Mapping[str, Any],
+    policy: ModelHostUnitsPolicy,
+    *,
+    absent: bool = False,
+) -> str:
+    """Why a stale or absent unit must not be installed by the reconcile; empty when it may be.
+
+    An ``absent`` unit that declares ``hosts`` needs no earlier install record.
+    """
+    if unit in policy.protected:
+        return "carries other work"
+    if spec.get("kind") not in policy.installable_kinds:
+        return f"kind {spec.get('kind')} is not installed by the reconcile"
+    record = _record(root, unit)
+    if record is None:
+        return "" if absent and spec.get("hosts") else "no install record"
+    try:
+        data = yaml.safe_load(record.read_text(encoding="utf-8"))
+        if data.get("held"):
+            return "held by an operator"
+        if not data.get("project_is_canonical", False):
+            return "installed from another tree (the pinned tree pass owns it)"
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        return "unreadable install record"
+    return ""
+
+
+def _unit_files(home: Path, label: str) -> bool:
+    units = home / ".config/systemd/user"
+    return any(
+        path.is_file()
+        for path in (
+            units / f"{label}.service",
+            units / f"{label}.timer",
+            home / "Library/LaunchAgents" / f"{label}.plist",
+        )
+    )
+
+
+def _status_request(root: Path, home: Path, unit: str) -> ModelRegistryUnitsRequest:
+    request = trees.rerender_request(root, unit, str(home))
+    return ModelRegistryUnitsRequest.model_validate(
+        {**request.model_dump(), "mode": "status"}
+    )
+
+
+def read_units(
+    root: Path,
+    home: Path,
+    text: str,
+    installer: Installer,
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]],
+    platform: str,
+) -> ModelHostUnitsRead:
+    """Compare each contract unit on this host; ``platform`` is ``linux`` or ``darwin``."""
+    policy, units = load_policy(text)
+    scheduler = "systemd" if platform == "linux" else "launchd"
+    rows: list[ModelHostUnitRow] = []
+    for unit, declared in units.items():
+        spec = platform_view(declared)
+        if spec.get("platform") not in (scheduler, "any"):
+            rows.append(ModelHostUnitRow(unit=unit, state="not_applicable"))
+            continue
+        if not _unit_files(home, str(spec.get("label") or unit)):
+            why = _held_back(root, unit, spec, policy, absent=True)
+            rows.append(
+                ModelHostUnitRow(
+                    unit=unit, state="not_installed", detail=why, installable=not why
+                )
+            )
+            continue
+        try:
+            done = installer(_status_request(root, home, unit))
+        except (OSError, ValueError) as exc:
+            rows.append(
+                ModelHostUnitRow(unit=unit, state="unread", detail=str(exc)[:200])
+            )
+            continue
+        lines = done.stdout.splitlines()
+        if any(line.startswith(_DIFFERS) for line in lines):
+            why = _held_back(root, unit, spec, policy)
+            rows.append(
+                ModelHostUnitRow(
+                    unit=unit, state="differs", detail=why, installable=not why
+                )
+            )
+        elif any(line.startswith(_IN_SYNC) for line in lines) and not any(
+            line.startswith(_NOT_COMPARED) for line in lines
+        ):
+            rows.append(ModelHostUnitRow(unit=unit, state="in_sync"))
+        else:
+            reason = next(
+                (line for line in lines if line.startswith(_NOT_COMPARED)),
+                done.stderr or "the installer's status compares no text for this unit",
+            )
+            rows.append(
+                ModelHostUnitRow(unit=unit, state="unread", detail=reason[:200])
+            )
+    return ModelHostUnitsRead(contract_digest=contract_digest(text), rows=tuple(rows))
+
+
+def install_unit(
+    root: Path,
+    home: Path,
+    unit: str,
+    text: str,
+    installer: Installer,
+    *,
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]] = dict,
+    host_name: str = "",
+) -> ModelRegistryUnitsResult:
+    """Install one stale or missing unit through the declared installer; refused unless the contract lets it restart alone."""
+    policy, units = load_policy(text)
+    absent = False
+    why = "not a unit of the registry units contract"
+    if unit in units:
+        spec = platform_view(units[unit])
+        absent = not _unit_files(home, str(spec.get("label") or unit))
+        why = _held_back(root, unit, spec, policy, absent=absent)
+    if why:
+        return ModelRegistryUnitsResult(
+            unit=unit,
+            mode="install",
+            status="failure",
+            exit_code=2,
+            stderr=f"REFUSED: {unit}: {why}",
+        )
+    request = trees.rerender_request(root, unit, str(home))
+    if absent and host_name:
+        # A unit never installed here has no rendered file to read its host name back from.
+        request = request.model_copy(
+            update={
+                "host_name": request.host_name or host_name,
+                "ledger_host_name": request.ledger_host_name or host_name,
+            }
+        )
+    return installer(request)
+
+
+def is_this_host(target: ModelHostUnitsTarget, names: Sequence[str]) -> bool:
+    return any(
+        name and (name in target.names or name.split(".")[0] in target.names)
+        for name in names
+    )
+
+
+def remote_script(
+    roots: Sequence[str], policy: ModelHostUnitsPolicy, verb: Sequence[str]
+) -> str:
+    """The shell line that runs ``<verb>`` in the first registry root that exists there."""
+    names = " ".join(
+        '"{}"'.format("$HOME" + r[1:] if r.startswith("~") else r) for r in roots
+    )
+    words = shlex.join(verb)
+    # Units are rendered with the registry root's resolved path, so a linked folder is resolved first.
+    return (
+        f'PATH="{policy.remote_path_prefix}:$PATH"; for d in {names}; do '
+        'if [ -d "$d/omnimarket" ]; then d=$(cd -P "$d" && pwd -P); cd "$d/omnimarket" && '
+        f'exec uv run --frozen --no-sync python -m {_UNITS_MODULE} {words} --omni-home "$d"; fi; done; '
+        'echo "no registry root" >&2; exit 66'
+    )
+
+
+class HostUnitsSweep:
+    """One pass over the lab hosts. ``run`` executes one argv with a time limit; nothing else is touched."""
+
+    def __init__(
+        self,
+        *,
+        text: str,
+        root: Path,
+        run: Runner,
+        local_command: Sequence[str],
+        local_names: Sequence[str],
+        roots: Sequence[str],
+    ) -> None:
+        self.text = text
+        self.policy, self.units = load_policy(text)
+        self.root = root
+        self.run = run
+        self.local_command = list(local_command)
+        self.local_names = list(local_names)
+        self.roots = list(roots)
+
+    def _call(
+        self, row: ModelHostUnitsTarget, verb: Sequence[str], limit: int
+    ) -> subprocess.CompletedProcess[str]:
+        if is_this_host(row, self.local_names):
+            return self.run(
+                [*self.local_command, *verb, "--omni-home", str(self.root.resolve())],
+                limit,
+            )
+        script = remote_script(self.roots, self.policy, verb)
+        done = subprocess.CompletedProcess([], 255, "", "no ssh route")
+        for route in row.routes:
+            done = self.run([*route, script], limit)
+            # 255 is ssh's own failure: the next declared destination is tried.
+            if done.returncode != 255:
+                break
+        return done
+
+    def _read(self, row: ModelHostUnitsTarget) -> ModelHostUnitsRead | str:
+        try:
+            done = self._call(row, ["read"], self.policy.read_timeout_s)
+            lines = done.stdout.strip().splitlines()
+            if done.returncode or not lines:
+                return f"read exited {done.returncode}: {done.stderr.strip()[-160:]}"
+            return ModelHostUnitsRead.model_validate_json(lines[-1])
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            return f"{type(exc).__name__}: {str(exc)[:160]}"
+
+    def host(self, row: ModelHostUnitsTarget, *, repair: bool) -> ModelHostUnitsReport:
+        declared = len(self.units)
+        read = self._read(row)
+        if isinstance(read, str):
+            return ModelHostUnitsReport(
+                host=row.name,
+                declared=declared,
+                compared=0,
+                unread=tuple(self.units),
+                unread_reason=read,
+            )
+        rows = {r.unit: r for r in read.rows if r.unit in self.units}
+        same = read.contract_digest == contract_digest(self.text)
+        differs: list[str] = []
+        installed: list[str] = []
+        failed: list[str] = []
+        only: list[str] = []
+        missing: list[str] = []
+        unread: list[str] = []
+        for unit in self.units:
+            seen = rows.get(unit)
+            if seen is None or seen.state == "unread":
+                unread.append(unit)
+            elif seen.state == "differs" or (
+                seen.state == "not_installed" and self._declared_for(unit, row)
+            ):
+                (differs if seen.state == "differs" else missing).append(unit)
+                # Both sides must allow it: the host's row and this contract's set.
+                if not (same and seen.installable) or unit in self.policy.protected:
+                    only.append(unit)
+                elif repair:
+                    verb = ["install", unit]
+                    if seen.state == "not_installed":
+                        verb += ["--host-name", row.name]
+                    (installed if self._install(row, verb) else failed).append(unit)
+            elif not same:
+                unread.append(unit)
+        return ModelHostUnitsReport(
+            host=row.name,
+            declared=declared,
+            compared=declared - len(unread),
+            differs=tuple(differs),
+            installed=tuple(installed),
+            install_failed=tuple(failed),
+            reported_only=tuple(only),
+            missing=tuple(missing),
+            unread=tuple(unread),
+            unread_reason=""
+            if same
+            else "the host's registry units contract is not this one",
+        )
+
+    def _declared_for(self, unit: str, row: ModelHostUnitsTarget) -> bool:
+        """Whether the unit's ``hosts`` list names this host: ``every`` or its row name."""
+        declared = set(self.units[unit].get("hosts") or ())
+        return bool(declared & {"every", row.name})
+
+    def _install(self, row: ModelHostUnitsTarget, verb: Sequence[str]) -> bool:
+        try:
+            done = self._call(row, verb, self.policy.install_timeout_s)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return done.returncode == 0
+
+    def sweep(
+        self, targets: Sequence[ModelHostUnitsTarget], *, repair: bool
+    ) -> list[ModelHostUnitsReport]:
+        return [self.host(row, repair=repair) for row in targets]
+
+
+def message_row(report: ModelHostUnitsReport, *, to: str, at: datetime) -> str:
+    """The one ledger MSG of a host with a difference or an unread unit."""
+
+    def names(values: Sequence[str]) -> str:
+        return ",".join(values) or "none"
+
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reason = " ".join(report.unread_reason.replace("|", "/").split()) or "none"
+    # An id ends in its row's from= and names one row, so each swept host sends under its own name.
+    sender = "onex-host-reconcile-" + re.sub(r"[^A-Za-z0-9_.:-]", "-", report.host)
+    return (
+        f"{stamp} | MSG | from={sender} | to={to}"
+        f" | id={stamp}-{sender} | ticket=OMN-28581 | host={report.host}"
+        f" | units_declared={report.declared} | units_compared={report.compared}"
+        f" | differs={names(report.differs)} | installed={names(report.installed)}"
+        f" | install_failed={names(report.install_failed)} | reported_only={names(report.reported_only)}"
+        f" | missing={names(report.missing)}"
+        f" | unread={names(report.unread)} | unread_reason={reason}"
+        f" | Host unit comparison for {report.host}: {len(report.differs)} differ,"
+        f" {len(report.missing)} missing,"
+        f" {len(report.unread)} unread (unread is not equal)."
+    )
+
+
+def host_verb(
+    argv: Sequence[str] | None,
+    installer: Installer,
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]],
+    platform: str,
+) -> int:
+    """One host's side of the sweep: ``read`` every unit, or ``install`` one; prints one JSON line."""
+    parser = argparse.ArgumentParser(prog="node_host_reconcile_effect.units")
+    parser.add_argument("verb", choices=("read", "install"))
+    parser.add_argument("unit", nargs="?", default="")
+    parser.add_argument("--omni-home", dest="workspace_root", required=True)
+    parser.add_argument("--host-name", default="")
+    args = parser.parse_args(argv)
+    root, home = Path(args.workspace_root), Path("~").expanduser()
+    text = contract_text()
+    if args.verb == "read":
+        read = read_units(root, home, text, installer, platform_view, platform)
+        sys.stdout.write(read.model_dump_json() + "\n")
+        return 0
+    done = install_unit(
+        root,
+        home,
+        args.unit,
+        text,
+        installer,
+        platform_view=platform_view,
+        host_name=args.host_name,
+    )
+    sys.stdout.write(done.model_dump_json() + "\n")
+    return done.exit_code
+
+
+def run_bounded(argv: Sequence[str], limit: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(argv), capture_output=True, text=True, timeout=limit, check=False
+    )
+
+
+def _cut(marker: Path) -> str:
+    """When the history was cut and at which commits, as the report line says it."""
+    at = datetime.fromtimestamp(marker.stat().st_mtime, UTC)
+    return f"cut_at={at:%Y-%m-%dT%H:%M:%SZ} boundary={','.join(marker.read_text().split())}"
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -134,10 +550,17 @@ class HandlerHostReconcileEffect:
             reconcile = _ReconcilePass(
                 command, self.evaluator, self.publisher, self.slack_topic
             )
-            result = reconcile.run()
+            result = (
+                reconcile.run_pinned_trees()
+                if command.scope == "pinned_trees"
+                else reconcile.run()
+            )
         finally:
             for restored_signum, handler in previous.items():
                 signal.signal(restored_signum, handler)
+        # A pinned tree pass is not a host reconcile run: it publishes no run-completed event.
+        if command.scope == "pinned_trees":
+            return result
         if result.exit_code:
             result = self._raise_failure(command, reconcile, result)
         try:
@@ -251,6 +674,9 @@ class _ReconcilePass:
         self.surfaces: list[ModelSurfaceDecision] = []
         self.diagnostics: list[str] = []
         self.floor_stamped = False
+        self.pinned: list[ModelPinnedTreeRow] = []
+        # Installed units that lack a required input (OMN-27963).
+        self.missing_inputs: list[str] = []
         # Set when `finish` has sent the surface-failure alert, so a failure row never alerts twice.
         self.alerted = False
         self.child: subprocess.Popen[str] | None = None
@@ -277,7 +703,7 @@ class _ReconcilePass:
             for arg in args[1:]:
                 if skip:
                     skip = False
-                elif arg == "-C":
+                elif arg in ("-C", "-c"):
                     skip = True
                 elif not arg.startswith("-"):
                     label = f"git {arg}"
@@ -649,9 +1075,10 @@ class _ReconcilePass:
     def receipt_path(self) -> str:
         if self.request.receipt:
             return self.request.receipt
-        # A check run must not overwrite the last repair receipt the wrapper reads.
-        suffix = ".check" if self.request.mode == "check" else ""
-        return str(self.root / f".onex-workspace-reconcile{suffix}.json")
+        # A check writes a receipt only when one is requested.
+        if self.request.mode == "check":
+            return ""
+        return str(self.root / ".onex-workspace-reconcile.json")
 
     def evaluate(
         self, facts: tuple[ModelSurfaceFact, ...]
@@ -662,7 +1089,8 @@ class _ReconcilePass:
                 workspace_root=str(self.root),
                 scripts_dir=str(self.scripts),
                 rerun_command=f"python -m omnimarket.nodes.node_host_reconcile_effect --omni-home {self.root}",
-                receipt_path=self.receipt_path(),
+                # The evaluator always prints a receipt line, so say when there is none.
+                receipt_path=self.receipt_path() or "none requested",
                 facts=facts,
             )
         )
@@ -808,20 +1236,199 @@ class _ReconcilePass:
             self._clone_lock_policy = load_clone_lock_policy()
         return self._clone_lock_policy
 
-    def clones(self, repos: list[str]) -> None:
-        self.plan_owner(repos)
+    def restore_cut_history(self, listed: list[str]) -> None:
+        """Make each listed clone whose history was cut short whole again (OMN-18984).
 
-        def fetch() -> None:
-            for repo in repos:
-                self.git(
-                    self.root / repo,
+        A clone cut short answers ``merge-base`` and ``rev-list`` wrongly with no error, and a
+        fetch of its branch leaves it cut. A check names it and changes nothing. A folder the
+        host's clone list does not name may be cut on purpose: it is named and left alone.
+        """
+        for clone in sorted(self.root.iterdir()):
+            marker = clone / ".git" / "shallow"
+            cut = ""
+            try:
+                if clone.is_symlink() or not marker.is_file():
+                    continue
+                cut = _cut(marker)
+                if clone.name not in listed:
+                    self.say(
+                        f"history cut short: clone={clone.name} {cut}; "
+                        "not in the host's clone list, left alone"
+                    )
+                elif self.request.mode == "check":
+                    self._history_fact(clone, cut, "check mode changes nothing")
+                else:
+                    self._restore_history(clone, marker, cut)
+            except ReconcileStopError as exc:
+                self._history_fact(
+                    clone, cut, f"not restored: {exc.detail}", refused=True
+                )
+                raise
+            except TimeoutError:
+                self._history_fact(
+                    clone,
+                    cut,
+                    "not restored: the clone's sync lock stayed held",
+                    refused=True,
+                )
+            except OSError as exc:
+                if clone.name in listed:
+                    self._history_fact(clone, cut, f"not restored: {exc}", refused=True)
+                else:
+                    self.say(f"history not read: clone={clone.name}: {exc}")
+
+    def _restore_history(self, clone: Path, marker: Path, cut: str) -> None:
+        """Fetch the missing history under the sync lock, then read it back.
+
+        A plain git process takes no lock of ours, so the verdict is what the clone holds
+        after the fetch, never the fetch's exit code alone.
+        """
+        with self._sync_lock(clone):
+            # Another holder of the lock may have repaired it meanwhile.
+            if not marker.is_file():
+                return
+            cut = _cut(marker)
+            # The source is named and the ref map is empty, so no ref moves, whatever
+            # the clone's own settings map or prune.
+            fetch = self.command(
+                [
+                    "git",
+                    "-C",
+                    str(clone),
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "-c",
+                    "fetch.writeCommitGraph=false",
                     "fetch",
                     "--quiet",
-                    "--prune",
+                    "--unshallow",
+                    "--no-tags",
+                    "--no-prune",
+                    "--no-prune-tags",
+                    "--no-recurse-submodules",
+                    "--no-write-fetch-head",
+                    "--refmap=",
                     "origin",
-                    self.request.branch,
+                    "HEAD",
+                ],
+                owner=True,
+            )
+            still_cut = marker.exists()
+            whole = (
+                not still_cut
+                and self.command(
+                    ["git", "-C", str(clone), "rev-list", "--quiet", "--all"],
                     owner=True,
+                ).returncode
+                == 0
+            )
+            if whole:
+                how = (
+                    "restored to full history"
+                    if fetch.returncode == 0
+                    else "history is whole, though the repair's fetch exited "
+                    f"{fetch.returncode}"
                 )
+                self.say(f"history cut short: clone={clone.name} {cut}; {how}")
+                return
+            errors = fetch.stderr.strip().splitlines()
+            left = (
+                "the history is still cut"
+                if still_cut
+                else "a commit of the history is missing"
+            )
+            self._history_fact(
+                clone,
+                cut,
+                f"not restored: fetch exited {fetch.returncode}: "
+                f"{errors[0] if errors else left}",
+                refused=True,
+            )
+
+    def _history_fact(
+        self, clone: Path, cut: str, outcome: str, *, refused: bool = False
+    ) -> None:
+        prefix = "REFUSED " if refused else ""
+        line = f"{prefix}history cut short: clone={clone.name} {cut}; {outcome}"
+        self.say(line)
+        self.facts.append(
+            ModelSurfaceUnhealthyFact(surface=f"history:{clone.name}", reason=line)
+        )
+
+    @contextmanager
+    def _sync_lock(self, clone: Path) -> Iterator[None]:
+        """The lock the canonical clone sync takes: its ``refs/`` file, then the older one.
+
+        A check creates neither file and opens neither for writing: it takes the lock on a
+        file that exists, which a read-only clone allows.
+        """
+        handles: list[IO[str]] = []
+        try:
+            for name in self.clone_lock_policy().persistent_flock_files:
+                for path in (
+                    clone / ".git" / "refs" / name,
+                    clone / ".git" / name,
+                ):
+                    check = self.request.mode == "check"
+                    if not path.exists():
+                        if check:
+                            continue
+                        # As the clone's owner, so the sync can still open it.
+                        self.command(["touch", str(path)], owner=True)
+                    handles.append(path.open("r" if check else "a"))
+                    wait_s = min(
+                        self.request.step_timeout_s, self.deadline - time.monotonic()
+                    )
+                    wait_for_flock(handles[-1], path, wait_s)
+            yield
+        finally:
+            for handle in handles:
+                handle.close()
+
+    def _name_unwritable(self, repos: list[str]) -> None:
+        """Say which clones a check could not refresh: that is no fault of the clone.
+
+        The probe runs as the clone's owner, the user git writes as, and writes nothing.
+        """
+        for repo in repos:
+            git_dir = self.root / repo / ".git"
+            if (
+                git_dir.is_dir()
+                and self.command(["test", "-w", str(git_dir)], owner=True).returncode
+            ):
+                self.say(f"clone={repo} not refreshed, not writable")
+
+    def clones(self, repos: list[str]) -> None:
+        self.plan_owner(repos)
+        self.restore_cut_history(repos)
+
+        def fetch() -> dict[str, str]:
+            unrefreshed: dict[str, str] = {}
+            for repo in repos:
+                clone = self.root / repo
+                try:
+                    # The lock the repair takes: the two never run over each other.
+                    with (
+                        self._sync_lock(clone)
+                        if (clone / ".git").is_dir()
+                        else nullcontext()
+                    ):
+                        self.git(
+                            clone,
+                            "fetch",
+                            "--quiet",
+                            "--prune",
+                            "origin",
+                            self.request.branch,
+                            owner=True,
+                        )
+                except TimeoutError:
+                    unrefreshed[repo] = "the clone's sync lock stayed held"
+                except OSError as exc:
+                    unrefreshed[repo] = str(exc)
+            return unrefreshed
 
         fetch()
         before = {
@@ -850,7 +1457,14 @@ class _ReconcilePass:
                     ],
                     owner=True,
                 )
-        fetch()
+        for repo, why in fetch().items():
+            line = f"REFUSED refresh: clone={repo}; not refreshed: {why}"
+            self.say(line)
+            self.facts.append(
+                ModelSurfaceUnhealthyFact(surface=f"refresh:{repo}", reason=line)
+            )
+        if self.request.mode == "check":
+            self._name_unwritable(repos)
         for repo in repos:
             clone = self.root / repo
             health = self.verify("clone-health", "--clone", str(clone))
@@ -963,6 +1577,29 @@ class _ReconcilePass:
 
         return ancestor(start, observed) and ancestor(observed, now)
 
+    def declared_branch_commit(self) -> str | None:
+        """Commit of the live declared branch install, or None.
+
+        The reader ships with omnibase_infra releases after 0.38.107, so it is imported here rather than at module
+        load: with an older release this node still imports, and judges the venv against the clone head.
+        """
+        reader = "omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install"
+        try:
+            from omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install import (
+                read_live,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != reader:
+                raise
+            self.say(
+                f"venv:omnimarket: the installed omnibase_infra has no {reader}; judged against the clone head"
+            )
+            return None
+        declared, _ = read_live(
+            self.root, int(time.time()), self.request.step_timeout_s
+        )
+        return None if declared is None else declared.commit
+
     def venvs(self, governed: list[str]) -> Path | None:
         venv = Path(self.request.dispatch_venv or self.root / ".onex-dispatch-venv")
         sp = self.site_packages(venv)
@@ -1026,6 +1663,11 @@ class _ReconcilePass:
                     if self.passed_through(market, observed, head_at_start, head_now)
                     else head_now
                 )
+                # A live declared branch install is the venv tool's own pin target (OMN-27896), so it is this
+                # reconcile's target too. Expired, merged or unreadable declarations leave the clone head.
+                declared = self.declared_branch_commit()
+                if declared is not None:
+                    target = declared
                 self.movement("venv:omnimarket", before_commit, observed, target)
         if sp is not None:
             lock_fact = venv_build_lock_fact(
@@ -1260,9 +1902,12 @@ class _ReconcilePass:
         )
 
         path = self.receipt_path()
-        if self.command(
-            ["tee", path], owner=True, input_text=text, discard_stdout=True
-        ).returncode:
+        if (
+            path
+            and self.command(
+                ["tee", path], owner=True, input_text=text, discard_stdout=True
+            ).returncode
+        ):
             self.say(f"WARNING: could not write receipt to {path}")
         if decisions.stamp_floor:
             args = [
@@ -1300,7 +1945,8 @@ class _ReconcilePass:
                                 f"{s.surface}: {s.verdict} — {s.detail}"
                                 for s in failures
                             )
-                            + f"\nreceipt: {path}\nhost root: {self.root}",
+                            + (f"\nreceipt: {path}" if path else "")
+                            + f"\nhost root: {self.root}",
                         ]
                     )
                 elif self.env.get("SLACK_CHANNEL_ID"):
@@ -1315,7 +1961,9 @@ class _ReconcilePass:
                                 channel=self.env["SLACK_CHANNEL_ID"],
                                 text=(
                                     f"*OmniNode workspace reconcile FAILED* ({self.host})\n"
-                                    f"{message}\nreceipt: {path}\nhost root: {self.root}"
+                                    f"{message}\n"
+                                    + (f"receipt: {path}\n" if path else "")
+                                    + f"host root: {self.root}"
                                 ),
                                 idempotency_key=(
                                     f"host-reconcile|{self.host}|{self.request.correlation_id}"
@@ -1329,6 +1977,188 @@ class _ReconcilePass:
                 # Alert delivery is best effort, as in the historical scheduler.
                 pass
         return decisions.exit_code
+
+    def rerender(self, unit: str) -> bool:
+        """Re-render one installed unit onto the canonical clone through the registry-units installer node."""
+        request = trees.rerender_request(
+            self.root,
+            unit,
+            home=str(Path.home()),
+        )
+        done = self.command(
+            [sys.executable, "-m", _INSTALLER_MODULE],
+            input_text=request.model_dump_json(),
+        )
+        if done.returncode:
+            self.say(
+                f"pinned tree {unit}: re-render exited {done.returncode}: "
+                f"{trees.installer_reason(done.stdout, done.stderr)[-300:] or 'no reason given'}"
+            )
+        return done.returncode == 0
+
+    def pinned_tree_pass(self) -> None:
+        """Read each unit that runs a tree other than the canonical clone; re-render the ones nothing holds."""
+        repair = self.request.mode != "check"
+        canonical = self.root / "omnimarket"
+
+        def git(
+            *args: str, input_text: str | None = None
+        ) -> subprocess.CompletedProcess[str]:
+            return self.command(
+                ["git", "-C", str(canonical), *args], input_text=input_text
+            )
+
+        for tree in trees.pinned_trees(self.root, self.env.get("HOME")):
+            revision, behind, dirty = "", None, False
+            facts = None
+            head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
+            if tree.readable and head.returncode == 0:
+                revision = head.stdout.strip()
+                status = self.command(
+                    ["git", "-C", str(tree.project), "status", "--porcelain"]
+                )
+                dirty = status.returncode != 0 or bool(status.stdout.strip())
+                count = self.command(
+                    [
+                        "git",
+                        "-C",
+                        str(tree.project),
+                        "rev-list",
+                        "--count",
+                        f"HEAD..origin/{self.request.branch}",
+                    ]
+                )
+                if count.returncode == 0 and count.stdout.strip().isdigit():
+                    behind = int(count.stdout.strip())
+                # A branch checkout's own origin refs are frozen at install; the canonical clone's are current.
+                facts = trees.branch_facts(
+                    git, revision, f"origin/{self.request.branch}"
+                )
+                if facts is not None:
+                    behind = len(facts.lacks)
+            else:
+                tree = replace(tree, readable=False)
+            action = trees.decide(
+                tree,
+                dirty=dirty,
+                now=datetime.now(UTC),
+                repair=False,
+                rendered=False,
+                merged=bool(facts and facts.merged),
+            )
+            if action == "stale" and repair:
+                action = trees.decide(
+                    tree,
+                    dirty=dirty,
+                    now=datetime.now(UTC),
+                    repair=True,
+                    rendered=self.rerender(tree.unit),
+                    merged=bool(facts and facts.merged),
+                )
+            row = ModelPinnedTreeRow(
+                unit=tree.unit,
+                revision=revision,
+                behind_dev=behind,
+                action=action,
+                checkout=str(tree.project),
+                merged=facts.merged if facts else None,
+                lacks=facts.lacks[:20] if facts else (),
+            )
+            self.pinned.append(row)
+            self.say(
+                f"pinned tree {row.unit}: revision={row.revision or 'unreadable'} "
+                f"behind_dev={row.behind_dev} action={row.action}"
+            )
+            if row.action != "rerendered":
+                self.say(trees.drift_line(tree, revision, facts, row.action))
+
+    def unit_sweep_pass(self) -> None:
+        """Compare every registry unit on every lab host, from the one host the contract names (OMN-28581).
+
+        It never changes the run's verdict or exit code: a pass that cannot run says so. Check mode
+        installs nothing and sends nothing.
+        """
+        try:
+            text = contract_text()
+            policy, _ = load_policy(text)
+            targets, sweeper, roots = host_unit_targets(policy, self.env)
+            names = (self.host, self.env.get("ONEX_LEDGER_HOST_NAME", ""))
+            if not any(t.name == sweeper and is_this_host(t, names) for t in targets):
+                return
+            sweep = HostUnitsSweep(
+                text=text,
+                root=self.root,
+                run=run_bounded,
+                local_command=[sys.executable, "-m", _UNITS_MODULE],
+                local_names=names,
+                roots=roots or (str(self.root),),
+            )
+            repair = self.request.mode != "check"
+            for report in sweep.sweep(targets, repair=repair):
+                self.say(
+                    f"unit sweep {report.host}: compared={report.compared}/{report.declared} "
+                    f"differs={len(report.differs)} installed={len(report.installed)} "
+                    f"unread={len(report.unread)}"
+                    + (f" missing={len(report.missing)}" if report.missing else "")
+                )
+                if not (repair and (report.needs_report or report.missing)):
+                    continue
+                failed = append_friction(
+                    append_command=self.request.ledger_append_command,
+                    host=self.host,
+                    row=message_row(report, to=policy.report_to, at=datetime.now(UTC)),
+                )
+                if failed or not self.request.ledger_append_command.strip():
+                    self.say(
+                        f"WARNING: unit sweep MSG for {report.host} not written: "
+                        f"{failed or 'no ledger append command'}"
+                    )
+        except (OSError, ValueError, KeyError) as exc:
+            self.say(f"WARNING: unit sweep not run: {type(exc).__name__}: {exc}")
+
+    def required_input_pass(self) -> None:
+        """Refuse by name, before its next run, each installed unit that lacks a required input (OMN-27963)."""
+        home = self.env.get("HOME", "")
+        if not home:
+            self.say("WARNING: HOME is unset; installed unit inputs were not read")
+            return
+        for unit, names in units_missing_inputs(self.root, Path(home)):
+            self.missing_inputs.append(unit)
+            self.say(
+                f"REFUSED MISSING-INPUT unit={unit} names={','.join(names)}: the installed unit lacks a required "
+                "input and its next run will refuse; install it again with the input declared"
+            )
+
+    def run_pinned_trees(self) -> ModelHostReconcileRunResult:
+        """The pinned tree pass alone, for a host whose scheduled reconciler runs another command.
+
+        It never takes the host lock, so it cannot make that reconciler skip its run; while a live
+        reconcile holds the lock it changes nothing (exit 4). The installer locks each unit itself.
+        """
+        code: Literal[0, 2, 3, 4] = 0
+        try:
+            self.report_holder()
+            self.pinned_tree_pass()
+            self.required_input_pass()
+            if self.missing_inputs:
+                code = 2
+        except ReconcileStopError as exc:
+            self.say(exc.detail)
+            code = 4 if exc.code == 4 else 3
+        except (OSError, ValueError) as exc:
+            self.say(f"INDETERMINATE: {exc}")
+            code = 3
+        finally:
+            self.stop_child()
+        return ModelHostReconcileRunResult(
+            exit_code=code,
+            host=self.host,
+            correlation_id=self.request.correlation_id,
+            surfaces=(),
+            diagnostics=tuple(self.diagnostics),
+            floor_stamped=False,
+            pinned_trees=tuple(self.pinned),
+        )
 
     def run(self) -> ModelHostReconcileRunResult:
         try:
@@ -1363,7 +2193,13 @@ class _ReconcilePass:
             self.clones(present)
             sp = self.venvs(governed)
             self.guards()
+            self.pinned_tree_pass()
+            self.required_input_pass()
+            # Before finish, so the verdict lines stay the last diagnostics.
+            self.unit_sweep_pass()
             code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
+            if self.missing_inputs and code == 0:
+                code = 2
         except (OSError, ValueError, SyntaxError, yaml.YAMLError) as exc:
             self.record_partial_decisions()
             self.say(f"INDETERMINATE: {exc}")
@@ -1381,8 +2217,11 @@ class _ReconcilePass:
             host=self.host,
             correlation_id=self.request.correlation_id,
             surfaces=tuple(self.surfaces),
-            diagnostics=tuple(self.diagnostics),
+            diagnostics=trees.downgrade_verdict(
+                self.diagnostics, self.pinned, self.missing_inputs
+            ),
             floor_stamped=self.floor_stamped,
+            pinned_trees=tuple(self.pinned),
         )
 
     def record_partial_decisions(self) -> None:

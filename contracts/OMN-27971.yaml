@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27971"
+title: "omnimarket CI Summary sweep: the two expired exclusions are deleted and their rows no longer exist"
+summary: >-
+  The CI Summary sweep exclusions for the AC1 PostgreSQL 16 row and the auto-tag row expired 2026-12-20, so every
+  omnimarket pull request read red. The proof workflow that ran for one pull request only is deleted, the auto-tag
+  workflow decides its release predicate in a step so a closed pull request that is no release ends green and not
+  skipped, and the exclusion registry is empty. Nothing is renewed, widened or exempted.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27971-no-expired-exclusion-rows"
+    statement: >-
+      No workflow emits a skipped job row named AC1 exact revision row on PostgreSQL 16 or auto-tag, and no sweep exclusion
+      is in force.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a skipped row under either retired name is swept as red and the exclusion registry is empty -- falsifier: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k 'retired or exactly_measured'"
+      - id: "AC2"
+        statement: "AC2: the auto-tag and reopen-dev jobs carry no job-level if and gate every step on the release decision -- falsifier: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py tests/ci/test_release_identity_context_omn26770.py tests/ci/test_post_release_dev_bump_omn18010.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27971-ac1-retired-rows-swept"
+    description: "A skipped row under either retired name reads red and the exclusion registry is empty."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov -k 'retired or exactly_measured'"
+        cwd: "."
+  - id: "dod-omn27971-ac2-auto-tag-never-skips"
+    description: "The auto-tag workflow's two jobs carry no job-level if and every step is gated on the release decision."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py tests/ci/test_release_identity_context_omn26770.py tests/ci/test_post_release_dev_bump_omn18010.py -q -p no:cacheprovider --no-cov -k 'auto_tag or reopens or retired'"
+        cwd: "."

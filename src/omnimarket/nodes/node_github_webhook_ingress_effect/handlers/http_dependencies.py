@@ -4,23 +4,21 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
 
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
-from omnibase_infra.enums import EnumKafkaAcks
-from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
-from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import (
-    ModelKafkaEventBusConfig,
-)
 from omnibase_infra.protocols import ProtocolEventBusLike
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_github_webhook_ingress_effect.models.model_github_webhook_http import (
     ModelWebhookHttpConfig,
     ModelWebhookTarget,
+)
+from omnimarket.protocols.protocol_event_bus_provider import (
+    BusNotConfiguredError,
+    ProtocolEventBusProvider,
 )
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -68,41 +66,17 @@ class BusWebhookPublisher:
 
 
 class KafkaWebhookPublisher:
-    """Lazy, shared canonical bus; missing overlay config refuses publication."""
+    """Publish through the shared canonical bus an injected provider supplies."""
 
-    def __init__(self, config: ModelWebhookHttpConfig) -> None:
-        self._config = config
-        self._bus: EventBusKafka | None = None
-        self._lock = asyncio.Lock()
-
-    async def _get_bus(self) -> EventBusKafka:
-        async with self._lock:
-            if self._bus is None:
-                bootstrap = os.environ.get(
-                    self._config.environment["bootstrap_servers"], ""
-                ).strip()
-                if not bootstrap:
-                    raise RuntimeError("webhook broker overlay is not configured")
-                config = ModelKafkaEventBusConfig(
-                    bootstrap_servers=bootstrap
-                ).apply_environment_overrides()
-                # An overlay cannot weaken the HTTP route's all-replica ack.
-                config = config.model_copy(update={"acks": EnumKafkaAcks.ALL})
-                bus = EventBusKafka(config)
-                try:
-                    await bus.start()
-                except BaseException:
-                    await bus.close()
-                    raise
-                self._bus = bus
-            return self._bus
+    def __init__(self, bus_provider: ProtocolEventBusProvider) -> None:
+        self._bus_provider = bus_provider
 
     async def publish(self, *, topic: str, key: bytes, value: bytes) -> None:
-        bus = await self._get_bus()
+        try:
+            bus = await self._bus_provider.get_bus()
+        except BusNotConfiguredError as exc:
+            raise RuntimeError("webhook broker overlay is not configured") from exc
         await BusWebhookPublisher(bus).publish(topic=topic, key=key, value=value)
 
     async def close(self) -> None:
-        async with self._lock:
-            if self._bus is not None:
-                await self._bus.close()
-                self._bus = None
+        await self._bus_provider.close()

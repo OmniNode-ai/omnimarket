@@ -60,3 +60,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22881 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units -q --no-cov
     cwd: .
+- id: dod-omn22881-undeclared-tick-unit-standard
+  description: A registry tick unit that declares no process_type renders launchd ProcessType Standard (the Background clamp took a 0.7 s import to 43 to 47 s and the 50 s run limit ended the tick with exit 124), and Background stays an explicit opt-in. The tests fail on the merge base, where the default is Background.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_process_type.py -q --no-cov
+    cwd: .

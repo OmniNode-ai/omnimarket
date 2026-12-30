@@ -27,6 +27,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,12 @@ class _Claude:
             def outdated_delegation(self) -> bool:
                 return False
 
-            def remove_legacy_delegation(self) -> bool:
+            def remove_legacy_delegation(
+                self, verify: Callable[[], None] | None = None
+            ) -> bool:
+                # The real contract (OMN-23413): ``verify`` rechecks the
+                # replacement only after something was removed; this double
+                # removes nothing, so it is never called.
                 outer.removed.append(name)
                 if outer.remove_error:
                     raise ValueError("fixture-sensitive-removal-error")
@@ -140,6 +146,10 @@ def _run(
 
     monkeypatch.setattr(cli_delegation, "_switch", save_guard)
     monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: guard)
+    # The restore path compares the saved switch, which `_switch` stands in for.
+    monkeypatch.setattr(
+        cli_delegation, "saved_delegation_switch_enabled", lambda: guard
+    )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
     work = tmp_path / "a work folder"

@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The stability gateway key provision overlay (OMN-26586): every deployment fact the node needs, found by reference.
 
-Found at ``<root>/node_stability_gateway_key_provision_effect/overlay.yaml`` under a root named in
-``ONEX_SKILL_OVERLAY_ROOTS``. Nothing here has a default except the optional store block (absent means the machine's own
+Read from the injected settings store (OMN-27465), never from an overlay file or root;. Nothing here has a default except the optional store block (absent means the machine's own
 store). The identity database's address is never in the overlay: ``database.dsn_secret`` is the logical name the secret
 store resolves, and no value is held here. The lane is checked against the contract's ``stability_only`` block.
 """
@@ -12,9 +11,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
 )
@@ -42,10 +44,12 @@ class ModelStabilityGatewayKeyProvisionOverlay(BaseModel):
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelStabilityGatewayKeyProvisionOverlay:
-    """The overlay document, validated."""
-    return load_structured_overlay(
-        NODE_NAME, ModelStabilityGatewayKeyProvisionOverlay, environ
+    """The settings document from the settings store, validated."""
+    return load_store_setting(
+        NODE_NAME, ModelStabilityGatewayKeyProvisionOverlay, environ, store=store
     )
 
 

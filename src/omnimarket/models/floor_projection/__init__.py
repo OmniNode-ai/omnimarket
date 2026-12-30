@@ -21,8 +21,14 @@ from omnimarket.models.floor_projection.model_floor_projection import (
     ModelFloorProjectionTickRequest,
     ModelFloorProjectionTickResult,
 )
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    ModelFloorProjectionPublishSize,
+    SizeWarningShare,
+)
 
 __all__ = [
+    "DEFAULT_SIZE_WARNING_SHARE",
     "ModelEmissionMirrorOverlay",
     "ModelFloorEmissionsOverlay",
     "ModelFloorEmissionsPublishResult",
@@ -32,8 +38,10 @@ __all__ = [
     "ModelFloorProjectionPublishOverlay",
     "ModelFloorProjectionPublishRequest",
     "ModelFloorProjectionPublishResult",
+    "ModelFloorProjectionPublishSize",
     "ModelFloorProjectionReadOverlay",
     "ModelFloorProjectionSpec",
     "ModelFloorProjectionTickRequest",
     "ModelFloorProjectionTickResult",
+    "SizeWarningShare",
 ]

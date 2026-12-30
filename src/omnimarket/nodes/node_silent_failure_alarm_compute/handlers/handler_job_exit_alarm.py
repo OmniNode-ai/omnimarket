@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from datetime import UTC, timedelta
 
+from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
+
 from ..models import (
     ModelJobExitAlarmRequest,
     ModelJobExitAlarmResult,
@@ -163,7 +165,7 @@ class HandlerJobExitAlarm:
                     else f"no lane sent for episode {episode_id}: dispatch unconfigured"
                 )
                 head = (
-                    "FRICTION | lane=silent-failure-alarm | ticket=OMN-19998 | "
+                    f"FRICTION | lane=silent-failure-alarm | {ticket_cell(request.tickets.get(label))} | "
                     "actor=launchd:silent-failure-alarm | class=job-exit | "
                     f"cause={cause} | episode={episode_id} | job={label} | "
                 )

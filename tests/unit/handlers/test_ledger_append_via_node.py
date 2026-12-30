@@ -147,3 +147,46 @@ def test_host_bus_append_stamps_the_request_id_cell_the_ledger_host_requires(
         environ=environ,
     )
     assert run.call_args.kwargs["input"] == f"ts | STATUS | lane=a | req={request_id}"
+
+
+def test_append_row_via_bus_refusal_reports_the_receipt_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused append prints its reason in the receipt on stdout; the failure text carries it (OMN-28072)."""
+    receipt = (
+        '{"exit_code": 65, "message": "id 2026-12-21T13:50:06Z-lane-pr-open-tick is already held", '
+        '"status": "refused"}'
+    )
+    run = Mock(
+        return_value=subprocess.CompletedProcess(
+            [], 65, receipt + "\n", "bus-binding lane=dev\n"
+        )
+    )
+    monkeypatch.setattr(module.subprocess, "run", run)
+    ok, detail = module.append_row_via_bus(
+        "row",
+        lane="a-lane",
+        request_id=module.request_id_for(NAMESPACE, "k"),
+        command_env="X",
+        environ={"X": "mine"},
+    )
+    assert ok is False
+    assert "exit 65" in detail
+    assert (
+        "receipt: id 2026-12-21T13:50:06Z-lane-pr-open-tick is already held" in detail
+    )
+
+
+def test_append_row_via_bus_refusal_without_a_receipt_keeps_the_stderr_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Mock(return_value=subprocess.CompletedProcess([], 70, "not json\n", "boom"))
+    monkeypatch.setattr(module.subprocess, "run", run)
+    ok, detail = module.append_row_via_bus(
+        "row",
+        lane="a-lane",
+        request_id=module.request_id_for(NAMESPACE, "k"),
+        command_env="X",
+        environ={"X": "mine"},
+    )
+    assert (ok, detail) == (False, "ledger append exit 70: boom")

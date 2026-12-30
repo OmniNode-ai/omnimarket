@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 
 from omnimarket.models.lab_fill import ALREADY_BUILT_LINE, PUSH_AND_REPORT_LINE
+from omnimarket.nodes.node_lab_fill_plan_compute.handlers.handler_lab_fill_lane_render import (
+    FUTURE_READING_LINE,
+)
 
 from .test_golden_chain_lab_fill_plan_compute import _contract, _resolve
 
@@ -70,6 +73,9 @@ def _expected(case: dict[str, Any]) -> dict[str, Any]:
         read = brief.index("\n\nTICKET READ: ")
         after = brief.index("\n\n", read + 2) + 2
         brief = brief[:after] + ALREADY_BUILT_LINE + "\n\n" + brief[after:]
+    # OMN-27717: every brief carries the future-reading line right before its CLOSE paragraph.
+    close = brief.index("\n\nCLOSE: ") + 2
+    brief = brief[:close] + FUTURE_READING_LINE + "\n\n" + brief[close:]
     return {**expected, "brief": brief}
 
 

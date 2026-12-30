@@ -16,15 +16,24 @@ same function over the same content.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import jsonschema
 import jsonschema.validators
 
+from omnimarket.enums.enum_response_ambiguity_kind import EnumResponseAmbiguityKind
+from omnimarket.handlers.graded_span import (
+    locate_graded_span,
+    parse_json_refusing_duplicate_keys,
+)
+from omnimarket.models.model_response_ambiguity_error import ResponseAmbiguityError
+
 __all__ = [
     "SCHEMA_VIOLATION_PREFIX",
+    "EnumResponseAmbiguityKind",
+    "ResponseAmbiguityError",
     "locate_schema_conforming_json",
+    "parse_json_refusing_duplicate_keys",
     "schema_violation_reasons",
 ]
 
@@ -93,21 +102,6 @@ def locate_schema_conforming_json(
     the caller still gets per-field SCHEMA_VIOLATION reasons rather than a bare
     parse error.
     """
-    decoder = json.JSONDecoder()
-    parsed: list[object] = []
-    conforming: list[object] = []
-    for index, character in enumerate(content):
-        if character not in "{[":
-            continue
-        try:
-            candidate, _ = decoder.raw_decode(content, index)
-        except json.JSONDecodeError:
-            continue
-        parsed.append(candidate)
-        if not schema_violation_reasons(candidate, response_contract):
-            conforming.append(candidate)
-    if conforming:
-        return conforming[-1], True
-    if parsed:
-        return parsed[-1], True
-    return None
+    return locate_graded_span(
+        content, lambda value: not schema_violation_reasons(value, response_contract)
+    )

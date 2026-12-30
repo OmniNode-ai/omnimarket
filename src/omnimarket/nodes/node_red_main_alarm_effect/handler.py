@@ -45,6 +45,7 @@ from omnimarket.nodes.node_red_main_alarm_effect.models import (
     ModelRedMainAlarm,
     ModelRedMainAlarmResult,
     ModelUnreadableAlarm,
+    classify_cause,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,11 @@ class ProtocolRedMainAlarmPorts(Protocol):
     async def open_claims(
         self, now: datetime
     ) -> tuple[ModelWorkLedgerOpenClaim, ...]: ...
-    async def recorded(self, request_id: UUID) -> bool: ...
+    async def recorded(
+        self, request_id: UUID, red_since: datetime | None = None
+    ) -> bool:
+        """Whether this alarm was sent; ``red_since`` is the earliest it can have been."""
+
     async def append(
         self, request: ModelWorkLedgerAppendRequest
     ) -> ModelWorkLedgerAppendReceipt: ...
@@ -121,6 +126,12 @@ def _red_check(
         ),
         None,
     )
+
+
+def _red_since(check: ModelCheckRun) -> datetime | None:
+    """When the red check run ended, the earliest its alarm row can be stamped."""
+    stamp = check.completed_at or check.started_at
+    return None if stamp is None else datetime.fromisoformat(stamp)
 
 
 def _claim_names_red(
@@ -223,7 +234,7 @@ def _unreadable_request(
 ) -> ModelWorkLedgerAppendRequest:
     """One STATUS and one owner MSG, the same pair a red head raises.
 
-    The row names the failure kind only: a failure's detail can carry a secret name or a
+    The row names the failure kind and its cause class only: a failure's detail text can carry a secret name or a
     deployment address, and the owner needs the kind, the repository and the branch.
     """
     at = alarm.first_seen_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -232,7 +243,8 @@ def _unreadable_request(
     status = (
         f"{at} | STATUS | lane={_ACTOR} | actor=node:{_NODE} | model=none"
         f" | src=alarm | alarm=main-unreadable | {location}"
-        f" | failure={alarm.failure.value} | first_seen_at={at}"
+        f" | failure={alarm.failure.value} | cause={alarm.cause.value}"
+        f" | first_seen_at={at}"
         f" | owner={alarm.owner} | owner_source={alarm.owner_source}"
         f" | host={settings.host}{drill} | req={request_id}"
         " | Default-branch source is unreadable, so its required checks were not read"
@@ -240,7 +252,7 @@ def _unreadable_request(
     message = (
         f"{at} | MSG | from={_ACTOR} | to={alarm.owner} | id={at}-{_ACTOR}"
         f" | {location}{drill} | req={request_id}"
-        f" | {alarm.owner}: {alarm.repo} {alarm.branch} could not be read ({alarm.failure.value})"
+        f" | {alarm.owner}: {alarm.repo} {alarm.branch} could not be read ({alarm.failure.value}, cause={alarm.cause.value})"
     )
     return ModelWorkLedgerAppendRequest(
         request_id=request_id,
@@ -252,14 +264,16 @@ def _unreadable_request(
 
 
 async def _deliver(
-    ports: ProtocolRedMainAlarmPorts, request: ModelWorkLedgerAppendRequest
+    ports: ProtocolRedMainAlarmPorts,
+    request: ModelWorkLedgerAppendRequest,
+    red_since: datetime | None = None,
 ) -> bool:
     """Append the pair; True when this call wrote it, False when it was already there."""
     request_id = request.request_id
     try:
         receipt = await ports.append(request)
     except TimeoutError:
-        if await ports.recorded(request_id):
+        if await ports.recorded(request_id, red_since):
             return False
         raise
     if receipt.request_id != request_id:
@@ -271,7 +285,7 @@ async def _deliver(
     # A simultaneous fire can pick an updated owner or observation time.
     # The writer refuses the changed body under the same ID. Only readback
     # of the complete pair lets us classify that refusal as a duplicate.
-    if await ports.recorded(request_id):
+    if await ports.recorded(request_id, red_since):
         return False
     raise RuntimeError(f"ledger append {receipt.status}: {receipt.message}")
 
@@ -317,7 +331,9 @@ class HandlerRedMainAlarm:
                 fire_id=request.fire_id,
                 failures=(
                     ModelAlarmFailure(
-                        kind=EnumAlarmFailure.CONFIGURATION_UNREADABLE, detail=str(exc)
+                        kind=EnumAlarmFailure.CONFIGURATION_UNREADABLE,
+                        detail=str(exc),
+                        cause=classify_cause(exc),
                     ),
                 ),
             )
@@ -336,7 +352,9 @@ class HandlerRedMainAlarm:
                 fire_id=request.fire_id,
                 failures=(
                     ModelAlarmFailure(
-                        kind=EnumAlarmFailure.INVENTORY_UNREADABLE, detail=str(exc)
+                        kind=EnumAlarmFailure.INVENTORY_UNREADABLE,
+                        detail=str(exc),
+                        cause=classify_cause(exc),
                     ),
                 ),
             )
@@ -414,6 +432,7 @@ class HandlerRedMainAlarm:
                 repo=repo,
                 branch=branch,
                 failure=failure.kind,
+                cause=failure.cause,
                 first_seen_at=hour,
                 owner=owner,
                 owner_source=source,
@@ -441,6 +460,7 @@ class HandlerRedMainAlarm:
                         repo=repo,
                         branch=branch,
                         detail=str(exc),
+                        cause=classify_cause(exc),
                     )
             return alarm if delivered else None
 
@@ -470,7 +490,8 @@ class HandlerRedMainAlarm:
             if len(self._first_red) > 4096:
                 self._first_red.popitem(last=False)
             kind = EnumAlarmFailure.LEDGER_UNREADABLE
-            if await ports.recorded(request_id):
+            red_since = _red_since(check)
+            if await ports.recorded(request_id, red_since):
                 self._first_red.pop(request_id, None)
                 return None
             kind = EnumAlarmFailure.CLAIMS_UNREADABLE
@@ -482,12 +503,16 @@ class HandlerRedMainAlarm:
                 first_red_at,
             )
             kind = EnumAlarmFailure.APPEND_FAILED
-            appended = await self._append(ports, alarm, settings, request_id)
+            appended = await self._append(ports, alarm, settings, request_id, red_since)
             self._first_red.pop(request_id, None)
             return appended
         except (OSError, RuntimeError, ValueError, RuntimeHostError) as exc:
             return ModelAlarmFailure(
-                kind=kind, repo=target.repo, branch=target.branch, detail=str(exc)
+                kind=kind,
+                repo=target.repo,
+                branch=target.branch,
+                detail=str(exc),
+                cause=classify_cause(exc),
             )
 
     @staticmethod
@@ -496,8 +521,11 @@ class HandlerRedMainAlarm:
         alarm: ModelRedMainAlarm,
         settings: ModelAlarmSettings,
         request_id: UUID,
+        red_since: datetime | None,
     ) -> ModelRedMainAlarm | None:
-        delivered = await _deliver(ports, _append_request(alarm, settings, request_id))
+        delivered = await _deliver(
+            ports, _append_request(alarm, settings, request_id), red_since
+        )
         return alarm if delivered else None
 
 

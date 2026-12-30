@@ -21,7 +21,11 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from omnimarket.handlers import ledger_row_grammar as grammar
+from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_window
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
+from omnimarket.nodes.node_reading_writer_effect.handlers.handler_append_outcome import (
+    HandlerAppendOutcome,
+)
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
     ModelFileLedgerReadRoute,
@@ -30,6 +34,7 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import (
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelAppendOutcome,
+    ModelAppendRun,
     ModelLedgerQuery,
     ModelLedgerRead,
     ProtocolLedgerBatchRowSource,
@@ -247,7 +252,21 @@ class CommandLedgerRowSource:
         self._limit = row_limit
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
-        return self._read_window(query, _MAX_BOUND_SPLITS)
+        return self._read_within(query, work_ledger_query_max_window())
+
+    def _read_within(
+        self, query: ModelLedgerQuery, longest: timedelta
+    ) -> ModelLedgerRead:
+        """The query's rows, read in windows no longer than ``longest``, oldest first (OMN-26609)."""
+        pieces = _windows(query, longest)
+        if len(pieces) == 1:
+            return self._read_window(query, _MAX_BOUND_SPLITS)
+        reads: list[ModelLedgerRead] = []
+        for piece in pieces:
+            reads.append(self._read_window(piece, _MAX_BOUND_SPLITS))
+            if reads[-1].error is not None:
+                break
+        return _merge_reads(reads)
 
     def _read_window(
         self, query: ModelLedgerQuery, splits_left: int
@@ -282,11 +301,22 @@ class CommandLedgerRowSource:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelLedgerRead(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
+            over = _WINDOW_BOUND.search(done.stderr)
+            if over:
+                # The node's settings may declare a shorter maximum than its contract: read at that one.
+                allowed = timedelta(days=int(over.group(1)))
+                if len(_windows(query, allowed)) > 1:
+                    return self._read_within(query, allowed)
             if _ANSWER_BOUND.search(done.stderr):
                 halves = _halves(query) if splits_left > 0 else None
                 if halves is not None:
+                    earlier = self._read_window(halves[0], splits_left - 1)
+                    # A failed half is the whole read's answer, so the later half is not read: reading it anyway
+                    # costs thousands of commands when the node refuses every size (OMN-27273).
+                    if earlier.error is not None:
+                        return earlier
                     return _merge_reads(
-                        [self._read_window(half, splits_left - 1) for half in halves]
+                        [earlier, self._read_window(halves[1], splits_left - 1)]
                     )
                 # The smallest window the source will cut is still over the bound: name it (OMN-27273).
                 return ModelLedgerRead(error=_window_refused(query))
@@ -323,6 +353,22 @@ def _halves(
     )
 
 
+def _windows(
+    query: ModelLedgerQuery, longest: timedelta
+) -> tuple[ModelLedgerQuery, ...]:
+    """The query's window as consecutive windows no longer than ``longest``, cut on whole seconds."""
+    if query.until - query.since <= longest:
+        return (query,)
+    pieces: list[ModelLedgerQuery] = []
+    start = query.since
+    cut = query.since.astimezone(UTC).replace(microsecond=0) + longest
+    while cut < query.until:
+        pieces.append(query.model_copy(update={"since": start, "until": cut}))
+        start, cut = cut, cut + longest
+    pieces.append(query.model_copy(update={"since": start, "until": query.until}))
+    return tuple(pieces)
+
+
 def _window_refused(query: ModelLedgerQuery) -> str:
     """The typed error for a window the read node refuses for its answer bound at the smallest size the source cuts."""
     since = query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -331,7 +377,7 @@ def _window_refused(query: ModelLedgerQuery) -> str:
 
 
 def _merge_reads(reads: Sequence[ModelLedgerRead]) -> ModelLedgerRead:
-    """The halves' rows once each (a row on the cut second is in both), or the first half's error."""
+    """The windows' rows once each (a row on a cut second may be in two), or the first window's error."""
     for read in reads:
         if read.error is not None:
             return read
@@ -382,6 +428,7 @@ _ANSWER_BOUND = re.compile(
     r"the rows answer would be \d+ bytes against the bound of \d+ bytes"
 )
 _MAX_BOUND_SPLITS = 12
+_WINDOW_BOUND = re.compile(r"one read covers at most ([1-9]\d*) days")
 _CLICK_ERROR = re.compile(r"^Error: .+$", re.MULTILINE)
 _CLICK_ERROR_CHARS = 200
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [^|\r\n]+ \| ")
@@ -405,37 +452,8 @@ def stamp_request_cell(rows: str, request_id: str) -> str:
     return "".join(lines)
 
 
-def _refusal_text(done: subprocess.CompletedProcess[str]) -> str:
-    """Why the append command refused: the receipt it printed on stdout, else the stderr tail.
-
-    The command prints its refusal as one JSON receipt on stdout and writes only diagnostics
-    to stderr, so the reason is the receipt's message and never the stderr tail alone.
-    """
-    last = done.stdout.strip().splitlines()[-1:] or [""]
-    try:
-        receipt = json.loads(last[0])
-    except json.JSONDecodeError:
-        receipt = None
-    if isinstance(receipt, dict) and receipt.get("message"):
-        return str(receipt["message"])[:400]
-    return done.stderr[-400:] or "refused-without-reason"
-
-
-_STDERR_TAIL_CHARS = 400
-
-
-def _exit_error_text(done: subprocess.CompletedProcess[str]) -> str:
-    """Why the append command died on an exit nothing else claims: the code, then the stderr tail.
-
-    The scheduled unit logs only this message, so the tail travels with the code: a line such as
-    ``append-command-exit-69: bus: the lane declaration ... does not exist`` names its own cause.
-    The tail is flattened to one line and bounded, so the message stays far inside the model's
-    2000-character limit whatever the command wrote; stderr that says nothing names the code alone.
-    """
-    tail = done.stderr.strip()[-_STDERR_TAIL_CHARS:].replace("\n", " | ")
-    if not tail:
-        return f"append-command-exit-{done.returncode}"
-    return f"append-command-exit-{done.returncode}: {tail}"
+# Built once: the reading keeps nothing between runs, so every appender shares it.
+_APPEND_OUTCOME = HandlerAppendOutcome()
 
 
 class CommandLedgerAppender:
@@ -471,30 +489,21 @@ class CommandLedgerAppender:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return ModelAppendOutcome(
-                status="error", message=f"append-command-failed:{type(exc).__name__}"
+            stopped = isinstance(exc, subprocess.TimeoutExpired)
+            run = ModelAppendRun(
+                failure=type(exc).__name__,
+                ended="time_limit" if stopped else "not_started",
+                stdout=getattr(exc, "stdout", None),
+                stderr=getattr(exc, "stderr", None),
             )
-        if done.returncode == 75:
-            return ModelAppendOutcome(status="pending", message="no receipt in time")
-        if done.returncode == 65:
-            return ModelAppendOutcome(status="refused", message=_refusal_text(done))
-        if done.returncode != 0:
-            return ModelAppendOutcome(status="error", message=_exit_error_text(done))
-        last = done.stdout.strip().splitlines()[-1:] or [""]
-        try:
-            receipt = json.loads(last[0])
-        except json.JSONDecodeError:
-            return ModelAppendOutcome(status="error", message="receipt-not-json")
-        status = receipt.get("status") if isinstance(receipt, dict) else None
-        if status in ("accepted", "duplicate", "already-present"):
-            return ModelAppendOutcome(
-                status="duplicate" if status != "accepted" else "accepted",
-                message=str(receipt.get("message", ""))[:300],
+        else:
+            run = ModelAppendRun(
+                returncode=done.returncode,
+                stdout=done.stdout,
+                stderr=done.stderr,
+                ended="exit",
             )
-        return ModelAppendOutcome(
-            status="pending" if status == "pending" else "error",
-            message=f"receipt-status-{status}",
-        )
+        return _APPEND_OUTCOME.handle(run)
 
 
 def _required_env(name: str, environ: Mapping[str, str]) -> str:
@@ -504,6 +513,27 @@ def _required_env(name: str, environ: Mapping[str, str]) -> str:
             f"{name} is not set; the overlay names it as the ledger route"
         )
     return value
+
+
+def _without_removed_onex_script(argv: list[str]) -> list[str]:
+    """``argv`` with an absent ``<venv>/bin/onex`` run as omnibase-core's CLI module (OMN-24955).
+
+    omnibase-core stopped declaring that console script (OMN-25070) and host read commands still
+    name it. The same venv's interpreter runs the module, as ``scripts/onex`` does. A script that
+    is there, any other program, and a venv with no interpreter are left as declared.
+    """
+    if not argv:
+        return argv
+    program = Path(argv[0])
+    interpreter = program.with_name("python")
+    if (
+        program.name != "onex"
+        or program.parent.name != "bin"
+        or program.exists()
+        or not interpreter.exists()
+    ):
+        return argv
+    return [str(interpreter), "-P", "-m", "omnibase_core.cli.cli_commands", *argv[1:]]
 
 
 @singledispatch
@@ -532,7 +562,9 @@ def _command_row_source(
 ) -> ProtocolLedgerRowSource:
     env = os.environ if environ is None else environ
     return CommandLedgerRowSource(
-        shlex.split(_required_env(route.command_env, env)),
+        _without_removed_onex_script(
+            shlex.split(_required_env(route.command_env, env))
+        ),
         route.timeout_seconds,
         route.row_limit,
     )

@@ -22,6 +22,7 @@ from omnimarket.nodes.node_host_pool_alarm_effect.models import (
 
 FIXTURE = Path(__file__).parent / "fixtures" / "host_swapping_rows_2026_11_20.json"
 RECORDED = json.loads(FIXTURE.read_text())
+HOST = RECORDED["host"]
 NOW = datetime(2026, 11, 20, 16, 0, 0, tzinfo=UTC)
 
 
@@ -86,12 +87,12 @@ def test_host_swapping_replay_of_the_recorded_rows_queues_nothing_and_a_host_tha
     tmp_path,
 ):
     for i, row in enumerate(RECORDED["rows"]):
-        out = tick(tmp_path, reading(row), i * 60)
+        out = tick(tmp_path, reading(row), i * 5)
         assert out.silenced == {"h201"}
-    assert queued(tmp_path) == []
+    assert queued(tmp_path) == []  # inside the escalation window (OMN-27121)
     # control: the host keeps paging between clean reads, so the episode never ends
     clean = reading(swap_in_kb_s=0.0, swap_used_frac=0.02, mem_psi_avg60=0.0)
-    tick(tmp_path, clean, 300)
-    assert tick(tmp_path, reading(RECORDED["rows"][1]), 305).silenced == {"h201"}
-    assert tick(tmp_path, clean, 310).silenced == {"h201"}  # clean streak restarted
-    assert tick(tmp_path, clean, 315).silenced == frozenset()
+    tick(tmp_path, clean, 20)
+    assert tick(tmp_path, reading(RECORDED["rows"][1]), 25).silenced == {HOST}
+    assert tick(tmp_path, clean, 30).silenced == {HOST}  # clean streak restarted
+    assert tick(tmp_path, clean, 35).silenced == frozenset()

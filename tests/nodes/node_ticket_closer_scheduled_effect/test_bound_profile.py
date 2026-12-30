@@ -376,7 +376,7 @@ def test_status_line_counts_every_outcome_kind() -> None:
             unread_reason="",
         )
         == "STATUS ticket-closer candidates_read=true examined=4 flipped=1 "
-        "held=1 verify_not_run=1 write_refused=1 unread=none"
+        "held=1 held_by=unspecified:1[OMN-2] verify_not_run=1 write_refused=1 unread=none"
     )
 
 

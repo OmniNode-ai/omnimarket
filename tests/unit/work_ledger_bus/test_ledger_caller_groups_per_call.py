@@ -67,11 +67,7 @@ def test_groups_per_call_the_caller_source_mints_no_group_name() -> None:
     source = (
         Path(__file__).resolve().parents[3] / "src/omnimarket/work_ledger_bus/bus.py"
     ).read_text(encoding="utf-8")
-    caller = source[
-        source.index("class WorkLedgerAppendCaller") : source.index(
-            "def _error_receipt"
-        )
-    ]
+    caller = source[source.index("class WorkLedgerAppendCaller") :]
     assert "group_id" not in caller
     assert "self._group" not in caller
     assert "work_ledger_append_client" not in caller

@@ -207,3 +207,24 @@ __all__ = [
     "record",
     "table_with",
 ]
+
+
+def hold_keep_list(snapshot_root: Path, kept: Mapping[str, Any] | None = None) -> None:
+    """Give a host the keep-list snapshot its first refresh writes (OMN-20804).
+
+    A host resumes a stable consumer group only when it holds a snapshot of every record it keeps, the keep-list's own among them, so a
+    case about the group a tick listens under begins with a host that already holds it."""
+    from omnimarket.handlers.overlay_store.keep_list import KEEP_LIST_OVERLAY_ID
+
+    document = {"kept": dict(kept or {})}
+    FileOverlaySnapshot(snapshot_root).write(
+        ModelOverlayStoreRecord(
+            overlay_id=KEEP_LIST_OVERLAY_ID,
+            digest=document_digest(document),
+            document=document,
+            source_ref=f"{KEEP_LIST_OVERLAY_ID}@store-first-record",
+            loaded_by="test",
+            loaded_at=NOW,
+        ),
+        written_at=NOW,
+    )

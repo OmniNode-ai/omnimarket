@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""HandlerCiWatch — CI polling, failure classification, and auto-fix loop.
+"""HandlerCiWatch — CI status read and failure classification.
 
-Pure deterministic handler for classifying CI terminal state. When
-``auto_fix=True`` and checks are failing the handler delegates repair work to
-a fixer worker via the dispatch-worker stack (same pattern as node_pr_polish)
-and re-polls after each cycle. The loop exits when CI is green, the worker
-fails, or ``max_fix_cycles`` is exhausted.
+Handler for classifying CI terminal state. It sends no repair: when
+``auto_fix=True`` and checks are failing, the run ends at once as ``failed``
+with the failed checks and an ``auto_fix_status`` that starts
+``repair_not_sent``, so the caller can hand the repair to someone.
 
 When dry_run=True, returns a synthetic passed result without any subprocess
 calls. This is the path exercised by golden chain tests.
@@ -19,13 +18,9 @@ import logging
 import os
 import re
 import subprocess
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -165,26 +160,27 @@ class ModelCiWatchResult(BaseModel):
 
 
 class HandlerCiWatch:
-    """CI polling handler with optional auto-fix loop.
+    """CI status handler.
 
-    Wraps ``gh pr checks`` and ``gh run view --log-failed`` to classify
-    terminal CI state. When ``auto_fix=True`` and failures exist, dispatches
-    a fixer worker using the dispatch-worker stack (same pattern as
-    node_pr_polish) and re-polls after a brief wait.
+    Wraps ``gh pr view`` and ``gh run view --log-failed`` to classify
+    terminal CI state. It sends no repair: ``auto_fix=True`` with failed
+    checks ends ``failed`` with a ``repair_not_sent`` status.
 
     dry_run=True returns a synthetic passed result for golden chain tests.
     """
 
-    # gh `pr checks --json bucket` categorizes each check's `state` into one of
-    # pass | fail | pending | skipping | cancel. A failing-terminal check is in
-    # the `fail` or `cancel` bucket. Keying on `bucket` is provider-agnostic and
-    # avoids the gh-version-specific `conclusion`/`state` enumeration that
-    # triggered the OMN-12428 "Unknown JSON field" path.
-    FAILED_BUCKETS = frozenset({"fail", "cancel"})
-
-    # Seconds to wait after dispatching a fixer before re-polling
-    _POST_DISPATCH_POLL_INTERVAL = 30
-    _POST_DISPATCH_POLL_MAX_WAIT = 300  # 5 min per cycle
+    # A check's state is its conclusion once a run is COMPLETED (its status
+    # until then), or the state of a commit status. These are the failing ones.
+    FAILED_STATES = frozenset(
+        {
+            "ACTION_REQUIRED",
+            "CANCELLED",
+            "ERROR",
+            "FAILURE",
+            "STARTUP_FAILURE",
+            "TIMED_OUT",
+        }
+    )
 
     def handle(self, command: ModelCiWatchCommand) -> ModelCiWatchResult:
         """Primary handler protocol entry point."""
@@ -241,7 +237,7 @@ class HandlerCiWatch:
                 completed_at=datetime.now(tz=UTC),
             )
 
-        # Failures detected — run auto-fix loop if enabled
+        # Failures detected
         if not command.auto_fix:
             return ModelCiWatchResult(
                 correlation_id=command.correlation_id,
@@ -255,144 +251,15 @@ class HandlerCiWatch:
                 completed_at=datetime.now(tz=UTC),
             )
 
-        return self._run_auto_fix_loop(
-            command=command,
-            initial_failed_checks=fetch.failed_checks,
-            initial_failure_summary=fetch.failure_summary,
-            started_at=started_at,
-        )
-
-    def _run_auto_fix_loop(
-        self,
-        *,
-        command: ModelCiWatchCommand,
-        initial_failed_checks: list[ModelFailedCheck],
-        initial_failure_summary: str,
-        started_at: datetime,
-    ) -> ModelCiWatchResult:
-        """Execute up to max_fix_cycles of dispatch-then-repoll."""
-        cycles: list[ModelCiFixCycle] = []
-        current_failed = initial_failed_checks
-        current_summary = initial_failure_summary
-
-        for cycle_num in range(1, command.max_fix_cycles + 1):
-            logger.info(
-                "ci_watch auto-fix cycle %d/%d for %s#%d: %d failing checks",
-                cycle_num,
-                command.max_fix_cycles,
-                command.repo,
-                command.pr_number,
-                len(current_failed),
-            )
-
-            worker_name, dispatch_status, cycle_error = self._dispatch_fix_worker(
-                command=command,
-                cycle_num=cycle_num,
-                failed_checks=current_failed,
-                failure_summary=current_summary,
-            )
-
-            if cycle_error:
-                cycle_record = ModelCiFixCycle(
-                    cycle_number=cycle_num,
-                    failed_checks_before=current_failed,
-                    failure_summary_before=current_summary,
-                    dispatch_worker_name=worker_name,
-                    dispatch_status=dispatch_status,
-                    ci_green_after=False,
-                    error=cycle_error,
-                )
-                cycles.append(cycle_record)
-                logger.warning(
-                    "ci_watch auto-fix cycle %d dispatch error: %s",
-                    cycle_num,
-                    cycle_error,
-                )
-                break
-
-            # Wait for fixer worker to push changes, then re-poll
-            post_fetch = self._wait_and_repoll(command.repo, command.pr_number)
-
-            # FAIL LOUD: a query error during re-poll is UNKNOWN, not green.
-            # Without this guard an empty failed_checks from a gh error would be
-            # read as ci_green and reported FIXED (OMN-12428 false-positive).
-            if post_fetch.query_error is not None:
-                cycle_record = ModelCiFixCycle(
-                    cycle_number=cycle_num,
-                    failed_checks_before=current_failed,
-                    failure_summary_before=current_summary,
-                    dispatch_worker_name=worker_name,
-                    dispatch_status=dispatch_status,
-                    ci_green_after=False,
-                    error=post_fetch.query_error,
-                )
-                cycles.append(cycle_record)
-                logger.warning(
-                    "ci_watch auto-fix cycle %d re-poll query error: %s",
-                    cycle_num,
-                    post_fetch.query_error,
-                )
-                return self._error_result(
-                    command=command,
-                    failure_summary=post_fetch.failure_summary,
-                    started_at=started_at,
-                    cycles=cycles,
-                )
-
-            post_checks = post_fetch.failed_checks
-            post_summary = post_fetch.failure_summary
-            ci_green = len(post_checks) == 0
-            cycle_record = ModelCiFixCycle(
-                cycle_number=cycle_num,
-                failed_checks_before=current_failed,
-                failure_summary_before=current_summary,
-                dispatch_worker_name=worker_name,
-                dispatch_status=dispatch_status,
-                failed_checks_after=post_checks,
-                ci_green_after=ci_green,
-            )
-            cycles.append(cycle_record)
-
-            if ci_green:
-                logger.info(
-                    "ci_watch auto-fix cycle %d succeeded: CI is green for %s#%d",
-                    cycle_num,
-                    command.repo,
-                    command.pr_number,
-                )
-                return ModelCiWatchResult(
-                    correlation_id=command.correlation_id,
-                    pr_number=command.pr_number,
-                    repo=command.repo,
-                    terminal_status=EnumCiTerminalStatus.FIXED,
-                    failed_checks=[],
-                    failure_summary="",
-                    auto_fix_status=f"fixed_after_{cycle_num}_cycle(s)",
-                    cycles=cycles,
-                    dry_run=False,
-                    started_at=started_at,
-                    completed_at=datetime.now(tz=UTC),
-                )
-
-            current_failed = post_checks
-            current_summary = post_summary
-
-        # Exhausted all cycles without going green
-        logger.warning(
-            "ci_watch auto-fix exhausted %d cycle(s) for %s#%d — unfixable",
-            command.max_fix_cycles,
-            command.repo,
-            command.pr_number,
-        )
+        # A fix was asked for and none can be sent: say so, do not wait.
         return ModelCiWatchResult(
             correlation_id=command.correlation_id,
             pr_number=command.pr_number,
             repo=command.repo,
-            terminal_status=EnumCiTerminalStatus.UNFIXABLE,
-            failed_checks=current_failed,
-            failure_summary=current_summary,
-            auto_fix_status=f"unfixable_after_{command.max_fix_cycles}_cycle(s)",
-            cycles=cycles,
+            terminal_status=EnumCiTerminalStatus.FAILED,
+            failed_checks=fetch.failed_checks,
+            failure_summary=fetch.failure_summary,
+            auto_fix_status="repair_not_sent: no repair was sent",
             dry_run=False,
             started_at=started_at,
             completed_at=datetime.now(tz=UTC),
@@ -404,7 +271,6 @@ class HandlerCiWatch:
         command: ModelCiWatchCommand,
         failure_summary: str,
         started_at: datetime,
-        cycles: list[ModelCiFixCycle] | None = None,
     ) -> ModelCiWatchResult:
         """Build an ERROR terminal result for an UNKNOWN CI state.
 
@@ -425,7 +291,6 @@ class HandlerCiWatch:
             terminal_status=EnumCiTerminalStatus.ERROR,
             failed_checks=[],
             failure_summary=failure_summary,
-            cycles=cycles or [],
             dry_run=False,
             started_at=started_at,
             completed_at=datetime.now(tz=UTC),
@@ -820,230 +685,65 @@ class HandlerCiWatch:
         )
         return count
 
-    def _dispatch_fix_worker(
-        self,
-        *,
-        command: ModelCiWatchCommand,
-        cycle_num: int,
-        failed_checks: list[ModelFailedCheck],
-        failure_summary: str,
-    ) -> tuple[str, str, str]:
-        """Compile and dispatch a fixer worker via the dispatch-worker stack.
-
-        Returns (worker_name, dispatch_status, error_message).
-        error_message is empty string on success.
-        """
-        try:
-            from omnimarket.nodes.node_ci_watch.container.container_ci_watch import (
-                build_handler_dispatch_worker,
-                build_handler_dispatch_worker_execution,
-            )
-            from omnimarket.nodes.node_dispatch_worker import (
-                EnumWorkerRole,
-                ModelDispatchWorkerCommand,
-            )
-            from omnimarket.nodes.node_dispatch_worker_execution_effect import (
-                ModelCompiledDispatchWorker,
-                ModelDispatchWorkerExecutionInput,
-                ModelDispatchWorkerSpecArtifact,
-            )
-        except ImportError as exc:
-            return "", "import_error", str(exc)
-
-        correlation_uuid = _parse_or_new_uuid(command.correlation_id)
-        check_names = ", ".join(c.name for c in failed_checks[:10])
-        dispatch_id = _safe_segment(
-            f"ci-fix-{command.repo}-{command.pr_number}-c{cycle_num}"
-        )[:64]
-        worker_name = dispatch_id[:64]
-
-        state_dir = _resolve_state_dir() / "ci-watch"
-        run_dir = (
-            state_dir
-            / f"{_safe_segment(command.repo)}-{command.pr_number}-{correlation_uuid.hex[:8]}"
-            / f"cycle-{cycle_num}"
-        )
-        run_dir.mkdir(parents=True, exist_ok=True)
-        receipt_dir = run_dir / "dispatch_execution"
-        dispatch_dir = run_dir / "dispatch_worker"
-        dispatch_dir.mkdir(parents=True, exist_ok=True)
-
-        scope = (
-            f"Fix failing CI checks on {command.repo}#{command.pr_number} "
-            f"(auto-fix cycle {cycle_num}/{command.max_fix_cycles}). "
-            f"Failing checks: {check_names}. "
-            f"Failure log excerpt:\n{failure_summary[:800]}\n\n"
-            "Create or reuse an ONEX worktree, diagnose the root cause, apply "
-            "minimal fixes, run repo checks, push the PR branch, and leave "
-            "durable evidence."
-        )
-
-        dispatch_command = ModelDispatchWorkerCommand(
-            name=worker_name,
-            team="omnimarket",
-            role=EnumWorkerRole.fixer,
-            scope=scope,
-            targets=[
-                f"{command.repo}#{command.pr_number}",
-                command.repo,
-            ],
-            collision_fences=[],
-            reports_to="ci-watch",
-            wall_clock_cap_min=120,
-            replace=True,
-        )
-        command_path = dispatch_dir / "dispatch_worker_command.json"
-        command_path.write_text(dispatch_command.model_dump_json(indent=2))
-
-        tasks_dir = dispatch_dir / "tasks"
-        (tasks_dir / dispatch_command.team).mkdir(parents=True, exist_ok=True)
-
-        with _dispatch_worker_environment():
-            dispatch_result = build_handler_dispatch_worker().handle(
-                dispatch_command,
-                tasks_dir=tasks_dir,
-                existing_task_subjects=[],
-                state_dir=dispatch_dir / "records",
-                parent_session_id=command.correlation_id,
-            )
-
-        result_path = dispatch_dir / "dispatch_worker_result.json"
-        result_path.write_text(dispatch_result.model_dump_json(indent=2))
-
-        if dispatch_result.rejected_reason:
-            return worker_name, "rejected", dispatch_result.rejected_reason
-
-        compiled = ModelCompiledDispatchWorker(
-            validated_task_description=dispatch_result.validated_task_description,
-            validated_prompt_template=dispatch_result.validated_prompt_template,
-            proposed_agent_spawn_args=dispatch_result.proposed_agent_spawn_args,
-            collision_fence_embeds=tuple(dispatch_result.collision_fence_embeds),
-            rejected_reason=dispatch_result.rejected_reason,
-        )
-        ticket_id = f"OMN-{command.pr_number}"
-        artifact = ModelDispatchWorkerSpecArtifact(
-            session_id=f"ci-watch-{correlation_uuid.hex[:12]}",
-            ticket_id=ticket_id,
-            dispatch_id=dispatch_id,
-            correlation_chain=f"{correlation_uuid}.{dispatch_id}.{ticket_id}",
-            compiled_at=datetime.now(tz=UTC),
-            dispatch_worker=compiled,
-        )
-        artifact_path = dispatch_dir / "dispatch_worker_spec.json"
-        artifact_path.write_text(artifact.model_dump_json(indent=2))
-
-        execution_result = build_handler_dispatch_worker_execution().handle(
-            ModelDispatchWorkerExecutionInput(
-                correlation_id=correlation_uuid,
-                artifacts=(artifact,),
-                state_dir=str(run_dir),
-                receipt_dir=str(receipt_dir),
-                dry_run=False,
-            )
-        )
-        execution_path = dispatch_dir / "dispatch_execution_result.json"
-        execution_path.write_text(execution_result.model_dump_json(indent=2))
-
-        delegated = execution_result.total_delegated
-        dispatch_status = (
-            f"delegated:{delegated}" if delegated > 0 else "skipped_no_kafka"
-        )
-        logger.info(
-            "ci_watch fixer worker dispatched: %s (status=%s)",
-            worker_name,
-            dispatch_status,
-        )
-        return worker_name, dispatch_status, ""
-
-    def _wait_and_repoll(self, repo: str, pr_number: int) -> ModelCiStatusFetch:
-        """Wait for fixer worker, then re-poll CI checks.
-
-        Polls every _POST_DISPATCH_POLL_INTERVAL seconds for up to
-        _POST_DISPATCH_POLL_MAX_WAIT seconds. Returns as soon as CI is green,
-        a query error occurs, or the timeout is reached. A query error is
-        surfaced immediately (not retried into a false green).
-        """
-        deadline = time.monotonic() + self._POST_DISPATCH_POLL_MAX_WAIT
-        interval = self._POST_DISPATCH_POLL_INTERVAL
-
-        while True:
-            time.sleep(interval)
-            fetch = self._fetch_ci_status(repo, pr_number)
-            if fetch.query_error is not None:
-                # Surface the error to the caller immediately — do not keep
-                # polling, which could mask it behind a later transient green.
-                return fetch
-            if not fetch.failed_checks:
-                return fetch
-            if time.monotonic() >= deadline:
-                logger.info(
-                    "ci_watch re-poll timeout after %ds: still %d failing checks",
-                    self._POST_DISPATCH_POLL_MAX_WAIT,
-                    len(fetch.failed_checks),
-                )
-                return fetch
-
     def _fetch_ci_status(self, repo: str, pr_number: int) -> ModelCiStatusFetch:
         """Fetch CI check status via gh CLI.
 
-        Returns a ``ModelCiStatusFetch``. A gh CLI / transport / parse failure
-        sets ``query_error`` (non-None) — the caller MUST treat that as an
-        UNKNOWN/ERROR terminal state, never as a green PASS. An empty
-        ``failed_checks`` with ``query_error is None`` is the only true green.
+        Reads ``gh pr view --json statusCheckRollup``. ``gh pr checks --json``
+        is not used: the gh packaged by the runtime image's distribution
+        rejects that flag, so no deployed run could read a check (OMN-28358).
+
+        Returns a ``ModelCiStatusFetch``. A gh CLI / transport / parse failure,
+        or a head with no checks, sets ``query_error`` (non-None) — the caller
+        MUST treat that as an UNKNOWN/ERROR terminal state, never as a green
+        PASS. An empty ``failed_checks`` with ``query_error is None`` is the
+        only true green.
         """
         result = subprocess.run(
             [
                 "gh",
                 "pr",
-                "checks",
+                "view",
                 str(pr_number),
                 "--repo",
                 repo,
                 "--json",
-                "name,state,bucket,link",
+                "statusCheckRollup",
             ],
             capture_output=True,
             text=True,
         )
 
         if result.returncode != 0:
-            error_text = f"gh pr checks error: {result.stderr.strip()[:200]}"
-            logger.warning(
-                "gh pr checks failed for %s#%d: %s",
-                repo,
-                pr_number,
-                result.stderr.strip(),
-            )
-            return ModelCiStatusFetch(
-                failed_checks=[],
-                failure_summary=error_text,
-                query_error=error_text,
-            )
+            return self._query_error(repo, pr_number, result.stderr.strip()[:200])
 
         try:
-            checks = json.loads(result.stdout)
+            data = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
-            error_text = f"gh pr checks JSON parse error: {exc}"
-            logger.warning("failed to parse gh pr checks output: %s", exc)
-            return ModelCiStatusFetch(
-                failed_checks=[],
-                failure_summary=error_text,
-                query_error=error_text,
-            )
+            return self._query_error(repo, pr_number, f"JSON parse error: {exc}")
+
+        rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+        if not isinstance(rollup, list) or not all(
+            isinstance(entry, dict) for entry in rollup
+        ):
+            return self._query_error(repo, pr_number, "no check rollup in the reply")
+        if not rollup:
+            return self._query_error(repo, pr_number, "no checks reported on head")
 
         failed: list[ModelFailedCheck] = []
-        for check in checks:
-            # gh 2.68.x `pr checks --json bucket` categorizes each check's
-            # `state` into pass | fail | pending | skipping | cancel. There is
-            # no `conclusion` field at this level — querying it raises "Unknown
-            # JSON field" (the original OMN-12428 trigger). Key on `bucket`.
-            bucket = (check.get("bucket") or "").lower()
-            if bucket in self.FAILED_BUCKETS:
+        for check in _latest_checks(rollup):
+            if check.get("status") not in (None, "COMPLETED"):
+                continue
+            state = str(check.get("conclusion") or check.get("state") or "").upper()
+            if state in self.FAILED_STATES:
                 failed.append(
                     ModelFailedCheck(
-                        name=check.get("name", "unknown"),
-                        conclusion=(check.get("state") or bucket).lower(),
-                        url=check.get("link", ""),
+                        name=str(
+                            check.get("name") or check.get("context") or "unknown"
+                        ),
+                        conclusion=state.lower(),
+                        url=str(
+                            check.get("detailsUrl") or check.get("targetUrl") or ""
+                        ),
                     )
                 )
 
@@ -1055,6 +755,18 @@ class HandlerCiWatch:
             failed_checks=failed,
             failure_summary=failure_summary,
             query_error=None,
+        )
+
+    def _query_error(
+        self, repo: str, pr_number: int, detail: str
+    ) -> ModelCiStatusFetch:
+        """An unreadable check state, which is never green."""
+        error_text = f"gh pr view error: {detail}"
+        logger.warning("gh check read failed for %s#%d: %s", repo, pr_number, detail)
+        return ModelCiStatusFetch(
+            failed_checks=[],
+            failure_summary=error_text,
+            query_error=error_text,
         )
 
     def _fetch_failure_log(self, repo: str, pr_number: int) -> str:
@@ -1119,11 +831,24 @@ class HandlerCiWatch:
 # ---------------------------------------------------------------------------
 
 
-def _parse_or_new_uuid(value: str) -> UUID:
-    try:
-        return UUID(value)
-    except (ValueError, AttributeError):
-        return uuid4()
+def _latest_checks(rollup: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep the latest run of each check, as ``gh pr checks`` does.
+
+    The rollup also carries the runs a rerun or a concurrency cancel replaced.
+    A check is a commit status context, or a job name within one workflow.
+    """
+    latest: dict[tuple[str, str], dict[str, object]] = {}
+    for check in rollup:
+        key = (
+            str(check.get("workflowName") or ""),
+            str(check.get("name") or check.get("context") or ""),
+        )
+        seen = latest.get(key)
+        if seen is None or str(check.get("startedAt") or "") >= str(
+            seen.get("startedAt") or ""
+        ):
+            latest[key] = check
+    return list(latest.values())
 
 
 def _safe_segment(value: str) -> str:
@@ -1138,35 +863,6 @@ def _resolve_state_dir() -> Path:
     if omni_home:
         return Path(omni_home) / ".onex_state"
     return _REPO_ROOT.parent / ".onex_state"
-
-
-def _resolve_workspace_root() -> Path:
-    for parent in _REPO_ROOT.parents:
-        if parent.name == "omni_worktrees":
-            return parent.parent
-    return _REPO_ROOT.parent
-
-
-@contextmanager
-def _dispatch_worker_environment() -> Iterator[None]:
-    updates: dict[str, str] = {}
-    if not os.environ.get("OMNI_HOME"):
-        workspace_root = _resolve_workspace_root()
-        updates["OMNI_HOME"] = str(workspace_root)
-    if not os.environ.get("OMNI_WORKTREES"):
-        workspace_root = Path(updates.get("OMNI_HOME") or os.environ["OMNI_HOME"])
-        updates["OMNI_WORKTREES"] = str(workspace_root / "omni_worktrees")
-
-    old_values = {key: os.environ.get(key) for key in updates}
-    os.environ.update(updates)
-    try:
-        yield
-    finally:
-        for key, old_value in old_values.items():
-            if old_value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = old_value
 
 
 __all__: list[str] = [

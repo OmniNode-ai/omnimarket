@@ -54,6 +54,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_ref,
 )
+from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store import (
     HandlerLocalSecretStore,
     LocalSecretStoreRefusedError,
@@ -107,10 +108,10 @@ class LastUsableModelRefusedError(ModelKeyRefusedError):
 
 
 LOCAL_HOW = (
-    "A Local Model is any model server you run that speaks the OpenAI API. Add it "
-    "by its endpoint URL: onex models add local --url <endpoint url> --model <name> "
-    "(add --key when the server needs one). "
-    "ONEX never installs a server or downloads models."
+    "A Local Provider is any server that speaks the OpenAI API, on this computer, your "
+    "network or your tailnet. Add it by its endpoint address: onex models add local "
+    "--url <address> --model <name>. It takes no key; a server that needs one is added "
+    "as openai_compatible. ONEX never installs a server or downloads models."
 )
 
 #: The providers whose key ``remove_key`` deletes.
@@ -121,7 +122,7 @@ KEYED_PROVIDERS: tuple[ModelProvider, ...] = (
     "reflection",
     "anthropic",
     "glm",
-    "hopscotch",
+    *RETIRED_PROVIDERS,
     "openai_compatible",
 )
 
@@ -706,7 +707,8 @@ def add_key(
     The test is returned. A key that fails it is not saved: what was there
     before is put back (OMN-26620 AC52).
     """
-    catalog.refuse_turned_off(provider, ModelKeyRefusedError)  # OMN-26688
+    # OMN-26688; OMN-27629: a provider no longer offered is refused the same way.
+    catalog.refuse_turned_off(provider, ModelKeyRefusedError)
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
@@ -722,15 +724,6 @@ def list_providers() -> tuple[ModelModelStatus, ...]:
     return catalog.turned_on(model_handler().handle)
 
 
-def _usable(status: ModelModelStatus) -> bool:
-    """Set up, and its last pinned test passed (OMN-20816 decision (a))."""
-    return (
-        status.set_up
-        and status.last_test is not None
-        and status.last_test.status == "passed"
-    )
-
-
 def refuse_last_usable(provider: str) -> None:
     """Refuse removing ``provider`` when no other provider would be left usable.
 
@@ -739,9 +732,9 @@ def refuse_last_usable(provider: str) -> None:
     other caller of :func:`remove_key` (OMN-20816 decision (c)).
     """
     statuses = list_providers()
-    if not any(s.provider == provider and _usable(s) for s in statuses):
+    if not any(s.provider == provider and catalog.usable(s) for s in statuses):
         return
-    if any(s.provider != provider and _usable(s) for s in statuses):
+    if any(s.provider != provider and catalog.usable(s) for s in statuses):
         return
     label = MODEL_LABELS.get(provider, provider)
     raise LastUsableModelRefusedError(

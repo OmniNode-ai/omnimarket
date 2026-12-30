@@ -119,12 +119,11 @@ class TestBuildCompleted:
         ]
         assert files["build_completed.json"]["cycles_completed"] == 1
 
-    def test_no_pr_refs_skips_the_ci_read_and_starts_the_lifecycle(self) -> None:
+    def test_no_pr_refs_writes_the_evidence_and_starts_nothing(self) -> None:
         out = HandlerE2eOrchestrator().handle(_build(pr_refs=()))
 
         assert not _of(out, ModelE2eCiReadRequest)
-        (start,) = _of(out, ModelE2ePrLifecycleStart)
-        assert start.correlation_id == CID
+        assert not _of(out, ModelE2ePrLifecycleStart)
         assert _evidence(out)["ci_checks.json"] == {"checks": [], "all_green": True}
 
     def test_poll_settings_ride_the_event_not_the_environment(self) -> None:
@@ -159,6 +158,14 @@ class TestCiNotGreenSelfLoop:
                 _reading("unreadable", error="boom"),
                 read_at=BUILT_AT + timedelta(seconds=10),
             )
+        )
+
+        assert len(_of(out, ModelE2eCiReadRequest)) == 1
+        assert not _of(out, ModelE2ePrLifecycleStart)
+
+    def test_partial_rollup_unread_is_not_green_and_keeps_polling(self) -> None:
+        out = HandlerE2eOrchestrator().handle(
+            _read_done(_reading("unread"), read_at=BUILT_AT + timedelta(seconds=10))
         )
 
         assert len(_of(out, ModelE2eCiReadRequest)) == 1
@@ -236,7 +243,10 @@ class TestCiGreenStartsTheLifecycle:
 
         (start,) = _of(out, ModelE2ePrLifecycleStart)
         assert start.correlation_id == CID
-        assert start.run_id == f"e2e-{CID}"
+        assert start.run_id == f"e2e-{CID}-OmniNode-ai-omnimarket"
+        assert start.repos == "OmniNode-ai/omnimarket"
+        assert start.pr_numbers == (42,)
+        assert start.loop_until_done is False
         assert start.dry_run is False
         assert start.enable_auto_rebase is True
         assert start.use_dag_ordering is True

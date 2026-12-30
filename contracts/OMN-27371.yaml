@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27371"
+title: "The lab fill refuses a re-send of a brief whose ticket's newest terminal row is blocked on a repo bar or an unreachable read"
+summary: >-
+  Step 1: the lane-fill send gate takes the brief's repo and a repo-to-destination map of repositories ruled no-new-work,
+  and refuses a brief for a listed repo with the verdict repo-frozen, naming the destination, unless the brief is
+  patch-only= or continues-pr=. The same gate refuses, with verdict gate-blocked, a brief whose ticket's newest TERMINAL row is
+  outcome=blocked with a blocker naming a hook id of the line's repository, unless the brief carries a Gate cleared line naming
+  that hook and a merged PR; that refusal is not the same-repo-and-host re-send AC1 and AC2 state, so AC1 and AC2 stay unbound.
+delivers: ["AC3", "AC4"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn27371-repo-frozen"
+    statement: >-
+      A lane for a repository ruled no-new-work is refused before send, naming its destination.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the send gate refuses a brief whose repo is a key of the frozen-repos map unless it is patch-only= or continues-pr=, naming the destination -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send_frozen_repo.py fails at the merge base and passes on the change"
+      - id: "AC4"
+        statement: "AC4: the send gate refuses, with verdict gate-blocked naming the hook id and the blocker text, a brief whose ticket's newest TERMINAL row is outcome=blocked with a blocker naming a hook id of the line's repository, and sends it with a Gate cleared line for a PR merged after the block, after a newer done TERMINAL, or with no blocked row -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send_gate_blocked.py fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27371-send-gate-repo-frozen"
+    description: "The send gate refuses a frozen repo naming its destination, sends the same repo with patch-only= or continues-pr=, and sends an unlisted repo; the tests do not exist at the merge base."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send_frozen_repo.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27371-gate-blocked-refusal"
+    binds_ac: ["AC4"]
+    description: "The send gate refuses a ticket whose newest TERMINAL ended blocked on a hook of the line's repo, naming the hook and the blocker text, and sends it with a Gate cleared line for a PR merged after the block, after a newer done TERMINAL, or with no blocked row; the tests do not exist at the merge base."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send_gate_blocked.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27371-integration-proof"
+    description: "On a lab host at the pushed sha, the send-gate and send-step suites run together; only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27371 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send_frozen_repo.py tests/nodes/node_lab_fill_effect/test_lab_fill_send_gate_blocked.py tests/nodes/node_lab_fill_effect/test_lab_fill_send.py -q --no-cov"
+        cwd: "."

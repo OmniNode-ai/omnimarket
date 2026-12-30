@@ -56,6 +56,10 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_quality_gate_int
 from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent import (
     ModelRoutingIntent,
 )
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    publish_run_steps,
+    run_steps_for_terminal,
+)
 
 if TYPE_CHECKING:
     from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
@@ -172,9 +176,6 @@ class DispatcherDelegationWorkflow(MixinAsyncCircuitBreaker):
         consumed_tenant_id: str | None = None,
     ) -> list[BaseModel]:
         """Publish topic-bearing events directly when the bus is wired."""
-        if self._event_bus is None:
-            return events
-
         # OMN-17228: the tenant DIMENSION rides every envelope this site
         # publishes. The event envelope `tenant_id` is the attribution a
         # projection writer reads for a payload model that carries no tenant
@@ -206,6 +207,15 @@ class DispatcherDelegationWorkflow(MixinAsyncCircuitBreaker):
         tenant_id = consumed_tenant_id or self._handler.recorded_tenant_id(
             correlation_id
         )
+        # OMN-27474 AC28: a terminal in this batch also carries its run's steps.
+        steps = run_steps_for_terminal(
+            events,
+            handler=self._handler,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
+        if self._event_bus is None:
+            return [*events, *steps]
 
         unpublished: list[BaseModel] = []
         for idx, event in enumerate(events):
@@ -233,6 +243,12 @@ class DispatcherDelegationWorkflow(MixinAsyncCircuitBreaker):
                 topic,
                 str(correlation_id),
             )
+        await publish_run_steps(
+            self._event_bus,
+            steps,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
         return unpublished
 
     async def handle(self, envelope: object) -> ModelDispatchResult:

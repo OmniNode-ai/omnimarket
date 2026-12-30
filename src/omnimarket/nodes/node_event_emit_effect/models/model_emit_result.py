@@ -72,6 +72,13 @@ class ModelEmitResult(BaseModel):
         "refusal is a statement about a missing grant, not about the record, "
         "so provisioning the grant makes them replayable (OMN-18627).",
     )
+    requeued_count: int = Field(
+        default=0,
+        ge=0,
+        description="Records returned from quarantine to the pending queue this "
+        "invocation because the producer's size limit now admits them. A record "
+        "refused for size is kept and resent, never dropped (OMN-27212).",
+    )
     correlation_id: str | None = Field(default=None)
 
 

@@ -62,10 +62,10 @@ def _tick(
     )
     if channel_ok:
         (root / "alert.sh").write_text(
-            f'alert_channel_send() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
+            f'alert_channel_alarm() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
         )
     else:
-        (root / "alert.sh").write_text("alert_channel_send() { return 1; }\n")
+        (root / "alert.sh").write_text("alert_channel_alarm() { return 1; }\n")
     result = HandlerSilentFailureAlarm(options).handle(
         ModelSilentFailureAlarmRequest(now=now, apply=True)
     )

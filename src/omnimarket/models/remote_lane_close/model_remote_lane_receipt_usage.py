@@ -26,6 +26,9 @@ class ModelRemoteLaneReceiptUsage(BaseModel):
 
     Codex input_tokens includes cached input; tokens_cached/cache_read are subsets,
     not additional input. Claude cache_write is cache_creation_input_tokens.
+    tokens_total is the sum of every token counted once: Claude input + output +
+    cache_read + cache_write; Codex input + output. A component that is UNKNOWN
+    makes the total UNKNOWN, never a partial sum.
     Counters count assistant messages, tool-use blocks/command items, and identical
     calls repeated after a failed result. Engine num_turns is used only when the
     assistant message sequence was not supplied.
@@ -39,6 +42,7 @@ class ModelRemoteLaneReceiptUsage(BaseModel):
     tokens_cached: UsageCount = "UNKNOWN"
     cache_read: UsageCount = "UNKNOWN"
     cache_write: UsageCount = "UNKNOWN"
+    tokens_total: UsageCount = "UNKNOWN"
     turns: UsageCount = "UNKNOWN"
     tool_calls: UsageCount = "UNKNOWN"
     retries: UsageCount = "UNKNOWN"

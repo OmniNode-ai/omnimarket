@@ -26,3 +26,23 @@ def _healthy_inodes(monkeypatch: pytest.MonkeyPatch) -> None:
         "inode_usage",
         lambda _path: InodeUsage(1_000_000, 500_000),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_dead_cleanup_units(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that does not inject ``cleanup_units`` must not read the real systemd of the host that runs it (OMN-26097)."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark, "check_cleanup_units", lambda **_k: ()
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that does not inject ``mounts`` must not read the volumes of the host that runs it (OMN-28174)."""
+    monkeypatch.setattr(handler_lab_disk_watermark, "_mounts", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def _no_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a host whose environment names the ledger route the command line would write rows and post alarms (OMN-28174)."""
+    monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND", raising=False)

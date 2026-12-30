@@ -27,6 +27,10 @@ class EnumHostProbe(StrEnum):
     JOIN_J1 = "join-j1"
     #: The declared copies of the lab host table agree on every field of every host (OMN-24558).
     HOST_TABLE_COPIES = "host-table-copies"
+    #: The dev runtime's /ready body: boot wired count, parse counts per contract, time to ready (OMN-21592).
+    RUNTIME_READY = "runtime-ready"
+    #: The forwarder's workspace roots resolve from the host declaration with the environment variables unset (OMN-27791).
+    FORWARDER_ROOTS = "forwarder-roots"
 
 
 class EnumCanaryEnding(StrEnum):
@@ -82,7 +86,14 @@ class ModelCanaryHostReading(BaseModel):
     host: str = Field(min_length=1)
     ending: EnumCanaryEnding
     free_disk_gb: float | None = None
+    #: The mount point ``free_disk_gb`` was read on; empty when the host gave none.
+    free_disk_volume: str = ""
     slots: int | None = None
+    #: The host's own load, available memory and hottest thermal zone as the canary read them;
+    #: ``None`` when the host gave none (never zero).
+    load1: float | None = None
+    mem_avail_gb: float | None = None
+    max_temp_c: float | None = None
     #: The placement's refusal as one token, for a host that ended busy or parked; else empty.
     refusal: str = ""
     #: Token-safe reasons this host fails the reading; empty when it passes.

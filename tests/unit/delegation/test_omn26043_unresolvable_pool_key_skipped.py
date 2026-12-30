@@ -184,7 +184,7 @@ def _handler_route_ref(
     from omnibase_core.models.delegation.wire import ModelRoutingIntent
     from pydantic import SecretStr
 
-    import omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent as hri
+    import omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider as rid
     from omnimarket.models.secret_store.model_secret_resolution_error import (
         SecretResolutionError,
     )
@@ -197,8 +197,8 @@ def _handler_route_ref(
             raise SecretResolutionError("Failed to resolve secret from Infisical")
         return SecretStr("sk-not-a-real-key")
 
-    monkeypatch.setattr(hri, "resolve_api_key_loop_safe", _fake)
-    handler = hri.HandlerRoutingIntent(tenant_overlay_db=_TwoTableDb(refs, refs[0]))
+    monkeypatch.setattr(rid, "resolve_api_key_loop_safe", _fake)
+    handler = rid.RoutingIntentDecider(tenant_overlay_db=_TwoTableDb(refs, refs[0]))
     request = ModelDelegationRequest(
         correlation_id=UUID(cid),
         task_type="test",
@@ -206,7 +206,7 @@ def _handler_route_ref(
         emitted_at=NOW,
         tenant_id=TENANT,
     )
-    decision = handler.handle(ModelRoutingIntent(payload=request))
+    decision = handler.decide(ModelRoutingIntent(payload=request), tenant_machine=None)
     return decision.api_key_ref
 
 
@@ -238,13 +238,13 @@ def test_the_routing_handler_fails_closed_when_no_key_resolves(
 
 
 def _probe_with(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> bool:
-    import omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent as hri
+    import omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider as rid
 
     def _raise(ref: str | None, **_: Any) -> None:
         raise exc
 
-    monkeypatch.setattr(hri, "resolve_api_key_loop_safe", _raise)
-    return hri._tenant_key_secret_resolves(STALE)
+    monkeypatch.setattr(rid, "resolve_api_key_loop_safe", _raise)
+    return rid._tenant_key_secret_resolves(STALE)
 
 
 class SecretResolutionError(RuntimeError):

@@ -281,7 +281,8 @@ class TestTransportFailureTerminal:
         _response, row, _ladder = _run(tmp_path, effect)
 
         assert row["terminal_ok"] == 0
-        assert row["terminal_failure_cause"] == "quality_gate_refused"
+        # OMN-26690: no rung passed, so the run is handed back to the caller.
+        assert row["terminal_failure_cause"] == "returned_to_caller"
 
 
 class TestQualityPassTerminal:
@@ -358,4 +359,5 @@ class TestQualityFailTerminal:
 
         assert _QUOTA_SHAPED_TEXT in row["quality_gate_detail"]
         assert row["terminal_ok"] == 0
-        assert row["terminal_failure_cause"] == "quality_gate_refused"
+        # OMN-26690: no rung passed, so the run is handed back to the caller.
+        assert row["terminal_failure_cause"] == "returned_to_caller"

@@ -182,7 +182,15 @@ _S6_DECLARED_MODEL = (
 # `output_model` and `config.name`/`module` are unchanged (diffed between the
 # v0.38.59 and v0.38.64 tags), so the S6 envelope shape these goldens drive is
 # untouched and only the pinned version string moves.
-_EXPECTED_CONTRACT_VERSION = "0.1.8"
+# OMN-26992: 0.1.8 -> 0.1.9, moved by the omnibase-infra floor bump to 0.38.105.
+# 0.38.102..0.38.105 added the INBOUND https_inbound leg (OMN-27600), the
+# outbound topic `onex.evt.omnibase-infra.inference-response-failed.v1`
+# (OMN-27599) and the work-ledger `ledger_command` / `ledger_receipt` mirror
+# sets (OMN-17427). `input_model`, `output_model` and `config.name`/`module`
+# are unchanged (diffed between infra babd0f1c and cb6212b4), so the S6
+# envelope shape these goldens drive is untouched and only the pinned version
+# string moves.
+_EXPECTED_CONTRACT_VERSION = "0.1.9"
 
 
 def _contract_declared_input_model() -> type[object]:

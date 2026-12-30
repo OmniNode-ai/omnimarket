@@ -48,7 +48,10 @@ def test_contract_models_handler_metadata_and_entry_point() -> None:
     metadata = yaml.safe_load((_NODE / "metadata.yaml").read_text())
     assert contract["node_type"] == "effect"
     assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
-    assert contract["runtime_dispatch"] == {"external_trigger": True}
+    assert contract["runtime_dispatch"] == {
+        "external_trigger": True,
+        "host_unit": {"unit": "work-ledger-daily-snapshot-systemd"},
+    }
     for key in ("input_model", "output_model"):
         module, name = contract[key].rsplit(".", 1)
         assert getattr(importlib.import_module(module), name)

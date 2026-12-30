@@ -105,8 +105,9 @@ def test_point_query_inbox_prints_the_summary_and_the_action_lines() -> None:
     assert result.lines == (
         "inbox lane-x: 2 open, 2 need action (HOLD:1 ask:1), 0 FYI, "
         "newest=2026-11-01T11:00:00Z",
-        "  HOLD id=hold-a from=orch-1 db:row-hold-a: pause the surface",
-        "  MSG id=msg-a from=orch-1 db:row-msg-a: "
+        "  HOLD id=hold-a from=orch-1 at=2026-11-01T10:00:00Z db:row-hold-a: "
+        "pause the surface",
+        "  MSG id=msg-a from=orch-1 at=2026-11-01T11:00:00Z db:row-msg-a: "
         "please answer the question about the plan",
     )
     assert reader.queries[0].lanes == ("lane-x",)
@@ -135,6 +136,32 @@ def test_point_query_open_claims_prints_the_header_and_the_claim_line() -> None:
         "OPEN-CLAIM lane=lane-x claim=2026-11-01T09:00:00Z db:row-claim-x "
         "ticket=OMN-21948 pr=none plan=none newest-row=2026-11-02T02:30:00Z kind=STATUS "
         "age=0h30m rows=4 host=h051 run=r1 leases=lease-1 liveness=unknown",
+    )
+
+
+def test_point_query_open_claim_line_carries_the_opening_claims_cause_at_the_tail() -> (
+    None
+):
+    """OMN-26387: the duplicate guard matches the CLAIM's ``cause=`` cell; it rides after the leading cells, one pipe cell each."""
+    entity = claim_entity()
+    raw = (
+        entity.opened_row.raw_row
+        + " | cause=omnibase_core:Pre-commit Suite | fix=omnibase_core#2159"
+    )
+    tailed = entity.model_copy(
+        update={
+            "opened_row": entity.opened_row.model_copy(
+                update={"raw_row": raw, "text": raw}
+            )
+        }
+    )
+    result = node(FakeStateReader((tailed,))).handle(request(K.OPEN_CLAIMS))
+    line = result.lines[1]
+    assert line.startswith(
+        "OPEN-CLAIM lane=lane-x claim=2026-11-01T09:00:00Z db:row-claim-x "
+    )
+    assert line.endswith(
+        " liveness=unknown | cause=omnibase_core:Pre-commit Suite | fix=omnibase_core#2159"
     )
 
 

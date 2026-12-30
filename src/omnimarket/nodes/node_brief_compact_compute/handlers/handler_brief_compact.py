@@ -118,14 +118,27 @@ def delegation_body(
                 f'    "${registry_root_var}/omnibase_infra/scripts/onex" delegate '
                 '"<Summarize|Rewrite|Classify ...: one instruction line, then the fact table>" '
                 f"--task-type document --ticket {ticket} --caller-lane {caller_lane} --bus kafka "
-                f'--lane dev --locus deployed-lane --state-root "${registry_root_var}/.onex_state"'
+                f'--lane dev --locus deployed-lane --json --state-root "${registry_root_var}/.onex_state"'
             ),
             "",
             (
                 "If the deployed lane refuses with no bound consumer (a runtime merge in the last "
                 "15 minutes), retry once with `--bus inmemory --locus in-process` in place of the "
-                "three lane flags. Pass `--task-type` always; never pass `--criteria-mode "
-                "replace-task-class`."
+                "three lane flags, and keep `--json`. Pass `--task-type` always; never pass "
+                "`--criteria-mode replace-task-class`."
+            ),
+            "",
+            (
+                "Read the run of an `onex delegate` call from its stdout, and only with `--json`: "
+                "stdout is then ended by one JSON envelope line (`run_id`, `correlation_id`, "
+                "`status`, `exit_code`, `result`), and without `--json` stdout is only the model's "
+                "answer and nothing names the run. Take `run_id`, `status` and the answer from that "
+                "last non-blank stdout line alone, never from the model's answer or any other JSON "
+                "line, and never from the newest directory under `.onex_state/runs/`. Check "
+                "`run_id` is a lowercase UUID before you put it in a path, then open "
+                "`<state root>/runs/<run_id>/receipt.json` and check it names the same `run_id` and "
+                "`correlation_id`. With no envelope, an id that is not a UUID or a receipt that is "
+                "missing or names another run there is no run to cite: cite none and say so."
             ),
             "",
             (
@@ -328,7 +341,9 @@ def delegation_body(
                 "ledger grammar; Codex carries its thread in `codex=`. Paste the receipt-backed "
                 "`delegation_step.py cells` output and leave out an engine cell you did not use), or "
                 "`delegated=0 delegation_reason=<reason>` with <reason> one of no-text-or-code, "
-                "route-refused:<status>, route-unavailable:<run id>, read-only-lane (operator "
+                "route-refused:<status>, route-unavailable:<failed delegate run uuid>, "
+                "not-attempted:<lane end status: blocked|partial|handed-off|done|skipped-owned|unknown>, "
+                "lane-authored:<why> with pr= or diff=, read-only-lane (operator "
                 "ruling 2026-10-01: delegation is a required step of every lane; the ledger refuses "
                 "any other reason, and a zero with a declared reason is never blocked). A TERMINAL "
                 "with neither is refused, listed by `/omni:delegation-health` and counted as silent "

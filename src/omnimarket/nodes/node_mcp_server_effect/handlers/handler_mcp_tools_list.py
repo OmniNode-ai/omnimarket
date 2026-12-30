@@ -10,7 +10,11 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
     packaged_factory,
 )
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
+    ModelMcpOverlay,
     ModelMcpToolListing,
     ModelMcpToolsListRequest,
     ModelMcpToolsListResult,
@@ -31,9 +35,10 @@ class HandlerMcpToolsList:
 
     The runtime hands the handler no argument. The registry reader is the contract's
     declared ``registry`` dependency, built by the factory ``config.registry_factory``
-    names; a caller may inject its own reader. The overlay of a request that carries none
-    is the contract's bootstrap overlay (``config.overlay``). A request that carries the
-    caller's grant narrows the list to the tools the grant names; the list is per caller.
+    names; a caller may inject its own reader. A request that carries no overlay reads
+    the allow list from the settings store; a request that carries an overlay reads no
+    store. A request that carries the caller's grant narrows the list to the tools the
+    grant names; the list is per caller.
     """
 
     def __init__(self, registry: ProtocolMcpRegistryReader | None = None) -> None:
@@ -67,9 +72,7 @@ class HandlerMcpToolsList:
         allowed = (
             request.overlay.allowed_tools
             if request.overlay is not None
-            else frozenset(
-                packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
-            )
+            else self._allow_list_from_settings()
         )
         listed: dict[str, ModelMcpToolListing] = {}
         ambiguous: set[str] = set()
@@ -101,6 +104,27 @@ class HandlerMcpToolsList:
                     access_class=access_class,
                 )
         return listed, frozenset(ambiguous)
+
+    def _allow_list_from_settings(self) -> frozenset[str]:
+        """The settings store's allow list, else the contract default when it holds none.
+
+        A declared store that does not answer, or holds an unreadable record, refuses:
+        the default is never read in place of a value the store may hold.
+        """
+        default = ModelMcpOverlay(
+            allowed_tools=frozenset(
+                packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
+            )
+        )
+        try:
+            return load_store_setting(
+                "node_mcp_server_effect", ModelMcpOverlay, default=default
+            ).allowed_tools
+        except Exception as exc:
+            raise McpServerRefusalError(
+                EnumMcpServerRefusal.SETTINGS_UNREADABLE,
+                f"the settings store could not be read: {exc}",
+            ) from exc
 
 
 def _grants(

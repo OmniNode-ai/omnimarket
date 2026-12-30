@@ -84,6 +84,8 @@ class ModelJobExitAlarmRequest(BaseModel):
     # Exit codes a job declares as its own finding, by label: the job ran and reported what it
     # watches (a floor under), so the episode asks a lane to act on the finding, not the job.
     finding_exits: dict[str, tuple[int, ...]] = Field(default_factory=dict)
+    # The open ticket that owns each job, by label; a job with no entry names no ticket.
+    tickets: dict[str, str] = Field(default_factory=dict)
     missed_factor: int = Field(default=2, gt=0)
     cooldown_minutes: int = Field(default=120, ge=0)
     max_opened: int = Field(default=6, gt=0)

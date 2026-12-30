@@ -17,8 +17,9 @@ import pytest
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers.routing import served_window_reader
 from omnimarket.handlers.routing.input_token_bound import (
-    LOCAL_MEMBER_INPUT_BOUNDS,
+    input_bound_members,
     input_token_upper_bound,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import (
@@ -163,8 +164,8 @@ LITERAL_OUTCOMES: dict[str, tuple[str, str]] = {
     "refactor": (LOCAL_CODER, BEYOND),
     "research": (LOCAL_HEAVY, "refused"),
     "review": (LOCAL_HEAVY, BEYOND),
-    "summarization": (LOCAL_HEAVY, BEYOND),
-    "tail_summary": (LOCAL_HEAVY, "refused"),
+    "summarization": (LOCAL_CODER, BEYOND),
+    "tail_summary": (LOCAL_CODER, "refused"),
     "test": (LOCAL_CODER, BEYOND),
     "validator_generation": (LOCAL_CODER, BEYOND),
 }
@@ -192,8 +193,62 @@ def assert_outcome(task: str, tokens: int, expected: str) -> None:
     assert f"{decision.tier_name}/{decision.selected_backend_ref}" == expected
 
 
+RUNG_ENDPOINT = "http://127.0.0.1:18742/v1/chat/completions"
+PEER_ENDPOINT = "http://127.0.0.1:18743/v1/chat/completions"
+
+
+def lab_server_reader() -> served_window_reader.ServedWindowReader:
+    """The two lab servers' own statements: the rungs' window and the peer's per slot."""
+
+    def get_json(url: str, _timeout: float) -> object:
+        if url == "http://127.0.0.1:18742/v1/models":
+            return {"data": [{"id": "served", "max_model_len": SERVED_MAX_MODEL_LEN}]}
+        if url == "http://127.0.0.1:18743/props":
+            slot = PEER["window_per_slot_tokens"]
+            return {"default_generation_settings": {"n_ctx": slot}}
+        raise ValueError("404")
+
+    def post_json(_url: str, _body: object, _timeout: float) -> object:
+        raise ValueError("no token count route")
+
+    return served_window_reader.ServedWindowReader(
+        get_json=get_json, post_json=post_json
+    )
+
+
+class Member:
+    max_context_tokens = INPUT_BUDGET * 4
+
+    def __init__(self, backend_ref: str) -> None:
+        self.backend_ref = backend_ref
+
+
+def served_backend(ref: str) -> routing.BifrostBackendRef:
+    peer = ref == PEER["backend_id"]
+    return routing.BifrostBackendRef(
+        endpoint_url=PEER_ENDPOINT if peer else RUNG_ENDPOINT,
+        model_name=ref,
+        timeout_ms=1000,
+        max_tokens=PEER["max_tokens"] if peer else OUTPUT_RESERVE,
+    )
+
+
+def offered(refs: tuple[str, ...], prompt: str) -> list[str]:
+    """The refs the bound keeps for ``prompt`` against the lab servers."""
+    return [
+        m.backend_ref
+        for m in input_bound_members(
+            "local",
+            tuple(Member(ref) for ref in refs),
+            prompt,
+            {ref: served_backend(ref) for ref in refs},
+        )
+    ]
+
+
 @pytest.fixture(autouse=True)
 def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    monkeypatch.setattr(served_window_reader, "_DEFAULT_READER", lab_server_reader())
     # Demonstrate the ambient override, then explicitly pin the packaged file.
     decoy = tmp_path / "wrong-ladder.yaml"
     decoy.write_text("tiers: []\n")
@@ -213,7 +268,7 @@ def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
     # packaged explicit_pin_only flag stay as declared.
     data = yaml.safe_load((CONFIGS / "bifrost_delegation.yaml").read_text())
     for backend in data["backends"]:
-        backend["endpoint_url"] = "http://127.0.0.1:18742/v1/chat/completions"
+        backend["endpoint_url"] = RUNG_ENDPOINT
         backend["model_name"] = backend["backend_id"]
         backend["secret_ref"] = None
         backend.pop("endpoint_url_env", None)
@@ -265,7 +320,7 @@ def overlay(
         value = (narrowed or {}).get((backend, task), ceiling)
         ceilings.setdefault(backend, {})[task] = value
     data = {
-        "class_budgets_s": {"summarization": 120},
+        "class_budgets_s": {"document": 120},
         "sizing_margin": 1,
         "round_up_to_s": 1,
         "min_completed_samples": 1,
@@ -279,7 +334,7 @@ def overlay(
 
 def test_packaged_ladder_routes_recorded_prompt_despite_ambient_override() -> None:
     assert resolve_routing_tiers_path() == ROUTING_TIERS_PACKAGED_DEFAULT_PATH
-    decision = routing.delta(request("summarization", 11072))
+    decision = routing.delta(request("document", 11072))
     assert decision.tier_name == "local"
     assert decision.selected_backend_ref == "local-heavy-reasoning"
     assert decision.max_context_tokens + decision.max_tokens <= SERVED_MAX_MODEL_LEN
@@ -376,7 +431,7 @@ def test_ladder_pairs_come_from_the_packaged_local_tier() -> None:
         "local-coder",
         "local-heavy-reasoning",
     }
-    assert ("local-heavy-reasoning", "summarization") in LOCAL_CLASSES
+    assert ("local-heavy-reasoning", "document") in LOCAL_CLASSES
     assert len(LOCAL_CLASSES) == len(set(LOCAL_CLASSES))
 
 
@@ -426,11 +481,12 @@ def test_each_member_declares_its_own_input_bound_not_one_tier_bound() -> None:
     assert "max_input_token_bound" not in local
     # The rungs take the window less their output reserve and the wrapper margin;
     # the spread peer's slot takes less.
-    assert {
-        "local-coder": RUNG_BOUND,
-        "local-heavy-reasoning": RUNG_BOUND,
-        PEER["backend_id"]: BOUND_CEILING,
-    } == dict(LOCAL_MEMBER_INPUT_BOUNDS)
+    refs = (LOCAL_CODER, LOCAL_HEAVY, PEER["backend_id"])
+    # "ab " bounds at two tokens.
+    assert offered(refs, "ab " * (BOUND_CEILING // 2)) == list(refs)
+    assert offered(refs, "ab " * (BOUND_CEILING // 2 + 1)) == [*refs[:2]]
+    assert offered(refs, "ab " * (RUNG_BOUND // 2)) == [*refs[:2]]
+    assert offered(refs, "ab " * (RUNG_BOUND // 2 + 1)) == []
     assert BOUND_CEILING < RUNG_BOUND == 268288
     assert (
         BOUND_CEILING + WRAPPER_MAX + PEER["max_tokens"]
@@ -495,20 +551,16 @@ def test_overlay_above_the_reserve_does_not_widen_a_pinned_prompt(
 ) -> None:
     overlay(monkeypatch, tmp_path, SERVED_MAX_MODEL_LEN)
     assert (
-        measured_correct_ceiling("local-heavy-reasoning", "summarization")
+        measured_correct_ceiling("local-heavy-reasoning", "document")
         == SERVED_MAX_MODEL_LEN
     )
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(
-            request("summarization", X_EST_LIMIT + 2, "local-heavy-reasoning")
-        )
+        routing.delta(request("document", X_EST_LIMIT + 2, "local-heavy-reasoning"))
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(
-            request("summarization", X_EST_LIMIT + 1, "local-heavy-reasoning")
-        )
+        routing.delta(request("document", X_EST_LIMIT + 1, "local-heavy-reasoning"))
     assert (
         routing.delta(
-            request("summarization", X_EST_LIMIT, "local-heavy-reasoning")
+            request("document", X_EST_LIMIT, "local-heavy-reasoning")
         ).selected_backend_ref
         == "local-heavy-reasoning"
     )
@@ -518,29 +570,29 @@ def test_overlay_gate_is_read_by_public_handler(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    assert routing.delta(request("summarization", 11072)).tier_name == "local"
+    assert routing.delta(request("document", 11072)).tier_name == "local"
     overlay(monkeypatch, tmp_path, 8192)
-    assert routing.delta(request("summarization", 11072)).tier_name != "local"
+    assert routing.delta(request("document", 11072)).tier_name != "local"
     overlay_path = (
         tmp_path / "overlays/node_delegation_code_budget_compute/overlay.yaml"
     )
     data = yaml.safe_load(overlay_path.read_text())
-    data["input_ceilings"]["local-heavy-reasoning"]["summarization"] = 12000
+    data["input_ceilings"]["local-heavy-reasoning"]["document"] = 12000
     overlay_path.write_text(yaml.safe_dump(data))
-    assert routing.delta(request("summarization", 11072)).tier_name == "local"
+    assert routing.delta(request("document", 11072)).tier_name == "local"
 
 
 def test_131072_overlay_is_loaded_and_one_narrowed_pair_changes_the_outcome(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pair = ("local-heavy-reasoning", "summarization")
+    pair = ("local-heavy-reasoning", "document")
     other = ("local-heavy-reasoning", "research")
     # One overlay file declares 131072 for every local pair: it loads, the
     # loader reads each value back, and the prompt routes locally.
     path = overlay(monkeypatch, tmp_path, 131072, LOCAL_CLASSES)
     for backend, task in LOCAL_CLASSES:
         assert measured_correct_ceiling(backend, task) == 131072
-    wide = routing.delta(request("summarization", 11072))
+    wide = routing.delta(request("document", 11072))
     assert (wide.tier_name, wide.selected_backend_ref) == ("local", pair[0])
     assert routing.delta(request("research", 11072)).selected_backend_ref == other[0]
     # The same file, with only one pair narrowed below the prompt: that pair's
@@ -552,7 +604,7 @@ def test_131072_overlay_is_loaded_and_one_narrowed_pair_changes_the_outcome(
     assert narrowed_path == path
     assert measured_correct_ceiling(*pair) == 8192
     assert measured_correct_ceiling(*other) == 131072
-    narrowed = routing.delta(request("summarization", 11072))
+    narrowed = routing.delta(request("document", 11072))
     assert (narrowed.tier_name, narrowed.selected_backend_ref) == (
         "cheap_frontier",
         "openrouter-nemotron-3-5-super",
@@ -703,12 +755,12 @@ def test_a_prompt_one_token_over_the_rung_bound_is_refused_locally() -> None:
     # "ab " bounds at two tokens (two letters at one, the space at one).
     at_bound = "ab " * (RUNG_BOUND // 2)
     assert input_token_upper_bound(at_bound) == RUNG_BOUND
-    inside = routing.delta(dense_request("summarization", at_bound, LOCAL_HEAVY))
+    inside = routing.delta(dense_request("document", at_bound, LOCAL_HEAVY))
     assert inside.selected_backend_ref == LOCAL_HEAVY
     over = at_bound + "ab "
     assert input_token_upper_bound(over) == RUNG_BOUND + 2
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(dense_request("summarization", over, LOCAL_HEAVY))
+        routing.delta(dense_request("document", over, LOCAL_HEAVY))
 
 
 def with_spread_peer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -723,6 +775,7 @@ def with_spread_peer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         max_tokens=PEER["max_tokens"],
         timeout_ms=PEER["timeout_ms"],
         placement=PEER["placement"],
+        endpoint_url=PEER_ENDPOINT,
     )
     data["backends"].append(peer)
     peer_path = tmp_path / "bifrost-with-peer.yaml"
@@ -755,10 +808,10 @@ def test_the_loaded_placement_spreads_a_small_prompt_over_the_peer(
 ) -> None:
     # Control: with the placement loaded the peer answers some requests (the
     # packaged ladder alone never reaches it).
-    members, _ = local_choices("summarization", "x" * 4000)
+    members, _ = local_choices("document", "x" * 4000)
     assert members == {LOCAL_HEAVY}
     with_spread_peer(monkeypatch, tmp_path)
-    members, _ = local_choices("summarization", "x" * 4000)
+    members, _ = local_choices("document", "x" * 4000)
     assert members == {LOCAL_HEAVY, PEER["backend_id"]}
 
 
@@ -772,7 +825,7 @@ def test_a_dense_prompt_at_the_old_budget_never_reaches_the_spread_peer(
     # 131072 and the rung's 35000), but its slot holds 65536 less a 16384
     # reserve: an input ceiling of 49152 against metered counts of 57171 and up.
     assert metered_or_at_least(key) > PEER["input_ceiling_tokens"] or "code" in key
-    members, _ = local_choices("summarization", prompt)
+    members, _ = local_choices("document", prompt)
     # The peer's bound (48128) is below every one of these prompts' bound; the rung takes them (OMN-26775).
     assert PEER["backend_id"] not in members, key
     assert members <= {LOCAL_HEAVY}
@@ -829,7 +882,7 @@ def test_random_mixed_case_letters_are_never_sent_to_a_local_rung(
     backend: str,
 ) -> None:
     prompt = random_mixed_case(RANDOM_LETTERS_OVER_RUNG)
-    task = "code_generation" if backend == LOCAL_CODER else "summarization"
+    task = "code_generation" if backend == LOCAL_CODER else "document"
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
         routing.delta(dense_request(task, prompt, backend))
     try:
@@ -876,11 +929,11 @@ def test_per_member_spread_peer_takes_only_prompts_inside_its_own_bound(
     with_spread_peer(monkeypatch, tmp_path)
     inside = filler(4 * 20000)
     assert input_token_upper_bound(inside) <= BOUND_CEILING
-    members, _ = local_choices("summarization", inside)
+    members, _ = local_choices("document", inside)
     assert members == {LOCAL_HEAVY, PEER["backend_id"]}
     between = code_prompt(80000)
     assert BOUND_CEILING < input_token_upper_bound(between) <= RUNG_BOUND
-    members, tiers = local_choices("summarization", between)
+    members, tiers = local_choices("document", between)
     # The rung takes it; the peer, whose slot it would overflow, never does.
     assert members == {LOCAL_HEAVY}
     assert tiers == {"local"}
@@ -894,26 +947,19 @@ OVER_RUNG = "ab " * (RUNG_BOUND // 2 + 1)
 def test_tier_selection_refuses_local_for_an_over_bound_prompt_on_every_path() -> None:
     assert input_token_upper_bound(OVER_RUNG) > RUNG_BOUND
     # Positive controls: with no prompt (or a small one) every path answers local.
-    assert routing.first_eligible_tier("summarization", prompt="") == "local"
-    assert routing.first_eligible_tier("summarization", prompt="ab ") == "local"
-    assert (
-        routing.backend_id_for_tier("local", "summarization", prompt="") == LOCAL_HEAVY
-    )
-    assert (
-        routing.backend_id_for_tier("local", "summarization", prompt="ab ")
-        == LOCAL_HEAVY
-    )
+    assert routing.first_eligible_tier("document", prompt="") == "local"
+    assert routing.first_eligible_tier("document", prompt="ab ") == "local"
+    assert routing.backend_id_for_tier("local", "document", prompt="") == LOCAL_HEAVY
+    assert routing.backend_id_for_tier("local", "document", prompt="ab ") == LOCAL_HEAVY
     assert (
         routing.sibling_backend_available_in_tier(
-            "local", "summarization", frozenset({LOCAL_HEAVY}), "ab "
+            "local", "document", frozenset({LOCAL_HEAVY}), "ab "
         )
         is None
     )
     # The over-bound prompt: no path picks the local tier or a local member.
-    assert routing.first_eligible_tier("summarization", prompt=OVER_RUNG) != "local"
-    assert (
-        routing.backend_id_for_tier("local", "summarization", prompt=OVER_RUNG) is None
-    )
+    assert routing.first_eligible_tier("document", prompt=OVER_RUNG) != "local"
+    assert routing.backend_id_for_tier("local", "document", prompt=OVER_RUNG) is None
     assert (
         routing.sibling_backend_available_in_tier(
             "local", "code_generation", frozenset({LOCAL_HEAVY}), OVER_RUNG
@@ -921,7 +967,7 @@ def test_tier_selection_refuses_local_for_an_over_bound_prompt_on_every_path() -
         is None
     )
     after = routing.next_eligible_tier(
-        "cheap_frontier", frozenset(), task_type="summarization", prompt=OVER_RUNG
+        "cheap_frontier", frozenset(), task_type="document", prompt=OVER_RUNG
     )
     assert after != "local"
 
@@ -938,36 +984,30 @@ def test_bus_less_loop_cannot_pick_local_for_an_over_bound_prompt() -> None:
         dispatcher = port.LocalDelegationDispatchPort.__new__(
             port.LocalDelegationDispatchPort
         )
-        backend = dispatcher._resolve_initial_backend("summarization", spread_key="k")
+        backend = dispatcher._resolve_initial_backend("document", spread_key="k")
     finally:
         port._ACTIVE_PROMPT.reset(token)
     assert asyncio  # the resolver is synchronous; kept to name the loop's module
     assert backend.backend_id not in {LOCAL_CODER, LOCAL_HEAVY}
     small = port._ACTIVE_PROMPT.set("ab ")
     try:
-        control = dispatcher._resolve_initial_backend("summarization", spread_key="k")
+        control = dispatcher._resolve_initial_backend("document", spread_key="k")
     finally:
         port._ACTIVE_PROMPT.reset(small)
     assert control.backend_id == LOCAL_HEAVY
 
 
-def test_an_absent_ladder_key_fails_closed_for_an_unlisted_local_member() -> None:
-    # A local member the table does not list takes the smallest bound (a ladder
-    # mounted without any bound key, as the dev mount is, is still bounded).
-    from omnimarket.handlers.routing.input_token_bound import input_bound_members
-
-    class Member:
-        def __init__(self, backend_ref: str) -> None:
-            self.backend_ref = backend_ref
-
-    members = (Member(LOCAL_CODER), Member("local-unlisted-peer"))
+def test_an_absent_ladder_key_leaves_every_member_bounded_by_its_server() -> None:
+    # A ladder mounted without any bound key is still bounded: each member's
+    # server states its window, whatever the member is called.
     between = code_prompt(80000)
     assert BOUND_CEILING < input_token_upper_bound(between) <= RUNG_BOUND
-    kept = input_bound_members("local", members, between)
-    assert [m.backend_ref for m in kept] == [LOCAL_CODER]
+    refs = (LOCAL_CODER, PEER["backend_id"])
+    assert offered(refs, between) == [LOCAL_CODER]
     # Another tier is not bounded here, and an empty prompt (a probe) keeps all.
-    assert input_bound_members("cheap_frontier", members, between) == members
-    assert input_bound_members("local", members, "") == members
+    members = tuple(Member(ref) for ref in refs)
+    assert input_bound_members("cheap_frontier", members, between, {}) == members
+    assert input_bound_members("local", members, "", {}) == members
 
 
 def test_tier_dev_mount_ladder_without_a_bound_key_still_refuses_over_bound(
@@ -979,10 +1019,10 @@ def test_tier_dev_mount_ladder_without_a_bound_key_still_refuses_over_bound(
     monkeypatch.setenv("DELEGATION_ROUTING_TIERS_PATH", str(ladder))
     routing._config = None
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(dense_request("summarization", OVER_RUNG, LOCAL_HEAVY))
+        routing.delta(dense_request("document", OVER_RUNG, LOCAL_HEAVY))
     assert (
         routing.delta(
-            dense_request("summarization", "ab ", LOCAL_HEAVY)
+            dense_request("document", "ab ", LOCAL_HEAVY)
         ).selected_backend_ref
         == LOCAL_HEAVY
     )

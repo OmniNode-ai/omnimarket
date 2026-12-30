@@ -60,3 +60,12 @@ class ModelLaneCloseoutSweepSettings(BaseModel):
         default=None,
         description="Absolute directory the lane guard writes its end records into (the guard overlay's record_dir); None reads no end records.",
     )
+    receipts_root: str = Field(
+        default="~/.local/state/omni/remote-lanes",
+        description="Directory holding one directory per lane, each with the remote-lane receipts the sweep ends when their runner died.",
+    )
+    receipt_min_age_seconds: int = Field(
+        default=600,
+        ge=0,
+        description="A receipt younger than this is never ended: its runner may still be starting.",
+    )

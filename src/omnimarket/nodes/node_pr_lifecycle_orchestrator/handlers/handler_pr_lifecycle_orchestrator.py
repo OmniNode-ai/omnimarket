@@ -52,7 +52,10 @@ from omnimarket.events.pr_arm_gate import (
     ModelArmGatePolicy,
     ModelArmGateRequest,
 )
-from omnimarket.events.repo_health import EnumFailureOrigin
+from omnimarket.events.repo_health import (
+    EnumFailureOrigin,
+    ModelRepoHealthClassification,
+)
 from omnimarket.handlers.runtime_paths import runtime_path
 from omnimarket.merge_control.model_outage_breaker_policy import (
     ModelOutageBreakerPolicy,
@@ -2608,22 +2611,29 @@ class HandlerPrLifecycleOrchestrator:
         """Evaluate the sole ARM/WITHHOLD decider for one merge-intent PR.
 
         Builds a ModelArmCandidate from genuine facts collected at inventory
-        time (never re-derived here) plus a live OCC-companion read-back, and
-        delegates the ARM/WITHHOLD call entirely to node_pr_arm_gate_compute.
+        time (never re-derived here) and delegates the ARM/WITHHOLD call to
+        node_pr_arm_gate_compute. Before that, a live read-back of the PR's
+        repository-evidence checks withholds on its own.
 
-        The OCC-companion read-back (a live gh/remote call) is skipped
+        The read-back (a live gh/remote call) is skipped
         whenever the policy alone already guarantees WITHHOLD (action_mode is
         not ENFORCE, or the kill switch is engaged) — report_only is the
         default posture and must cost zero extra external calls, not just
         zero mutation.
         """
         assert self._arm_gate is not None
-        occ_companion_verified: bool | None = None
         if policy.action_mode is EnumArmActionMode.ENFORCE and not policy.kill_switch:
-            occ_readback = await self._pr_evidence_readback.verify_fix_landed(
+            evidence = await self._pr_evidence_readback.verify_fix_landed(
                 pr.repo, pr.pr_number
             )
-            occ_companion_verified = occ_readback.verified
+            if not evidence.verified:
+                logger.info(
+                    "[PR-LIFECYCLE] arm withheld for %s#%s: %s",
+                    pr.repo,
+                    pr.pr_number,
+                    evidence.reason,
+                )
+                return EnumArmDecision.WITHHOLD
         candidate = ModelArmCandidate(
             repo=pr.repo,
             pr_number=pr.pr_number,
@@ -2636,7 +2646,6 @@ class HandlerPrLifecycleOrchestrator:
                 if pr_record is not None
                 else None
             ),
-            occ_companion_verified=occ_companion_verified,
         )
         raw_decision = await self._arm_gate.handle(
             ModelArmGateRequest(candidate=candidate, policy=policy)
@@ -3241,8 +3250,8 @@ class HandlerPrLifecycleOrchestrator:
                 # state: the orchestrator re-reads the ACTUAL pushed OCC companion
                 # PR + the product PR body (Piece-2 canonical parser) and counts
                 # the fix ONLY when the OCC stamp is confirmed landed. This never
-                # trusts the fix handler's self-reported fix_applied /
-                # occ_companion_verified flag (CLAUDE.md Rule 3). Arms that legit-
+                # trusts the fix handler's self-reported fix_applied or companion
+                # flag (CLAUDE.md Rule 3). Arms that legit-
                 # imately land no OCC stamp (a bare CI rerun, a dispatched-but-not-
                 # yet-landed polish) fail-closed to NOT counted — the safe under-
                 # count direction OMN-14174 requires ("do not treat dispatch as
@@ -3645,7 +3654,8 @@ class HandlerPrLifecycleOrchestrator:
           - Publish ``onex.cmd.omnimarket.repo-health-classify.v1`` (all non-None
             origins) so node_repo_health_classify_compute can record the origin.
           - Additionally publish ``onex.cmd.omnimarket.repo-health-repair-start.v1``
-            only when origin is REPO_BASELINE (the repair lane is triggered).
+            only when origin is REPO_BASELINE (the repair lane is triggered, run by
+            node_repo_health_repair_effect).
 
         Decision rules per plan §3.3 (OMN-13586):
           - repo_baseline  → classify cmd + repair-start cmd
@@ -3665,7 +3675,15 @@ class HandlerPrLifecycleOrchestrator:
             if origin is None:
                 continue
 
-            # Emit the classify command for all non-None origins.
+            # Emit the classify command for all non-None origins. The failure
+            # evidence the triage record carries rides in the command's own
+            # fields; what is unset is left out and refused by name downstream.
+            evidence = pr.failure_evidence
+            evidence_fields = (
+                evidence.model_dump(mode="json", exclude_none=True)
+                if evidence is not None
+                else {}
+            )
             classify_payload = json.dumps(
                 {
                     "pr_number": pr.pr_number,
@@ -3674,6 +3692,7 @@ class HandlerPrLifecycleOrchestrator:
                     "block_reason": pr.block_reason or "",
                     "failed_check_names": list(pr.failed_check_names),
                     "correlation_id": str(correlation_id),
+                    **evidence_fields,
                 }
             ).encode()
             try:
@@ -3697,16 +3716,29 @@ class HandlerPrLifecycleOrchestrator:
             if origin is not EnumFailureOrigin.REPO_BASELINE:
                 continue
 
-            repair_payload = json.dumps(
-                {
-                    "pr_number": pr.pr_number,
-                    "repo": pr.repo,
-                    "failure_origin": origin.value,
-                    "block_reason": pr.block_reason or "",
-                    "failed_check_names": list(pr.failed_check_names),
-                    "correlation_id": str(correlation_id),
-                }
-            ).encode()
+            repair_body: dict[str, object] = {
+                "pr_number": pr.pr_number,
+                "repo": pr.repo,
+                "failure_origin": origin.value,
+                "block_reason": pr.block_reason or "",
+                "failed_check_names": list(pr.failed_check_names),
+                "correlation_id": str(correlation_id),
+            }
+            # The repair command carries the classification the triage record
+            # reported. It is built only when the failing command is known; an
+            # absent classification is refused by name by the repair node.
+            if evidence is not None and evidence.failing_command is not None:
+                repair_body["classification"] = ModelRepoHealthClassification(
+                    origin=origin,
+                    reason=pr.block_reason
+                    or "triage reported a repo-baseline failure origin",
+                    matched_paths=evidence.failing_paths,
+                    correlation_id=correlation_id,
+                    repo=pr.repo,
+                    pr_number=pr.pr_number,
+                    failing_command=evidence.failing_command,
+                ).model_dump(mode="json")
+            repair_payload = json.dumps(repair_body).encode()
             try:
                 await self._event_bus.publish(
                     topic=TOPIC_REPO_HEALTH_REPAIR_START,

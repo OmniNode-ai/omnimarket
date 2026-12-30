@@ -477,6 +477,7 @@ def test_the_shipped_contract_loads_the_manual_compaction_row_and_the_additive_r
         ("session_start", "SessionStart", None),
         ("agent_spawn", "SubagentStart", None),
         ("per_prompt", "UserPromptSubmit", None),
+        ("session_recovery", "SessionStart", "compact"),
     ]
 
 

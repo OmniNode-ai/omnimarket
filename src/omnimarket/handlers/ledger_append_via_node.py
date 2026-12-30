@@ -11,6 +11,7 @@ answers a duplicate and the row lands once.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import socket
@@ -41,7 +42,8 @@ def append_row_via_bus(
 ) -> tuple[bool, str]:
     """Send ``row`` to the ledger host as ``lane``; ``command_env`` may name a different command."""
     values = os.environ if environ is None else environ
-    if command_env in values:
+    # The host's bus append command already ends in ``append``: named by the caller it is still that command, once.
+    if command_env in values and command_env != HOST_BUS_APPEND_COMMAND_ENV:
         command = [*shlex.split(values[command_env]), "append"]
         if len(command) == 1:
             return False, "ledger command is empty"
@@ -73,7 +75,24 @@ def append_row_via_bus(
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"ledger append did not run: {exc}"
-    return (
-        done.returncode == 0,
-        f"ledger append exit {done.returncode}: {done.stderr[-200:]}",
-    )
+    detail = f"ledger append exit {done.returncode}: {done.stderr[-200:]}"
+    if done.returncode != 0:
+        # The refusal's reason is in the receipt on standard output (OMN-28072), not on standard error.
+        receipt = _receipt_message(done.stdout)
+        if receipt:
+            detail = f"{detail} receipt: {receipt}"
+    return (done.returncode == 0, detail)
+
+
+def _receipt_message(stdout: str) -> str:
+    """The ``message`` of the last JSON receipt line the append command printed, or an empty string."""
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            receipt = json.loads(line)
+        except ValueError:
+            return ""
+        message = receipt.get("message") if isinstance(receipt, dict) else None
+        return " ".join(str(message).split())[:300] if message else ""
+    return ""

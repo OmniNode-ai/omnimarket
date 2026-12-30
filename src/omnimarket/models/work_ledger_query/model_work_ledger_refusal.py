@@ -43,4 +43,60 @@ class ModelWorkLedgerStateRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
-__all__ = ["ModelWorkLedgerRefusal", "ModelWorkLedgerStateRefusal"]
+class ModelWorkLedgerFullReadRefusal(BaseModel):
+    """A ``full`` rows read of the whole table, which the contract does not allow.
+
+    One whole-table read parses every row inside the handler and stalls the runtime's event loop, so
+    it starves every other reader. ``window_days`` and ``rows_limit`` name the bound a read without
+    ``full`` takes; ``suggestion`` names the bounded form.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["full_read_refused"] = "full_read_refused"
+    retryable: Literal[False] = False
+    window_days: int = Field(ge=1)
+    rows_limit: int = Field(ge=1)
+    suggestion: str = Field(min_length=1)
+
+
+class ModelWorkLedgerRowBoundRefusal(BaseModel):
+    """A rows read whose store count is over the declared row bound is refused, never rebuilt (OMN-27462).
+
+    The read cost of a rows query is bounded by the rows it reads: a window that holds more than
+    ``bound_rows`` rows for the asked narrowing is not parsed whole. ``store_rows`` is the count the
+    store gave, stopped one row past the bound.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["rows_over_bound"] = "rows_over_bound"
+    retryable: Literal[False] = False
+    bound_rows: int = Field(gt=0)
+    store_rows: int = Field(gt=0)
+    suggestion: str = Field(min_length=1)
+
+
+class ModelWorkLedgerWindowBoundRefusal(BaseModel):
+    """A read window longer than the declared maximum is refused before any row is read (OMN-26609).
+
+    ``asked_window_days`` is the window rounded up to whole days, and absent for a read with no start,
+    which is a read of the whole record. ``max_window_days`` is the declared maximum.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["window_over_bound"] = "window_over_bound"
+    retryable: Literal[False] = False
+    max_window_days: int = Field(ge=1)
+    asked_window_days: int | None = Field(default=None, ge=1)
+    suggestion: str = Field(min_length=1)
+
+
+__all__ = [
+    "ModelWorkLedgerFullReadRefusal",
+    "ModelWorkLedgerRefusal",
+    "ModelWorkLedgerRowBoundRefusal",
+    "ModelWorkLedgerStateRefusal",
+    "ModelWorkLedgerWindowBoundRefusal",
+]

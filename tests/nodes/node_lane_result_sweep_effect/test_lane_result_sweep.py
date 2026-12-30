@@ -18,6 +18,7 @@ from omnimarket.models.model_lane_result_sweep import (
     ModelReceiptVerdict,
 )
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
+from omnimarket.nodes.node_lane_result_sweep_effect.receipts import NoLaneRunReceipts
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
@@ -423,7 +424,11 @@ def test_a_failed_action_append_still_names_the_class_row_that_landed() -> None:
         [terminal("lane-n", finished, "blocked", blocker=BLOCKER)]
     )
     sweep = HandlerLaneResultSweep(
-        overlay=overlay(), ledger=ledger, appender=ledger, clock=lambda: SWEEP_AT
+        overlay=overlay(),
+        ledger=ledger,
+        appender=ledger,
+        clock=lambda: SWEEP_AT,
+        run_receipts=NoLaneRunReceipts(),
     )
     result = sweep.handle(_command(write=True))
     assert result.status == "failed"

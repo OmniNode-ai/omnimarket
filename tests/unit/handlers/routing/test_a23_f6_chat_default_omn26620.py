@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.handlers.routing import byok_provider_backends as backends
 from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
@@ -37,11 +36,7 @@ def _entry(model_id: str, rate=None, families=None) -> dict:
 
 
 def _discover(entries: list[dict]):
-    row = resolve_byok_provider_backend("hopscotch")
-    if row is None:  # a catalogue-listed row the default catalogue omits
-        row = backends._read_plan_catalog(backends.CATALOG_PATH).get(
-            ("hopscotch", "api")
-        )
+    row = resolve_byok_provider_backend("openai_compatible")
     assert row is not None
 
     def get(*, url, timeout_seconds, extra_headers):
@@ -63,11 +58,8 @@ def test_a_cheap_embedding_model_is_not_the_default() -> None:
 def test_a_list_of_only_embedding_models_names_no_listed_default() -> None:
     from omnimarket.handlers.routing.byok_model_discovery import _listed_default
 
-    row = resolve_byok_provider_backend("hopscotch")
-    if row is None:
-        row = backends._read_plan_catalog(backends.CATALOG_PATH).get(
-            ("hopscotch", "api")
-        )
+    row = resolve_byok_provider_backend("openai_compatible")
+    assert row is not None
     body = {"data": [_entry("a/text-embedding-3-small", 20, ["embeddings"])]}
     assert _listed_default(row, body, ()) is None
 

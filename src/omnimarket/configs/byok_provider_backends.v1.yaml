@@ -235,14 +235,9 @@ providers:
         tags: [free, cheapest, large_context]
       - pattern: 'qwen/qwen(?P<generation>[0-9]+(?:\.[0-9]+)?)-coder[a-z0-9.-]*:free'
         tags: [free, coder]
-    # OMN-21215: what onboarding offers as this key's "Default", cheapest
-    # first. Each id matches an entry above; the developer accepts or changes it.
-    # Super is no longer offered as a default: authenticated chat returns 404
-    # despite catalogue presence (2026-10-25). Explicit customer choices remain
-    # customer-owned; family discovery is not a promise of serving availability.
-    default_models:
-      - "google/gemma-4-31b-it:free"
-      - "nvidia/nemotron-3-ultra-550b-a55b:free"
+    # OMN-20555: what onboarding offers as this key's "Default" (`default_models`)
+    # sits in the model overlay, byok_provider_models.v1.yaml, the home of model
+    # ids; the loader adds it to this row.
     # OMN-21215: the key a new developer adds first. Free models at $0 on
     # their own account, and one key reaches several model families.
     first_key: true
@@ -261,11 +256,10 @@ providers:
     # retry shortly", as runs 42589695452 and 42564608889 had. Waiting between
     # them spreads the three calls over about 40 s of the CLI's 240 s budget.
     retry_wait_seconds: 20
-    # Both mirror the same platform rung. They land in the overlay row's own
-    # nullable columns; the routing reducer falls back to its platform
-    # defaults (30000 / DELEGATION_MAX_TOKENS_HARD_LIMIT) when either is null.
-    timeout_ms: 300000
-    max_tokens: 65536
+    # OMN-27504: no row carries a literal `max_tokens` or `timeout_ms`. The
+    # output cap is the selected model's own documented maximum (model_catalog.yaml),
+    # and the timeout follows from the requested output (delegation_limits.v1.yaml).
+    # A row may still declare either to override that for one backend.
     limit_model:
       # OMN-20844: the customer chooses the model, and a paid model bills the
       # customer's OpenRouter credits per token, so the row is pay-as-you-go.
@@ -353,9 +347,6 @@ providers:
     # metered by quota rather than per token, so a retry has no marginal
     # cost on the registering account either.
     max_retries: 2
-    # Both mirror the platform `cloud-glm` rung (OMN-13170 / OMN-13161).
-    timeout_ms: 300000
-    max_tokens: 65536
     limit_model:
       # A prepaid flat-rate plan metered in CREDITS over a 5-hour and a weekly
       # window, pooled across models: credits = (input x in-multiplier + cached
@@ -430,8 +421,6 @@ providers:
       - "glm-4.5-flash"
       - "glm-5.3-flash"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 65536
     # OMN-20154: the model is free, so a call to it is booked at zero rather than
     # at a metered tier's rate. Free-tier capacity is low: sustained runs of real
     # tasks drew 159 capacity refusals (429 code 1302) in 257 attempts, so this is
@@ -521,9 +510,6 @@ providers:
       - "gemini-3.5-flash-lite"
       - "gemini-3.8-flash"
     max_retries: 2
-    timeout_ms: 60000
-    # Flash-family output cap (OMN-13161), mirrored from the platform rung.
-    max_tokens: 8192
     limit_model:
       billing: free_tier
       counter_scope: model
@@ -590,8 +576,6 @@ providers:
       - "gpt-6-luna"
       - "gpt-6.1-terra"
     max_retries: 2
-    timeout_ms: 60000
-    max_tokens: 8192
     token_limit_field: max_completion_tokens
     limit_model:
       billing: pay_as_you_go
@@ -635,7 +619,7 @@ providers:
   # 131,072 output (models.md). max_tokens is deprecated for
   # max_completion_tokens, and both count reasoning tokens; reasoning is
   # mandatory and defaults to effort max (reasoning.md). The model catalogue
-  # supplies the output budget and the timeout is the long-call one. No key
+  # supplies the output budget and the timeout follows from it. No key
   # prefix, rate limit number or per-token price is published, so none is set.
   # Not yet measured with a key: the measuring host holds none.
   - provider: reflection
@@ -652,7 +636,6 @@ providers:
     default_models:
       - "Beam-1.0-501B-A23B"
     max_retries: 2
-    timeout_ms: 300000
     token_limit_field: max_completion_tokens
     limit_model:
       billing: pay_as_you_go
@@ -696,8 +679,6 @@ providers:
     default_models:
       - "kimi-k3"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -727,8 +708,6 @@ providers:
     default_models:
       - "kimi-k3"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: flat_rate_quota
       counter_scope: plan
@@ -742,61 +721,6 @@ providers:
             of the monthly allowance and the weekly limit 50%. What each request
             counts depends on the model, so no fixed number is set.
 
-  # OMN-26688 (operator 2026-11-26: "add
-  # https://docs.hopscotchlabs.ai/get-started/quickstart as new provider"). A
-  # customer-only surface: the platform holds no Hopscotch key. Every value
-  # below is from Hopscotch's own docs, read 2026-11-26, not from models.dev:
-  # OpenAI-compatible, an OpenAI SDK's base URL https://api.hopscotchlabs.ai/v1,
-  # chat at /v1/chat/completions (get-started/quickstart); a Bearer key, which
-  # starts ub_live_ when the dashboard issues it (get-started/authentication);
-  # keys are created on the dashboard's Keys screen at
-  # https://platform.hopscotchlabs.ai, never through the API; GET /v1/models
-  # lists what a key may run, each id provider-qualified (openai/gpt-4o-mini),
-  # and a bare id is refused (api-reference/models/list-models,
-  # features/models). The docs publish no model list ("This site publishes no
-  # list of models"). OMN-26620 Amendment 23, item 14: the row's old default,
-  # `openai/gpt-4o-mini`, is not what the docs name now (the quickstart,
-  # docs.hopscotchlabs.ai/get-started/quickstart.md, read 2026-12-06, uses
-  # `openai-main/gpt-4o-mini` and says to run GET /v1/models for what a key can
-  # call), so no id is hard-coded here: the default comes from the key's own
-  # list and the customer names any other. No rate limit numbers are published.
-  # Not measured: which model a Hopscotch key's list prices lowest (no key).
-  # OMN-26620 Amendment 23, item 14 (AC126), the rule that picks the default
-  # from the key's own GET /v1/models list (byok_model_discovery._listed_default):
-  # the cheapest listed chat model (input plus output USD per million, from the
-  # list's own rates; an unstated rate is unknown, never free) when the list
-  # prices any model, otherwise the first listed chat model; a model the list
-  # marks retired or deprecated is never chosen. The rule is Not measured
-  # against a live Hopscotch key: no key was used, only fake lists.
-  - provider: hopscotch
-    key_page: https://platform.hopscotchlabs.ai/
-    key_prefixes: ["ub_live_"]
-    plan: api
-    mirrors_house_rung: false
-    backend_id: byok-hopscotch
-    endpoint_url: "https://api.hopscotchlabs.ai/v1/chat/completions"
-    models_url: "https://api.hopscotchlabs.ai/v1/models"
-    customer_chooses_model: true
-    model_preference:
-      - pattern: '[a-z0-9-]+/.+'
-        tags: [developer_named]
-    max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
-    limit_model:
-      billing: pay_as_you_go
-      counter_scope: model
-      windows:
-        - window_hours: 24
-          unit: requests
-          limit: null
-          source: >-
-            Hopscotch rate limits (docs.hopscotchlabs.ai api-reference/headers),
-            read 2026-11-26: answered per request in the
-            x-uniblock-ratelimit-requests-limit, -remaining and -reset headers,
-            with 429 rate_limit_exceeded and Retry-After. No numbers are
-            published.
-
   - provider: openai_compatible
     plan: by_url
     mirrors_house_rung: false
@@ -809,8 +733,6 @@ providers:
       - pattern: '.+'
         tags: [developer_named]
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -879,14 +801,9 @@ providers:
         tags: [cheapest, haiku]
       - pattern: 'claude-sonnet-(?P<generation>[0-9]+(?:-[0-9]{1,2})?)(?:-[0-9]{8})?'
         tags: [sonnet]
-    # OMN-21215: what onboarding offers as this key's "Default", cheapest
-    # first. Each id matches an entry above; the developer accepts or changes it.
-    default_models:
-      - "claude-haiku-5-5"
-      - "claude-sonnet-5-5"
+    # OMN-28165: this row's offered ids and their prices are declared in
+    # byok_provider_models.v1.yaml, in the contract overlay tree.
     max_retries: 2
-    timeout_ms: 120000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -939,14 +856,9 @@ providers:
         tags: [cheapest, haiku]
       - pattern: 'claude-sonnet-(?P<generation>[0-9]+(?:-[0-9]{1,2})?)(?:-[0-9]{8})?'
         tags: [sonnet]
-    # OMN-21215: what onboarding offers as this key's "Default", cheapest
-    # first. Each id matches an entry above; the developer accepts or changes it.
-    default_models:
-      - "claude-haiku-5-5"
-      - "claude-sonnet-5-5"
+    # OMN-28165: this row's offered ids and their prices are declared in
+    # byok_provider_models.v1.yaml, in the contract overlay tree.
     max_retries: 2
-    timeout_ms: 120000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model

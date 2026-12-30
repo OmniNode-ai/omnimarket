@@ -4,6 +4,7 @@
 
 from omnimarket.models.model_point_query import ModelPointQuery
 from omnimarket.models.model_work_ledger_reader import (
+    WINDOW_POINT_READS,
     EnumReaderEventKind,
     EnumReaderParity,
     EnumReaderQuery,
@@ -21,6 +22,7 @@ from omnimarket.models.model_work_ledger_reader import (
 )
 
 __all__ = [
+    "WINDOW_POINT_READS",
     "EnumReaderEventKind",
     "EnumReaderParity",
     "EnumReaderQuery",

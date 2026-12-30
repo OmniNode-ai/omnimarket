@@ -86,6 +86,9 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  on_demand:
+    command: onex node node_golden_chain_sweep, run by the golden_chain_sweep skill; CI runs its census collector over the declared chains
+    owner: OmniNode Platform Team
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.golden-chain-sweep-start.v1
 

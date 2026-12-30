@@ -45,6 +45,18 @@ class ModelLabFillBuiltReport(BaseModel):
     evidence: str = ""
 
 
+class ModelLabFillTerminalRow(BaseModel):
+    """One TERMINAL row of the ledger as the send gate reads it: when, what ended it, and the blocker text (OMN-27371)."""
+
+    model_config = _FROZEN
+
+    ticket: str = Field(pattern=r"^OMN-[0-9]+$")
+    lane: str
+    at: str
+    outcome: str
+    blocker: str = ""
+
+
 class ModelLabFillCloserRoute(BaseModel):
     """A ticket the fill hands to the closer, with the evidence it holds; the closer closes on evidence, never on a merge alone."""
 

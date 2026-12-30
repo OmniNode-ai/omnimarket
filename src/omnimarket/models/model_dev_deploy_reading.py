@@ -152,7 +152,8 @@ class ModelDeployAgentFacts(BaseModel):
     ``running_sha`` is the commit of the merge's repository that the running runtime's build provenance records. The
     agent's ``/health`` names the job in flight and the newest finished job, ``/queue`` the commands ahead (the job in
     flight plus the commands on the control topic it has not consumed). A queue depth the agent could not read is ``None``
-    with its reason, never zero.
+    with its reason, never zero. ``last_job_applied_revision`` and ``last_job_proof`` come from the same ``last_result``
+    and are ``None`` when the agent predates the proof fields.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -166,6 +167,8 @@ class ModelDeployAgentFacts(BaseModel):
     last_job_id: str | None
     last_job_status: Literal["success", "failed"] | None
     last_job_completed_at: AwareDatetime | None
+    last_job_applied_revision: str | None = None
+    last_job_proof: Literal["passed", "ledger_unproven", "failed"] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:

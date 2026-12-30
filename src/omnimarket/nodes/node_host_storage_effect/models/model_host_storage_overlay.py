@@ -15,6 +15,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 from omnimarket.nodes.node_host_storage_effect.models.model_host_storage import (
     EnumHostStorageBackend,
 )
@@ -145,6 +148,12 @@ class ModelHostStorageOverlay(BaseModel):
     free_bytes_timeout_seconds: float = Field(gt=0)
     commands: tuple[ModelStorageCommand, ...] = Field(min_length=1)
     hosts: tuple[ModelStorageHost, ...] = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _contract_timeouts(cls, data: object) -> object:
+        """The free-bytes read bound is the node contract's ``timeouts`` unless the overlay names it."""
+        return lay_contract_section_under("node_host_storage_effect", "timeouts", data)
 
     @model_validator(mode="after")
     def _consistent(self) -> ModelHostStorageOverlay:

@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-28085
+title: The omnidash host updater reads each host's projection_api_url from the settings store first
+summary: The updater read its hosts only from the host's local overlay file. The hosts list is now a declared setting of the node's overlay, the updater unit can declare the settings store it reads first, and a host's projection_api_url moves with one set. AC1 is proven here; AC2 and AC3 are the lab readbacks after the store value is set.
+delivers:
+- AC1
+requirements:
+- id: req-omn28085-store-first
+  statement: The omnidash host update resolves the hosts, and so each projection_api_url, from the settings store when it holds them, else the overlay file.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the omnidash host update resolves projection_api_url for a host from the settings store when the store holds it, else the overlay row -- falsifier: uv run pytest tests/test_omnidash_host_effect.py -q --no-cov -k projection_api_url_store'
+evidence_requirements:
+- kind: tests
+  description: The store-first tests and the settable-setting tests pass at the pushed head and fail at the merge base.
+  command: uv run --frozen pytest tests/test_omnidash_host_effect.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_omnidash_host_hosts_omn28085.py -q --no-cov -p no:randomly
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28085-store-first
+  description: The update reads the hosts from the store first and the file when the store holds no record. Fails at the merge base, where load_overlay takes no store.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_omnidash_host_effect.py -q --no-cov -p no:randomly -k projection_api_url_store
+    cwd: .
+- id: dod-omn28085-settable-hosts
+  description: The hosts key of the node's overlay is a declared setting and a row with no projection_api_url is refused. Fails at the merge base, where the key is undeclared.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_omnidash_host_hosts_omn28085.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28085-integration-proof
+  description: The pushed head, run on a lab host, passes both tests, and the dev projection LAN address the store value names answers 200. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28085 --kind test -- uv run --frozen pytest tests/test_omnidash_host_effect.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_omnidash_host_hosts_omn28085.py -q --no-cov -p no:randomly
+    cwd: .

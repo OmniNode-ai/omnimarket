@@ -101,6 +101,9 @@ def test_the_contract_declares_the_routing_rows_with_the_loaders_model() -> None
         "local_endpoints.backends.{backend}.endpoint_url": "local_endpoints/backends/[backend_id={backend}]/endpoint_url",
         "local_endpoints.backends.{backend}.model_name": "local_endpoints/backends/[backend_id={backend}]/model_name",
         "local_endpoints.backends.{backend}.placement": "local_endpoints/backends/[backend_id={backend}]/placement",
+        # OMN-27099: the Claude API backends and their ordered key slots.
+        "claude_api": "claude_api",
+        "claude_api.backends.{backend}.keys": "claude_api/backends/[backend_id={backend}]/keys",
     }
     assert {
         row["document_model"]

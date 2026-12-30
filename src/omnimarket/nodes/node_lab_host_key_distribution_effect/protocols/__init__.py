@@ -4,6 +4,14 @@
 
 from __future__ import annotations
 
-from .protocol_host_key_transport import HostTransportError, ProtocolHostKeyTransport
+from .protocol_host_key_transport import (
+    HostTransportError,
+    ProtocolHostKeyTransport,
+    ProtocolHostSshAliasTransport,
+)
 
-__all__ = ["HostTransportError", "ProtocolHostKeyTransport"]
+__all__ = [
+    "HostTransportError",
+    "ProtocolHostKeyTransport",
+    "ProtocolHostSshAliasTransport",
+]

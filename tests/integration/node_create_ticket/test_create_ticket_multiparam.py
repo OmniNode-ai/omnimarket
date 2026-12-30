@@ -243,6 +243,5 @@ def test_created_ticket_passes_the_description_through() -> None:
         )
     )
     assert result.status == "created"
-    assert (
-        result.description_body == "stamped-by: lane-under-test\n\nimplement the widget"
-    )
+    assert result.description_body == ""
+    assert result.description_sha256_after

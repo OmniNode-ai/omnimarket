@@ -5,7 +5,8 @@ name: node_compact_package_read_effect
 version: 1.0.0
 description: Reads an installed compaction (the newest compact_boundary record of a
   session transcript and every record after it, verbatim) for the compact content
-  capture kind.
+  capture kind, and in precompact mode reads the whole transcript window a
+  compaction is about to replace.
 omnibase_core_compat: '>=0.39.0,<1.0.0'
 pack: core
 node_role: effect

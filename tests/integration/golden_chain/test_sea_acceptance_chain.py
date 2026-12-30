@@ -37,8 +37,8 @@ from omnibase_core.models.delegation.wire import (
     ModelRoutingIntent,
 )
 
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_golden_chain_sweep.handlers.handler_golden_chain_sweep import (
     EnumChainStatus,
@@ -313,7 +313,7 @@ class TestSeaAcceptanceGoldenChain:
                 max_tokens=512,
                 emitted_at=datetime.now(UTC),
             )
-            routing_decision = HandlerRoutingIntent().handle(
+            routing_decision = RoutingIntentDecider().decide(
                 ModelRoutingIntent(payload=delegation_request)
             )
 

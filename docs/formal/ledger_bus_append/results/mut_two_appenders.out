@@ -1,0 +1,268 @@
+Parsing file LedgerBusAppend.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Parsing file FiniteSets.tla
+Parsing file TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LedgerBusAppend
+Implied-temporal checking--satisfiability problem has 5 branches.
+Computing initial states...
+Error: Invariant SeqMatchesEventOrder is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 0
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 0
+/\ nextReq = 1
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 0
+/\ lseq = (l1 :> 0)
+/\ bus = <<>>
+/\ sent = {}
+/\ crashes = 0
+/\ sstat = "none"
+/\ todo = <<>>
+/\ spc = "idle"
+/\ ledger = <<>>
+/\ receipts = {}
+/\ spool = {}
+
+State 2: <SpoolRow line 122, col 3 to line 128, col 94 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 0
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 0
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 0
+/\ lseq = (l1 :> 0)
+/\ bus = <<>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "none"
+/\ todo = <<>>
+/\ spc = "idle"
+/\ ledger = <<>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 3: <Next line 331, col 6 to line 331, col 66 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 0
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 0
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 0
+/\ lseq = (l1 :> 0)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "none"
+/\ todo = <<>>
+/\ spc = "idle"
+/\ ledger = <<>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 4: <Fetch line 184, col 3 to line 190, col 95 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 0
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 0
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 0)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "none"
+/\ todo = <<>>
+/\ spc = "fetched"
+/\ ledger = <<>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 5: <Handle line 194, col 3 to line 216, col 95 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 0
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "serve"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 0)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<>>
+/\ spc = "rowwritten"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 6: <WriteCounter line 229, col 3 to line 235, col 95 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "todo")
+/\ counter = 1
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 0)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<"emit", "answer", "commit">>
+/\ spc = "work"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 7: <LocalStart line 276, col 3 to line 287, col 95 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "rowwritten")
+/\ counter = 1
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = l1
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 2)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<"emit", "answer", "commit">>
+/\ spc = "work"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1], [req |-> 0, row |-> l1, seq |-> 2]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 8: <LocalCounter line 299, col 3 to line 304, col 95 of module LedgerBusAppend>
+/\ events = <<>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "appended")
+/\ counter = 2
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 2)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<"emit", "answer", "commit">>
+/\ spc = "work"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1], [req |-> 0, row |-> l1, seq |-> 2]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 9: <LocalEmit line 307, col 3 to line 311, col 95 of module LedgerBusAppend>
+/\ events = <<[row |-> l1, seq |-> 2]>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "done")
+/\ counter = 2
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 2)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<"emit", "answer", "commit">>
+/\ spc = "work"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1], [req |-> 0, row |-> l1, seq |-> 2]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+State 10: <DoEmit line 238, col 3 to line 243, col 95 of module LedgerBusAppend>
+/\ events = <<[row |-> l1, seq |-> 2], [row |-> r1, seq |-> 1]>>
+/\ offset = 0
+/\ sseq = 1
+/\ replays = (r1 :> 0)
+/\ lpc = (l1 :> "done")
+/\ counter = 2
+/\ nextReq = 2
+/\ gview = {}
+/\ holder = "none"
+/\ inflight = <<0, 0>>
+/\ rcvd = {}
+/\ losses = 0
+/\ sreq = 1
+/\ lseq = (l1 :> 2)
+/\ bus = <<[req |-> 1, row |-> r1]>>
+/\ sent = {r1}
+/\ crashes = 0
+/\ sstat = "accepted"
+/\ todo = <<"answer", "commit">>
+/\ spc = "work"
+/\ ledger = <<[req |-> 1, row |-> r1, seq |-> 1], [req |-> 0, row |-> l1, seq |-> 2]>>
+/\ receipts = {}
+/\ spool = {[req |-> 1, row |-> r1]}
+
+367 states generated, 207 distinct states found, 81 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 3).
+exit=12

@@ -24,6 +24,7 @@ capabilities:
 dependencies:
 - 'omnibase-infra>=0.38.75,<0.39.0'
 - omnimarket.nodes.node_cloud_session_placement_effect
+- omnimarket.nodes.node_merged_running_count_effect
 authors:
 - OmniNode Platform Team
 license: MIT

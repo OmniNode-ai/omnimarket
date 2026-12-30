@@ -46,7 +46,7 @@ from omnimarket.nodes.node_schedule_run_reducer.handlers.handler_schedule_run_re
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
-T0 = datetime(2026, 11, 12, 23, 0, tzinfo=UTC)
+T0 = datetime(2026, 11, 12, 10, 30, tzinfo=UTC)  # 05:30 Eastern
 NODE = "node_daily_line_scheduled_effect"
 
 
@@ -135,7 +135,7 @@ def test_golden_a_due_tick_runs_and_returns_a_completed_event(tmp_path: Path) ->
     assert builds == runner.calls == 1
 
 
-def test_golden_the_gate_runs_once_per_interval(tmp_path: Path) -> None:
+def test_golden_the_gate_runs_once_per_day(tmp_path: Path) -> None:
     runner = _Runner()
     builds = 0
 
@@ -152,9 +152,9 @@ def test_golden_the_gate_runs_once_per_interval(tmp_path: Path) -> None:
     )
     h = HandlerDailyLineScheduled(gate=gate, build_runner=build)
     assert h.handle(tick(T0)) is not None
-    assert h.handle(tick(T0 + timedelta(seconds=299))) is None
+    assert h.handle(tick(T0 + timedelta(seconds=59))) is None
     assert builds == runner.calls == 1
-    assert h.handle(tick(T0 + timedelta(seconds=300))) is not None
+    assert h.handle(tick(T0 + timedelta(days=1))) is not None
     assert builds == runner.calls == 2
 
 
@@ -353,7 +353,7 @@ def test_any_exception_from_build_or_run_is_a_failed_event(
     assert event is not None
     assert event.outcome == "failed"
     assert event.detail == f"{type(error).__name__}: {error}"
-    # The interval was spent: the next tick inside it does not run again.
+    # The day was spent: the next tick inside it does not run again.
     assert h.handle(tick(T0 + timedelta(seconds=1))) is None
 
 
@@ -592,7 +592,7 @@ def test_the_due_gate_is_measured_on_the_ticks_now_not_scheduled_at(
         build_runner=lambda: cast(HandlerDailyLineRun, runner),
     )
     assert h.handle(tick(T0, scheduled_at=T0 - timedelta(hours=1))) is not None
-    # A scheduled_at a full interval later would be due; the tick's own now, 10 s after the run, is not.
-    late_slot = T0 + timedelta(seconds=400)
+    # A scheduled_at a day later would be due; the tick's own now, 10 s after the run, is not.
+    late_slot = T0 + timedelta(days=1)
     assert h.handle(tick(T0 + timedelta(seconds=10), scheduled_at=late_slot)) is None
     assert runner.calls == 1

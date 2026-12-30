@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The write effect's mode, read from its contract's ``write_config`` block.
+"""The write effect's mode, read from its contract's ``write_config`` block, with the
+list limits of its ``lab_parity`` block (OMN-18257).
 
 The landing orchestrator's ``landing_config`` (OMN-20866) is the precedent: a
 default ``github_mode`` and a per-repository override. A per-owner row sits
@@ -17,9 +18,11 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_io import (
     EnumRepoWriteMode,
+)
+from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lab_parity import (
+    ModelRepoWriteLabParity,
 )
 
 
@@ -33,6 +36,7 @@ class ModelRepoWriteConfig(BaseModel):
     github_mode_by_repository: dict[str, EnumRepoWriteMode] = Field(
         default_factory=dict
     )
+    lab_parity: ModelRepoWriteLabParity | None = None
 
     @field_validator("github_mode_by_owner")
     @classmethod
@@ -52,7 +56,11 @@ class ModelRepoWriteConfig(BaseModel):
         raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict) or not isinstance(raw.get("write_config"), dict):
             raise ValueError(f"{contract_path} declares no write_config block")
-        return cls.model_validate(raw["write_config"])
+        if not isinstance(raw.get("lab_parity"), dict):
+            raise ValueError(f"{contract_path} declares no lab_parity block")
+        return cls.model_validate(
+            raw["write_config"] | {"lab_parity": raw["lab_parity"]}
+        )
 
     def mode_for(self, repo: str) -> EnumRepoWriteMode:
         """The mode of ``repo``: its repository row, else its owner's row, else
@@ -68,25 +76,4 @@ class ModelRepoWriteConfig(BaseModel):
         return self.github_mode
 
 
-class ModelRepoWriteAppRefs(BaseModel):
-    """Names declared under secrets, never credential values."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    app_id_secret: str = Field(min_length=1)
-    private_key_secret: str = Field(min_length=1)
-    installation_id_secret: str = Field(min_length=1)
-
-
-class ModelRepoWriteCredentialChoice(BaseModel):
-    """A token takes precedence over the fallback App on every binding."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    token_secret: str = Field(min_length=1)
-    fallback_app: ModelRepoWriteAppRefs
-
-    @classmethod
-    def from_contract(cls, path: Path) -> ModelRepoWriteCredentialChoice:
-        return cls.model_validate(contract_section(path, "credential_choice"))
-
-
-__all__: list[str] = ["ModelRepoWriteConfig", "ModelRepoWriteCredentialChoice"]
+__all__: list[str] = ["ModelRepoWriteConfig"]

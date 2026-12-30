@@ -33,7 +33,7 @@ from tests.unit.nodes.node_host_reading_effect.test_join_j2 import (
     _World,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 INFRA_DETAIL = (
     "worktree add failed: fatal: could not create leading directories "

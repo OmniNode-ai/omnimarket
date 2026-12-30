@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.models.session_stall import EnumQueueOperation
+from omnimarket.models.session_stall import (
+    EnumQueueOperation,
+    ModelSessionStallRequest,
+)
+from omnimarket.nodes.node_session_stall_alarm_compute.handlers.handler_session_stall_judge import (
+    HandlerSessionStallJudge,
+)
 from omnimarket.nodes.node_session_stall_alarm_effect.adapters.transcript_reader import (
     FileTranscriptReader,
 )
@@ -121,3 +127,51 @@ def test_the_reader_reads_the_tail_and_drops_the_cut_line(tmp_path: Path) -> Non
 def test_no_file_is_an_unreadable_transcript(tmp_path: Path) -> None:
     with pytest.raises(TranscriptUnreadableError):
         _reader(str(tmp_path / "*.jsonl")).read(NOW)
+
+
+def _fired(at: datetime) -> str:
+    """A scheduled task firing as Claude Code records it: a ``system`` row, not a queue operation."""
+    return _line("system", at, subtype="scheduled_task_fire", content="fired")
+
+
+def test_session_stall_alarm_the_reader_counts_a_scheduled_task_fire_row(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "session.jsonl"
+    fired = NOW - timedelta(minutes=50)
+    path.write_text(
+        "\n".join(
+            [
+                _line("system", fired - timedelta(minutes=1), subtype="turn_duration"),
+                _line("user", fired, content="scheduled_task_fire"),
+                _fired(fired),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rows = _reader(str(path)).read(NOW)
+    assert [(r.operation, r.at) for r in rows] == [
+        (EnumQueueOperation.TASK_FIRED, fired)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("last_fire_minutes_ago", "stalled"), [(30, False), (50, True)]
+)
+def test_session_stall_alarm_recorded_fire_rows_drive_the_45_minute_bar(
+    tmp_path: Path, last_fire_minutes_ago: int, stalled: bool
+) -> None:
+    path = tmp_path / "session.jsonl"
+    last = NOW - timedelta(minutes=last_fire_minutes_ago)
+    path.write_text(
+        _fired(last - timedelta(minutes=30)) + "\n" + _fired(last) + "\n",
+        encoding="utf-8",
+    )
+    verdict = HandlerSessionStallJudge().handle(
+        ModelSessionStallRequest(
+            now=NOW, rows=_reader(str(path)).read(NOW), tick_declared=True
+        )
+    )
+    assert verdict.stalled is stalled
+    assert verdict.last_task_at == last

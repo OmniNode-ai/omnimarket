@@ -5,6 +5,7 @@ summary: The lane guard program that bounds a lab lane's command exists as a plu
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1]
 requirements:
 - id: req-omn23900-one-guard
   statement: One guard program, omnimarket's, that the plugin ships; the plugin copy is deleted.
@@ -28,6 +29,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lane_guard_unit_effect -q -k parity
+    cwd: .
+- id: dod-omn23900-ac1-notice-once
+  description: The stop notice reaches a command once when GNU timeout wraps it. Five commands under the timeout-prlimit guard name the sender of every SIGINT they get, and each gets one, from the guard. Fails at the merge base, where timeout forwards a second one that killed a command already exiting after its report (rc -2).
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_parity.py -q --no-cov -n 0 -p no:randomly -k stop_notice_reaches_the_command_once
+    cwd: .
+- id: dod-omn23900-ac1-trigger-declared
+  description: The guard node's contract declares the on-demand command that runs it, so the Node Trigger Declaration Check passes when the guard program changes. Fails at the PR's prior head, where the contract named no trigger.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_trigger_declaration_check_effect/test_lane_guard_unit_trigger_omn23900.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23900-ac1-integration-proof
   description: The pushed head ran the focused parity and end_record tests on a lab host through the lab work runner and exited 0. The guard program's own end line with a cause is read from the lane-shaped unit run recorded in the lab receipt comment on the ticket.

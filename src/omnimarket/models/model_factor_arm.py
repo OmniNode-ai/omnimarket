@@ -44,6 +44,7 @@ class EnumArmLabel(StrEnum):
     # Code-eval context arms (OMN-23629)
     EXEMPLAR_ONLY = "exemplar_only"
     TIERED_PACK = "tiered_pack"
+    DISTRACTOR = "distractor"
 
 
 class ModelFactorArm(BaseModel):
@@ -122,13 +123,16 @@ class ModelFactorArm(BaseModel):
                 f"{', '.join(f.value for f in sorted(undeclared, key=lambda x: x.value))}"
             )
 
-        # full_guidance_negative_control must be marked is_negative_control
         if (
-            self.label == EnumArmLabel.FULL_GUIDANCE_NEGATIVE_CONTROL
+            self.label
+            in {
+                EnumArmLabel.FULL_GUIDANCE_NEGATIVE_CONTROL,
+                EnumArmLabel.DISTRACTOR,
+            }
             and not self.is_negative_control
         ):
             raise ValueError(
-                "full_guidance_negative_control arm must have is_negative_control=True"
+                f"{self.label.value} arm must have is_negative_control=True"
             )
 
         return self

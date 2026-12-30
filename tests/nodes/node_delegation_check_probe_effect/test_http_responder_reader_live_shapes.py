@@ -71,11 +71,23 @@ def llamacpp_busy() -> Iterator[str]:
 
 
 @pytest.fixture
-def dead_base() -> str:
+def dead_base() -> Iterator[str]:
+    # The socket stays bound (never listening) for the whole test: a released port can be
+    # taken by another server in the same shard, which then answers as a live responder.
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    return f"http://127.0.0.1:{port}"
+        yield f"http://127.0.0.1:{port}"
+
+
+def test_the_dead_responder_port_stays_held_and_refuses_connections(
+    dead_base: str,
+) -> None:
+    port = int(dead_base.rsplit(":", 1)[1])
+    with socket.socket() as taker, pytest.raises(OSError, match="in use"):
+        taker.bind(("127.0.0.1", port))
+    with socket.socket() as client, pytest.raises(ConnectionRefusedError):
+        client.connect(("127.0.0.1", port))
 
 
 def _chain(*bases: str) -> tuple[ModelDelegationCheckResponder, ...]:

@@ -1,0 +1,38 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27708"
+title: "Delegation scenario R8 send step retries a probe_not_admitted refusal instead of failing the run"
+summary: "The R8 send step waits out the probe minimum interval and retries once when the delegate command ends failed with probe_not_admitted; a second refusal still fails with the typed reason. AC2 (two runs on the ledger after the merge) is not claimed here."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27708-not-admitted-retry"
+    statement: "The R8 send step waits the declared probe minimum interval and retries once on probe_not_admitted."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test built from the recorded probe_not_admitted terminal (check_ran_within_minimum_interval) shows the send step waiting the declared interval and retrying once, then reporting runs_sent held when the retry is admitted, and still failing with the typed reason when the retry is also refused; it fails on the current code -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r8_effect -q -k not_admitted"
+evidence_requirements:
+  - kind: "tests"
+    description: "The not_admitted tests over the R8 send step pass."
+    command: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect -q -k not_admitted --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27708-not-admitted-retry"
+    description: "Binds AC1: the not_admitted tests pass at the head; they fail at the merge base, where the send step raises on the first probe_not_admitted terminal."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect -q -k not_admitted -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27708-integration-proof"
+    description: "On a lab host, at the pushed sha, the R8 effect node tests (the not_admitted tests over the real bus lane included) run through the lab work unit. It binds no acceptance criterion."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27708 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect -q --no-cov -n 0 -p no:randomly"

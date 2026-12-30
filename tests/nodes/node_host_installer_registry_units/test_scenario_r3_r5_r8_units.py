@@ -24,6 +24,13 @@ from tests.nodes.node_host_installer_registry_units import (
 )
 
 UNITS = {
+    "scenario-r1-systemd": {
+        "label": "onex-delegation-scenario-r1",
+        "entry": "src/omnimarket/nodes/node_delegation_scenario_r1_effect/scenario_r1_tick_cli.py",
+        "module": "omnimarket.nodes.node_delegation_scenario_r1_effect.scenario_r1_tick_cli",
+        "start_interval": 3600,
+        "run_timeout_s": 900,
+    },
     "scenario-r3-systemd": {
         "label": "onex-delegation-scenario-r3",
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r3_effect/runtime_scenario_r3_tick.py",
@@ -43,7 +50,7 @@ UNITS = {
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r8_effect/runtime_scenario_r8_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r8_effect.runtime_scenario_r8_tick",
         "start_interval": 21600,
-        "run_timeout_s": 1800,
+        "run_timeout_s": 2400,
     },
     "scenario-r9-systemd": {
         "label": "onex-delegation-scenario-r9",
@@ -143,6 +150,7 @@ def test_install_renders_the_timer_and_the_environment_file_line(
         ledger_host_name="h201",
         # R8 and R9 refuse an install without the dev host their tick waits on (OMN-25878); the other units ignore it.
         dev_readiness_host="h201",
+        dev_readiness_port="9999",
         workspace_config_root=str(tmp_path / "config"),
     )
     result = HandlerRegistryUnits(run).handle(request)

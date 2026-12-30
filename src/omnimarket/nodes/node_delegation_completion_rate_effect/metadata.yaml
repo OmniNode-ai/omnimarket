@@ -15,7 +15,9 @@ capabilities:
   side_effect_class: external
 dependencies:
   - "omnibase_core>=0.39.0"
+  - "omnibase-spi>=0.20.0"
   - "omnibase_infra"
+  - "httpx>=0.27.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "delegation", "reading", "OMN-23108"]

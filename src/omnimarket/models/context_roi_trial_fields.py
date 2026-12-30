@@ -140,8 +140,7 @@ class ModelTrialFields(BaseModel):
     replicate: int = Field(
         default=0,
         ge=0,
-        le=1,
-        description="Replicate of the try (0 or 1); 0 when not replicated.",
+        description="Zero-based replicate, bounded by the declared run count at assignment.",
     )
     model_revision: str = Field(
         default="",

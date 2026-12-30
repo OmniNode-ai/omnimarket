@@ -272,3 +272,41 @@ def test_an_overlay_block_answers_before_the_contract_declaration() -> None:
     assert key is not None
     assert key.secret_ref == "llm.x.api_key"
     assert key.model == "v/m"
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected", "resolver_calls"),
+    [("from-the-lab-store", "from-the-lab-store", 0), (None, "from-the-ref", 1)],
+)
+def test_the_contract_ref_is_read_from_the_declared_lab_store_first(
+    monkeypatch: pytest.MonkeyPatch,
+    stored: str | None,
+    expected: str,
+    resolver_calls: int,
+) -> None:
+    """OMN-28022: in the lab pod the ref alone resolved to no value, though the lab store held the key."""
+    from pydantic import SecretStr
+
+    from omnimarket.nodes.node_delegation_check_probe_effect import (
+        runtime_delegation_check_probe_tick as tick,
+    )
+
+    reads: list[tuple[str, str]] = []
+    refs: list[str] = []
+
+    def declared_secret(_self: object, folder: str, name: str) -> str | None:
+        reads.append((folder, name))
+        return stored
+
+    def resolve(ref: str, **_: object) -> SecretStr:
+        refs.append(ref)
+        return SecretStr("from-the-ref")
+
+    monkeypatch.setattr(tick.DevTenantCredential, "declared_secret", declared_secret)
+    monkeypatch.setattr(tick, "resolve_api_key_loop_safe", resolve)
+    assert tick._resolve_secret("llm.openrouter.api_key") == expected
+    assert reads == [("/lab-provider-keys", "OPENROUTER_API_KEY")]
+    assert len(refs) == resolver_calls
+    # another ref is never answered from the lab store
+    assert tick._resolve_secret("llm.other.api_key") == "from-the-ref"
+    assert len(reads) == 1

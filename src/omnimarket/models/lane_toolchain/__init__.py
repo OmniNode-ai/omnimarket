@@ -6,10 +6,12 @@ from .model_lane_toolchain_table import (
     ModelLaneToolchainTable,
     ModelToolchainRepair,
     ModelToolchainTool,
+    load_lane_toolchain_table,
 )
 
 __all__ = [
     "ModelLaneToolchainTable",
     "ModelToolchainRepair",
     "ModelToolchainTool",
+    "load_lane_toolchain_table",
 ]

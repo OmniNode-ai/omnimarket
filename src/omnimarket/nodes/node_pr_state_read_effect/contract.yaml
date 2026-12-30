@@ -73,6 +73,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "onex pr-state read | onex pr-state wait, which builds the handlers in process and prints their typed results"
+  # A read happens when a person or a lane asks for a pull request's state, never on a timer (OMN-26490).
+  on_demand:
+    command: onex pr-state read | onex pr-state wait
+    owner: OmniNode Platform Team
 metadata:
   # This describes how the node is invoked. The CLI calls its typed handlers
   # in process; HTTP belongs to HandlerPrStatePageSource above. Declaring http

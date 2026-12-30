@@ -1,0 +1,10 @@
+{
+  "recorded": [
+    {
+      "row_id": "2026-10-21T17:00:00Z-host-unreadable-b4f37e0c",
+      "key": "h902",
+      "evidence": "h902 (lane cap 12) pool read UNREADABLE on 2 consecutive ticks since 2026-10-21T16:55:00Z: rc=255 ssh: connect to host 192.0.2.102 port 22: Operation timed out / cause=NO-ROUTE target=lab@192.0.2.102 route=on-lan paths=h902,h902.local / owner: the owner of the lab host table (the host's row declares the path)",
+      "proposed_fix": "declare a reachable path in the host's row, or place the work from a host on the host's own network"
+    }
+  ]
+}

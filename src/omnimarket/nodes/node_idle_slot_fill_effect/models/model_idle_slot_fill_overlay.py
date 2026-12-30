@@ -10,9 +10,9 @@ a value.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelReposRoles(BaseModel):
@@ -67,3 +67,30 @@ class ModelIdleSlotFillOverlay(BaseModel):
     repo_required_kinds: list[str] | None = None
     cloud_backlog: ModelCloudBacklogOverlay | None = None
     experiment_designs: list[dict[str, Any]] | None = None
+
+
+class ModelFillPriorityOverlay(BaseModel):
+    """The ``fill_priority`` overlay (OMN-24520): the ticket send order and the holds. Every field is required."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    class_order: tuple[str, ...]
+    rest_class: str = Field(min_length=1)
+    # ticket id -> its class, one of class_order
+    class_rows: dict[str, str]
+    # A TERMINAL outcome matches an entry when it equals it or starts with "<entry>-".
+    settled_outcomes: tuple[str, ...]
+    settled_hold_hours: float = Field(gt=0, le=720)
+    retry_outcomes: tuple[str, ...]
+    retry_hold_hours: float = Field(gt=0, le=720)
+    hold_labels: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def _classes(self) -> Self:
+        if len(set(self.class_order)) != len(self.class_order):
+            raise ValueError("class_order names a class twice")
+        if self.rest_class in self.class_order:
+            raise ValueError("class_order holds rest_class")
+        if not set(self.class_rows.values()) <= set(self.class_order):
+            raise ValueError("class_rows names a class that class_order does not")
+        return self

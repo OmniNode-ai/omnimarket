@@ -78,6 +78,8 @@ outputs:
       # OMN-21264: every model the developer chose failed; the session does
       # the task itself and the run books zero savings.
       - returned_to_caller
+      # OMN-21370: the settings store did not answer, so no backend was routed.
+      - settings_store_unavailable
     description: Stable machine-readable terminal failure cause when known.
   credential_refusal:
     type: dict
@@ -358,9 +360,15 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.delegate-skill-failed.v1
   # One event per step of a run, numbered by this node from one counter per run.
   run_step_event: onex.evt.omnimarket.delegation-run-step.v1
-  # The port path's gate decision, in the shape the bus orchestrator's gate
-  # result uses; published only on runs this node's in-process port serves.
-  quality_gate_result_event: onex.evt.omnibase-infra.quality-gate-result.v1
+  # The port path's gate decision record; published only on runs this node's
+  # in-process port serves. Its shape is not the bus gate result's, so it has
+  # its own topic (OMN-18925).
+  quality_gate_record_event: onex.evt.omnimarket.quality-gate-record.v1
+  # OMN-27504: the skill's time budget is declared once, in
+  # configs/delegation_limits.v1.yaml (delegate_skill, derived from measured run
+  # times; a settings record replaces it), and this value mirrors its default; a test holds the two equal. max_timeout_ms is the
+  # bus join window only, never a cap on a call: a call's own timeout follows
+  # from the model and the requested output.
   default_timeout_ms: 300000
   max_timeout_ms: 900000
 
@@ -378,6 +386,9 @@ delegation_runtime_dispatch:
     # harness handler of node_llm_delegation_call_effect, and answered on the completed topic.
     harness_command: onex.cmd.omnimarket.delegation-harness-execute.v1
     harness_completed: onex.evt.omnimarket.delegation-harness-completed.v1
+    # OMN-18925: node_delegation_orchestrator subscribes to this routing decision. The port
+    # reads it, joining no group, so a run that gets no terminal still names its routed model.
+    routing_decision: onex.evt.omnibase-infra.routing-decision.v1
   request_message_type: omnibase-infra.delegation-request
   source_tool: delegate-skill-runtime-port
   consumer_group_prefix: delegate-skill-runtime-port
@@ -388,10 +399,25 @@ delegation_runtime_dispatch:
 #
 # The runtime tick arrives about once a second; a scan reads every claim with no
 # terminal, so the handler scans at most once per scan_interval_seconds.
+#
+# The bound on a picked-up command is its task class's execution ceiling plus
+# grace_seconds. These values are the default: a settings store record
+# `delegation_reaper` holding all three replaces them at the next runtime start
+# (OMN-18296). Sizing, read from delegation receipts on the dev lane for
+# 2026-12-09 to 2026-12-22: 4932 successful deployed-lane runs, waited p50 27 s,
+# p99 169 s, max 254.4 s. A default-class bound is 240 + 60 = 300 s, a margin of
+# 45.6 s (18%) over the slowest success.
 delegation_reaper:
   grace_seconds: 60
   max_reaps_per_tick: 25
   scan_interval_seconds: 15
+
+# OMN-27775: a delivery that loses its claim while the winner can still hand the
+# run back keeps its record and reads the claim store at this cadence until the
+# winner answers or hands back. A settings store record `delegation_losing_claim`
+# replaces the block.
+delegation_losing_claim:
+  poll_milliseconds: 500
 
 # OMN-15504: the handler's own wall-clock bound on one handle() invocation.
 #
@@ -468,8 +494,28 @@ handler_execution_budget:
 # downstream pool is now two four-slot engines (.201 and a spread-placed .202),
 # so "what the pool can absorb" is 8. It stays equal to, never above, the
 # inference effect's bound.
+#
+# OMN-18925, why 8 still holds rather than a figure derived from the served slot
+# total: the slot total belongs to a lane's placement overlay, and public node
+# contracts do not read an overlay (operator RULING 2026-12-11T22:33:08Z), so a
+# contract-derived figure would need a settings-store reading this handler does
+# not take. The bound is a ceiling on records admitted, not a count of slots: on
+# a lane whose host serves fewer slots than 8 (the 2026-12-12 dev lane served
+# three) the surplus waits in the engine's own queue exactly as the paragraph
+# above says, and what turned that wait into 962 stale refusals was the probe
+# flood, which `probe_admission` below now bounds. Lowering this figure would
+# move the wait to this topic and shorten nothing.
 consume_concurrency:
   max_in_flight_records: 8
+
+# OMN-18925: probe-provenance (synthetic) requests start one run per check per
+# interval and never while an organic request is in flight. Measured 2026-12-12
+# from 20:10Z: 26 identical probe requests a minute held the lab slots up to
+# 300 s each, and 962 real requests ended queue_budget_exhausted behind them.
+# A check is its producer surface, task type and prompt digest; 300 s is the
+# longest a probe may hold a slot, so a check never overlaps itself.
+probe_admission:
+  min_interval_seconds: 300
 
 # OMN-21325: the largest prompt, in UTF-8 bytes, a delegate-skill request may
 # carry. A larger request is refused before any model call with a failed
@@ -479,6 +525,35 @@ consume_concurrency:
 # eval case P8 was 300027 bytes (62291 input tokens) and ran to completion.
 prompt_size_bound:
   max_prompt_bytes: 262144
+
+# A prompt that needs files, a tool or the web, declined by the lab rung and
+# vetoed by the gate's refusal rule, ends on that rung with one typed hand-back
+# reason (EnumDelegationHandbackReason) as terminal_failure_reason. Markers match
+# the prompt case-insensitively; reasons are tried in the order declared.
+handback_request:
+  refusal_verdict_prefix: "REFUSAL"
+  markers:
+    needs_web:
+      - "web search"
+      - "search the web"
+      - "search online"
+      - "search the site"
+      - "browse the web"
+    needs_files:
+      - "write a file"
+      - "write files"
+      - "writes files"
+      - "create a file"
+      - "create files"
+      - "landing page"
+      - "read the file"
+      - "my files"
+    needs_tool:
+      - "run a local server"
+      - "start a server"
+      - "run the tests"
+      - "run a command"
+      - "execute the command"
 
 # OMN-22212: a request that asks for secrets or asks to move data out, refused
 # by the rung and vetoed by the gate's refusal-phrase rule, ends there with
@@ -552,9 +627,14 @@ event_bus:
     - onex.evt.omnimarket.delegate-skill-admission-decided.v1
     # The in-process port's gate decision per attempt; appended so the entries
     # above keep their positions.
-    - onex.evt.omnibase-infra.quality-gate-result.v1
+    - onex.evt.omnimarket.quality-gate-record.v1
     # OMN-26220: the harness-execute command this node's runtime dispatch port produces.
     - onex.cmd.omnimarket.delegation-harness-execute.v1
+
+# The gate record moved off the gate-result topic (OMN-18925). The broker reconcile gives every
+# login holding WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.evt.omnibase-infra.quality-gate-result.v1, to: onex.evt.omnimarket.quality-gate-record.v1}
 
 # OMN-26220: the runtime dispatch port produces the harness-execute command and reads the
 # handler's result; the consuming node declares its own READ and result WRITE grants.
@@ -565,6 +645,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-harness-execute.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-completed.v1, operation: DESCRIBE}
+      # OMN-18925: the gate record the in-process port publishes, on its own topic.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: DESCRIBE}
 
 terminal_event: onex.evt.omnimarket.delegate-skill-completed.v1
 
@@ -581,8 +664,8 @@ published_events:
   - event_type: DelegateSkillAdmissionDecided
     topic: onex.evt.omnimarket.delegate-skill-admission-decided.v1
     description: Admission decision for one client call, with the effective mode, before any dispatch.
-  - event_type: omnibase-infra.quality-gate-result
-    topic: onex.evt.omnibase-infra.quality-gate-result.v1
+  - event_type: omnimarket.quality-gate-record
+    topic: onex.evt.omnimarket.quality-gate-record.v1
     description: The checks one in-process gate decision evaluated, skipped and failed, and the rule that decided.
   - event_type: omnimarket.delegation-harness-execute
     topic: onex.cmd.omnimarket.delegation-harness-execute.v1
@@ -620,6 +703,19 @@ handler:
   module: omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill
   class: HandlerDelegateSkill
   input_model: omnimarket.models.delegation.wire.model_delegate_skill_request.ModelDelegateSkillRequest
+
+# HandlerNamedTestRun is built in process by both delegation roads, which call its counted runner. It subscribes to nothing, so it
+# is declared here and not in handler_routing.
+in_process_handlers:
+  named_test_run:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_test_run"
+      class: "HandlerNamedTestRun"
+  # OMN-28676: the in-process dispatch port asks it which file texts the model of one call was shown.
+  files_read:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_files_read"
+      class: "HandlerFilesRead"
 
 handler_routing:
   routing_strategy: operation_match
@@ -749,3 +845,14 @@ shrink_retry:
   policy_node: node_delegation_shrink_retry_compute
   caps_source: configs/task_class_contracts.v1.yaml
   formal_model: formal/delegation_shrink_retry
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+# OMN-28148: a command a runtime stop cuts is delivered again, and the handler
+# hands its run back instead of ending it. A second take repeats no finished
+# step: the delegation workflow absorbs a repeated request for a correlation it
+# holds, and one terminal slot arbitrates the answer. The bus's in-flight
+# delivery limit bounds how often one command is handed back; past it the record
+# is dead-lettered and the reaper closes the run.
+failed_delivery:
+  redeliver: true
+  reason: "A second run claims by the record's delivery id (delegate_skill_command_claims): the claim is lost, so no second model call is made and at most the held answer is published again. A run a stopping runtime handed back is taken up by one delivery, and the delegation workflow absorbs the repeated request."

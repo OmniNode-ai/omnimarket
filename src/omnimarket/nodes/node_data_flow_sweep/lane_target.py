@@ -45,7 +45,7 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError, resolve_se
 # (omnibase_infra/deploy/lane-census/lane-manifest.yaml): every non-dev lane
 # prefixes its containers with the compose project (omnibase-infra-<lane>-*),
 # while the dev lane (compose project ``omnibase-infra``) uses the unprefixed
-# ``omnibase-infra-redpanda`` / ``omnibase-infra-postgres`` names.
+# ``omnibase-infra-redpanda`` name; its database is the declared lab database.
 #
 # host="" means "the host this process runs on" (local docker / local psql).
 # A non-empty host is reached over SSH; the probes run ``docker exec`` inside the
@@ -107,9 +107,11 @@ class ModelLaneTarget(BaseModel):
         description="Redpanda container name on the lane for rpk probes.",
     )
     postgres_container: str = Field(
-        ...,
-        min_length=1,
-        description="Postgres container name on the lane for psql probes.",
+        default="",
+        description=(
+            "Postgres container name on the lane for psql probes; empty selects the "
+            "lab database of the declared settings."
+        ),
     )
     postgres_user: str = Field(
         default="postgres",
@@ -136,7 +138,7 @@ class ModelLaneTarget(BaseModel):
 # Per-lane container layout on the runtime host, keyed by lane name. dev uses the unprefixed
 # compose-project container names; every other lane prefixes by compose project.
 _LANE_CONTAINERS: Final[dict[str, tuple[str, str]]] = {
-    "dev": ("omnibase-infra-redpanda", "omnibase-infra-postgres"),
+    "dev": ("omnibase-infra-redpanda", ""),
     "stability-test": (
         "omnibase-infra-stability-test-redpanda",
         "omnibase-infra-stability-test-postgres",
@@ -190,7 +192,7 @@ def resolve_lane_target(
             runtime_host=(runtime_host or "").strip(),
             ssh_user=(ssh_user or _SSH_USER),
             redpanda_container="omnibase-infra-redpanda",
-            postgres_container="omnibase-infra-postgres",
+            postgres_container="",
             postgres_user=(postgres_user or "postgres"),
             postgres_db=(postgres_db or "omnidash_analytics"),
             consumer_group=(consumer_group or "omnidash-read-model-v2"),

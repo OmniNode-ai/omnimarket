@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     redpanda_admin_host: str = Field(
         default="",
         description=(
-            "Redpanda admin API host. Used by node_baseline_capture probes. "
+            "Redpanda admin API host. Used by node_baseline_probe_capture probes. "
             "REQUIRED only by probes that target Redpanda admin."
         ),
     )

@@ -16,9 +16,9 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   contract's floor, inside that reading's window, is refused with
   ``quota_floor`` before it is sent.
 - **Arm and enqueue read first (P1, R4).** One GraphQL read returns the PR's
-  head, draft flag, title and labels (the hold markers), open state and the
+  head, draft flag, title and labels (hold words, recorded only), open state and the
   repository's live merge policy. The mutation is sent only when the PR is
-  open, at the expected head, not draft, not held, and the policy fits the
+  open, at the expected head, not draft, and the policy fits the
   operation (auto-merge allowed and no merge queue for an arm; a merge queue
   for an enqueue). The mutation also carries the expected head, so GitHub
   refuses it if the head moves between the read and the mutation.
@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
@@ -73,13 +73,18 @@ from omnimarket.github_landing.model_github_http_exchange import (
 )
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
-from omnimarket.merge_control.hold_marker import evaluate_merge_hold
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
 )
-from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
+    ModelLandingFrozenTriple,
+)
+from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
+    is_command_pending,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
@@ -105,6 +110,13 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     ProtocolLandingMutationTransportSource,
     ProtocolPrLandingGithubTransport,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts_reader import (
+    ProjectionGateFactsReader,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate import (
+    GateFactsFactory,
+    mutation_refusal,
+)
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -123,6 +135,9 @@ _APP_IDENTITY_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.ENQUEUE,
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
         EnumPrLandingGithubOperation.DISARM,
+        EnumPrLandingGithubOperation.CLOSE,
+        EnumPrLandingGithubOperation.COMMENT,
+        EnumPrLandingGithubOperation.RETARGET,
     }
 )
 
@@ -191,7 +206,7 @@ class _Exchange:
     async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure."""
         resource = _resource_of(request)
-        floor_reading = self._handler.floor_refusal(resource)
+        floor_reading = self._handler.floor_refusal(resource, self._identity)
         if floor_reading is not None:
             raise self.failed(
                 EnumPrLandingGithubFailureReason.QUOTA_FLOOR,
@@ -241,6 +256,7 @@ class _Exchange:
         required_contexts: tuple[str, ...] | None = None,
         pr_state: ModelGithubPrMergeStateFact | None = None,
         started_attempts: tuple[ModelGithubRunAttempt, ...] = (),
+        holds_without_force: tuple[str, ...] = (),
     ) -> ModelPrLandingGithubCompleted:
         command = self.command
         return ModelPrLandingGithubCompleted(
@@ -258,6 +274,7 @@ class _Exchange:
             required_contexts=required_contexts,
             pr_state=pr_state,
             started_attempts=started_attempts,
+            holds_without_force=holds_without_force,
             quota=self.quota,
         )
 
@@ -279,6 +296,10 @@ class HandlerPrLandingGithubEffect:
         clock: Callable[[], float] = time.time,
         quota_readings: GithubQuotaReadings | None = None,
         mutation_transport_source: ProtocolLandingMutationTransportSource | None = None,
+        gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
+        command_pending: Callable[
+            [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
+        ] = is_command_pending,
     ) -> None:
         self._transport = transport
         # Mutations go out as the writer App (OMN-23777). With no source given
@@ -291,7 +312,13 @@ class HandlerPrLandingGithubEffect:
             else (LandingAppTransportSource() if transport is None else None)
         )
         self._floor = quota_floor or ModelGithubQuotaFloor.from_contract(_CONTRACT_PATH)
+        self._publish_check_start = (
+            contract_section(_CONTRACT_PATH, "check_run_evidence", "publish_started_at")
+            is True
+        )
         self._clock = clock
+        self._gate_facts_factory = gate_facts_factory
+        self._command_pending = command_pending
         self.identity = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)
         self.quota_readings = (
             GithubQuotaReadings() if quota_readings is None else quota_readings
@@ -299,9 +326,11 @@ class HandlerPrLandingGithubEffect:
 
     # --- quota ----------------------------------------------------------------
 
-    def floor_refusal(self, resource: str) -> ModelGithubQuotaReading | None:
-        """The last reading for ``resource`` when it is under the floor, in its window."""
-        reading = self.quota_readings.last(resource)
+    def floor_refusal(
+        self, resource: str, identity: str
+    ) -> ModelGithubQuotaReading | None:
+        """The last reading of ``identity`` for ``resource`` when under the floor, in its window."""
+        reading = self.quota_readings.last(resource, identity)
         if reading is None or self._clock() >= reading.reset:
             return None
         if self._floor.refusal(reading) is None:
@@ -404,7 +433,8 @@ class HandlerPrLandingGithubEffect:
             EnumPrLandingGithubOperation.ENQUEUE,
         ):
             return await self._arm_or_enqueue(exchange)
-        # update_branch and disarm: one planned request, no follow-up.
+        # update_branch, disarm and the post-decision writes (close with its comment,
+        # comment, retarget, the job and check-copy re-runs): the planned requests in order.
         for planned in exchange.command.to_http_requests():
             await exchange.send(planned)
         return exchange.completed()
@@ -488,6 +518,13 @@ class HandlerPrLandingGithubEffect:
         required: tuple[str, ...] | None = None
         if command.base_ref is not None:
             required = await self._required_contexts(exchange, command.base_ref)
+        if not self._publish_check_start:
+            with_attempts = tuple(
+                fact.model_copy(update={"started_at": None})
+                if fact.started_at is not None
+                else fact
+                for fact in with_attempts
+            )
         return exchange.completed(
             etag=etag, check_runs=with_attempts, required_contexts=required
         )
@@ -542,6 +579,34 @@ class HandlerPrLandingGithubEffect:
                 break
         return attempts
 
+    async def _refuse_moved_base(
+        self, exchange: _Exchange, state: ModelGithubPrMergeStateFact
+    ) -> None:
+        """Refuse an arm or enqueue whose frozen base moved since it was decided."""
+        command = exchange.command
+        if command.frozen_base_ref is None and command.frozen_base_sha is None:
+            return
+        live_sha: str | None = None
+        if command.frozen_base_sha is not None:
+            response = await exchange.send(
+                branch_request(command.repository, state.base_ref)
+            )
+            body = response.body
+            commit = body.get("commit") if isinstance(body, dict) else None
+            value = commit.get("sha") if isinstance(commit, dict) else None
+            live_sha = value if isinstance(value, str) else None
+        moved = ModelLandingFrozenTriple(
+            base_ref=command.frozen_base_ref,
+            base_sha=command.frozen_base_sha,
+            head_sha=command.required_head_sha(),
+        ).moved_members(state.base_ref, live_sha, state.head_sha)
+        if moved:
+            raise exchange.failed(
+                EnumPrLandingGithubFailureReason.BASE_MOVED,
+                f"frozen triple moved: {', '.join(moved)}",
+                pr_state=state,
+            )
+
     async def _arm_or_enqueue(
         self, exchange: _Exchange
     ) -> ModelPrLandingGithubCompleted:
@@ -560,6 +625,7 @@ class HandlerPrLandingGithubEffect:
         if refusal is not None:
             reason, detail = refusal
             raise exchange.failed(reason, detail, pr_state=state)
+        await self._refuse_moved_base(exchange, state)
         if (
             command.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
             and state.auto_merge_armed
@@ -583,8 +649,28 @@ class HandlerPrLandingGithubEffect:
             mutation = merge_at_head_request(
                 state.pr_node_id, command.merge_method, command.required_head_sha()
             )
+        # A recovered command can predate a HOLD. Reconcile already-applied
+        # operations above, then authorize the exact head immediately before I/O.
+        refusal_code, holds_read = await mutation_refusal(
+            command.repository,
+            command.pr_number,
+            command.required_head_sha(),
+            clock=self._clock,
+            operation=command.operation,
+            base_ref=state.base_ref,
+            reader_factory=self._gate_facts_factory,
+            command_pending=lambda: self._command_pending(command, state),
+            title=state.title,
+            labels=state.labels,
+        )
+        if refusal_code is not None:
+            raise exchange.failed(
+                EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+                refusal_code,
+                pr_state=state,
+            )
         await exchange.send(mutation)
-        return exchange.completed(pr_state=state)
+        return exchange.completed(pr_state=state, holds_without_force=holds_read)
 
 
 def _arm_refusal(
@@ -592,6 +678,8 @@ def _arm_refusal(
 ) -> tuple[EnumPrLandingGithubFailureReason, str] | None:
     """Why an arm or enqueue must not be sent, judged on its own read, or None."""
     reasons = EnumPrLandingGithubFailureReason
+    if state.pr_number != command.pr_number:
+        return reasons.VALIDATION_FAILED, "policy read returned a different PR"
     if state.merged or state.state != "open":
         merged = "merged" if state.merged else "closed"
         return reasons.PR_NOT_OPEN, f"the PR is {merged}"
@@ -603,9 +691,6 @@ def _arm_refusal(
         )
     if state.draft:
         return reasons.DRAFT, "the PR is a draft"
-    hold = evaluate_merge_hold(title=state.title, labels=state.labels)
-    if not hold.is_merge_eligible:
-        return reasons.HELD, hold.reason
     if state.pr_node_id != command.pr_node_id:
         return (
             reasons.VALIDATION_FAILED,

@@ -55,7 +55,9 @@ async def test_a_server_elsewhere_is_named(page: str, size: tuple[int, int]) -> 
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, page)
-        if page == "model" and size == (80, 24):  # AC65: Details are below
+        # Amended 2026-12-23 (OMN-26620 AC192): on the Providers page too, where the
+        # ten providers come first and pgdn opens the Details.
+        if size == (80, 24):  # AC65: Details are below
             # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): the Details
             # now start a whole window below (f4, item 2) and the first down past
             # the last model keeps the list in view; pgdn shows the Details whole.

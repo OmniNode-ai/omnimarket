@@ -122,3 +122,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_undeclared_type_zero_trace_omn26464.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26464-receipt-names-model-and-cost
+  description: 'Receipt read: the receipt rendered for a terminal gateway row names the answering model and carries cost_usd and cost_measurement_source, derived at read time from the serving tier''s typed cost model and the measured tokens; a row with no route reads cost_usd null with source no_cost_model rather than a made-up zero; neither pinned hash moves with the cost. The dev read of GET receipt on the running runtime is not claimed here.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

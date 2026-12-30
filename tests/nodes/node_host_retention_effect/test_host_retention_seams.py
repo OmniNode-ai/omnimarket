@@ -94,8 +94,9 @@ def test_overlay_seam_the_example_overlay_loads_and_every_declaration_is_inside_
     monkeypatch: pytest.MonkeyPatch,
     declared_paths_as_written: None,
 ) -> None:
-    # A row written ~/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
+    # A row written $HOST_OWNER_HOME/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve()))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -103,7 +104,9 @@ def test_overlay_seam_the_example_overlay_loads_and_every_declaration_is_inside_
 
     assert {row.name for row in overlay.hosts} >= {"pool-a"}
     text = (NODE_DIR / "overlay.example.yaml").read_text()
-    assert "/home/" not in text  # a home path is written as ~/ and expanded at load
+    assert (
+        "/home/" not in text
+    )  # a home path is written under a variable and expanded at load
     for row in overlay.hosts:
         assert validate_declarations(row, bounds) == [], row.name
         for age in row.age_classes:
@@ -236,7 +239,9 @@ def test_unit_files_seam_reads_units_and_drop_ins_only(tmp_path: Path) -> None:
 def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(home))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -244,11 +249,11 @@ def test_pre_commit_seam_h101_style_mac_row_declares_the_store_the_tool_writes(
 
     assert validate_declarations(mac, load_bounds()) == []
     store = next(age for age in mac.age_classes if age.kind == "pre_commit_store")
-    assert Path(store.root).name == "pre-commit"
+    # The folders pre-commit and uv use when no environment variable moves them.
+    assert Path(store.root) == home / ".cache" / "pre-commit"
     assert store.index_db is not None
-    assert Path(store.index_db).name == "db.db"
-    assert Path(store.index_db).parent == Path(store.root)
-    assert [Path(cache.path).name for cache in mac.uv_caches] == ["uv"]
+    assert Path(store.index_db) == home / ".cache" / "pre-commit" / "db.db"
+    assert [Path(cache.path) for cache in mac.uv_caches] == [home / ".cache" / "uv"]
 
 
 def test_pre_commit_seam_the_index_schema_the_port_writes_matches_the_tool(
@@ -492,8 +497,9 @@ def test_overlay_seam_example_terminal_guard_is_inside_the_contract_bounds(
     monkeypatch: pytest.MonkeyPatch,
     declared_paths_as_written: None,
 ) -> None:
-    # A row written ~/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
+    # A row written $HOST_OWNER_HOME/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve()))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -641,6 +647,7 @@ def _enabled_entry_overlaps(entries: Any, classes: Any) -> list[str]:
 
 def _example_mac_classes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Any]:
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve()))
     overlay = ModelHostRetentionOverlay.model_validate(
         yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
     )
@@ -660,7 +667,7 @@ def test_one_owner_seam_the_two_folders_are_archived_here_and_disabled_in_the_cl
     Either side changing shape (an entry enabled again, a class dropping the archive, a shorter window) fails here."""
     policy = load_file_policy()
     classes = _example_mac_classes(monkeypatch, tmp_path)
-    # A class root written ~/... is expanded when the overlay loads; the entry's path is compared expanded the same way.
+    # A class root written $HOST_OWNER_HOME/... is expanded when the overlay loads; the entry's path is compared expanded the same way.
     archived = {age.root: age for age in classes if age.archive}
     owned = {
         entry.path: entry
@@ -699,11 +706,13 @@ def test_archive_seam_the_root_is_the_variable_the_cleanup_policy_names(
     name = load_file_policy().archive_root_env
     adapter = RetentionCleanupArchive()
     monkeypatch.delenv(name, raising=False)
-    assert adapter.root() is None, "no archive root is no archive: nothing is removed"
+    assert adapter.root("host-a") is None, (
+        "no archive root is no archive: nothing is removed"
+    )
     monkeypatch.setenv(name, str(tmp_path / "absent"))
-    assert adapter.root() is None, "a root that is not a folder is no archive"
+    assert adapter.root("host-a") is None, "a root that is not a folder is no archive"
     monkeypatch.setenv(name, str(tmp_path))
-    assert adapter.root() == tmp_path
+    assert adapter.root("host-a") == tmp_path
 
 
 def test_archive_seam_the_adapter_calls_an_entry_archivable_only_when_the_archive_code_copies_all_of_it(
@@ -729,3 +738,14 @@ def test_archive_seam_the_adapter_calls_an_entry_archivable_only_when_the_archiv
         (held / "f").write_bytes(b"x")
         assert not adapter.archivable(held), left_out
     assert not adapter.archivable(tmp_path / "linked" / "link"), "a symlink entry"
+
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "f").write_bytes(b"x")
+    (worktree / ".git").write_text("gitdir: /canonical/.git/worktrees/lane\n")
+    assert adapter.archivable(worktree), (
+        "a worktree's .git pointer file leaves nothing behind (OMN-27964)"
+    )
+    (worktree / ".git").unlink()
+    (worktree / ".git").write_text("not a pointer\n")
+    assert not adapter.archivable(worktree), "a .git file that is no pointer"

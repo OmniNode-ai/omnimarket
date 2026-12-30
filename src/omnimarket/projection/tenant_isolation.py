@@ -268,12 +268,13 @@ def resolve_tenant_uuid_or_none(tenant_value: str | None) -> str | None:
 # interim fallback must equal the representation the table's RLS cast expects --
 # see resolve_write_tenant's "the GUC must equal what the database will
 # actually store" rule, which this set exists to keep true after a
-# conversion. Extend only when a relation's own migration establishes its UUID
+# conversion. eval_item_scores is UUID from its own create migration (0000_create_eval_results_tables).
+# Extend only when a relation's own migration establishes its UUID
 # column (never speculatively): delegation_budget_state,
 # delegation_judge_verdict_events, and every other tenant_id column on this
 # surface remain TEXT today and must NOT be added here.
 _UUID_CONVERTED_TABLES: frozenset[str] = frozenset(
-    {"delegation_events", "delegation_shadow_comparisons"}
+    {"delegation_events", "delegation_shadow_comparisons", "eval_item_scores"}
 )
 
 

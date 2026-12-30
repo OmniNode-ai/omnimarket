@@ -42,12 +42,18 @@ class ModelRunnerReadReadyState(_FrozenModel):
     latest_boot: ModelRuntimeReadySnapshot | None = None
     previous_build_at: AwareDatetime | None = None
     pending: tuple[ModelRunnerReadReadyEdge, ...] = ()
+    #: Consecutive ticks whose runtime sample was unread; a good sample resets it.
+    unread_streak: int = Field(default=0, ge=0)
+    #: The unread-sample alarm was delivered and has not yet been cleared by a good sample.
+    unread_alarm_raised: bool = False
 
 
 class ModelRunnerReadReadyRequest(_FrozenModel):
     state: ModelRunnerReadReadyState | None
     snapshot: ModelRuntimeReadySnapshot | None
     now: AwareDatetime
+    #: The exception type name of an unread sample, when ``snapshot`` is None.
+    unread_error: str | None = None
 
 
 class ModelRunnerReadReadySettings(_FrozenModel):

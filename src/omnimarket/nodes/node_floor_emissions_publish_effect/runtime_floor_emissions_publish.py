@@ -36,6 +36,7 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.models.floor_projection import (
+    DEFAULT_SIZE_WARNING_SHARE,
     ModelFloorEmissionsOverlay,
     ModelFloorEmissionsPublishResult,
     ModelFloorProjectionEnvelope,
@@ -86,13 +87,24 @@ def _open_publish_bus(
 class BusEnvelopePublisher:
     """The real backend: one publication on the overlay's snapshot topic."""
 
-    def __init__(self, open_bus: Callable[[], Any], topic: str) -> None:
+    def __init__(
+        self,
+        open_bus: Callable[[], Any],
+        topic: str,
+        size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
+    ) -> None:
         self._open_bus = open_bus
         self._topic = topic
+        self._size_warning_share = size_warning_share
 
     async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
         async with self._open_bus() as bus:
-            await publish_envelope(bus, self._topic, envelope)
+            await publish_envelope(
+                bus,
+                self._topic,
+                envelope,
+                size_warning_share=self._size_warning_share,
+            )
 
 
 def build_source(
@@ -117,7 +129,9 @@ def build_publisher(
     if overlay.bus == "inmemory":
         return InMemoryEnvelopePublisher()
     return BusEnvelopePublisher(
-        lambda: _open_publish_bus(overlay, env), overlay.snapshot_topic
+        lambda: _open_publish_bus(overlay, env),
+        overlay.snapshot_topic,
+        overlay.size_warning_share,
     )
 
 

@@ -102,3 +102,73 @@ def test_inline_sections_turn_a_refused_report_path_into_a_pass():
     with pytest.raises(ValueError, match=re.escape(REPORT)):
         node.handle(ModelBriefPrerequisitesRequest(f"Task: {CITED}", None))
     node.handle(ModelBriefPrerequisitesRequest(f"Task: {CITED}\n{INLINE}", None))
+
+
+LEDGER = "Task: read each change's line of the integration ledger and fix it."
+LEDGER_BLOCK = (
+    "Ledger lines:\n2026-12-12T01:00:00Z | STATUS | omnimarket#7849 | merged\n"
+)
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        LEDGER,
+        "Task: read the integration-ledger line for each change.",
+        "Task: see the ledger line for omnimarket#7849 before you start.",
+        "Task: the ledger line for omnimarket 7849 says what landed.",
+        f"Required host: host-a\n{LEDGER}",
+    ],
+)
+def test_ledger_reading_without_block_refuses(brief):
+    with pytest.raises(ValueError, match="ledger"):
+        NodeBriefPrerequisitesCompute().handle(
+            ModelBriefPrerequisitesRequest(brief, None)
+        )
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        f"{LEDGER}\n{LEDGER_BLOCK}",
+        f"{LEDGER}\n{LEDGER_BLOCK}\nMore work.",
+        f"Required host: host-a\nHost-local inputs: host-a:/x/ledger.md\n{LEDGER}",
+        f"```text\n{LEDGER}\n```\nWork.",
+        f"> {LEDGER}\nWork.",
+    ],
+)
+def test_ledger_reading_with_block_or_host_input_passes(brief):
+    NodeBriefPrerequisitesCompute().handle(ModelBriefPrerequisitesRequest(brief, None))
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        pytest.param(f"{LEDGER}\nLedger lines:\n\nWork.", id="empty"),
+        pytest.param(f"{LEDGER}\nLedger lines:\n{'x' * 6001}\n", id="over-cap"),
+    ],
+)
+def test_ledger_lines_block_empty_or_over_cap_refuses(brief):
+    with pytest.raises(ValueError, match="Ledger lines"):
+        NodeBriefPrerequisitesCompute().handle(
+            ModelBriefPrerequisitesRequest(brief, None)
+        )
+
+
+def test_ledger_lines_block_at_the_cap_passes():
+    body = "x" * 5999
+    NodeBriefPrerequisitesCompute().handle(
+        ModelBriefPrerequisitesRequest(f"{LEDGER}\nLedger lines:\n{body}\n", None)
+    )
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        "Task: fix the handler.",
+        "Task: append a row to the rolling ledger when done.",
+        "Task: write the integration tests.",
+    ],
+)
+def test_brief_naming_no_ledger_passes(brief):
+    NodeBriefPrerequisitesCompute().handle(ModelBriefPrerequisitesRequest(brief, None))

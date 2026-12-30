@@ -16,7 +16,8 @@ from typing import Literal
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.node_overlay_reader import (
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
@@ -77,9 +78,10 @@ class HandlerTenantOutboxFlushScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a tenant outbox flush schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

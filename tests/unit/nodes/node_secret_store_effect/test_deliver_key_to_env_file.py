@@ -45,6 +45,9 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_generate_key imp
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
+from tests.unit.nodes.node_secret_store_effect.delivery_contract import (
+    delivery_contract,
+)
 from tests.unit.nodes.node_secret_store_effect.fake_infisical import (
     CLIENT_ID,
     CLIENT_SECRET,
@@ -59,10 +62,6 @@ _STORED_KEY = "DEPLOY_AGENT_DEV_HMAC_SECRET"
 _ENV_NAME = "DEPLOY_AGENT_HMAC_SECRET"
 _RELATIVE = ".omnibase/deploy-agent-dev-signing-key.env"
 _BYTES = 32
-_CONTRACT = (
-    Path(__file__).resolve().parents[4]
-    / "src/omnimarket/nodes/node_secret_store_effect/contract.yaml"
-)
 
 
 def _host(tmp_path: Path, address: str) -> Path:
@@ -101,7 +100,7 @@ def _delivery_handler(
         store_handler=store_handler,
         onex_home=tmp_path / "onex_home",
         home=home,
-        contract_path=contract_path,
+        contract_path=contract_path or delivery_contract(tmp_path / "declared"),
     )
 
 
@@ -141,8 +140,9 @@ class _StubStoreHandler(HandlerSecretStore):
 
 
 def _contract_copy(tmp_path: Path, mutate) -> Path:
-    """A copy of the contract with one entry mutated by ``mutate(raw)``."""
-    raw: dict[str, Any] = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+    """A copy of the delivery contract with one entry mutated by ``mutate(raw)``."""
+    declared = delivery_contract(tmp_path / "declared")
+    raw: dict[str, Any] = yaml.safe_load(declared.read_text(encoding="utf-8"))
     mutate(raw)
     copy = tmp_path / "contract_copy.yaml"
     copy.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
@@ -330,6 +330,26 @@ async def test_a_store_value_replaced_since_is_delivered_again(
     assert first not in target.read_text(encoding="utf-8")
     _assert_value_absent(first, original, caplog.text)
     _assert_value_absent(second, replaced, caplog.text)
+
+
+async def test_the_real_contract_declares_no_delivery_of_the_dev_signing_key(
+    tmp_path: Path,
+) -> None:
+    """OMN-24239: the retired delivery is refused, the store is not asked and no file is written."""
+
+    class _NeverAsked(HandlerSecretStore):
+        async def handle(
+            self, request: ModelSecretStoreRequest
+        ) -> ModelSecretStoreResult:
+            raise AssertionError("the store must not be asked")
+
+    home = tmp_path / "home"
+    handler = HandlerDeliverKeyToEnvFile(
+        store_handler=_NeverAsked(), onex_home=tmp_path / "onex_home", home=home
+    )
+    result = await handler.handle(ModelDeliverKeyRequest(name=_ID))
+    assert result.outcome is EnumDeliverKeyOutcome.NOT_DECLARED
+    assert not (home / _RELATIVE).exists()
 
 
 async def test_an_id_the_contract_does_not_declare_is_not_declared_and_writes_nothing(

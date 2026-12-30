@@ -49,11 +49,29 @@ from omnimarket.nodes.node_projection_delegation.handlers import handler_run_sav
 from omnimarket.projection import sqlite_database, sqlite_metering_summary
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
-    _delegation,
+    _delegation as _shared_delegation,
+)
+from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _store,
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _delegation(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    """The shared fixture's run, on a paid route unless the case names one.
+
+    The shared fixture records the ``local`` route, which the routing registry
+    declares free_local. Since OMN-27474 (operator rulings 2026-12-17, "yes free
+    = $0" and "yes local models also $0") the per-run saving reads the route, and a
+    run there with a cost of 0 or none is priced at $0 whatever name it is priced
+    by, so the alias and model cases this module is about run on the metered
+    ``cheap_cloud`` route instead.
+    """
+    return _shared_delegation(
+        correlation_id, **{"cost_tier_name": "cheap_cloud", **fields}
+    )
+
 
 _STALE = "9.999"
 
@@ -168,8 +186,17 @@ _EARLIER_STEP = "omn24615_delegation_events_run_savings_recompute"
 
 def _priced_by(path: Path, name_field: str) -> Any:
     """The run's saving when priced by one of its two names: model_name (the model that ran) or delegated_to (alias)."""
-    columns = ["correlation_id", *handler_run_savings.RUN_SAVINGS_INPUT_COLUMNS]
     with sqlite3.connect(path) as conn:
+        # As the recompute reads it: only the input columns the store has (OMN-27474
+        # AC36 added cost_measurement_source, which a store gains on its first write).
+        have = {
+            str(info[1])
+            for info in conn.execute("PRAGMA table_info(delegation_events)")
+        }
+        columns = [
+            "correlation_id",
+            *(c for c in handler_run_savings.RUN_SAVINGS_INPUT_COLUMNS if c in have),
+        ]
         values = conn.execute(
             f"SELECT {', '.join(columns)} FROM delegation_events WHERE correlation_id = 'aliased'"
         ).fetchone()

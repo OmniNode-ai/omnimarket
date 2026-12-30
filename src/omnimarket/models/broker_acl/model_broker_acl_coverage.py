@@ -20,6 +20,15 @@ from omnimarket.models.broker_acl.model_broker_acl_overlay import (
 )
 
 
+class ModelBrokerAclWriteMove(BaseModel):
+    """A node's declared move of a write from one published topic to another (broker_acl_write_moves)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    node: str = Field(min_length=1)
+    from_topic: str = Field(min_length=1)
+    to_topic: str = Field(min_length=1)
+
+
 class ModelBrokerAclCoverageRequest(BaseModel):
     """topic_uses are the contracts as they stand, base_topic_uses the contracts of the base branch."""
 
@@ -27,13 +36,15 @@ class ModelBrokerAclCoverageRequest(BaseModel):
     topic_uses: tuple[ModelContractTopicUse, ...]
     base_topic_uses: tuple[ModelContractTopicUse, ...]
     declared_rows: tuple[ModelBrokerAclRow, ...] = ()
+    declared_moves: tuple[ModelBrokerAclWriteMove, ...] = ()
 
 
 class ModelBrokerAclCoverageResult(BaseModel):
-    """Refused names every added topic use no declared grant covers."""
+    """Refused names every added topic use no declared grant covers and every moved write no node declares."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     status: Literal["covered", "refused"]
     new_uses: int = Field(default=0, ge=0)
     uncovered_new_uses: int = Field(default=0, ge=0)
+    undeclared_moves: int = Field(default=0, ge=0)
     findings: tuple[ModelBrokerAclFinding, ...] = ()

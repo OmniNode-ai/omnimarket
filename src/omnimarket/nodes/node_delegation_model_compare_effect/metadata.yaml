@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_model_compare_effect
+version: "0.1.0"
+description: "Runs the delegation quality set once against each named backend, every run pinned to it, so every model gets real work and the projection holds it"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_delegation_model_compare_effect: "omnimarket.nodes.node_delegation_model_compare_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "delegation", "comparison", "OMN-27910"]
+pack: "pipeline"
+display_name: "Delegation Model Compare Effect"
+node_role: "effect"

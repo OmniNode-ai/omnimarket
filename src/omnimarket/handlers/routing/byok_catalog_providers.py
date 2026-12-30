@@ -16,10 +16,11 @@ A provider is left out when:
     a server on the user's own machine;
   - its id is not a plain lower-case token (it becomes a secret reference);
   - a declared provider already serves its endpoint (z.ai is offered as ``glm``);
-  - it is a coding, token, step or subscription plan, unless a row in
+  - it is a coding, token, step or subscription plan, or a subscription pass
+    (ClinePass, DevPass) by id or name, unless a row in
     ``byok_catalog_plan_rulings.yaml`` records the provider's own doc URL, the
-    sentence that allows API-key use in other tools, and the date it was read. That
-    file ships empty: each plan is ruled on one at a time with the operator's approval.
+    sentence that allows API-key use in other tools, and the date it was read. Each
+    plan is ruled on one at a time with the operator's approval.
 
 A provider the operator names that models.dev does not list is a row of
 ``byok_catalog_added_providers.yaml``, written by hand from the provider's own docs:
@@ -40,6 +41,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 
 if TYPE_CHECKING:
@@ -70,7 +72,12 @@ OPENAI_COMPATIBLE_PACKAGE = "@ai-sdk/openai-compatible"
 _ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
 _ID = re.compile(_ID_PATTERN)
 #: A plan by id or name: "zai-coding-plan", "Kimi For Coding", "Alibaba Token Plan".
-_PLAN = re.compile(r"\bplan\b|coding", re.IGNORECASE)
+#: Two subscription passes say neither word, so they are named: ClinePass and DevPass,
+#: whose id is "llmgateway". LLM Gateway ("llmgateway-providers") shares DevPass's
+#: address and is not a pass.
+_PLAN = re.compile(
+    r"\bplan\b|coding|\b(?:cline|dev) ?pass\b|^llmgateway$", re.IGNORECASE
+)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 _WITHHELD_DOC_HOSTS: frozenset[str] = frozenset(
     {
@@ -136,6 +143,9 @@ class ModelByokCatalogAddedProvider(ModelByokCatalogProvider):
     #: The provider's own page the base URL was read from.
     source: str = Field(pattern=r"^https://[^\s\x00-\x1f\x7f]+$")
     read_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    #: Whether /config and ``onex models add`` offer it. This row is then all a new
+    #: provider needs: its address, its name and its place in the list (OMN-26620 AC14).
+    offered: bool = False
 
     def listed(self) -> ModelByokCatalogProvider:
         return ModelByokCatalogProvider(
@@ -250,7 +260,7 @@ def render_catalog_providers(providers: Iterable[ModelByokCatalogProvider]) -> s
 def _read_yaml(path: Path, schema: str) -> dict[str, Any]:
     if not path.is_file():
         raise ByokCatalogListError(f"{path.name} not found at {path}")
-    raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: Any = load_yaml_text(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema_version") != schema:
         raise ByokCatalogListError(f"{path} does not declare schema_version {schema!r}")
     return raw
@@ -258,7 +268,7 @@ def _read_yaml(path: Path, schema: str) -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def load_byok_catalog_plan_rulings() -> tuple[ModelByokCatalogPlanRuling, ...]:
-    """Every ruling that lets a coding or token plan be offered (empty in OMN-26688)."""
+    """Every ruling that lets a coding or token plan be offered."""
     rows = _read_yaml(PLAN_RULINGS_PATH, PLAN_RULINGS_SCHEMA).get("rulings")
     if not isinstance(rows, list):
         raise ByokCatalogListError(f"{PLAN_RULINGS_PATH} has no 'rulings' list")
@@ -449,10 +459,28 @@ def turned_on(
     return tuple(s for s in found.providers if provider_turned_off(s.provider) is None)
 
 
-def refuse_turned_off(provider: str, error: type[Exception]) -> None:
-    """Raise error if the provider is turned off, else return None."""
-    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+def usable(status: ModelModelStatus) -> bool:
+    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a)).
 
+    One of a Local Provider's models is enough, whatever another's test said
+    (OMN-26620 AC185)."""
+    from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
+
+    tests = (status.last_test, *(model.last_test for model in status.local_models))
+    return (
+        status.set_up
+        and status.provider not in RETIRED_PROVIDERS
+        and any(test is not None and test.status == "passed" for test in tests)
+    )
+
+
+def refuse_turned_off(provider: str, error: type[Exception]) -> None:
+    """Raise error if the provider is turned off or no longer offered, else return None."""
+    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+    from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
+
+    if provider.strip().lower() in RETIRED_PROVIDERS:  # OMN-27629
+        raise error("This provider is no longer offered. Nothing was stored.")
     if provider_turned_off(provider) is not None:
         label = MODEL_LABELS.get(provider, provider)
         raise error(f"{label} is not available in onex yet. Nothing was stored.")

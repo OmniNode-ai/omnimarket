@@ -8,11 +8,12 @@ import contextlib
 import importlib
 import os
 import re
+import threading
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.work_ledger_query import (
@@ -21,10 +22,14 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerLatestEntry,
     ModelWorkLedgerLatestPage,
     ModelWorkLedgerLatestQuery,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateEntity,
     ModelWorkLedgerStatePage,
     ModelWorkLedgerStateQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 # psycopg2 ships no type stubs; bind its sql module as Any.
@@ -54,7 +59,7 @@ class ModelWorkLedgerQuerySource(BaseModel):
 
 def load_work_ledger_query_source(contract_path: Path) -> ModelWorkLedgerQuerySource:
     """Load and validate the contract's declared ledger source."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = read_contract(contract_path)
     if not isinstance(raw, dict) or not isinstance(raw.get("work_ledger_query"), dict):
         raise ValueError("work_ledger_query.ledger_source must be a mapping")
     source = raw["work_ledger_query"].get("ledger_source")
@@ -63,8 +68,61 @@ def load_work_ledger_query_source(contract_path: Path) -> ModelWorkLedgerQuerySo
     return ModelWorkLedgerQuerySource.model_validate(source)
 
 
+# The platform refuses a declared in-flight bound above this (ModelConsumeConcurrency); the reader
+# applies the same ceiling to its own pool so a contract cannot declare an unbounded one.
+MAX_DECLARABLE_IN_FLIGHT = 64
+
+
+class ModelReaderConcurrency(BaseModel):
+    """The contract's declared bound on requests served at once (OMN-27462)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_in_flight_records: int = Field(ge=1, le=MAX_DECLARABLE_IN_FLIGHT)
+    acquire_timeout_seconds: float = Field(gt=0)
+
+
+def load_reader_concurrency(contract_path: Path) -> ModelReaderConcurrency:
+    """``consume_concurrency.max_in_flight_records`` and ``work_ledger_query.reader_acquire_timeout_seconds``.
+
+    A missing, non-integer or out-of-range bound is refused, never read as serial.
+    """
+    raw = read_contract(contract_path) or {}
+    declared = (raw.get("consume_concurrency") or {}).get("max_in_flight_records")
+    timeout = (raw.get("work_ledger_query") or {}).get("reader_acquire_timeout_seconds")
+    if (
+        isinstance(declared, bool)
+        or not isinstance(declared, int)
+        or not 1 <= declared <= MAX_DECLARABLE_IN_FLIGHT
+    ):
+        raise ValueError(
+            "consume_concurrency.max_in_flight_records must be an int from 1 to "
+            f"{MAX_DECLARABLE_IN_FLIGHT}"
+        )
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or timeout <= 0
+    ):
+        raise ValueError(
+            "work_ledger_query.reader_acquire_timeout_seconds must be positive"
+        )
+    return ModelReaderConcurrency(
+        max_in_flight_records=declared, acquire_timeout_seconds=float(timeout)
+    )
+
+
 class WorkLedgerReadError(RuntimeError):
     """A failed database read, its message already redacted and type-prefixed."""
+
+
+class WorkLedgerRowBoundError(RuntimeError):
+    """A rows read whose store count is over the declared row bound (OMN-27462)."""
+
+    def __init__(self, *, bound: int, store_rows: int) -> None:
+        super().__init__(f"{store_rows} rows over the bound of {bound}")
+        self.bound = bound
+        self.store_rows = store_rows
 
 
 class ProtocolWorkLedgerQueryReader(Protocol):
@@ -90,8 +148,8 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
     """Read rows of a window narrowed in the store before they are sent (OMN-19609).
 
     ``kinds`` keeps rows of those row types exactly. ``contains`` keeps rows whose
-    text holds that string, a superset of every row the ``lane`` filter keeps (it
-    matches the lane, from or to cell); ``term`` keeps rows whose text holds the
+    text holds every one of those strings, a superset of every row the ``lane``,
+    ``ticket`` and ``pr`` filters keep (``lane`` matches the lane, from or to cell); ``term`` keeps rows whose text holds the
     request's term ignoring case (an ASCII term only, so it is a superset of what the
     handler keeps); the handler still applies its own filters, so the answer is the
     answer of the unfiltered read. ``since`` is ``None`` for a read with no start (OMN-23615).
@@ -103,7 +161,7 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
 
@@ -112,8 +170,8 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
 class ProtocolWorkLedgerAppendedRowReader(Protocol):
     """Read only the rows of a window projected at or after a held read's watermark (OMN-26152).
 
-    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and a ``None`` ``contains``
-    and ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
+    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and ``contains`` and a
+    ``None`` ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
     returned again, so the caller drops the ones it holds by id.
     """
 
@@ -124,7 +182,7 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
 
@@ -140,6 +198,39 @@ class ProtocolWorkLedgerNewestRowReader(Protocol):
     def read_newest_rows(
         self, *, since: datetime | None, until: datetime, limit: int
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerNarrowedNewestRowReader(Protocol):
+    """Read the newest ``limit`` rows of a window that match a narrowing, and count them up to a bound (OMN-27462).
+
+    ``kinds`` keeps those row types; every string of ``contains`` must appear in the row's text;
+    ``term`` keeps rows whose text holds it ignoring case. The narrowing is a superset of what the
+    handler keeps, so the handler still applies its own filters. ``count_rows_up_to`` counts the
+    narrowed window but stops at ``stop`` rows, so a count is never more than ``stop``.
+    """
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int: ...
 
 
 @runtime_checkable
@@ -165,6 +256,33 @@ class ProtocolWorkLedgerLatestReader(Protocol):
     def read_latest_page(
         self, *, query: ModelWorkLedgerLatestQuery
     ) -> ModelWorkLedgerLatestPage: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerLateRowReader(Protocol):
+    """Count, per writer, the rows stored in a window that were stored too long after their own stamp (OMN-24400)."""
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]: ...
+
+
+# Bounded by ingested_at, the database's clock at first insert: a replay leaves it unchanged, and a row
+# from before the column existed has none and is not counted.
+_LATE_WRITERS_SQL = r"""
+SELECT COALESCE(
+           substring(raw_row from '\|\s*principal=([^ |]+)'),
+           substring(raw_row from '\|\s*host=([^ |]+)'),
+           'unnamed'
+       ) AS writer,
+       count(*) AS late_rows,
+       max(extract(epoch FROM ingested_at - row_ts)) AS max_delay
+FROM {relation}
+WHERE ingested_at >= %s AND ingested_at <= %s
+  AND extract(epoch FROM ingested_at - row_ts) > %s
+GROUP BY 1
+ORDER BY 2 DESC, 1
+"""
 
 
 #: The ruling horizon of the ``open-rulings`` verb: a ruling older than this is
@@ -292,6 +410,9 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
         params.append(query.now)
         sql.append(" AND string_to_array(s.scope_to, ',') && %s::text[]")
         params.append([*query.lanes, "all"])
+        if query.since is not None:
+            sql.append(" AND s.opened_at >= %s")
+            params.append(query.since)
     elif point is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
         if query.lane:
             sql.append(" AND s.lane = %s")
@@ -382,25 +503,66 @@ def _latest_page_sql(query: ModelWorkLedgerLatestQuery) -> tuple[str, list[objec
 class PostgresWorkLedgerQueryReader:
     """Read the contract-declared relation through a lazy read-only connection."""
 
-    def __init__(self, source: ModelWorkLedgerQuerySource) -> None:
+    def __init__(
+        self,
+        source: ModelWorkLedgerQuerySource,
+        *,
+        max_connections: int = 1,
+        acquire_timeout_s: float = 2.0,
+    ) -> None:
+        if not 1 <= max_connections <= MAX_DECLARABLE_IN_FLIGHT:
+            raise ValueError(
+                f"max_connections must be from 1 to {MAX_DECLARABLE_IN_FLIGHT}"
+            )
         self._source = source
-        self._conn: Any | None = None
+        self._acquire_timeout_s = acquire_timeout_s
+        # One connection per request in flight, never more than max_connections: a libpq
+        # connection runs one statement at a time, so a shared one queued every point read
+        # behind a window scan (OMN-27462). The semaphore is the bound; a request that cannot
+        # get a lease inside the timeout is refused, not queued.
+        self._slots = threading.BoundedSemaphore(max_connections)
+        self._pool_lock = threading.Lock()
+        self._idle: list[Any] = []
 
-    def _connect(self) -> Any:
-        if self._conn is not None and not self._conn.closed:
-            return self._conn
+    def _open(self) -> Any:
         dsn = os.environ.get(self._source.dsn_env)
         if not dsn or not dsn.strip():
             raise RuntimeError(f"contract-declared {self._source.dsn_env} is unset")
         from omnimarket.projection.postgres_read_database import connect_read_only
 
-        self._conn = connect_read_only(dsn)
-        return self._conn
+        return connect_read_only(dsn)
+
+    @contextlib.contextmanager
+    def _lease(self) -> Iterator[list[Any]]:
+        """Lease one connection; the yielded cell is emptied by the caller to discard it."""
+        if not self._slots.acquire(timeout=self._acquire_timeout_s):
+            raise WorkLedgerReadError(
+                "reader_concurrency_exceeded: every connection of the declared "
+                "consume_concurrency bound is serving a request"
+            )
+        cell: list[Any] = []
+        try:
+            with self._pool_lock:
+                while self._idle:
+                    candidate = self._idle.pop()
+                    if not candidate.closed:
+                        cell.append(candidate)
+                        break
+            if not cell:
+                cell.append(self._open())
+            yield cell
+        finally:
+            if cell:
+                with self._pool_lock:
+                    self._idle.append(cell[0])
+            self._slots.release()
 
     def close(self) -> None:
-        if self._conn is not None:
-            conn, self._conn = self._conn, None
-            conn.close()
+        with self._pool_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            with contextlib.suppress(Exception):
+                conn.close()
 
     def _query(
         self, template: str, params: tuple[object, ...]
@@ -417,16 +579,18 @@ class PostgresWorkLedgerQueryReader:
                 *self._source.latest_relation.split(".", 1)
             )
         query = pgsql.SQL(template).format(**names)
-        try:
-            with self._connect().cursor() as cursor:
-                cursor.execute(query, params)
-                return list(cursor.fetchall())
-        except Exception as exc:
-            with contextlib.suppress(Exception):
-                self.close()
-            raise WorkLedgerReadError(
-                format_database_error(exc, self._source)
-            ) from None
+        with self._lease() as cell:
+            try:
+                with cell[0].cursor() as cursor:
+                    cursor.execute(query, params)
+                    return list(cursor.fetchall())
+            except Exception as exc:
+                broken = cell.pop()
+                with contextlib.suppress(Exception):
+                    broken.close()
+                raise WorkLedgerReadError(
+                    format_database_error(exc, self._source)
+                ) from None
 
     @staticmethod
     def _records(rows: list[tuple[Any, ...]]) -> tuple[ModelWorkLedgerRowRecord, ...]:
@@ -498,13 +662,76 @@ class PostgresWorkLedgerQueryReader:
             )
         )
 
+    @staticmethod
+    def _narrow_clauses(
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+    ) -> tuple[str, list[object]]:
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        if kinds:
+            clauses.append("row_type = ANY(%s)")
+            params.append(list(kinds))
+        for text in contains:
+            clauses.append("strpos(raw_row, %s) > 0")
+            params.append(text)
+        if term:
+            clauses.append("position(lower(%s) in lower(raw_row)) > 0")
+            params.append(term)
+        return " AND ".join(clauses), params
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` narrowed rows of the window, oldest first: the store cuts the tail (OMN-27462)."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            "SELECT * FROM (SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at "
+            f"FROM {{relation}} WHERE {where} "
+            "ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            (*params, limit),
+        )
+        return self._records(rows)
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int:
+        """The narrowed window's row count, read no further than ``stop`` rows."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            f"SELECT count(*) FROM (SELECT 1 FROM {{relation}} WHERE {where} LIMIT %s) bounded",
+            (*params, stop),
+        )
+        return int(rows[0][0])
+
     def read_rows_matching(
         self,
         *,
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The window's rows narrowed by row type and a text match, in the store."""
@@ -524,7 +751,7 @@ class PostgresWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The narrowed window's rows projected at or after ``after``: the rows a held read lacks."""
@@ -544,30 +771,16 @@ class PostgresWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
-        clauses = ["row_ts <= %s"]
-        params: list[object] = [until]
-        if since is not None:
-            clauses.insert(0, "row_ts >= %s")
-            params.insert(0, since)
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
         if after is not None:
-            clauses.append("projected_at >= %s")
+            where += " AND projected_at >= %s"
             params.append(after)
-        if kinds:
-            clauses.append("row_type = ANY(%s)")
-            params.append(list(kinds))
-        if contains:
-            clauses.append("strpos(raw_row, %s) > 0")
-            params.append(contains)
-        if term:
-            clauses.append("position(lower(%s) in lower(raw_row)) > 0")
-            params.append(term)
         rows = self._query(
-            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE "
-            + " AND ".join(clauses)
-            + " ORDER BY row_ts, projected_at, row_id",
+            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at "
+            f"FROM {{relation}} WHERE {where} ORDER BY row_ts, projected_at, row_id",
             tuple(params),
         )
         return self._records(rows)
@@ -627,6 +840,17 @@ class PostgresWorkLedgerQueryReader:
                 ingested_at,
                 provisional,
             ) in rows
+        )
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        rows = self._query(_LATE_WRITERS_SQL, (since, until, over_seconds))
+        return tuple(
+            ModelWorkLedgerLateWriter(
+                writer=writer, rows=count, max_delay_seconds=float(delay)
+            )
+            for writer, count, delay in rows
         )
 
     def read_parity_receipts(

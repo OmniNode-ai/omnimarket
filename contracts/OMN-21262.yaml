@@ -11,6 +11,8 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: `onex setup` prints the notice before the model questions, in both interactive and unattended runs -- falsifier: an `onex setup` test asserting the notice line precedes the first model prompt'
+  - id: AC2
+    statement: 'AC2: the notice ships only in an onex release that includes the returned_to_caller end-of-ladder outcome -- falsifier: at the release tag that carries the notice, `uv run pytest tests/unit/delegation/test_omn21264_returned_to_caller.py tests/unit/delegation/test_end_of_ladder.py -q` in omnimarket fails, or `git merge-base --is-ancestor 8333e5c1 <that tag>` exits non-zero.'
 evidence_requirements:
 - kind: tests
   description: "the onex setup notice tests and the existing setup tests"
@@ -28,6 +30,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_setup_notice_omn21262.py -q --no-cov
+    cwd: .
+- id: dod-omn21262-ac2
+  description: "The release that carries the notice also carries the returned_to_caller end-of-ladder outcome: test_onex_setup_notice_promises_omn21262.py takes each promise in the notice (the task goes back to Claude Code, shows no savings, attempts are still billed) and runs the code that keeps it, and the notice test and the two end-of-ladder test files pass with it at the checked-out revision. The new tests fail when the notice drops a promise, when a returned run loses its spend in metering, or when a ladder that runs out ends with any cause but returned_to_caller."
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_setup_notice_promises_omn21262.py tests/unit/nodes/node_onex_setup_effect/test_onex_setup_notice_omn21262.py tests/unit/delegation/test_omn21264_returned_to_caller.py tests/unit/delegation/test_end_of_ladder.py -q --no-cov
     cwd: .
 - id: dod-omn21262-integration-proof
   description: Run this pull request's own onex setup tests, the notice tests included, on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.

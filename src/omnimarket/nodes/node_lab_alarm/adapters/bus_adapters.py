@@ -36,16 +36,19 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelWorkflowRunsResult,
 )
-from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     EnumWorkLedgerQueryKind,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
-from omnimarket.nodes.node_lab_alarm.overlay import ModelDelegationChainCanarySettings
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelDelegationChainCanarySettings,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     CanaryRunsUnreadableError,
     ProjectionUnreadableError,
@@ -128,8 +131,8 @@ def _result_body(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     raise ProjectionUnreadableError("the terminal event carries no query result")
 
 
-class BusProjectionNewest:
-    """The projection's newest row_ts at or after ``since``, asked of the work-ledger query node over the bus."""
+class BusQueryCaller:
+    """One typed bus call to a node: the work-ledger query node unless ``topics`` names another node's."""
 
     def __init__(
         self,
@@ -137,41 +140,15 @@ class BusProjectionNewest:
         timeout_seconds: float,
         *,
         call: Callable[[BaseModel, uuid.UUID], ModelScmTerminal] | None = None,
+        topics: Callable[[], ModelScmTopics] = work_ledger_query_topics,
     ) -> None:
+        self._topics = topics
         self._lane = lane
         self._timeout = timeout_seconds
         self._call = call or self._bus_call
 
-    def newest(self, since: datetime) -> datetime | None:
-        correlation_id = uuid.uuid4()
-        request = ModelWorkLedgerQueryRequest(
-            correlation_id=correlation_id,
-            query=EnumWorkLedgerQueryKind.ROWS,
-            since=since,
-            page_size=1,
-            lines_only=True,
-        )
-        terminal = self._call(request, correlation_id)
-        if terminal.failed or terminal.payload.get("status") == "failed":
-            raise ProjectionUnreadableError(
-                f"the query node refused: {terminal.payload.get('error', 'no reason given')}"
-            )
-        try:
-            result = ModelWorkLedgerQueryResult.model_validate(
-                _result_body(terminal.payload)
-            )
-        except ValidationError as exc:
-            raise ProjectionUnreadableError(
-                "the query node's answer is not a query result"
-            ) from exc
-        if result.error:
-            raise ProjectionUnreadableError(f"the query node answered: {result.error}")
-        if result.freshness is None or result.freshness.newest_row_ts is None:
-            return None
-        return result.freshness.newest_row_ts
-
     def ask(self, request: BaseModel, correlation_id: uuid.UUID) -> ModelScmTerminal:
-        """One typed bus call to the work-ledger query node; the default ``call`` of ProjectionLedgerReader."""
+        """One typed bus call to the node of ``topics``; the default ``call`` of ProjectionLedgerReader."""
         return self._call(request, correlation_id)
 
     def _bus_call(
@@ -204,7 +181,7 @@ class BusProjectionNewest:
         async def run() -> ModelScmTerminal:
             async with opener(**dict(zip(names, values, strict=True))) as bus:
                 return await ScmBusCaller(bus).call_topics(
-                    topics=work_ledger_query_topics(),
+                    topics=self._topics(),
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=self._timeout,
@@ -220,6 +197,57 @@ class BusProjectionNewest:
             ) from exc
         except (LabRunBusError, InfraConnectionError) as exc:
             raise ProjectionUnreadableError(f"bus lane {self._lane!r}: {exc}") from exc
+
+
+class BusProjectionNewest(BusQueryCaller):
+    """The projection's newest row_ts at or after ``since``, asked of the work-ledger query node over the bus."""
+
+    def newest(self, since: datetime) -> datetime | None:
+        correlation_id = uuid.uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.ROWS,
+            since=since,
+            page_size=1,
+            lines_only=True,
+        )
+        result = self._answer(request, correlation_id)
+        if result.freshness is None or result.freshness.newest_row_ts is None:
+            return None
+        return result.freshness.newest_row_ts
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        correlation_id = uuid.uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.LATE_ROWS,
+            since=since,
+            stored_delay_over_seconds=over_seconds,
+        )
+        return self._answer(request, correlation_id).late_writers
+
+    def _answer(
+        self, request: ModelWorkLedgerQueryRequest, correlation_id: uuid.UUID
+    ) -> ModelWorkLedgerQueryResult:
+        """The query node's answer; a refusal or an unreadable answer is never an empty one."""
+        terminal = self._call(request, correlation_id)
+        if terminal.failed or terminal.payload.get("status") == "failed":
+            raise ProjectionUnreadableError(
+                f"the query node refused: {terminal.payload.get('error', 'no reason given')}"
+            )
+        try:
+            result = ModelWorkLedgerQueryResult.model_validate(
+                _result_body(terminal.payload)
+            )
+        except ValidationError as exc:
+            raise ProjectionUnreadableError(
+                "the query node's answer is not a query result"
+            ) from exc
+        if result.error:
+            raise ProjectionUnreadableError(f"the query node answered: {result.error}")
+        return result
 
 
 __all__ = [

@@ -1,0 +1,4 @@
+time="2026-12-23T16:02:35-05:00" level=info msg="COMPACT deleted 911 rows from 1000 revisions in 527.411863ms - compacted to 9367702/12304311"
+time="2026-12-23T16:02:35-05:00" level=info msg="COMPACT deleted 926 rows from 1000 revisions in 377.904606ms - compacted to 9368702/12304311"
+time="2026-12-23T16:02:35-05:00" level=info msg="COMPACT deleted 1127 rows from 1000 revisions in 208.058492ms - compacted to 9369702/12304311"
+time="2026-12-23T16:12:39-05:00" level=info msg="COMPACT deleted 1077 rows from 1000 revisions in 159.46626ms - compacted to 10385702/12306618"

@@ -170,11 +170,18 @@ runtime:
   evidence_file: last-run.json
   source:
     relpath: .claude_scratch/factory-floor/factory-floor.json
-  process_health_relpath: .onex_state/process-health/process-health.json
+  # Registry-local fixtures use this location only when neither writer setting
+  # is present. A configured but unreadable output must stay unread.
+  process_health_relpath: &health_path .onex_state/process-health/process-health.json
   # The floor needs daily values and summaries; only the detailed report needs
   # hundreds of thousands of range observations. Preserve those in a gzip file,
   # published before the small summary. The report reader's 8 MiB bound stays.
   process_health_payload:
+    # Mirrors node_process_health_effect.runtime_io.output for all three readers.
+    output_env: ONEX_PROCESS_HEALTH_OUTPUT
+    state_dir_env: ONEX_STATE_DIR
+    state_relpath: process-health/process-health.json
+    registry_relpath: *health_path
     max_source_bytes: 268435456
     max_summary_bytes: 8388608
     detail_file: process-health-detail.json.gz
@@ -229,7 +236,7 @@ runtime:
     kind: module
     required: false
     module: omnimarket.nodes.node_process_health_effect.runtime_process_health
-    fresh_relpath: .onex_state/process-health/process-health.json
+    fresh_relpath: *health_path
     fresh_seconds: 900
   - name: runner_fleet
     concurrent: true
@@ -602,7 +609,7 @@ runtime:
       data:
       - name: Process-health series
         remote: process-health.json
-        relpath: .onex_state/process-health/process-health.json
+        relpath: *health_path
         as_of_key: generated_at
         publish: false
         projection: process_health_summary

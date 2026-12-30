@@ -4,20 +4,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from datetime import datetime
 from typing import Protocol
 
 from pydantic import SecretStr
 
+from omnimarket.handlers.adapter_drift_state_file import DriftStateUnreadableError
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftState,
     ModelLiveLanes,
     ModelPlaceOutcome,
+    ModelSilentHostRead,
 )
-
-
-class DriftStateUnreadableError(Exception):
-    """The checker's state file is absent or malformed; the message names the path."""
 
 
 class LiveLanesUnreadableError(Exception):
@@ -34,9 +34,21 @@ class ProtocolDriftOpenItems(Protocol):
         ...
 
 
+class ProtocolSilentHosts(Protocol):
+    def read(self, own_host: str, now: datetime) -> ModelSilentHostRead:
+        """The required hosts, other than ``own_host``, whose heartbeat is stale or missing; a record that cannot
+        be judged is a result with ``unread`` set, never a raise."""
+        ...
+
+
 class ProtocolLiveLanes(Protocol):
-    def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
-        """The live lanes that name any of the cause keys; raises LiveLanesUnreadableError."""
+    def read(
+        self,
+        cause_keys: tuple[str, ...],
+        recorded_lanes: Mapping[str, str] | None = None,
+    ) -> ModelLiveLanes:
+        """The live lanes that name any of the cause keys, and the state of each recorded lane (cause key -> lane
+        name); raises LiveLanesUnreadableError."""
         ...
 
 
@@ -49,16 +61,29 @@ class ProtocolDispatchRecord(Protocol):
 
 
 class ProtocolBriefPreparer(Protocol):
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
         """Complete the task text into a lane brief (the standing rules block, the ticket text and the 3a
         constraints), write it as ``name`` and run the lane-brief check on the written bytes. A check that
-        refused or could not run is a result with ``passed`` false and its reasons, never a silent pass."""
+        refused or could not run is a result with ``passed`` false and its reasons, never a silent pass.
+        ``budget_seconds`` is what the pass has left: no command runs past it, and a brief it cut short is a result
+        with ``deferred`` true (OMN-24239)."""
         ...
 
 
 class ProtocolLaneRunner(Protocol):
     def place(self, argv: tuple[str, ...]) -> ModelPlaceOutcome:
         """Start one lane detached; a refusal is an outcome with started false, never a silent return."""
+        ...
+
+
+class ProtocolParkNotice(Protocol):
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        """Write one message to the orchestrator that the cause is parked, naming ``names``.
+
+        An empty ``reason`` is the missing OPERATOR-CONSENT text; a reopen refused inside the window passes its own.
+        """
         ...
 
 
@@ -77,5 +102,7 @@ __all__ = [
     "ProtocolDriftOpenItems",
     "ProtocolLaneRunner",
     "ProtocolLiveLanes",
+    "ProtocolParkNotice",
+    "ProtocolSilentHosts",
     "ProtocolStoreReader",
 ]

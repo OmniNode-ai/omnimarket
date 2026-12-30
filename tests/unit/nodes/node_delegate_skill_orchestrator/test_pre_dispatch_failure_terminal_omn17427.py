@@ -26,6 +26,7 @@ from omnibase_infra.runtime.service_delegation_dispatch_port import (
     RuntimeDelegationDispatchPort as DeployedRuntimeDispatchPort,
 )
 
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -81,6 +82,9 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
         # incident. The outer consumer must still resolve its execution budget.
         with monkeypatch.context() as fault:
             fault.setattr(Path, "read_text", unreadable)
+            # The outer consumer reads the authority outside the fault and keeps it for the revision (OMN-27598);
+            # the descriptor-exhausted inner runtime reads it fresh, so drop what the outer read kept.
+            load_task_class_authority.cache_clear()
             events = await handler.handle(request)
         for event in events:
             topic = router[type(event).__name__]

@@ -7,10 +7,12 @@ provider. A shipped, reviewed list (``byok_catalog_providers.yaml``, generated f
 models.dev) names each provider whose SDK package is ``@ai-sdk/openai-compatible``
 and whose base URL is a fixed ``https://`` URL. Each one is set up, routed, named
 and priced under its own id. Coding and token plans are offered only with a ruling
-row (``byok_catalog_plan_rulings.yaml``), and this ticket ships none.
+row (``byok_catalog_plan_rulings.yaml``).
 
 Failure modes, each a test below:
-  C1  ``onex models add deepseek`` is refused as an unknown provider.
+  C1  a key saved for a catalogue provider, such as deepseek, has no route.
+      (OMN-27629 AC16: ``onex models add`` no longer offers them; keys saved
+      earlier keep working, so these tests save them below the command.)
   C2  a second catalogue provider's key replaces the first (one shared slot).
   C3  the key is sent to a URL other than the list's (models list or chat).
   C4  an id not on the list resolves to a route (fail-open).
@@ -29,8 +31,7 @@ Failure modes, each a test below:
       "anthropic" across two lines, so the usage named no such provider.
   C13 ``onex models zai`` gave no hint, while ``onex models deepseek`` said
       "Did you mean 'onex models add deepseek'?".
-  C14 a provider the operator names that models.dev does not list (Hopscotch,
-      2026-11-26) cannot be added, routed or picked, or its key goes elsewhere.
+  C14 an old environment re-enables Hopscotch or suggests adding it.
   C15 a row added by hand skips the list's rules (a templated or local URL, a
       plan, an id taken by a declared or listed provider) or carries no source.
 
@@ -41,16 +42,24 @@ Fakes only: the model list and the pinned delegation are stubs; no network.
       key. Checked twice on 2026-11-26, read only and without a key.
   C17 a withheld row names no reason or check, or outlives its provider on
       the models.dev list, so nobody can tell why it is held or when to drop it.
+  C18 a subscription pass is offered with no ruling because neither its id nor
+      its name says "plan" or "coding": ClinePass (``cline-pass``) and DevPass
+      (``llmgateway``), each by its id or by its brand name.
+  C19 the pass check reaches too far: it drops LLM Gateway
+      (``llmgateway-providers``), which shares DevPass's base URL, or a name
+      that only contains the letters ("Compass", "Bypass").
+  C20 the pass check ignores the ruling file, so a pass that gets a ruling row
+      can never be offered.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -70,6 +79,10 @@ from omnimarket.inference.local_byok_credential_adapter import (
     registered_local_byok_providers,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = pytest.mark.unit
 
@@ -170,12 +183,30 @@ def _arrange(
 
 
 def _add(provider: str) -> Any:
+    """Save a catalogue provider's key the way ``onex models add`` stored it.
+
+    OMN-27629 AC16 (operator 2026-12-16): ``onex models add`` offers only the
+    nine /config offers, so a catalogue key is one saved earlier. It is stored
+    here by the same code the command runs after its provider check, so these
+    tests still prove each saved key keeps its own slot and its own URL.
+    """
+    from omnimarket.cli import cli_secret
+
     key = _KEYS.get(provider, f"sk-synthetic-omn26688-{provider}-never-printed")
-    return CliRunner().invoke(
-        models_group,
-        ["add", provider, "--model", "fixture-model-1"],
-        input=f"{key}\n",
-    )
+
+    @click.command()
+    def seed() -> None:
+        cli_secret.add_hosted_key(
+            provider,
+            key,
+            ("fixture-model-1",),
+            None,
+            cli_secret._ask_model,
+            False,
+            False,
+        )
+
+    return CliRunner().invoke(seed, [])
 
 
 # --------------------------------------------------------------------------- C1-C3
@@ -355,7 +386,7 @@ def test_an_id_not_on_the_list_still_has_no_route() -> None:
     ],
 )
 def test_a_coding_or_token_plan_has_no_route_and_is_not_offered(plan_id: str) -> None:
-    """C5: this ticket ships with the rulings file empty, so no plan is offered."""
+    """C5: none of these has a ruling row, so none is offered."""
     from omnimarket.handlers.routing.byok_catalog_providers import (
         load_byok_catalog_providers,
     )
@@ -365,10 +396,11 @@ def test_a_coding_or_token_plan_has_no_route_and_is_not_offered(plan_id: str) ->
     assert plan_id not in customer_provider_catalogue()
 
 
-def test_the_rulings_file_ships_empty() -> None:
-    """C5: each plan needs its own doc ruling and the operator's approval."""
+def test_the_rulings_file_holds_only_the_approved_plan() -> None:
+    """C5: each plan needs its own doc ruling and the operator's approval, so a row
+    added here without one fails. OpenCode Go: YES OMN-26688, 2026-12-28."""
     document = yaml.safe_load(_RULINGS.read_text())
-    assert document["rulings"] == []
+    assert [row["provider"] for row in document["rulings"]] == ["opencode-go"]
 
 
 # --------------------------------------------------------------------------- C6, C9
@@ -756,7 +788,8 @@ _SHOWN_NAMES = (
     "reflection",
     "anthropic",
     "zai",
-    "hopscotch",
+    "opencode",
+    "opencode-go",
     "local",
     "openai_compatible",
 )
@@ -797,43 +830,21 @@ def test_a_bare_zai_is_pointed_at_models_add() -> None:
 
 # --------------------------------------------------------------------------- C14-C15
 
-#: docs.hopscotchlabs.ai/get-started/quickstart (read 2026-11-26): "An OpenAI SDK
-#: base_url" is https://api.hopscotchlabs.ai/v1; keys start ub_live_.
-_HOPSCOTCH = ("hopscotch", "Hopscotch", "https://api.hopscotchlabs.ai/v1")
-_HOPSCOTCH_KEY = "ub_live_synthetic-omn26688-hopscotch-never-printed"
 
-
-@pytest.mark.usefixtures("_hopscotch_turned_on")
-def test_hopscotch_is_added_routed_and_picked_under_its_own_key(
+def test_retired_provider_is_neither_addable_nor_suggested(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """C14."""
-    pid, name, base = _HOPSCOTCH
+    """C14: reject before asking for a key or sending a request."""
+    monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", "1")
     models, delegate = _arrange(monkeypatch, tmp_path)
-    result = CliRunner().invoke(
-        models_group,
-        ["add", pid, "--model", "fixture-model-1"],
-        input=f"{_HOPSCOTCH_KEY}\n",
-    )
-    assert result.exit_code == 0, result.output
-    assert dict(models.calls) == {
-        f"{base}/models": dict(models.calls)[f"{base}/models"]
-    }
-    assert _HOPSCOTCH_KEY in dict(models.calls)[f"{base}/models"]
-    assert delegate.pins == [f"byok-{pid}"]
-    store = LocalByokCredentialStore()
-    assert asyncio.run(store.get_secret(f"llm.{pid}.api_key")) == _HOPSCOTCH_KEY
-    row = resolve_byok_provider_backend(pid)
-    assert row is not None
-    assert row.endpoint_url == f"{base}/chat/completions"
-    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
-    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-        setup_provider_traits,
-    )
-
-    assert MODEL_LABELS.get(pid) == name
-    picked = {p.provider: p.label for p in setup_provider_traits().picker_providers()}
-    assert picked.get(pid) == name
+    result = CliRunner().invoke(models_group, ["add", "hopscotch"])
+    assert result.exit_code == 2
+    assert "is not a provider onex can add" in result.output
+    assert not models.calls
+    assert not delegate.pins
+    bare = CliRunner().invoke(models_group, ["hopscotch"])
+    assert bare.exit_code == 2
+    assert "models add hopscotch" not in bare.output
 
 
 def test_every_added_row_keeps_the_lists_rules_and_names_its_source() -> None:
@@ -856,7 +867,7 @@ def test_every_added_row_keeps_the_lists_rules_and_names_its_source() -> None:
         "openai_compatible",
     }
     rows = raw["providers"]
-    assert {row["id"] for row in rows} >= {"hopscotch"}
+    assert "hopscotch" not in {row["id"] for row in rows}
     for row in rows:
         assert set(row) == {"id", "name", "api", "doc", "source", "read_on"}, row
         assert m._fixed_https_base(row["api"]) == row["api"], row
@@ -914,28 +925,136 @@ def test_every_withheld_row_says_why_and_is_still_listed() -> None:
     assert held == set(_DEAD)
 
 
-@pytest.fixture
-def _hopscotch_turned_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Hopscotch's feature flag on for one test, every catalog read afresh (OMN-26688)."""
-    from omnimarket.handlers.routing import (
-        byok_catalog_providers,
-        byok_provider_backends,
-    )
-    from omnimarket.nodes.node_onex_setup_effect.models import (
-        model_setup_provider_traits,
+# --------------------------------------------------------------------------- C18-C20
+
+#: Read from the shipped list and models.dev (copy of 2026-12-02): DevPass and LLM
+#: Gateway share one base URL, so only the name can tell the pass from the gateway.
+_UNRULED_PASSES = {"cline-pass": "ClinePass", "llmgateway": "DevPass (LLM Gateway)"}
+_GATEWAY = ("llmgateway-providers", "LLM Gateway", "https://api.llmgateway.io/v1")
+
+
+def _row(name: str, api: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "npm": "@ai-sdk/openai-compatible",
+        "api": api,
+        "doc": "https://docs.example.org",
+        "models": {"m": {}},
+    }
+
+
+_PASS_DOC = {
+    "cline-pass": _row("ClinePass", "https://api.cline.bot/api/v1"),
+    "llmgateway": _row("DevPass (LLM Gateway)", _GATEWAY[2]),
+    _GATEWAY[0]: _row(_GATEWAY[1], _GATEWAY[2]),
+    "compass-ai": _row("Compass AI", "https://api.compass.example/v1"),
+    "bypass-labs": _row("Bypass Labs", "https://api.bypass.example/v1"),
+}
+
+
+def test_the_generator_drops_an_unruled_pass_by_id_and_by_brand_name() -> None:
+    """C18, C19: the pass is caught by its id (cline-pass) and by its brand name
+    alone (DevPass on id llmgateway); the gateway on the same URL and names that
+    only contain the letters stay."""
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        select_catalog_providers,
     )
 
-    caches = (
-        byok_catalog_providers.load_byok_catalog_added_providers,
-        byok_catalog_providers.load_byok_catalog_providers,
-        byok_provider_backends.load_byok_provider_catalog,
-        byok_provider_backends.load_byok_plan_catalog,
-        model_setup_provider_traits._listed_picker,
+    kept = select_catalog_providers(
+        _PASS_DOC, declared_ids=frozenset(), declared_hosts=frozenset(), rulings=()
     )
-    monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", "1")
-    for cache in caches:
-        cache.cache_clear()
-    yield
-    monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH")
-    for cache in caches:
-        cache.cache_clear()
+    assert [p.id for p in kept] == ["bypass-labs", "compass-ai", _GATEWAY[0]]
+
+
+@pytest.mark.parametrize(
+    ("pid", "name"),
+    [
+        ("cline-pass", "Cline"),
+        ("cline", "ClinePass"),
+        ("llmgateway", "Some Other Label"),
+        ("some-gateway", "DevPass (LLM Gateway)"),
+    ],
+)
+def test_a_pass_is_caught_by_its_id_alone_and_by_its_name_alone(
+    pid: str, name: str
+) -> None:
+    """C18: models.dev may relabel a pass or move it to another id."""
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        select_catalog_providers,
+    )
+
+    kept = select_catalog_providers(
+        {pid: _row(name, "https://api.pass.example/v1")},
+        declared_ids=frozenset(),
+        declared_hosts=frozenset(),
+        rulings=(),
+    )
+    assert kept == ()
+
+
+def test_a_pass_with_a_ruling_row_is_kept() -> None:
+    """C20: the ruling file still lets a pass through, one row at a time."""
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        ModelByokCatalogPlanRuling,
+        select_catalog_providers,
+    )
+
+    ruling = ModelByokCatalogPlanRuling(
+        provider="llmgateway",
+        doc_url="https://docs.example.org/terms",
+        quote="API keys may be used in third-party tools.",
+        read_on="2026-12-12",
+    )
+    kept = select_catalog_providers(
+        _PASS_DOC,
+        declared_ids=frozenset(),
+        declared_hosts=frozenset(),
+        rulings=(ruling,),
+    )
+    assert [p.id for p in kept] == [
+        "bypass-labs",
+        "compass-ai",
+        "llmgateway",
+        _GATEWAY[0],
+    ]
+
+
+def test_the_shipped_passes_are_offered_nowhere_and_the_gateway_still_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """C18, C19 on the real path: the shipped list, the Config picker, the route,
+    the customer catalogue and ``onex models add``. The gateway sharing DevPass's
+    URL is the positive control, so a None below is not a broken lookup."""
+    from omnimarket.handlers.routing import byok_catalog_providers as m
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+        setup_provider_traits,
+    )
+
+    generated = m.load_generated_catalog_providers()
+    picked = {p.provider: p for p in setup_provider_traits().picker_providers()}
+    catalogue = customer_provider_catalogue()
+    gateway, label, base = _GATEWAY
+
+    assert generated[gateway].api == base
+    assert picked[gateway].label == label
+    assert gateway in catalogue
+    route = resolve_byok_provider_backend(gateway)
+    assert route is not None
+    assert route.endpoint_url == f"{base}/chat/completions"
+
+    for pid, name in _UNRULED_PASSES.items():
+        assert pid not in picked, pid
+        assert resolve_byok_provider_backend(pid) is None, pid
+        assert pid not in catalogue, pid
+        assert pid not in generated, pid
+        assert m._is_plan(pid, name), pid
+
+    models, _ = _arrange(monkeypatch, tmp_path)
+    store = LocalByokCredentialStore()
+    for pid in _UNRULED_PASSES:
+        result = _add(pid)
+        assert result.exit_code != 0, (pid, result.output)
+        assert asyncio.run(store.get_secret(f"llm.{pid}.api_key")) is None, pid
+    assert models.calls == []  # no key left this machine for a pass
+    assert _add(gateway).exit_code == 0
+    assert {url for url, _ in models.calls} == {f"{base}/models"}

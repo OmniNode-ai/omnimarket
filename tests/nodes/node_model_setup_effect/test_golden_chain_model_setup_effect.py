@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -216,16 +217,28 @@ class TestAdd:
         result = _run(["add", "ollama"])
 
         assert result.exit_code != 0
-        assert "'ollama' is not a provider onex offers" in result.output
-        assert "ollama" not in _run(["add", "--help"]).output.lower()
+        # Amended 2026-12-23 (OMN-26620 AC193): the word adds the Ollama server of this
+        # computer as a Local Provider, and in this test none answers.
+        assert "Ollama does not answer on this computer." in result.output
+        assert "Nothing was saved." in result.output
+        # OMN-27629 AC16: the help names Ollama only as an example Local Provider
+        # address; it is never in the list of providers.
+        said = " ".join(_run(["add", "--help"]).output.split())
+        providers = re.search(r"PROVIDER is ([a-z_, -]+? or openai_compatible):", said)
+        assert providers is not None, said
+        assert "ollama" not in providers.group(1)
         assert fake.pins == []
 
     def test_a_local_model_without_its_url_says_how_to_add_any_server(self) -> None:
         result = _run(["add", "local"])
 
         assert result.exit_code != 0
-        assert "onex models add local --url <endpoint url>" in result.output
-        assert "ollama" not in result.output.lower()
+        assert "onex models add local --url <address>" in result.output
+        # Amended 2026-12-23 (OMN-26620 AC190): the servers known to run on this computer
+        # are looked for first, and in this test none answers.
+        assert "onex looked for Ollama, LM Studio, llama.cpp and vLLM" in " ".join(
+            result.output.split()
+        )
 
 
 class TestNoOllamaProvider:
@@ -243,7 +256,9 @@ class TestNoOllamaProvider:
         _fake(monkeypatch, tmp_path)
         lines = _run(["list"]).output.splitlines()
 
-        assert f"{_label('local')} not set up" in lines
+        # OMN-26620 AC189 (2026-12-23): a run uses this entry, so the list shows it,
+        # as a model of Local Provider; still no provider named after Ollama.
+        assert any(line.startswith(f"{_label('local')} set up") for line in lines)
         assert not any("ollama" in line.lower() for line in lines)
 
 
@@ -255,9 +270,13 @@ class TestListTestRemove:
         _run(["add", "openai"], stdin=f"{_OPENAI_KEY}\n")
         result = _run(["list"])
 
-        lines = result.output.splitlines()
-        # OMN-23413: the TUI's /config order, then the CLI-only providers; one
-        # Local Model row and no Ollama row of its own.
+        # The list's own stdout: a daemon thread another test left behind (the pool
+        # snapshot's step reader) can write its trace line to the stderr this runner
+        # captures, and result.output interleaves both streams.
+        lines = result.stdout.splitlines()
+        # OMN-23413: the TUI's /config order; no Ollama row of its own.
+        # OMN-27629 (YES PROVIDERS-10-A): the ten /config offers, each once: one
+        # Local Provider row, then OpenAI-compatible as its own provider.
         assert lines == [
             f"{_label('gemini')} not set up",
             lines[1],
@@ -265,6 +284,8 @@ class TestListTestRemove:
             f"{_label('reflection')} not set up",
             f"{_label('anthropic')} not set up",
             f"{_label('glm')} not set up",
+            f"{_label('opencode')} not set up",
+            f"{_label('opencode-go')} not set up",
             f"{_label('local')} not set up",
             f"{_label('openai_compatible')} not set up",
         ]
@@ -336,6 +357,8 @@ def test_list_json_is_one_object_per_provider(
         "reflection",
         "anthropic",
         "glm",
+        "opencode",
+        "opencode-go",
         "local",
         "openai_compatible",
     ]

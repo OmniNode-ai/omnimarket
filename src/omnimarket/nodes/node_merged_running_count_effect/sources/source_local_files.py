@@ -8,6 +8,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -96,9 +97,14 @@ class SourceLocalFiles:
         self._provenance = provenance
         self._provenance_cause = provenance_cause
 
+    @cached_property
+    def _window(self) -> tuple[str, ...]:
+        """Adoptions and active lanes share one ledger window, scoped to this run."""
+        return tuple(self._ledger_rows())
+
     def _ledger_lines(self) -> Iterator[str]:
         """The reader node's rows for the window, in time order, one line at a time."""
-        for row in self._ledger_rows():
+        for row in self._window:
             for line in row.splitlines():
                 # A roll leaves an HTML comment and a blockquote header that quote the heading it
                 # rolled (a CLAIM with its host cell, whole); neither is a row.
@@ -106,6 +112,11 @@ class SourceLocalFiles:
                     yield line
 
     def read_prs(self) -> tuple[ModelMrcPr, ...]:
+        return self._prs
+
+    @cached_property
+    def _prs(self) -> tuple[ModelMrcPr, ...]:
+        """Compare deployment history to the same merges used by the count."""
         state: dict[str, Any] = json.loads(
             self._watcher_state.read_text(encoding="utf-8")
         )

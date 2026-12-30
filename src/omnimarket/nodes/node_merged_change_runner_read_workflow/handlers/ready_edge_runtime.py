@@ -8,35 +8,29 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from temporalio import activity
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
-)
+from omnimarket.handlers.lab_rollout_decision import parse_build_tag
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
     ModelLabAlarmDeliveryRequest,
 )
-from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
 from omnimarket.models.temporal_run_bounds import DEFAULT_EXECUTION_TIMEOUT
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts import (
-    RuntimeProbeSource,
-)
-from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
-    ModelProbeSettings,
+    Runner,
+    run_process,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
     load_overlay as load_dev_deploy_overlay,
@@ -44,12 +38,6 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import load_overlay
 from omnimarket.nodes.node_lab_alarm_deliver_effect.runtime_lab_alarm_deliver import (
     build_handler as build_delivery_handler,
-)
-from omnimarket.nodes.node_merged_change_reading_effect.runtime_merged_change_reading import (
-    load_log_labels,
-)
-from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_log import (
-    SourceRuntimeFacts,
 )
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge import (
     HandlerRunnerReadReadyEdge,
@@ -74,69 +62,59 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runne
 logger = logging.getLogger(__name__)
 
 
-def _ready_status(url: str, timeout_seconds: int) -> int:
-    """The HTTP status of the runtime's own readiness answer; a 503 is an answer, not a failed read."""
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("the declared ready URL is not an http URL")
-    try:
-        with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
-            status: int = response.status
-            return status
-    except urllib.error.HTTPError as exc:
-        return exc.code
+def _owned_by(pod: Mapping[str, Any], deployment: str) -> bool:
+    """A pod of the deployment: its ReplicaSet owner is named ``<deployment>-<hash>``.
 
-
-def _ready_url(probe: ModelProbeSettings, ready_path: str) -> str:
-    """The runtime's readiness URL: the host the dev deploy overlay's health probe names, at the contract's ready path."""
-    declared = urllib.parse.urlsplit(probe.health_url)
-    if declared.scheme not in {"http", "https"} or not declared.netloc:
-        raise ValueError("the declared runtime health URL is not an http URL")
-    return urllib.parse.urlunsplit(
-        (declared.scheme, declared.netloc, ready_path, "", "")
-    )
+    The hash holds no dash, so a sibling deployment such as ``<deployment>-effects`` is not matched.
+    """
+    pattern = re.compile(rf"^{re.escape(deployment)}-[a-z0-9]+$")
+    owners = pod.get("metadata", {}).get("ownerReferences") or []
+    return any(pattern.match(str(owner.get("name", ""))) for owner in owners)
 
 
 def read_dev_runtime(
-    settings: ModelRunnerReadReadySettings, environ: Mapping[str, str]
+    settings: ModelRunnerReadReadySettings,
+    environ: Mapping[str, str],
+    run: Runner = run_process,
 ) -> ModelRuntimeReadySnapshot:
-    """Read the runtime's own /ready and its build provenance within one container boot.
+    """Read the dev runtime's boot, readiness and build time from the Kubernetes dev deployment.
 
-    The runtime host reads go through the effect nodes that own them: the reading effect's runtime
-    facts source reads the container start, the dev deploy reading effect's probe source reads the
-    build provenance, and the runtime's address comes from that effect's declared overlay.
+    One read-only ``kubectl get pods -n <namespace> -o json`` through the dev deploy overlay's
+    read-only kubectl command (modelled on ``OnexDevDeploySource``). The newest pod the deployment
+    owns supplies all three facts: its start time is the boot, its Ready condition is readiness, and
+    the image tag's build stamp is the build time. No ssh or docker read is made.
     """
-    host_reads = load_structured_overlay(
-        settings.host_reads_overlay_id,
-        ModelRuntimeHostReadOverlay,
-        environ,
-        file_env=settings.host_reads_file_env,
+    agent = load_dev_deploy_overlay(environ).deploy_agent
+    if not (agent.kubectl_command and agent.namespace and agent.deployment):
+        raise ValueError("the overlay names no namespace reader")
+    done = run(
+        [*agent.kubectl_command, "-n", agent.namespace, "get", "pods", "-o", "json"],
+        None,
+        agent.timeout_seconds,
     )
-    probe = load_dev_deploy_overlay(environ).probe
-    ready_url = _ready_url(probe, settings.ready_path)
-    facts = SourceRuntimeFacts(
-        overlay=host_reads,
-        labels=load_log_labels(),
-        unit_hosts=(),
-        environ=environ,
+    if done.returncode:
+        raise ValueError(f"kubectl exited {done.returncode}")
+    pods = [
+        pod
+        for pod in json.loads(done.stdout.decode()).get("items", [])
+        if _owned_by(pod, agent.deployment) and pod.get("status", {}).get("startTime")
+    ]
+    if not pods:
+        raise ValueError("the dev deployment has no pod")
+    newest = max(
+        pods, key=lambda pod: datetime.fromisoformat(pod["status"]["startTime"])
     )
-    provenance = RuntimeProbeSource(probe, environ)
-    started_at = facts.build_started_at()
-    status = _ready_status(ready_url, settings.probe_timeout_seconds)
-    if status not in {200, 503}:
-        raise ValueError("dev /ready returned an unexpected status")
-    build = provenance.build_record()
-    # The same container must have supplied the start and the provenance; a boot between the
-    # reads leaves the sample unread rather than mixing two boots.
-    if facts.build_started_at() != started_at:
-        raise ValueError("the dev runtime restarted during the probe")
-    # Old or incomplete provenance is unread; using the container start as the
-    # build time would exclude merges that landed between that build and boot.
-    if not isinstance(build.get("build_time"), str):
-        raise ValueError("the dev runtime's provenance has no build time")
+    image = newest["spec"]["containers"][0]["image"]
+    parsed = parse_build_tag(image.rsplit(":", 1)[1] if ":" in image else image)
+    if parsed is None:
+        raise ValueError("the dev runtime's image tag has no build time")
+    conditions = newest["status"].get("conditions") or []
     return ModelRuntimeReadySnapshot(
-        started_at=started_at,
-        built_at=datetime.fromisoformat(build["build_time"]),
-        ready=status == 200,
+        started_at=datetime.fromisoformat(newest["status"]["startTime"]),
+        built_at=parsed[0],
+        ready=any(
+            c.get("type") == "Ready" and c.get("status") == "True" for c in conditions
+        ),
     )
 
 
@@ -231,6 +209,7 @@ class ReadyEdgeActivities:
             else None
         )
         snapshot = None
+        unread_error = None
         try:
             snapshot = await asyncio.to_thread(
                 read_dev_runtime, self._settings, os.environ
@@ -240,13 +219,17 @@ class ReadyEdgeActivities:
             OSError,
             subprocess.SubprocessError,
             ValueError,
+            KeyError,
+            IndexError,
         ) as exc:
-            logger.warning(
-                "Dev runtime readiness sample unread: %s", type(exc).__name__
-            )
+            unread_error = type(exc).__name__
+            logger.warning("Dev runtime readiness sample unread: %s", unread_error)
         result = await self._handler.handle(
             ModelRunnerReadReadyRequest(
-                state=state, snapshot=snapshot, now=datetime.now(UTC)
+                state=state,
+                snapshot=snapshot,
+                now=datetime.now(UTC),
+                unread_error=unread_error,
             )
         )
         return result.model_dump_json()

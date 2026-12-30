@@ -23,6 +23,7 @@ import pytest
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+from omnimarket.handlers.bus_binding import recovery
 from omnimarket.handlers.bus_binding import select as select_module
 from omnimarket.nodes.node_red_main_alarm_effect import ports as ports_module
 from omnimarket.nodes.node_red_main_alarm_effect.models import (
@@ -179,7 +180,8 @@ async def test_a_binding_that_stays_degraded_names_its_reason_and_the_attempts(
     assert message.startswith("alarm bus binding is degraded")
     assert "fixture broker refused the login" in message
     assert "attempts=2" in message
-    assert len(calls) == 2
+    # Each of the 2 outer opens reads the durable bus health_read_attempts times (OMN-27122).
+    assert len(calls) == 2 * recovery.health_read_policy().attempts
 
 
 def test_the_recorded_reading_is_the_one_the_cause_was_drawn_from() -> None:

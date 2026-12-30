@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# The model the Track A agent runs on (OMN-28349). app/agent.py reads it here and holds no default.
+models:
+  track_a:
+    model_id: gemini-flash-latest

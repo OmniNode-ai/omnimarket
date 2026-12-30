@@ -4,11 +4,11 @@
 
 from __future__ import annotations
 
+from omnimarket.models.work_progress_ledger.model_ledger_row import (
+    ModelLedgerRow,
+)
 from omnimarket.nodes.node_work_progress_alert_effect.models.enum_work_progress_outcome import (
     EnumWorkProgressOutcome,
-)
-from omnimarket.nodes.node_work_progress_alert_effect.models.model_ledger_row import (
-    ModelLedgerRow,
 )
 from omnimarket.nodes.node_work_progress_alert_effect.models.model_work_progress_alert_settings import (
     ModelIgnoreList,

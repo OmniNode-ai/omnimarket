@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Tenant Fold Effect (OMN-27910)
+#
+# The cloud end of a runtime's delegation terminals. node_delegation_cloud_forward_effect posts a runtime's
+# delegation-completed and delegation-failed events to the batch ingest door, which writes each on
+# tenant-<slug>.<topic> and stamps it with the verified tenant. This node, in its own cloud Deployment, consumes every
+# tenant's wire topic of those two terminals by pattern (the hook ledger writer's shape, OMN-17427), takes the tenant
+# from the door's stamp, refuses a record whose own stamps name another tenant, writes the stamped tenant into the
+# envelope and the payload, and publishes the record on the canonical topic, which node_projection_delegation reads.
+# It is not a contract of the shared runtime kernel: the kernel dispatches bare canonical topics, and these are
+# tenant wire topics, so no event_bus subscription is declared and the kernel wires nothing of it.
+name: node_delegation_tenant_fold_effect
+contract_name: node_delegation_tenant_fold_effect
+node_name: node_delegation_tenant_fold_effect
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Folds each tenant's delegation terminals from the door's tenant wire topics onto the canonical delegation terminal
+  topics under the tenant the door verified, so the cloud delegation projection holds a customer runtime's runs under
+  that customer's tenant. A record with no door stamp, a stamp that disagrees with its wire topic, or its own tenant
+  stamp naming another tenant is refused by name onto the refused topic and never folded.
+runtime_dispatch:
+  external_trigger: Its own cloud Deployment starts it as a long-running consumer of the tenant wire topics; nothing on the bus starts it.
+  on_demand:
+    command: python -m omnimarket.nodes.node_delegation_tenant_fold_effect.runtime_delegation_tenant_fold
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 30000
+  runtime_profiles: [effects]
+  side_effects: [kafka-read, kafka-write]
+input_model:
+  name: ModelTenantWireRecord
+  module: omnimarket.nodes.node_delegation_tenant_fold_effect.models.model_delegation_tenant_fold
+  description: "One record as the door wrote it: its tenant wire topic, key, value and headers."
+output_model:
+  name: ModelTenantFoldOutcome
+  module: omnimarket.nodes.node_delegation_tenant_fold_effect.models.model_delegation_tenant_fold
+  description: "Folded onto the canonical topic under the verified tenant, or refused with its named reason."
+handler:
+  module: omnimarket.nodes.node_delegation_tenant_fold_effect.handlers.handler_delegation_tenant_fold
+  class: HandlerDelegationTenantFold
+  input_model: omnimarket.nodes.node_delegation_tenant_fold_effect.models.model_delegation_tenant_fold.ModelTenantWireRecord
+config:
+  # The canonical topics whose tenant wire topics the fold consumes, and onto which it publishes.
+  canonical_topics:
+    - "onex.evt.omnibase-infra.delegation-completed.v1"
+    - "onex.evt.omnibase-infra.delegation-failed.v1"
+  # Where a refused record goes, with its reason, so it is readable and never blocks a partition.
+  refused_topic: "onex.evt.omnimarket.delegation-tenant-fold-refused.v1"
+  # The one consumer group of the fold's Deployment; a second replica shares partitions, never re-reads them.
+  consumer_group: "omnimarket-delegation-tenant-fold"
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+    - "aiokafka"
+metadata:
+  description: "Delegation tenant fold effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-27910"

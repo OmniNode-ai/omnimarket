@@ -16,6 +16,10 @@ class EnumAgentMessageRefusal(StrEnum):
     BAD_SINCE = "bad_since"
     BAD_LIMIT = "bad_limit"
     SENDER_MISMATCH = "sender_mismatch"
+    MISSING_TARGET = "missing_target"
+    UNEXPECTED_TARGET = "unexpected_target"
+    UNKNOWN_TARGET = "unknown_target"
+    NOT_ORIGINAL_SENDER = "not_original_sender"
     UNDECLARED_BROKER = "undeclared_broker"
     BROKER_REFUSED = "broker_refused"
     NODE_UNAVAILABLE = "node_unavailable"
@@ -31,6 +35,10 @@ REFUSAL_EXIT_CODES: dict[EnumAgentMessageRefusal, int] = {
     EnumAgentMessageRefusal.BAD_SINCE: 2,
     EnumAgentMessageRefusal.BAD_LIMIT: 2,
     EnumAgentMessageRefusal.SENDER_MISMATCH: 2,
+    EnumAgentMessageRefusal.MISSING_TARGET: 2,
+    EnumAgentMessageRefusal.UNEXPECTED_TARGET: 2,
+    EnumAgentMessageRefusal.UNKNOWN_TARGET: 2,
+    EnumAgentMessageRefusal.NOT_ORIGINAL_SENDER: 2,
     EnumAgentMessageRefusal.UNDECLARED_BROKER: 3,
     EnumAgentMessageRefusal.BROKER_REFUSED: 3,
     EnumAgentMessageRefusal.NODE_UNAVAILABLE: 3,

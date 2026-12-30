@@ -1,0 +1,22 @@
+name: node_mac_step_compute
+version: "0.1.0"
+description: "Open Mac-step judge: from ledger rows, the Mac steps a lab lane refused that no workflow lane has claimed or closed, oldest first, each with a stand-alone lane brief"
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_mac_step_compute: "omnimarket.nodes.node_mac_step_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "mac-step", "workflow-lane", "pure"]
+pack: "operator_tooling"
+display_name: "Mac Step"
+node_role: "compute"

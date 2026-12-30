@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from functools import lru_cache
 from importlib.metadata import entry_points
-from typing import Protocol
-
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from typing import TYPE_CHECKING, Protocol
 
 from omnimarket.models.overlay_store.model_store_backend import ModelStoreBackendSpec
+
+if TYPE_CHECKING:
+    # Annotation only: importing the SPI protocol package costs a read process about a second (OMN-27756).
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 BACKENDS_GROUP = "onex.backends"
 
@@ -52,8 +55,13 @@ def backends_from_entry_points(
     return registry
 
 
+@lru_cache(maxsize=1)
 def load_registered_backends() -> dict[str, ProtocolStoreBackend]:
-    """Every backend registered under ``onex.backends`` that is an overlay-store kind."""
+    """Every backend registered under ``onex.backends`` that is an overlay-store kind.
+
+    The installed packages do not change inside a process, so the entry-point scan runs once (OMN-27598); the
+    stores the backends build still read the settings store's current record on every read.
+    """
     return backends_from_entry_points(
         point
         for point in entry_points(group=BACKENDS_GROUP)

@@ -19,7 +19,11 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
+    HandlerBaselineCompare,
+    ModelBaselineCompareRequest,
+)
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineSnapshot,
     ModelDbRowCountDelta,
@@ -29,10 +33,6 @@ from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
     ModelServiceHealthDelta,
     ModelServiceHealthSnapshot,
     ProbeSnapshotItem,
-)
-from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
-    HandlerBaselineCompare,
-    ModelBaselineCompareRequest,
 )
 
 _T0 = datetime(2026, 6, 1, tzinfo=UTC)
@@ -154,7 +154,7 @@ async def test_baseline_compare_multiparam(
         ModelBaselineCompareRequest(
             baseline_id="pre-deploy",
             probes=[probe_name],
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             baseline_path=str(baseline_path),
             current_snapshot=_snapshot("pre-deploy__current", current_probes),
             dry_run=True,
@@ -175,7 +175,7 @@ async def test_baseline_compare_missing_artifact_is_error(tmp_path: Path) -> Non
     result = await handler.handle(
         ModelBaselineCompareRequest(
             baseline_id="does-not-exist",
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             baseline_path=str(tmp_path / "nope.json"),
             dry_run=True,
         )
@@ -201,7 +201,7 @@ async def test_baseline_compare_writes_delta_artifact(tmp_path: Path) -> None:
         ModelBaselineCompareRequest(
             baseline_id="pre-deploy",
             probes=[BaselineProbeType.GITHUB_PRS],
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             baseline_path=str(baseline_path),
             current_snapshot=_snapshot(
                 "cur", {BaselineProbeType.GITHUB_PRS: [_pr(1), _pr(2)]}

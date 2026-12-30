@@ -13,8 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
 from omnimarket.models.work_ledger_query import (
     POINT_QUERY_KINDS,
     EnumWorkLedgerQueryKind,
@@ -22,6 +20,9 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerRefusal,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 #: Share of the bound a suggested ``limit`` is sized to, so the bounded form
@@ -31,7 +32,7 @@ _SUGGESTION_FILL = 0.8
 
 def load_work_ledger_answer_bound(contract_path: Path) -> ModelWorkLedgerAnswerBound:
     """Load and validate the contract's declared answer bound."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = read_contract(contract_path)
     section = raw.get("work_ledger_query") if isinstance(raw, dict) else None
     bound = section.get("answer_bound") if isinstance(section, dict) else None
     if not isinstance(bound, dict):

@@ -11,6 +11,7 @@ import pytest
 
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.adapters.events_source import (
     SshPostgresDefectEventSource,
+    classify_read_failure,
     parse_rows,
 )
 from tests.nodes.node_delegation_events_defect_scan_effect.defect_scan_run_support import (
@@ -87,7 +88,7 @@ def test_failing_control_an_unset_host_variable_is_a_typed_error_and_runs_nothin
 @pytest.mark.parametrize(
     ("runner", "error"),
     [
-        (FakeRunner(returncode=255), "rows-read-exit-255"),
+        (FakeRunner(returncode=255), "rows-read-ssh-failed-255"),
         (FakeRunner(raises=subprocess.TimeoutExpired("ssh", 30)), "rows-read-timeout"),
         (
             FakeRunner(raises=FileNotFoundError("ssh")),
@@ -114,3 +115,43 @@ def test_failing_control_every_unusable_answer_is_a_typed_error_never_empty_rows
     read = source(runner).read(86400)
     assert read.error == error
     assert read.events == ()
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "reason"),
+    [
+        (255, b"user@h: Permission denied (publickey).", "rows-read-ssh-auth-denied"),
+        (255, b"Host key verification failed.", "rows-read-ssh-host-key"),
+        (
+            255,
+            b"ssh: connect to host h port 22: Connection refused",
+            "rows-read-ssh-refused",
+        ),
+        (
+            255,
+            b"ssh: Could not resolve hostname h: Name or service not known",
+            "rows-read-ssh-unresolvable",
+        ),
+        (
+            255,
+            b"ssh: connect to host h port 22: Connection timed out",
+            "rows-read-ssh-unreachable",
+        ),
+        (255, b"", "rows-read-ssh-failed-255"),
+        (1, b"Permission denied", "rows-read-exit-1"),
+    ],
+)
+def test_failing_control_a_failed_ssh_read_names_its_cause(
+    returncode: int, stderr: bytes, reason: str
+) -> None:
+    assert classify_read_failure(returncode, stderr) == reason
+
+
+def test_a_known_good_read_and_a_known_bad_read_differ_in_their_typed_reason() -> None:
+    good = source(FakeRunner(answer([db_row()]))).read(86400)
+    assert good.error is None
+    bad = source(
+        FakeRunner(returncode=255, stderr=b"Permission denied (publickey).")
+    ).read(86400)
+    assert bad.error == "rows-read-ssh-auth-denied"
+    assert bad.events == ()

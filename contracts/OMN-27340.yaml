@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-27340
+title: queue-load refuses a public repository's line that names a lab host or adds a lab node
+summary: The public-repository lab-name rule ran only in the producer verdict, so a line loaded through queue-load was stored and placed. The load now refuses it with a PUBLIC-LAB reason.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27340-queue-load-public-lab
+  statement: A public repository's line that names a lab host or adds a lab node is refused at queue time and not stored.
+  acceptance:
+  - id: AC1
+    statement: "AC1: such a line is refused at queue time with a named reason and is not placed -- falsifier: uv run pytest on a test that queues one such line and asserts it is refused, not placed"
+evidence_requirements:
+- kind: tests
+  description: The queue-load public lab tests.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_public_lab.py -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+- id: dod-omn27340-ac1-queue-load-refuses
+  description: A public repository's line with a lab host name or a new lab node is refused with PUBLIC-LAB and is not in the queue; a private repository's line, an existing node and an Evidence line are stored.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_public_lab.py -q -n 0 --no-cov
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27340-integration-proof
+  description: The pushed head ran the queue-load public lab tests on a lab host, driving the queue-load verb against a real git clone. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27340 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_public_lab.py -q -n 0 --no-cov
+    cwd: ${OMNI_HOME}/omnimarket

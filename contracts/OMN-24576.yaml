@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24576
 title: Install the machine principal grant audit timer on the lab host
 summary: The machine principal grant audit of the dev lane's issuer was declared in the host drift record and in the automation liveness overlay and never installed, because no declared installer carried it. The marketplace now has a node that runs the existing audit from a timer tick, reading every path, container name, role and bound from its overlay, and the host installer registry declares the unit that installs it.
+delivers:
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,11 +12,9 @@ requirements:
   statement: A node runs the existing audit on the issuer container, returns a typed result and a distinct exit for drift and for an unreadable audit, and the registry installer declares the unit that installs its timer on the host.
   acceptance:
   - id: AC1
-    statement: 'AC1: the grant audit node runs the existing audit on the lab host''s issuer container and returns a typed result with exit 0 for a clean audit, 1 for drift and 2 for an unreadable issuer overlay file or audit error -- falsifier: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py -q --no-cov -n 0 -p no:randomly fails at the merge base because test_overlay_source_missing expects status overlay_unreadable and the merge base returns container_unreadable'
+    statement: 'AC1: the grant audit node runs the existing audit on the lab host''s issuer container and returns a typed result with exit 0 for a clean audit, 1 for drift and 2 for an unreadable container or audit error -- falsifier: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect -q --no-cov -n 0 -p no:randomly fails at the merge base because the node does not exist'
   - id: AC2
     statement: 'AC2: every path, name, role and timeout comes from the node overlay and a document with a stray, blank or mistyped key is refused -- falsifier: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_overlay.py tests/unit/models/test_node_overlay_documents_omn22478.py -q --no-cov -n 0 -p no:randomly'
-  - id: AC4
-    statement: 'AC4: the grant audit reads the issuer overlay path from its node overlay key overlay_source and never calls docker, so the Effect Bypass Ratchet docker_admin count returns to 73 -- falsifier: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_exact_audit_argv_and_no_docker_call -q --no-cov -n 0 -p no:randomly fails at the merge base because the handler runs docker inspect'
   - id: AC3
     statement: 'AC3: the registry installer declares the unit principal-grant-audit-systemd with label onex-principal-grant-audit and a 900 second interval -- falsifier: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
@@ -39,7 +39,7 @@ dod_evidence:
   description: 'The audit handler makes no docker call: the fake runner fails the test on any docker argv, the exact audit argv is asserted, and a missing overlay_source file is overlay_unreadable with exit 2 and no audit run (OMN-24576 follow-up; docker_admin back to 73).'
   source: manual
   binds_ac:
-  - AC4
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_overlay.py -q --no-cov -n 0 -p no:randomly
@@ -61,6 +61,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn-24576-ac2-model-keys
+  description: 'The overlay document model and the handler reader name the same eight keys, and a document with overlay_source loads through the model: the model held overlay_mount_target while the handler read overlay_source, so the lab host unit exited 3 with overlay_refused (OMN-24576 follow-up).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_overlay.py::test_the_overlay_document_model_and_the_handler_read_the_same_keys tests/unit/models/test_node_overlay_documents_omn22478.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-integration-proof
   description: The pushed head's tests ran on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the install and one tick on h201 are read there after merge.

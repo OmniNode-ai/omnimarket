@@ -184,6 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="merged_running_count")
     ap.add_argument("--now", help="override the clock, UTC ISO (tests and replays)")
     ap.add_argument("--overlay", help="a YAML file holding a full ModelMrcConfig")
+    ap.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="emit the count and its per-merge evidence from one source read",
+    )
     args = ap.parse_args(argv)
     config = (
         ModelMrcConfig.model_validate(yaml.safe_load(Path(args.overlay).read_text()))
@@ -198,10 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     now = now or datetime.now(UTC)
     container: Any = _LocalContainer(build_sources(now))
     handler = HandlerMergedRunningCountEffect(container)
+    request = ModelMergedRunningCountRunRequest(now=now, config=config)
     try:
-        result = handler.handle(
-            ModelMergedRunningCountRunRequest(now=now, config=config)
-        )
+        result = handler.snapshot(request) if args.snapshot else handler.handle(request)
     except LedgerRowsUnreadableError as exc:
         raise SystemExit(f"REFUSED merged-running-count: {exc}") from exc
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")

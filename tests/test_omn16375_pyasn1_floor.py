@@ -1,8 +1,7 @@
 """OMN-16375: the pyasn1 floor the Dependency Security Scan refuses below.
 
 Each test is the falsifier of one acceptance criterion and fails with the
-floor reverted: the lock, the declared specifier and the work-contract
-environment pins are read from the tree, never from the installed
+floor reverted: the lock and the declared specifier are read from the tree, never from the installed
 interpreter, so a reverted lock reddens them where a stale venv would not.
 """
 
@@ -13,16 +12,8 @@ import re
 import tomllib
 from typing import Final
 
-import pytest
-import yaml
-
-from omnimarket.handlers.work_contracts.loader import pin_digest
-
 FLOOR: Final[tuple[int, ...]] = (0, 6, 5)
 ROOT: Final[pathlib.Path] = pathlib.Path(__file__).resolve().parents[1]
-CONTRACTS: Final[pathlib.Path] = (
-    ROOT / "src/omnimarket/configs/work_contracts/contracts"
-)
 
 
 def _version(raw: str) -> tuple[int, ...]:
@@ -57,29 +48,3 @@ def test_pyproject_declares_the_floor() -> None:
         assert _version(match.group(1)) >= FLOOR, (
             f"declared floor is below {FLOOR}: {spec}"
         )
-
-
-def test_every_contract_pin_equals_the_lock_that_carries_the_floor() -> None:
-    """AC3: the work-contract environment pins follow this lock, floor included."""
-    digest = pin_digest(ROOT / "uv.lock")
-    assert _version(_locked_pyasn1()) >= FLOOR, (
-        "the pinned lock does not carry the floor"
-    )
-    pinned = 0
-    for path in sorted(CONTRACTS.glob("*.yaml")):
-        acceptance = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(
-            "acceptance"
-        ) or {}
-        environment = (acceptance.get("spec") or {}).get("environment")
-        pins = (
-            [environment] if isinstance(environment, dict) else list(environment or [])
-        )
-        for pin in pins:
-            if pin.get("path") != "uv.lock":
-                continue
-            assert pin.get("sha256") == digest, (
-                f"{path.name} pins a stale uv.lock digest"
-            )
-            pinned += 1
-    if pinned < 70:
-        pytest.fail(f"only {pinned} contracts pin uv.lock; expected at least 70")

@@ -61,7 +61,6 @@ sys.path.insert(0, str(_REPO_ROOT / "src"))
 
 from omnimarket.nodes.node_coverage_sweep.handlers.handler_coverage_sweep import (  # noqa: E402
     CoverageSweepRequest,
-    NodeCoverageSweep,
 )
 
 COVERAGE_SWEEP_TIMEOUT_ENV = "COVERAGE_SWEEP_TIMEOUT_SECONDS"
@@ -221,6 +220,8 @@ def generate_coverage_json(
 
 
 def main(argv: list[str] | None = None) -> int:
+    from omnimarket.nodes.node_coverage_sweep.container import container_coverage_sweep
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--target-dir",
@@ -262,11 +263,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
-    request = CoverageSweepRequest(
-        target_dirs=[str(target_dir)],
-        target_pct=args.target_pct,
+    sweep = container_coverage_sweep.build_node_coverage_sweep()
+    result = sweep.handle(
+        CoverageSweepRequest(target_dirs=[str(target_dir)], target_pct=args.target_pct)
     )
-    result = NodeCoverageSweep().handle(request)
     print(json.dumps(result.model_dump(mode="json"), indent=2, default=str))
 
     if result.status == "error":

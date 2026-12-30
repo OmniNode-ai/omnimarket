@@ -68,7 +68,7 @@ def judge_command(
 ) -> None:
     """Print the host table's verdict on each named host for one unit, as JSON.
 
-    This is the one rule for what a host may take (``available``, work kind, weight, capabilities
+    This is the one rule for what a host may take (available, work kind, weight, capabilities
     such as AVX2, the host's own memory bar and speed); the bus placement applies it itself and
     the plugin's lab-run launcher applies it to the hosts it ranks. Exits 69 when the unit, the
     host table or the placement rules cannot be read, never a guess."""

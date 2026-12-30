@@ -28,6 +28,10 @@ _ARCHIVE_FIELDS = {
     "first_rolled_heading",
     "last_rolled_heading",
 }
+# The header the ledger export's roll writes (ledger_export.py ``_rolled``, OMN-19609): it names
+# no section and no first or last heading, so only the row count binds the batch (OMN-27756).
+_EXPORT_FIELDS = {"source", "rolled_at", "entries", "writer"}
+_EXPORT_WRITER = "work-ledger export"
 
 
 def _archive_header_starts(lines: list[str]) -> set[int]:
@@ -53,15 +57,20 @@ def _archive_header_starts(lines: list[str]) -> set[int]:
             if not isinstance(pairs, list):
                 continue
             metadata = dict(pairs)
-            if len(pairs) != len(metadata) or set(metadata) != _ARCHIVE_FIELDS:
+            if len(pairs) != len(metadata):
+                continue
+            exported = set(metadata) == _EXPORT_FIELDS
+            if not exported and set(metadata) != _ARCHIVE_FIELDS:
                 continue
             count = metadata["entries"]
             if type(count) is not int or count <= 0:
                 continue
             if any(
                 not isinstance(metadata[key], str)
-                for key in _ARCHIVE_FIELDS - {"entries"}
+                for key in set(metadata) - {"entries"}
             ):
+                continue
+            if exported and metadata["writer"] != _EXPORT_WRITER:
                 continue
             source = PurePosixPath(metadata["source"])
             if source.is_absolute() or ".." in source.parts or not source.name:
@@ -70,9 +79,10 @@ def _archive_header_starts(lines: list[str]) -> set[int]:
             parsed_stamp = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
             if parsed_stamp.strftime("%Y-%m-%dT%H:%M:%SZ") != stamp:
                 continue
-            if len(metadata["section_heading"].splitlines()) != 1 or not metadata[
-                "section_heading"
-            ].startswith("## "):
+            if not exported and (
+                len(metadata["section_heading"].splitlines()) != 1
+                or not metadata["section_heading"].startswith("## ")
+            ):
                 continue
             banner = f"## Rolled from {source.name} at {stamp} -- {count} rows"
             if lines[start + 1] != banner or lines[start + 2] != "":
@@ -80,9 +90,10 @@ def _archive_header_starts(lines: list[str]) -> set[int]:
             headings = [
                 line for line in lines[start + 3 : end] if _ROW_START.match(line)
             ]
-            if (
-                len(headings) != count
-                or lines[start + 3] != metadata["first_rolled_heading"]
+            if len(headings) != count or headings[0] != lines[start + 3]:
+                continue
+            if not exported and (
+                lines[start + 3] != metadata["first_rolled_heading"]
                 or headings[0] != metadata["first_rolled_heading"]
                 or headings[-1] != metadata["last_rolled_heading"]
             ):

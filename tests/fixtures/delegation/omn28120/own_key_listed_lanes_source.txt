@@ -1,0 +1,3 @@
+Summarize the following operations note in three sentences, preserving every numeric fact.
+
+The platform runs two separate execution planes that are frequently confused with one another. The first is a set of local compose lanes on a lab host: a mutable development lane, an isolated stability lane used to prove image digests before promotion, a read-only judge lane, and a collaborator lane owned by an outside contributor. The second is a pair of cloud Kubernetes clusters. The cost being avoided is not the defect itself but the cost of discovering the defect on the promotion surface, which in one measured window consumed twelve full staging deploys to learn something a lab pass would have shown in minutes.

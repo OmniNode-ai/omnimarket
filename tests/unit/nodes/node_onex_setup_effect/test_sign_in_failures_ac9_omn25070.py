@@ -44,7 +44,8 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
     ModelSignInSession,
 )
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
-from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner, _type
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root, _Runner, _type
 
 pytestmark = pytest.mark.unit
 
@@ -124,18 +125,17 @@ def _settings_note(app: cli_tui.OnexTui) -> str:
     return str(screen.query_one("#snote", Static).render())
 
 
-# F1
+# F1 (OMN-27629 AC2: a switch signs nobody out, so it builds no sign-in client and a
+# client that cannot be built cannot stop it)
 @pytest.mark.parametrize("size", sup.SIZES)
-async def test_a_switch_that_cannot_build_its_client_keeps_the_app_open(
+async def test_a_switch_with_a_broken_proxy_still_switches_and_shows_nothing_raw(
     size: tuple[int, int], home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # httpx refuses this scheme with a ValueError while the client is built.
     monkeypatch.setenv("ALL_PROXY", "socks://127.0.0.1:1080")
     app = sup.app(_Runner([]))
     async with app.run_test(size=size) as pilot:
         await _switch_to_staging(pilot, app)
-        assert isinstance(app.screen, cli_tui.SettingsScreen)
-        assert "The environment could not be changed" in _settings_note(app)
+        assert isinstance(app.screen, cli_tui.SignInScreen)  # staging asks for its own
         text = sup.screen_text(app)
         assert "socks" not in text, text
         assert "ValueError" not in text, text
@@ -143,7 +143,7 @@ async def test_a_switch_that_cannot_build_its_client_keeps_the_app_open(
 
 # F2
 @pytest.mark.parametrize("size", sup.SIZES)
-async def test_an_unconfirmed_sign_out_is_said_in_plain_words(
+async def test_a_switch_with_the_network_down_keeps_the_old_sign_in_and_says_nothing_raw(
     size: tuple[int, int], home: Path
 ) -> None:
     app = sup.app(_Runner([]))
@@ -160,9 +160,9 @@ async def test_an_unconfirmed_sign_out_is_said_in_plain_words(
         for raw in ("ConnectError", "realms", "cannot reach"):
             assert raw not in note, note
             assert raw not in text, text
-        assert f"Signed out of dev ({EMAIL}) first." in note
-        assert "The sign-in server did not confirm the sign-out" in note
-        assert "Check your connection" in note
+        assert "Signed out" not in note, note
+        # dev's own sign-in is still on disk: coming back finds it valid.
+        assert StoreSignInSession(onex_home=home / ".onex").load("dev") is not None
 
 
 #: What the failing part says, which may reach the DEBUG log and nothing else.
@@ -223,7 +223,7 @@ async def test_the_raw_cause_goes_to_the_debug_log_only(
     async with app.run_test(size=sup.SIZES[1], notifications=True) as pilot:
         await sup.settle(pilot)
         if case.startswith("sign-in"):
-            await pilot.press("enter")
+            await choose(pilot, app, "sign-in")
         else:
             command = "/logout" if case.startswith("logout") else "/settings"
             await _type(pilot, command)
@@ -278,13 +278,13 @@ async def test_a_sign_in_that_fails_twice_says_what_to_do_instead(
         await sup.settle(pilot)
         shown = []
         for _ in range(2):
-            await pilot.press("enter")
+            await choose(pilot, app, "sign-in")
             await sup.settle(pilot, 10)
             await app.workers.wait_for_complete()
             await sup.settle(pilot, 10)
             said = app.screen.query_one("#gate-said", Static).render()
             shown.append(" ".join(str(said).split()))
-        assert "Choose Sign in to try again" in shown[0]
+        assert "Choose “With OmniNode” to try again" in shown[0]
         assert "run onex login in your terminal to see why" in shown[1]
         assert "try again" not in shown[1]
         text = " ".join(sup.screen_text(app).split())
@@ -292,14 +292,13 @@ async def test_a_sign_in_that_fails_twice_says_what_to_do_instead(
         assert "Quit" in text, text
 
 
-# F4
-@pytest.mark.parametrize("command", ["login", "logout"])
+# F4 (OMN-27629: /login opens the sign-in screen, which says it there; see
+# test_a_login_from_the_prompt_that_fails_twice_says_what_to_do_instead)
+@pytest.mark.parametrize("command", ["logout"])
 async def test_a_command_that_fails_twice_says_what_to_do_instead(
     command: str, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
-    if command == "login":
-        monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
     app = sup.app(_Codes(1, 1))
     async with app.run_test(size=sup.SIZES[1]) as pilot:
         await sup.settle(pilot)
@@ -310,6 +309,29 @@ async def test_a_command_that_fails_twice_says_what_to_do_instead(
         second = await _run_command(pilot, app, f"/{command}")
         assert again in second, second
         assert second.count(f"Try /{command} again") == 1, second
+
+
+# F4, OMN-27629: /login while signed out runs a plain sign-in on its screen.
+async def test_a_login_from_the_prompt_that_fails_twice_says_what_to_do_instead(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+    runner = _Codes(1, 1)
+    app = sup.app(runner)
+    async with app.run_test(size=sup.SIZES[1]) as pilot:
+        await sup.settle(pilot)
+        first = await _run_command(pilot, app, "/login")
+        failed = cli_tui._say("gate_failed", choice="Sign in")
+        assert " ".join(failed.split()) in first, first
+        await pilot.press("enter")  # Sign in, the first choice
+        await sup.settle(pilot, 10)
+        await app.workers.wait_for_complete()
+        await sup.settle(pilot, 10)
+        second = " ".join(sup.screen_text(app).split())
+        assert " ".join(cli_tui._say("gate_failed_again").split()) in second, second
+        signs = [c for c in runner.calls if c[:1] == ("login",)]
+        assert signs == [("login", "--code"), ("login", "--code")], runner.calls
 
 
 # F4: only failures in a row count
@@ -348,6 +370,22 @@ class _RealLogout(_Runner):
 UNCONFIRMED = "the sign-in server did not confirm it"
 
 
+def _app(runner: _Runner) -> cli_tui.OnexTui:
+    """The TUI with a status that says who is signed in, as every read in onex does."""
+
+    async def status() -> cli_tui.ModelTuiStatus:
+        account = cli_tui.signed_in_account()
+        return cli_tui.ModelTuiStatus(
+            models=3,
+            delegation="hook",
+            hooks={"prompt_hook": "installed"},
+            signed_in=account is not None,
+            account=account,
+        )
+
+    return cli_tui.OnexTui(root=_root, runner=runner, load_status=status)
+
+
 def _shown(app: cli_tui.OnexTui) -> str:
     """The sign-in screen's own line when it is up, else the screen; on one line."""
     if isinstance(app.screen, cli_tui.SignInScreen):
@@ -369,7 +407,7 @@ async def test_a_logout_the_server_did_not_confirm_says_so(
 ) -> None:
     caplog.set_level(logging.DEBUG, logger=cli_tui.__name__)
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: gated)
-    app = sup.app(_RealLogout([]))
+    app = _app(_RealLogout([]))
     async with app.run_test(size=size) as pilot:
         await sup.settle(pilot)
         await _run_command(pilot, app, "/logout")
@@ -444,7 +482,9 @@ async def test_a_settings_read_that_works_starts_the_count_again(
     def view(environment: str | None, say: object) -> dict[str, object]:
         if not outcomes.pop(0):
             raise OSError("cannot read")
-        return {"environment": "dev", "environments": ["dev"]}
+        # The page names who is signed in, as in onex: both read one saved file.
+        account = cli_tui.signed_in_account()
+        return {"environment": "dev", "account": account, "environments": ["dev"]}
 
     monkeypatch.setattr(cli_tui, "settings_view", view)
     app = sup.app(_Runner([]))

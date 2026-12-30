@@ -1,310 +1,300 @@
-# SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""HandlerRoutingIntent — executes ModelRoutingIntent from the delegation orchestrator.
+"""HandlerRoutingIntent: the routing handler the runtime builds from the reducer's contract (OMN-28105).
 
-Subscribes to onex.cmd.omnibase-infra.delegation-routing-request.v1.
-Receives ModelRoutingIntent (the delegation request plus an optional
-min_tier_name escalation hint), runs the deterministic routing reducer
-delta(), and publishes ModelRoutingDecision to
-onex.evt.omnibase-infra.routing-decision.v1 so the orchestrator's
-DispatcherRoutingDecision can consume it.
-
-This handler is the Kafka-native routing-intent consumer for the delegation
-chain — the orchestrator publishes the intent, this node consumes it (OMN-12294).
+It reads the models the tenant's own connected machines serve from the gateway session events on the bus, through the
+bus record reader the container holds, and gives them to the routing decision. A tenant with no connected machine, and a
+runtime with no reader, get the decision they had before. When the request was not routed to a connected machine, the
+machine that was away when it was routed is named in the decision's rationale.
 """
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
+import asyncio
+from dataclasses import dataclass
 
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
-from omnimarket.config.settings import get_settings
-from omnimarket.handlers.handler_capability_start import (
-    ModelCapabilityMapRead,
-    ProtocolCapabilityCellReader,
-    read_capability_cells,
-    resolve_capability_cell_reader,
+from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
+    load_bifrost_delegation_config,
 )
-from omnimarket.handlers.routing.customer_key_terminus import (
-    routing_surface_for_runtime,
+from omnimarket.enums.enum_backend_placement_mode import EnumBackendPlacementMode
+from omnimarket.handlers.routing.backend_placement import (
+    ModelFallbackTierModel,
+    load_bound_bifrost_placements,
+    pick_spread_member,
+    spread_groups,
+    spread_weights,
 )
-from omnimarket.inference import provider_quota_state
-from omnimarket.inference.provider_quota_state import (
-    ProtocolProviderQuotaReader,
-    read_provider_quota_snapshot,
+from omnimarket.handlers.routing.endpoint_load_reader import skipping_silent
+from omnimarket.handlers.routing.input_exclusion import bounded_members
+from omnimarket.handlers.routing.routing_tiers_path import delegation_routing_block
+from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
+from omnimarket.handlers.tenant_runtime_models import (
+    container_tenant_runtime_models,
 )
-from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
-from omnimarket.models.secret_store.model_secret_resolution_error import (
-    SecretResolutionError,
-    SecretStoreRefusedError,
+from omnimarket.inference.delegation_config_provenance import (
+    resolve_bifrost_path_binding,
 )
-from omnimarket.nodes.contract_topics import contract_publish_topics
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
-    delta as routing_delta,
+from omnimarket.models.delegation.model_endpoint_load_snapshot import (
+    ModelEndpointLoadSnapshot,
+)
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_AWAY_MARKER,
+    ModelTenantMachineModel,
+)
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
-from omnimarket.routing.dod_overlay import (
-    ProtocolDodOutcomeReader,
-    ProtocolEvalLineReader,
-    resolve_dod_outcome_reader,
-    resolve_dod_overlay,
-    resolve_eval_line_reader,
+from omnimarket.nodes.node_delegation_routing_reducer.models.model_tier_model import (
+    ModelTierModel,
 )
-from omnimarket.routing.tenant_overlay_resolver import (
-    ProtocolTenantOverlayReader,
-    resolve_tenant_overlay,
-    resolve_tenant_overlay_db,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
-
-logger = logging.getLogger(__name__)
-
-_CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
-
-# Topic is sourced from the node contract at import time — never hardcoded inline.
-_ROUTING_DECISION_TOPIC_SUFFIX = (
-    "routing-decision.v1"  # onex-topic-allow: suffix used only for contract lookup
+from omnimarket.protocols.protocol_user_runtime_models import (
+    ProtocolTenantServedModels,
 )
 
 
-def _get_routing_decision_topic() -> str:
-    """Return the full routing-decision publish topic from the contract.
+def shared_when_named() -> frozenset[str]:
+    """The backend ids this node's contract shares when a run names them."""
+    return frozenset(delegation_routing_block()["shared_when_named"])
 
-    Fails fast at import time if the contract no longer declares the topic,
-    preventing silent mis-wiring.
+
+@dataclass(frozen=True)
+class _Served:
+    endpoint_url: str
+    model_name: str
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class _Rung:
+    name: str
+    models: tuple[ModelTierModel, ...]
+
+
+@skipping_silent
+def _pick_member(
+    tier_models: tuple[ModelTierModel, ...],
+    task_type: str,
+    estimated_tokens: int,
+    exclude_backend_refs: frozenset[str],
+    spread_peers: dict[str, tuple[str, ...]],
+    member_weights: dict[str, float],
+    spread_key: str,
+    load_state: ModelEndpointLoadSnapshot | None,
+) -> ModelTierModel | None:
+    """The first member that can take the run, shared as the ladder shares a rung.
+
+    ``skipping_silent`` is the ladder's own rule: a server that gives no answer is
+    not taken by order while another member can be read.
     """
-    declared = contract_publish_topics(_CONTRACT_PATH)
-    for topic in declared:
-        if topic.endswith(_ROUTING_DECISION_TOPIC_SUFFIX):
-            return topic
-    raise RuntimeError(
-        f"Contract {_CONTRACT_PATH} does not declare a publish topic ending with "
-        f"{_ROUTING_DECISION_TOPIC_SUFFIX!r}. "
-        "Update the contract before using HandlerRoutingIntent."
+    first = next(
+        (
+            member
+            for member in tier_models
+            if member.backend_ref not in exclude_backend_refs
+            and task_type in member.use_for
+            and estimated_tokens <= member.max_context_tokens
+        ),
+        None,
+    )
+    if first is None:
+        return None
+    return pick_spread_member(
+        first,
+        tier_models,
+        task_type,
+        estimated_tokens,
+        exclude_backend_refs,
+        spread_peers,
+        member_weights,
+        spread_key,
+        routable=lambda _ref: True,
+        load=load_state,
     )
 
 
-TOPIC_ROUTING_DECISION: str = _get_routing_decision_topic()
+def member_for_named_rung(
+    named: str,
+    task_type: str,
+    spread_key: str | None,
+    prompt: str,
+    *,
+    tenant_id: str | None = None,
+    excluded_backend_refs: frozenset[str] = frozenset(),
+) -> str:
+    """``named``, or the server of the same model picked for it (OMN-18925).
 
-
-_NOT_FOUND_CODE = "ONEX_CORE_085_RESOURCE_NOT_FOUND"
-
-
-def _is_secret_not_found(exc: Exception) -> bool:
-    """Whether ``exc`` is the store's own refusal that no secret exists."""
-    return type(exc).__name__ == "SecretResolutionError" and _NOT_FOUND_CODE in str(exc)
-
-
-def _tenant_key_secret_resolves(api_key_ref: str) -> bool:
-    """Whether a pool key's secret resolves in the lane's store (OMN-26043).
-
-    Only a completed read that finds no usable value reads ``False``. An
-    unreadable store leaves the key chosen as before, so an outage never
-    empties a tenant's pool.
+    The name is returned unchanged when the contract does not share it, the run
+    has no spread key, the name is excluded, or no spread peer or stand-in serves
+    its model. A peer that needs a credential or takes only a run that pins it is
+    never picked. Load is read only when there is a server to pick. A server that
+    gives no answer is left as an unnamed run leaves it.
     """
-    try:
-        value = resolve_api_key_loop_safe(api_key_ref)
-    except SecretStoreRefusedError:
-        return True
-    except SecretResolutionError:
-        return False
-    except Exception as exc:
-        # The deployed store raises its own ``SecretResolutionError`` (the
-        # infra runtime's class, not the market one) with the not-found code
-        # when the lane store holds no secret for the reference. That is a
-        # completed read that found nothing; any other failure is unknown.
-        if _is_secret_not_found(exc):
-            return False
-        logger.warning(
-            "pool key secret check could not read the store; keeping the key",
-            exc_info=True,
-        )
-        return True
-    return value is not None and bool(value.get_secret_value().strip())
-
-
-class HandlerRoutingIntent:
-    """Execute ModelRoutingIntent and return ModelRoutingDecision.
-
-    Unwraps the orchestrator's routing intent and runs the pure routing reducer
-    delta() with the delegation request and optional escalation tier floor. The
-    returned ModelRoutingDecision is published to TOPIC_ROUTING_DECISION by the
-    runtime dispatch-result applier (the contract's publish_topics drives the
-    auto-publish) — the handler does not publish directly.
-
-    ``handle`` is the runtime dispatch entrypoint (handler_wiring resolves
-    handle/handle_async, never __call__).
-    """
-
-    def __init__(
-        self,
-        *,
-        tenant_overlay_db: ProtocolTenantOverlayReader | None = None,
-        dod_outcome_reader: ProtocolDodOutcomeReader | None = None,
-        eval_line_reader: ProtocolEvalLineReader | None = None,
-        quota_reader: ProtocolProviderQuotaReader | None = None,
-        capability_cell_reader: ProtocolCapabilityCellReader | None = None,
-    ) -> None:
-        # OMN-15631 v1(a): resolved lazily (once, at construction — not per
-        # request) via resolve_tenant_overlay_db(), which is itself gated on
-        # OMNIDASH_ANALYTICS_DB_URL and fails OPEN to None when unset/
-        # unreachable — a request from a tenant with no overlay row, or from
-        # a lane with no overlay DB wired at all, resolves the unchanged
-        # platform default (see delta()'s tenant_overlay=None docstring).
-        # Tests inject a fake reader here instead of setting the env var.
-        self._tenant_overlay_db = (
-            tenant_overlay_db
-            if tenant_overlay_db is not None
-            else resolve_tenant_overlay_db()
-        )
-        # OMN-19528: the deployed lane reads the per-(task type, model) DoD
-        # pass rate through the OMN-14001 overlay seam. Resolved once, here,
-        # gated on the same OMNIDASH_ANALYTICS_DB_URL DSN and fail-open to None
-        # when it is unset, in which case every decision is the static one.
-        self._dod_outcome_reader = (
-            dod_outcome_reader
-            if dod_outcome_reader is not None
-            else resolve_dod_outcome_reader()
-        )
-        # OMN-19797 (EV.9): the per-class eval readout. A class learns from the
-        # DoD rate only while its false-pass line is MET; with no readout wired
-        # (the DSN unset) nothing is suppressed, so routing stays static.
-        self._eval_line_reader = (
-            eval_line_reader
-            if eval_line_reader is not None
-            else resolve_eval_line_reader()
-        )
-        # OMN-20170: the capability map, read once per request under the same
-        # tenant as the DoD overlay. Without a reader routing keeps the static
-        # tier order; an unreadable map does too.
-        self._capability_cell_reader = (
-            capability_cell_reader
-            if capability_cell_reader is not None
-            else resolve_capability_cell_reader()
-        )
-        # OMN-20154: provider quota state is read from the durable projection
-        # once per request, through the lane's topology overlay and secret store.
-        # Binding failures propagate at resolution; an unreadable table yields
-        # UNKNOWN and withholds every metered provider until it can be read.
-        self._quota_reader = (
-            quota_reader
-            if quota_reader is not None
-            else provider_quota_state.resolve_provider_quota_reader()
-        )
-
-    def handle(self, intent: ModelRoutingIntent) -> ModelRoutingDecision:
-        # OMN-14402: getattr-guarded so this consumer degrades gracefully
-        # against a core pin that predates the excluded_backend_refs field
-        # (mirrors the OMN-14280 tenant_id rollout-skew pattern) instead of
-        # raising AttributeError on a mixed-deploy window.
-        excluded_backend_refs = frozenset(
-            getattr(intent, "excluded_backend_refs", ()) or ()
-        )
-        # OMN-15631 v1(a): resolve the tenant overlay ONCE per request, as a
-        # pure input threaded into delta() — mirrors the roi_overlay pattern.
-        # getattr-guarded the same way excluded_backend_refs is above, for a
-        # payload built against a core pin that predates ModelDelegationRequest
-        # carrying tenant_id (there is none known today, but the pattern is
-        # cheap insurance against the identical rollout-skew failure mode).
-        tenant_id = getattr(intent.payload, "tenant_id", None)
-        tenant_overlay = resolve_tenant_overlay(
-            self._tenant_overlay_db,
-            tenant_id=tenant_id,
-            task_type=intent.payload.task_type,
-            # OMN-20992: a tenant with several live keys for the routed
-            # provider has one chosen per request, stably for this request.
-            selector_key=str(intent.payload.correlation_id),
-            # OMN-26043: a pool key with no resolvable secret is skipped.
-            secret_resolvable=_tenant_key_secret_resolves,
-        )
-        # OMN-19528: the DoD overlay, read once per request under the request's
-        # tenant (the lane's tenant when the request names none), threaded into
-        # delta() as the pure roi_overlay input. Fail-open to None on a read
-        # outage; a missing tenant under enforcement raises (OMN-16092).
-        dod_overlay = (
-            resolve_dod_overlay(
-                self._dod_outcome_reader,
-                task_type=intent.payload.task_type,
-                tenant_id=tenant_id,
-                eval_line_reader=self._eval_line_reader,
+    if (
+        spread_key is None
+        or named in excluded_backend_refs
+        or named not in shared_when_named()
+    ):
+        return named
+    binding = resolve_bifrost_path_binding()
+    backends = {
+        backend.backend_id: backend
+        for backend in load_bifrost_delegation_config(
+            config_path=binding.contract_path, overlay_path=binding.overlay_path
+        ).backends
+    }
+    served = backends.get(named)
+    if served is None:
+        return named
+    placed = load_bound_bifrost_placements()
+    peers = [
+        entry
+        for entry in placed
+        if named in entry.placement.fallback_for
+        and (backend := backends.get(entry.backend_id)) is not None
+        and backend.model_name == served.model_name
+        and backend.endpoint_url
+        and not backend.api_key_ref
+        and not backend.explicit_pin_only
+    ]
+    if not peers:
+        return named
+    selected = ModelTierModel(
+        id=served.model_name,
+        backend_ref=named,
+        max_context_tokens=max(p.placement.max_context_tokens for p in peers),
+        use_for=(task_type,),
+    )
+    members = [selected]
+    for entry in peers:
+        stands_in = entry.placement.mode is EnumBackendPlacementMode.FALLBACK
+        member = ModelFallbackTierModel if stands_in else ModelTierModel
+        members.append(
+            member(
+                **({"stands_in_for": named} if stands_in else {}),
+                id=served.model_name,
+                backend_ref=entry.backend_id,
+                max_context_tokens=entry.placement.max_context_tokens,
+                use_for=entry.placement.use_for or (task_type,),
             )
-            if self._dod_outcome_reader is not None
-            else None
         )
-        if dod_overlay is not None:
-            logger.info(
-                "HandlerRoutingIntent DoD routing read: correlation_id=%s "
-                "task_type=%s tenant=%s %s",
-                intent.payload.correlation_id,
-                intent.payload.task_type,
-                dod_overlay.tenant_id,
-                dod_overlay.describe(),
-            )
-        capability_map = (
-            ModelCapabilityMapRead(
-                cells=read_capability_cells(
-                    self._capability_cell_reader,
-                    task_class=intent.payload.task_type,
-                    tenant_id=dod_overlay.tenant_id,
-                ),
-                eval_line_verdict=dod_overlay.eval_line_verdict,
-            )
-            if dod_overlay is not None and self._capability_cell_reader is not None
-            else None
+    fitting = bounded_members(
+        _Rung(peers[0].placement.tier, tuple(members)),
+        prompt,
+        {
+            ref: _Served(b.endpoint_url or "", b.model_name or "", b.max_tokens)
+            for ref, b in backends.items()
+        },
+    )
+    picked = _pick_member(
+        fitting,
+        task_type,
+        len(prompt) // 4,
+        excluded_backend_refs,
+        spread_groups(placed),
+        spread_weights(placed),
+        spread_key,
+        load_state=read_spread_load_snapshot(tenant_id=tenant_id),
+    )
+    return named if picked is None else picked.backend_ref
+
+
+class HandlerRoutingIntent(RoutingIntentDecider):
+    """Reads the tenant's served models, then runs the routing decision with them."""
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        # Required, so the runtime injects its own container; an optional parameter would be left out.
+        super().__init__()
+        self._container = container
+        self._served: ProtocolTenantServedModels | None = None
+
+    async def handle(self, intent: ModelRoutingIntent) -> ModelRoutingDecision:
+        """The routing decision for one request.
+
+        A session topic that cannot be read raises: the tenant may hold a machine, and deciding without knowing would
+        send its request to a provider silently.
+        """
+        machine = await self._tenant_machine(intent.payload.tenant_id)
+        # The decision reads its overlay, quota and secret stores with blocking clients.
+        decision = await asyncio.to_thread(
+            self._decide_shared, intent, tenant_machine=machine
         )
-        quota_snapshot = read_provider_quota_snapshot(
-            self._quota_reader, tenant_id=tenant_id
-        )
-        if not quota_snapshot.readable:
-            logger.warning(
-                "HandlerRoutingIntent quota state unknown, metered providers "
-                "withheld: correlation_id=%s reason=%s",
-                intent.payload.correlation_id,
-                quota_snapshot.unreadable_reason,
-            )
-        elif quota_snapshot.blocks:
-            logger.info(
-                "HandlerRoutingIntent quota blocks: correlation_id=%s %s",
-                intent.payload.correlation_id,
-                ", ".join(
-                    f"{b.provider_id}/{b.model_scope}/{b.credential_ref}"
-                    f"->{b.blocked_until.isoformat() if b.blocked_until else 'indefinite'}"
-                    for b in quota_snapshot.blocks
-                ),
-            )
-        decision = routing_delta(
-            intent.payload,
-            min_tier_name=intent.min_tier_name,
-            roi_overlay=dod_overlay.roi_overlay if dod_overlay is not None else None,
-            excluded_backend_refs=excluded_backend_refs,
-            tenant_overlay=tenant_overlay,
-            # OMN-17082. On a multi-tenant runtime this consumer serves the
-            # CLOUD surface, named explicitly rather than left to the
-            # (identical, deliberately strict) default. OMN-20203: a runtime
-            # whose own lane tenant is the request's tenant is that customer's
-            # own deployment (the laptop profile), so the customer-local
-            # terminus applies to that one tenant and to no other. A lane
-            # tenant set wrong reaches only requests attributed to it, never
-            # every customer's terminus, and the house-credential check holds
-            # on both surfaces.
-            surface=routing_surface_for_runtime(
-                tenant_id=tenant_id,
-                runtime_tenant_id=get_settings().onex_tenant_id,
-            ),
-            quota_state=quota_snapshot,
-            capability_map=capability_map,
-        )
-        logger.info(
-            "HandlerRoutingIntent resolved: model=%s endpoint=%s tier=%s correlation_id=%s",
-            decision.selected_model,
-            decision.endpoint_url,
-            decision.tier_name,
-            decision.correlation_id,
-        )
+        if (
+            machine is None
+            and intent.payload.tenant_id
+            and self._served is not None
+            and not intent.payload.backend_id
+        ):
+            away = await self._served.away_machine(intent.payload.tenant_id)
+            if away is not None:
+                said = (
+                    f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
+                    "was routed, so another model answers it."
+                )
+                return decision.model_copy(
+                    update={"rationale": decision.rationale + said}
+                )
         return decision
 
+    def _decide_shared(
+        self,
+        intent: ModelRoutingIntent,
+        *,
+        tenant_machine: ModelTenantMachineModel | None,
+    ) -> ModelRoutingDecision:
+        """The decision for a run, a shared backend it names picked by load first (OMN-18925)."""
+        named = intent.payload.backend_id
+        picked = (
+            member_for_named_rung(
+                named,
+                intent.payload.task_type,
+                str(intent.payload.correlation_id),
+                intent.payload.prompt,
+                tenant_id=intent.payload.tenant_id,
+                excluded_backend_refs=frozenset(
+                    getattr(intent, "excluded_backend_refs", ()) or ()
+                ),
+            )
+            if named
+            else named
+        )
+        if picked == named:
+            return self.decide(intent, tenant_machine=tenant_machine)
+        payload = intent.payload.model_copy(update={"backend_id": picked})
+        decision = self.decide(
+            intent.model_copy(update={"payload": payload}),
+            tenant_machine=tenant_machine,
+        )
+        # A tenant's own overlay backend outranks a named one, so the pick is
+        # reported only when it took the run.
+        if decision.tier_name == TENANT_OVERLAY_TIER_NAME:
+            return decision
+        said = (
+            f" Caller-named: backend_ref='{named}', taken by '{picked}', serving the "
+            "same model."
+        )
+        return decision.model_copy(update={"rationale": decision.rationale + said})
 
-__all__ = ["HandlerRoutingIntent"]
+    async def _tenant_machine(
+        self, tenant_id: str | None
+    ) -> ModelTenantMachineModel | None:
+        if not tenant_id:
+            return None
+        if self._served is None:
+            self._served = await container_tenant_runtime_models(self._container)
+        return (
+            None
+            if self._served is None
+            else await self._served.machine_model(tenant_id)
+        )
+
+
+__all__ = ["HandlerRoutingIntent", "member_for_named_rung", "shared_when_named"]

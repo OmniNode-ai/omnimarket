@@ -1,0 +1,2 @@
+MISSING integration-rows age=absent bound=unknown
+lab-fill unit: step=run_lab_fill_unit REFUSED reason=work-source:integration-rows detail=integration_ledger names a file on one host; declare integration_rows (the floor_integration_rows projection on the bus) instead

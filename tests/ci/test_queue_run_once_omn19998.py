@@ -26,11 +26,11 @@ def _jobs():
         for name in (*gate.STRICT_GATE_JOBS, *gate.SKIPPABLE_GATE_JOBS)
     ] + [
         {
-            "name": f"Tests (Split {i}/20)",
+            "name": f"Tests (Split {i}/18)",
             "status": "completed",
             "conclusion": "success",
         }
-        for i in range(1, 21)
+        for i in range(1, 19)
     ]
 
 
@@ -40,7 +40,7 @@ def _jobs():
         "Detect Changes",
         "Coverage Sweep Gate",
         "Golden Chain Suite (inmemory bus)",
-        "Tests (Split 3/20)",
+        "Tests (Split 3/18)",
         "Merge test durations",
     ],
 )
@@ -51,8 +51,8 @@ def test_queue_refuses_skipped_heavy_job(name):
     assert code == gate.EXIT_FAILURE, report
 
 
-def test_queue_requires_all_twenty_shards():
-    jobs = [job for job in _jobs() if job["name"] != "Tests (Split 20/20)"]
+def test_queue_requires_every_shard():
+    jobs = [job for job in _jobs() if job["name"] != "Tests (Split 18/18)"]
     code, report = gate.evaluate(jobs, event="merge_group")
     assert code == gate.EXIT_PENDING, report
     code, report = gate.evaluate(_jobs(), event="merge_group")
@@ -315,7 +315,7 @@ def test_queue_always_selects_full_suite():
         ["README.md"], ADJACENCY, "gh-readonly-queue/dev/pr-1", "merge_group"
     )
     assert selection.is_full_suite
-    assert selection.matrix == list(range(1, 21))
+    assert selection.matrix == list(range(1, 19))
 
 
 def test_workflow_admission_and_marker_wiring():
@@ -429,7 +429,8 @@ def test_required_js_gate_reports_and_refuses_route_failure(result):
     assert job["if"] == "always()"
     assert "needs.route.outputs.runs_on" in job["runs-on"]
     assert "|| '[\"ubuntu-latest\"]'" in job["runs-on"]
-    step = job["steps"][0]
+    # OMN-26815: the draft refusal runs ahead of the route check.
+    step = next(s for s in job["steps"] if s.get("id") != "draft-refusal")
     assert step["env"]["ROUTE_RESULT"] == "${{ needs.route.result }}"
     completed = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", step["run"]],

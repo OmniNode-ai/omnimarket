@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27937"
+title: "The landing tick orchestrator joins its consumer group on every pass"
+summary: >-
+  The tick topic reader joins under one member identity per consumer group, so a pass in a new pod replaces the previous
+  static member instead of waiting for it to expire, and back-to-back passes both join inside the join timeout.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27937-member-identity"
+    statement: >-
+      A tick pass joins its consumer group under a member identity that replaces the previous pass's member.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a pass releases its group membership on exit (leave on unsubscribe) or joins under a member identity that replaces the previous one, so back-to-back passes both join inside the timeout"
+      - id: "AC2"
+        statement: "AC2: a regression test built from the recorded failure (the two passes of 02:27Z to 02:30Z, one joined and one timed out) fails on the broken code and passes on the fix"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27937-back-to-back-join"
+    description: >-
+      Two passes in different pods against a broker model that keeps a static member until it expires both join. It fails
+      at the merge base, where the second pass raises TickJoinTimeoutError.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_landing_tick_orchestrator/test_tick_topic_reader_member_identity.py -q --no-cov -p no:randomly -k tick_topic_reader_back_to_back_passes_join"
+        cwd: "."
+  - id: "dod-omn27937-recorded-every-other-pass"
+    description: >-
+      Six passes replay the recorded alternation (one joined, the next timed out) and all join with the fix.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_landing_tick_orchestrator/test_tick_topic_reader_member_identity.py -q --no-cov -p no:randomly -k recorded_tick_join_every_other_pass"
+        cwd: "."
+  - id: "dod-omn27937-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two focused tests run through the lab work unit. It binds no acceptance
+      criterion; the integrated criterion of the ticket is read back from the lab CronJob logs after the deploy.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27937 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_tick_orchestrator/test_tick_topic_reader_member_identity.py -q --no-cov -p no:randomly"
+        cwd: "."

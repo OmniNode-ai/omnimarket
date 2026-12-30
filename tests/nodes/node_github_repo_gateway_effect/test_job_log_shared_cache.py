@@ -95,10 +95,10 @@ def test_cache_only_miss_never_resolves_a_credential_or_opens_http(
     (overlay / "overlay.yaml").write_text(f"root: {tmp_path / 'bytes'}\n")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
 
-    async def forbidden():
+    async def forbidden(*_args: object) -> None:
         pytest.fail("cache-only request resolved a GitHub credential")
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", forbidden)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", forbidden)
     result = CliRunner().invoke(
         scm_group,
         [
@@ -140,10 +140,10 @@ def test_cache_only_bus_command_reaches_the_ninth_window(tmp_path, monkeypatch):
     )
     JobLogCacheTransport(root, transport).handle(request())
 
-    async def forbidden():
+    async def forbidden(*_args: object) -> None:
         pytest.fail("cache-only request resolved a GitHub credential")
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", forbidden)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", forbidden)
     result = CliRunner().invoke(
         scm_group,
         [

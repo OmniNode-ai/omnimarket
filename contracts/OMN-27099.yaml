@@ -2,10 +2,30 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC1, AC2]
+delivers: [AC16]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27099-no-record-no-call:
+      - label: "AC2"
+        criterion_hash: "26830d222554d077e81570a577e99696b1f3c3e03deb500cbd49dc369db74b61"
+        proposed_by: "lane=apilimit-1845"
+        accepted_by: "lane=q-rd9273b-0235"
+        accepted_at: "2026-12-28T03:04:23Z"
+    dod-omn27099-one-counter-database:
+      - label: "AC11"
+        criterion_hash: "25dcb510df10190cd58be94c17a3cb74dd236d311f20b6b9a8e10c1a596c463d"
+        proposed_by: "lane=fillwork-0710"
+        accepted_by: "lane=apilive-1310"
+        accepted_at: "2026-12-27T13:26:00Z"
+    dod-omn27099-measured-or-kept:
+      - label: "AC12"
+        criterion_hash: "55414abbeb4478d60a9d541617bf1a22d5e8fc1d94eb09a5f4738ef251d8153b"
+        proposed_by: "lane=apiguard-1355"
+        accepted_by: "lane=spendreader-1445"
+        accepted_at: "2026-12-27T16:08:37Z"
 requirements:
   - id: req-omn27099-ordered-key-failover
     statement: The delegation call effect fails over across the ordered credential names of one backend inside one request and records the slots tried.
@@ -14,6 +34,14 @@ requirements:
         statement: "AC1: a request pinned to backend claude-api-fable with three ordered keys where key 1 returns a credit refusal is answered by key 2 and the receipt names slot 2, the model and the cost -- falsifier: uv run pytest tests -q -k claude_api_key_failover fails at the merge base and passes on the change"
       - id: AC2
         statement: "AC2: when every key is refused the request ends credentials_exhausted with no retry loop, and a 429 retries the same key once before moving on -- falsifier: uv run pytest tests -q -k claude_api_credentials_exhausted fails at the merge base and passes on the change"
+      - id: AC12
+        statement: "AC12: isolated: a Claude API answer replaces its reservation only when the reply itself names the requested model and states both token counts, and the counter, the receipt and the completed event then state one price, that of the setting which admitted the call; any other answer keeps its whole reservation and states no price -- falsifier: uv run pytest tests/unit/delegation/test_claude_credit_measured_or_kept_omn27099.py -q --no-cov -n 0 fails at the merge base and passes on the change"
+      - id: AC3
+        statement: "AC3: (RULING 2026-12-16T01:53:28Z) a harness-claude pin run by onex delegate in process reaches the harness handler on the same machine, and a tier whose credential_order names pool runs on every Claude Code login the secret store's pool holds, in turn, each read by reference into the child's CLAUDE_CODE_OAUTH_TOKEN alone and the next one tried on a usage-limit refusal -- falsifier: uv run pytest tests/unit/delegation/test_claude_harness_pool_logins_omn27099.py tests/unit/delegation/test_harness_pin_in_process_omn27099.py fails at the merge base and passes on the change"
+      - id: AC11
+        statement: "AC11: isolated: the claude_api_credits setting names the one database that counts; a process whose address points at any other, or a setting that names none, gets no Claude API call -- falsifier: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k database fails at the merge base and passes on the change"
+      - id: AC16
+        statement: "AC16: isolated: the pool stores the label, the share used, the reset time and the read time of every usage report it is handed, status prints one line per label with percent used, reset and age of the login, and a label that started a lane and holds no reading is named -- falsifier: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_label_usage_omn27099.py -q --no-cov -n 0 fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.
@@ -55,6 +83,30 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
         cwd: .
+  - id: dod-omn27099-claude-api-store-declared-slots
+    description: "AC1: the claude-api backends resolve by pin from the claude_api section of the delegation routing overlay (a declared store setting) with ordered key slots by store name and workspace id, the workspace id rides each slot's call, every slot absent refuses credential_absent naming each key with no environment or file fallback, and the receipt attempt names the slot (never a value)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_routing_slots_omn27099.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_claude_api_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-slot-workspace-optional
+    description: "AC1: a key slot may leave its workspace id undeclared; the backend still resolves by pin with every slot, the undeclared slot's call carries no anthropic-workspace-id header, a declared one still rides its slot, and an empty workspace id is refused. The resolve test fails at the merge base, where the overlay model requires a workspace id on every slot."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_routing_slots_omn27099.py -q --no-cov -n 0 -k workspace
+        cwd: .
+  - id: dod-omn27099-hard-issue-routes-to-claude-api
+    description: "AC1: a stuck-class (five-whys, hard-issue) request that names no Claude API backend and has no declared hard_issue route is refused, a routed one resolves the backend's ordered key slots and the failover answers from slot 2 past a drained key 1; the check runs in the required lint-group-6 job and a pre-commit hook."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0
+        cwd: .
   - id: dod-omn27099-ac1-integration-proof
     description: Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check; it runs the ordered-key failover tests on a lab host at the pushed head through lab-work.
     source: manual
@@ -62,4 +114,68 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27099 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27099-harness-pool-logins
+    description: "AC3: a tier whose credential_order names pool runs on the pool's logins in turn from a drawn one, each token read by its label into the child's CLAUDE_CODE_OAUTH_TOKEN alone (never an inherited one), the next login tried on a usage-limit refusal, every login refused named by label, and no store declared refused by name. Fails at the merge base, where the tier setting has no pool credential."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_harness_pool_logins_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-harness-pin-in-process
+    description: "AC3: an in-process onex delegate hands a kind harness pin to the harness handler in its own process and returns its terminal; a pin the routing overlay does not declare harness takes the in-process path unchanged. Fails at the merge base, where the pin goes down the generic path and is refused for a missing endpoint_url."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_harness_pin_in_process_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-claude-credit-daily-limit
+    description: "Every call on the operator's Claude API keys is reserved at its worst cost in one shared counter before it is sent, per account and per UTC day; a call that could pass the limit goes to the next account, and with every account full, no price, or no counter nothing is sent. Parallel callers cannot pass the limit together. Fails at the merge base, where nothing counts a call before it is sent."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py tests/unit/nodes/node_claude_review_budget_reducer/test_daily_limit_omn27099.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_claude_api_credits_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-measured-or-kept
+    description: "A Claude API answer settles only at a cost its own reply measured, for the model it names, and the counter, the receipt and the completed event carry that one price; every other answer keeps its whole reservation and has no price. Fails at the merge base, where an answer of another model or with a malformed count was settled at a lower cost and published with a price."
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_measured_or_kept_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-claude-api-from-the-bus
+    description: "The deployed runtime runs a pin to a declared Claude API backend, and sends a task class the setting names to that backend first; with every account full the ordinary route answers. Fails at the merge base, where the pin is refused as not in the routing tiers."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_bus_route_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-no-record-no-call
+    description: "A process that finds no claude_api_credits setting makes no call on a house Claude key, a single key included, while a customer's own key still works. Fails at the merge base, where a single house key was sent without a count."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k with_no_setting
+        cwd: .
+  - id: dod-omn27099-one-counter-database
+    description: "The claude_api_credits setting names the one database that counts; a process whose address points at any other, or a setting that names none, gets no Claude API call. Fails at the merge base, where every database with the table allowed the whole limit."
+    source: manual
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k database
+        cwd: .
+  - id: dod-omn27099-pool-label-usage
+    description: "The pool keeps each usage report on the label it names, a share far under the limited mark included, answers one reading per label in the usage verdict compute's shape and prints one line per label; a label that started a lane and holds no reading is named. Fails at the merge base, where the pool has no operation that stores a usage report."
+    source: manual
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_label_usage_omn27099.py -q --no-cov -n 0
         cwd: .

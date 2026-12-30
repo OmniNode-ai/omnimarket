@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26808"
+title: "MCP adapters: one contract block and swappable client transports, with Cognee first"
+summary: >-
+  node_mcp_adapter_generate_compute generates one effect node from a sample MCP service description: a contract with an
+  mcp_adapter block, typed request and result models and a thin handler that calls the service through a swappable client
+  transport. It is one task of the epic and proves neither of the epic's own criteria, which need the lab receipt of the
+  Cognee tool calls and the closing of every first-slice child.
+delivers: [AC26808001]
+requirements:
+  - id: req-omn26808-generator
+    statement: "The generator renders one effect node from a sample MCP service description, with an mcp_adapter block, a default-destructive class and a handler that refuses an unlisted tool before any upstream call."
+    acceptance:
+      - id: AC26808001
+        statement: "AC26808001: the generator renders an effect node whose contract carries an mcp_adapter block with a class per tool, classing a tool with no reviewed class as destructive, and whose generated handler refuses an unlisted tool before any upstream call -- falsifier: uv run pytest tests/unit/nodes/node_mcp_adapter_generate_compute fails at the merge base, where the node does not exist."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements:
+  - kind: "tests"
+    description: "The generator renders an effect node whose contract carries an mcp_adapter block with a class per tool, classing a tool with no reviewed class as destructive, and whose handler refuses an unlisted tool before any upstream call; the tests fail at the merge base, where the node does not exist, and pass on the change."
+    command: "uv run --frozen pytest tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26808-mcp-adapter-generate"
+    description: >-
+      The generated package, contract block, default-destructive class, determinism and generated-handler refusal cases.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac:
+      - AC26808001
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_mcp_adapter_generate_compute/test_handler_mcp_adapter_generate.py -q -n 0"
+        cwd: "."
+  - id: "dod-omn26808-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the generator tests run (hosted CI holds no lab bus, so only the local Done gate runs
+      this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26808 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

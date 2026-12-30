@@ -38,6 +38,7 @@ from tests.nodes.node_reading_writer_effect.reading_support import (
     RUN_AT,
     START,
     healthy_ledger,
+    is_escalation_read,
     overlay_document,
 )
 
@@ -163,7 +164,7 @@ class SlowBusLedger(InMemoryLedger):
         self.replay_reads = 0
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
-        if query.lane != "reading-writer":
+        if query.lane != "reading-writer" or is_escalation_read(query):
             return super().read(query)
         self.replay_reads += 1
         if self.replay_reads <= self.timeouts:

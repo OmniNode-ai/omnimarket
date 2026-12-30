@@ -9,8 +9,10 @@ higher unpriced count than the savings and model-routing pages (found by the re-
 
 Failure modes, each with a test below:
   U1  a $0 run on a model the manifest does not list is unpriced in the headline but a measured zero in the views
-  U2  over-correction: a $0 run on a model the manifest lists (free or priced) becomes unpriced
+  U2  over-correction: a $0 run on a model the manifest lists free becomes unpriced
   U3  over-correction: a positive cost on a priced model stops being spend
+  U4  OMN-27474 F30 (operator ruling 2026-12-25): a $0 run on a model the manifest prices above zero, off a free or
+      local route, is counted a measured zero by any of the three (it is unpriced in all of them)
 """
 
 from __future__ import annotations
@@ -40,10 +42,27 @@ from tests.unit.projection.test_omn24615_evaluated_runs_and_served_model import 
 from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _TENANT,
     _call,
-    _delegation,
     _row,
     _store,
 )
+from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
+    _delegation as _shared_delegation,
+)
+
+
+def _delegation(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    """The shared fixture's run, on a paid route unless the case names one.
+
+    The shared fixture records the ``local`` route, which the routing registry
+    declares free_local. Since OMN-27474 (operator rulings 2026-12-17, "yes free
+    = $0" and "yes local models also $0") a run there with a cost of 0 or none is
+    priced at $0, so the unpriced cases this module is about are run on the
+    metered ``cheap_cloud`` route instead.
+    """
+    return _shared_delegation(
+        correlation_id, **{"cost_tier_name": "cheap_cloud", **fields}
+    )
+
 
 pytestmark = pytest.mark.unit
 
@@ -95,12 +114,24 @@ def test_one_unpriced_rule_a_zero_cost_run_on_an_unlisted_model(tmp_path: Path) 
     assert _counts(path) == (1, 1, 1)
 
 
-def test_one_unpriced_rule_listed_models_at_zero_stay_measured(tmp_path: Path) -> None:
-    """U2 and U3: listed models at $0 and a priced positive cost are not unpriced anywhere."""
+def test_one_unpriced_rule_a_free_listed_zero_and_a_priced_cost_stay_measured(
+    tmp_path: Path,
+) -> None:
+    """U2 and U3: a model the manifest lists free at $0 and a priced positive cost are not unpriced anywhere."""
     path = _store_of(
         tmp_path,
         _run("free-listed-zero", "qwen2.5-7b", 0.0),
-        _run("priced-zero", "gpt-4o-mini", 0.0),
         _run("priced", "gpt-4o-mini", 0.0001),
     )
     assert _counts(path) == (0, 0, 0)
+
+
+def test_one_unpriced_rule_a_priced_models_zero_off_a_free_route_is_unpriced(
+    tmp_path: Path,
+) -> None:
+    """U4: a stored $0 on a model the manifest prices above zero, on the metered route, is unpriced in all three."""
+    path = _store_of(
+        tmp_path,
+        _run("priced-zero", "gpt-4o-mini", 0.0),
+    )
+    assert _counts(path) == (1, 1, 1)

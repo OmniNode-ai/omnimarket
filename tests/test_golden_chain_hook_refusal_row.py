@@ -75,5 +75,5 @@ def test_error_chain_hostile_text_is_neutralised_not_raised() -> None:
     )
     assert "\n" not in result.row
     assert "\r" not in result.row
-    assert len(result.detail) <= 240
+    assert result.detail == hostile  # OMN-27212: whole, never cut
     assert len(result.guard) <= 64

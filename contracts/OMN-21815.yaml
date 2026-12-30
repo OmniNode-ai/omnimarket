@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-21815"
+title: "A PR that changes a host install, unit, tool, hook or plugin is handed off only with the branch revision installed on the lab and observed running"
+summary: >-
+  The install-first read treated files under .github/scripts as host-install candidates through the declared
+  scripts/ patterns, so a PR changing only a CI script was refused for want of installed=<host>:<rev>. Nothing under
+  .github/ runs on a host, so the install-proof node now never lists such a file as requiring an install proof.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn21815-github-files-need-no-install-proof"
+    statement: >-
+      A PR whose changed files are all under .github (workflows, actions, scripts) matches no host install path and makes no
+      install-proof read.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a PR that matches no host_install path, a prod path, or an exempt kind keeps today's lab-line rule and makes no extra read -- falsifier: uv run pytest plugins/omni/skills/pr-handoff/tests/test_pr_handoff.py -q -k install_first_not_required"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn21815-github-ci-files-skip-install-first"
+    description: >-
+      A PR whose only host-install candidates are .github/scripts files (the recorded refusal for
+      check_no_hardcoded_aws_ci_identifiers) reads NA from the install-proof node, and a .github file beside a real host
+      file leaves only the host file required. The new tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_handoff_install_proof_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn21815-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the install-proof node tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the
+      reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21815 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_handoff_install_proof_compute -q --no-cov -p no:randomly"
+        cwd: "."

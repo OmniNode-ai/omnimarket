@@ -10,7 +10,8 @@ overlay's repositories as one tick of landing facts to facts_path, the file the 
 reads. Each pass writes one chain (start, then success or failure) to the floor's emission journal
 under the request's correlation id.
 
-Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written. Exit 3:
+Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written, except
+that a pass with no goal rule may already have written facts that hold every pull request. Exit 3:
 the overlay could not be read.
 """
 
@@ -19,24 +20,36 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
+from omnimarket.handlers.handler_lab_fill_live_tickets import (
+    LabFillLiveReadError,
+    linear_post,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
+    read_write_logins,
 )
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
 )
+from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
+    HandlerGoalScopeAdmission,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
+    GoalReadError,
+    LiveGoalAdmissionSource,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    build_watcher_facts_ports,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
-    build_watcher_facts_ports,
     resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -51,6 +64,14 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_
 NODE = "node_pr_landing_watcher_facts_effect"
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
+
+
+def _linear_read(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+    """One Linear GraphQL read with the environment's LINEAR_API_KEY."""
+    try:
+        return linear_post(query, variables)
+    except LabFillLiveReadError as exc:
+        raise GoalReadError(str(exc)) from None
 
 
 def run_once(
@@ -79,6 +100,11 @@ def run_once(
         sink=sink,
         publisher=publisher,
         now=now,
+        goal_admission=LiveGoalAdmissionSource(
+            admission=HandlerGoalScopeAdmission().handle,
+            post=_linear_read,
+            write_logins=read_write_logins,
+        ),
     ).handle(request)
     line: dict[str, object] = {
         "status": result.status.value,
@@ -87,6 +113,7 @@ def run_once(
     if result.status is EnumWatcherFactsStatus.WRITTEN and result.written:
         chain.success({"prs": result.written.prs})
         line.update(
+            goal_held=len(result.written.goal_held),
             tick=result.written.tick,
             prs=result.written.prs,
             repositories=list(result.written.repositories),

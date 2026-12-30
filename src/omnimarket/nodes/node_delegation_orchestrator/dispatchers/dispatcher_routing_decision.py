@@ -11,14 +11,19 @@ Related:
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4, uuid5
 
 from omnibase_core.enums import EnumNodeKind
+from omnibase_core.models.event_bus.model_event_headers import ModelEventHeaders
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus import ProtocolEventEnvelope
+from omnibase_core.protocols.event_bus.protocol_event_bus_headers import (
+    ProtocolEventBusHeaders,
+)
 from omnibase_infra.enums import (
     EnumDispatchStatus,
     EnumInfraTransportType,
@@ -33,6 +38,7 @@ from omnibase_infra.nodes.node_registration_orchestrator.dispatchers._util_envel
 from omnibase_infra.utils import sanitize_error_message
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -48,9 +54,15 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decis
 
 if TYPE_CHECKING:
     from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
+    from omnibase_infra.models.dispatch.model_dispatch_context import (
+        ModelDispatchContext,
+    )
 
     from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
         HandlerDelegationWorkflow,
+    )
+    from omnimarket.protocols.protocol_user_runtime_models import (
+        ProtocolUserRuntimeModels,
     )
 
 __all__ = ["DispatcherRoutingDecision"]
@@ -67,9 +79,12 @@ class DispatcherRoutingDecision(MixinAsyncCircuitBreaker):
         self,
         handler: HandlerDelegationWorkflow,
         event_bus: ProtocolEventBus | None = None,
+        user_runtimes: ProtocolUserRuntimeModels | None = None,
     ) -> None:
         self._handler = handler
         self._event_bus = event_bus
+        # The tenant's own model list. Injected, never built here; absent means every request stays unaddressed.
+        self._user_runtimes = user_runtimes
         self._init_circuit_breaker(
             threshold=3,
             reset_timeout=20.0,
@@ -92,6 +107,14 @@ class DispatcherRoutingDecision(MixinAsyncCircuitBreaker):
     @property
     def node_kind(self) -> EnumNodeKind:
         return EnumNodeKind.ORCHESTRATOR
+
+    async def handle_with_context(
+        self,
+        envelope: ModelEventEnvelope[object],
+        context: ModelDispatchContext,
+    ) -> ModelDispatchResult:
+        _ = context
+        return await self.handle(envelope)
 
     async def handle(
         self,
@@ -151,13 +174,49 @@ class DispatcherRoutingDecision(MixinAsyncCircuitBreaker):
                         envelope_timestamp=datetime.now(UTC),
                         tenant_id=tenant_id,
                     )
-                    await self._event_bus.publish_envelope(
-                        envelope=cast(
-                            ProtocolEventEnvelope[object],
-                            output_envelope,
-                        ),
-                        topic=topic,
-                    )
+                    destination = None
+                    if (
+                        isinstance(event, ModelInferenceIntent)
+                        and payload.route == OWN_MACHINE_ROUTE
+                    ):
+                        # OMN-28107: the routing decision already names the machine.
+                        destination = payload.provider
+                    elif (
+                        self._user_runtimes is not None
+                        and isinstance(event, ModelInferenceIntent)
+                        and tenant_id is not None
+                    ):
+                        destination = await self._user_runtimes.runtime_for(
+                            tenant_id, payload.selected_model
+                        )
+                    if destination is None:
+                        await self._event_bus.publish_envelope(
+                            envelope=cast(
+                                ProtocolEventEnvelope[object],
+                                output_envelope,
+                            ),
+                            topic=topic,
+                        )
+                    else:
+                        # A model on the user's own runtime: the same envelope, addressed to that runtime.
+                        await self._event_bus.publish(
+                            topic,
+                            None,
+                            json.dumps(output_envelope.model_dump(mode="json")).encode(
+                                "utf-8"
+                            ),
+                            cast(
+                                ProtocolEventBusHeaders,
+                                ModelEventHeaders(
+                                    source="delegation-routing",
+                                    event_type=topic,
+                                    content_type="application/json",
+                                    timestamp=datetime.now(UTC),
+                                    correlation_id=correlation_id,
+                                    destination=destination,
+                                ),
+                            ),
+                        )
                     logger.info(
                         "DispatcherRoutingDecision published %s to %s",
                         type(event).__name__,

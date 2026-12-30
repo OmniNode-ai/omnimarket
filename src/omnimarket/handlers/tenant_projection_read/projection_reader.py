@@ -80,11 +80,12 @@ RECENT_DELEGATIONS_SQL = """
       d.cost_usd       AS cost_usd,
       COALESCE(s.savings_usd, d.cost_savings_usd) AS saved_usd,
       (d.tokens_input + d.tokens_output) AS tokens,
+      s.savings_method AS savings_method,
       d.data_source    AS data_source,
       d.timestamp      AS occurred_at
     FROM delegation_events d
     LEFT JOIN LATERAL (
-        SELECT se.savings_usd
+        SELECT se.savings_usd, se.savings_method
         FROM savings_estimates se
         WHERE se.session_id = d.correlation_id
           AND se.tenant_id = %(tenant_text)s
@@ -188,6 +189,7 @@ class AnalyticsTenantProjectionReader:
                 cost_usd=float(r.get("cost_usd") or 0.0),
                 saved_usd=float(r.get("saved_usd") or 0.0),
                 tokens=int(r.get("tokens") or 0),
+                savings_method=str(r.get("savings_method") or "unrecorded"),
                 data_source=str(r.get("data_source") or "real"),
                 occurred_at=_when(r.get("occurred_at")),
             )

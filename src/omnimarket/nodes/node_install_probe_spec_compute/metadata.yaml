@@ -1,0 +1,22 @@
+name: node_install_probe_spec_compute
+version: "0.1.0"
+description: "Install probe job spec: repo and ref required, refused by name, placement wait read from the node config"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_install_probe_spec_compute: "omnimarket.nodes.node_install_probe_spec_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "install-probe", "pure"]
+pack: "host_install"
+display_name: "Install Probe Spec"
+node_role: "compute"

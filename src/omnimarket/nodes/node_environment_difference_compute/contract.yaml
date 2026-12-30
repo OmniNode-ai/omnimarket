@@ -1,0 +1,81 @@
+---
+name: node_environment_difference_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+runtime_profiles: [main]
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Pure COMPUTE: takes the rendered manifests of cloud dev, staging, test and
+  production as text, plus a configured declared-difference list, and returns
+  one value-free row per difference in image digest, variable name, secret
+  reference, secret store mapping and migration bundle, marked declared or
+  undeclared. It reads no cluster, store or repository.
+
+handler:
+  module: omnimarket.nodes.node_environment_difference_compute.handlers.handler_environment_difference_compute
+  class: HandlerEnvironmentDifferenceCompute
+  input_model: omnimarket.models.model_environment_difference.ModelEnvironmentDifferenceRequest
+
+handler_routing:
+  handlers:
+    - operation: environment_difference
+      handler:
+        name: HandlerEnvironmentDifferenceCompute
+        module: omnimarket.nodes.node_environment_difference_compute.handlers.handler_environment_difference_compute
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 30000
+
+inputs:
+  manifests:
+    type: dict[str, str]
+    description: "Rendered manifest text keyed by cloud_dev, staging, test, production"
+    required: true
+  declared_differences:
+    type: list[ModelDeclaredEnvironmentDifference]
+    description: "Expected differences, passed as configuration"
+    required: false
+    default: []
+
+outputs:
+  status:
+    type: str
+    description: "compared | error"
+  rows:
+    type: list[ModelEnvironmentDifferenceRow]
+    description: "One value-free row per difference"
+  undeclared_count:
+    type: int
+    description: "Rows with no matching declaration; null on error"
+
+terminal_event: onex.evt.omnimarket.environment-difference-compute-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.environment-difference-compute-start.v1
+  publish_topics:
+    - onex.evt.omnimarket.environment-difference-compute-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.environment-difference-compute-start.v1
+  # No scheduled caller yet: the daily run is a separate change. Until then it is run by hand.
+  on_demand:
+    command: uv run python -m omnibase_core.cli.cli_commands node node_environment_difference_compute --input <request.json>
+    owner: OmniNode Platform Team
+
+# Explicit sink declaration: no node contract subscribes to the terminal event.
+externally_consumed_topics:
+  - onex.evt.omnimarket.environment-difference-compute-completed.v1
+
+# The broker grants the node's two topics need (OMN-24005 coverage gate): the runtime login reads the command and
+# writes the terminal event.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.environment-difference-compute-start.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.environment-difference-compute-start.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.environment-difference-compute-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.environment-difference-compute-completed.v1, operation: DESCRIBE}

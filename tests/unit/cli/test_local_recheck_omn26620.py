@@ -48,6 +48,7 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from tests.unit.cli.test_local_failed_skip_omn26620 import _dispatch, _Effect
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -57,6 +58,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
 )
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 

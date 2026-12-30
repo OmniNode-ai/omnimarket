@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.handlers.probes import probe_github_prs
+from omnimarket.nodes.node_baseline_probe_capture.handlers.probes import (
+    probe_github_prs,
+)
 from omnimarket.nodes.node_platform_diagnostics.handlers import (
     dimension_checks as diagnostics_checks,
 )

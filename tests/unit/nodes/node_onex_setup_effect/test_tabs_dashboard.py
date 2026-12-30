@@ -54,10 +54,7 @@ async def test_the_local_panel_says_its_state(size: tuple[int, int]) -> None:
     # AC77 capitalizes the state and puts the address on its line.
     for running, said in ((True, "● Running"), (False, "○ Stopped")):
         text = await _text(size, running)
-        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30 rows
-        # the local dashboard is one line, "Local dashboard  <state>".
-        local = "─ Local" if size[1] >= 30 else "Local dashboard  "
-        assert text.index(local) < text.index(said), text
+        assert text.index("─ Local") < text.index(said), text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -96,13 +93,13 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
-    """E5."""
+    """E5. Amended 2026-12-24 (OMN-26620 AC213): c opens the cloud dashboard."""
     running = await _text(size, True)
-    assert "enter open in browser · s stop · r refresh · esc back · ? keys" in running
+    assert "enter open · c open cloud · s stop · esc back · ? keys" in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
-    assert "s start · r refresh · esc back · ? keys" in stopped
+    assert "s start · c open cloud · r refresh · esc back · ? keys" in stopped
 
 
 async def test_s_switches_and_x_does_nothing() -> None:
@@ -178,37 +175,29 @@ async def test_no_raw_error_on_screen_when_the_state_cannot_be_read(
 # cuts something off; C5 the local dashboard changes (the tests above and below)
 @pytest.mark.parametrize("size", [*sup.SIZES, (80, 24)])
 @pytest.mark.parametrize("running", [True, False])
-async def test_the_cloud_dashboard_is_coming_soon(
-    size: tuple[int, int], running: bool, monkeypatch: pytest.MonkeyPatch
+async def test_tui_cloud_switch_and_panel_dashboard_names_the_cloud_one(
+    size: tuple[int, int],
+    running: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """C1, C2, C4. Even for a signed-in person whose environment has an address."""
-    from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in
-
-    monkeypatch.setattr(
-        sign_in,
-        "signed_in_dashboard",
-        lambda: ("https://cloud.test", "https://cloud.test/auth/login"),
-    )
+    """OMN-27629 AC6 (replaces "coming soon"), without the list of runs since OMN-26620
+    AC206: the Cloud panel says where the dashboard of the environment in use is."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    monkeypatch.delenv("ONEX_ENVIRONMENTS_FILE", raising=False)
     app = sup.app(_Dashboard(running=running))
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
         text = sup.screen_text(app)
-        assert "cloud.test" not in text
-        assert "Open cloud" not in text
-        assert "open cloud" not in text
+        assert "Coming soon" not in text
+        assert "coming soon" not in text
         assert "? keys" in text
-        if size[1] < 30:
-            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30
-            # rows Local and Cloud share one line, Cloud at its right.
-            assert text.index("Local dashboard") < text.index("Cloud: coming soon"), (
-                text
-            )
-            return
         assert text.index("─ Local") < text.index("─ Cloud")
-        assert "○ Coming soon" in text
-        soon = app.screen.query_one("#csoon").region
-        assert soon.height == 1
-        assert soon.bottom <= app.screen.query_one("#hint").region.y
+        assert "In the browser." in text
+        assert "Open dev.dash.omninode.ai" in text
+        panel = app.screen.query_one("#csoon").region
+        assert panel.bottom <= app.screen.query_one("#hint").region.y
 
 
 @pytest.mark.parametrize("running", [True, False])

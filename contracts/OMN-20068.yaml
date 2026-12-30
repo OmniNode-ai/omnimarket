@@ -1,0 +1,61 @@
+schema_version: 1.0.0
+ticket_id: OMN-20068
+title: A gated node syncs production's runtime Argo CD application, grant first
+summary: >-
+  node_prod_runtime_argocd_sync_effect is the one gated path to sync production's runtime Argo CD application. It
+  probes the production namespace's health, then checks the grant read at the deploy branch (waived only on a
+  confirmed-unhealthy probe, never on unknown), then the stability-proven digest, the change-control receipt, the
+  rollback target and the Application, and only then syncs and reads every runtime pod back. Every refusal syncs
+  nothing. Where it points is a committed target file in the deploying repository; the node holds no private value.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn20068-gated-runtime-sync
+  statement: the runtime sync refuses, and syncs nothing, unless every production gate check passes, the grant first
+  acceptance:
+  - id: AC1
+    statement: >-
+      AC1: with no grant, an expired, consumed, self-approved or wrong-digest grant, a stale or unbound staging-green
+      report, a commit that does not pin the digest or was not independently approved, a rollback target without a
+      pinned tag, or a drifted or busy Application, the node exits 1 and starts no sync -- falsifier: uv run pytest
+      tests/unit/nodes/node_prod_runtime_argocd_sync_effect -q fails at the merge base, where the node does not exist
+  - id: AC2
+    statement: >-
+      AC2: the grant is checked before any other fact is read, only a confirmed-unhealthy probe waives it and the
+      waiver waives nothing else -- falsifier: uv run pytest tests/unit/nodes/node_prod_runtime_argocd_sync_effect -q
+      -k 'grant or waiver or unhealthy' fails at the merge base
+evidence_requirements:
+- kind: tests
+  description: The gated sync node's tests pass at the pushed head; they were written red first.
+  command: uv run --frozen pytest tests/unit/nodes/node_prod_runtime_argocd_sync_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn20068-gated-runtime-sync
+  description: >-
+    The node's tests pass at the pushed head and fail at the merge base (the module does not exist there). Every
+    refusal case asserts that no sync started; the integration proof below runs the same tests on a lab host.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_prod_runtime_argocd_sync_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn20068-integration-proof
+  description: >-
+    The pushed head, run on a lab host, passes the gated sync node's tests. The node is never run against production
+    here: its live surface is the production cluster, which only the deploy workflow's gated job may touch.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20068 --kind test -- uv run --frozen pytest tests/unit/nodes/node_prod_runtime_argocd_sync_effect -q --no-cov
+    cwd: .

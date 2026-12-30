@@ -14,7 +14,6 @@ from omnimarket.nodes.node_public_boundary_check_compute.models.model_public_bou
 )
 
 _GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
-_NODES_PREFIX = "src/omnimarket/nodes/"
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 
 
@@ -71,20 +70,3 @@ def added_lines(root: Path, base_ref: str) -> tuple[ModelAddedLine, ...]:
         elif raw.startswith("+") and path:
             out.append(ModelAddedLine(path=path, text=raw[1:]))
     return tuple(out)
-
-
-def added_node_names(root: Path, base_ref: str) -> tuple[str, ...]:
-    """Node packages that hold a file the change adds and that the base did not hold."""
-    diff = _git(
-        root, "diff", "--name-only", "--diff-filter=A", base_ref, "--", _NODES_PREFIX
-    )
-    if diff.returncode != 0:
-        raise RuntimeError(f"git diff {base_ref} failed: {diff.stderr.strip()}")
-    names = {
-        p[len(_NODES_PREFIX) :].split("/")[0]
-        for p in diff.stdout.split()
-        if "/" in p[len(_NODES_PREFIX) :]
-    }
-    held = _git(root, "ls-tree", "--name-only", base_ref, _NODES_PREFIX)
-    base_names = {Path(p).name for p in held.stdout.split()}
-    return tuple(sorted(names - base_names))

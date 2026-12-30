@@ -6,6 +6,10 @@ Pure: the operations a direction needs are the render contract's config, never a
 every operation its direction needs has some declared row for it. Only uses absent from the base branch's contracts are judged,
 so no list of exceptions exists to grow. An undeclared use (declared False, named only by the terminal_event) is dropped from
 both sides of the difference, so it never refuses a merge.
+
+A node that stops publishing one declared topic and starts publishing another in the same change is refused unless it declares
+that move: the logins that wrote the old topic would otherwise lose the write, and a row for some other login on the new topic
+satisfies the coverage check.
 """
 
 from __future__ import annotations
@@ -64,9 +68,44 @@ class HandlerBrokerAclCoverageGate:
             for use in added
             if not covered(use)
         )
+        moved = self._undeclared_moves(request)
         return ModelBrokerAclCoverageResult(
-            status="refused" if findings else "covered",
+            status="refused" if findings or moved else "covered",
             new_uses=len(added),
             uncovered_new_uses=len(findings),
-            findings=findings,
+            undeclared_moves=len(moved),
+            findings=findings + moved,
         )
+
+    @staticmethod
+    def _undeclared_moves(
+        request: ModelBrokerAclCoverageRequest,
+    ) -> tuple[ModelBrokerAclFinding, ...]:
+        """One finding per (node, dropped topic, added topic) whose dropped topic no declared move takes to an added one."""
+
+        def published(uses: tuple[ModelContractTopicUse, ...]) -> set[tuple[str, str]]:
+            return {
+                (use.node, use.topic)
+                for use in uses
+                if use.declared and use.direction == EnumTopicDirection.PUBLISH
+            }
+
+        now = published(request.topic_uses)
+        before = published(request.base_topic_uses)
+        declared = {
+            (move.node, move.from_topic, move.to_topic)
+            for move in request.declared_moves
+        }
+        findings: list[ModelBrokerAclFinding] = []
+        for node, old in sorted(before - now):
+            added = sorted(topic for name, topic in now - before if name == node)
+            if any((node, old, new) in declared for new in added):
+                continue
+            findings.extend(
+                ModelBrokerAclFinding(
+                    code=EnumBrokerAclFindingCode.MOVED_WRITE_UNDECLARED,
+                    detail=f"{node} publish moved: {old} -> {new}",
+                )
+                for new in added
+            )
+        return tuple(findings)

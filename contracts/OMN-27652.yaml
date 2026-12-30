@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27652"
+title: "Six merged lab items from the open-work list each carry a live running reading, and each miss gets a test written first"
+summary: >-
+  The work ledger graph query and compute nodes declare the main runtime profile the point-query node declares, so the
+  ledger-query runtime can attach them; the query effect also keeps the effects profile. Their dev reading found neither
+  node attached there.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27652-graph-nodes-attach-on-ledger-lanes"
+    statement: >-
+      Each merged item that reads NOT_RUNNING gets a test written first.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: for each NOT_RUNNING item a test written first is red at the merge base and green on the change -- falsifier: uv run pytest on the new test at the merge base passes"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27652-graph-nodes-lane-scope"
+    description: >-
+      The graph query and graph compute contracts declare the main profile node_work_ledger_query_effect declares, and
+      the query effect also keeps effects. The main-profile assertion for the query effect fails at the merge base and
+      passes on the change.
+      This item alone binds AC2: it is the one the hosted must-fail control can run.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn27652_work_ledger_graph_runtime_lanes.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27652-integration-proof-graph-lane-scope"
+    description: >-
+      The focused tests run on a lab host at the pushed head (hosted CI cannot reach the lab, so only the local Done gate
+      runs this check). It binds no criterion, because the hosted must-fail control cannot run it, and the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27652 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn27652_work_ledger_graph_runtime_lanes.py tests/nodes/test_work_contract_pins_current.py -q --no-cov"
+        cwd: "."

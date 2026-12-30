@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28029"
+title: "The lab fill schedule verb retires a schedule it created, so the duplicate lane queue schedule goes through it"
+summary: >-
+  Adds --retire to the schedule verb of the lab fill workflow node: it deletes the schedule its --source names, says
+  absent when the server holds none, and leaves every other schedule and the worker alone. AC3 is the integrated read on
+  the lab Temporal server after the fill-tick CronJob places a queued line, and is carried by the pull request's lab proof.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28029-ac1"
+    statement: "the schedule verb retires the schedule its source names"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the schedule verb takes --retire and deletes the schedule its --source names, and a retire of a schedule that is already absent ends 0 and says so -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k retire_schedule fails at the merge base and passes on the change"
+  - id: "req-omn28029-ac2"
+    statement: "retiring the lane queue source leaves the other schedule alone"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: retiring the lane-queue source leaves the lab-fill-every-20m schedule untouched -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k retire_leaves_other_schedule fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28029-retire-schedule-tests"
+    description: >-
+      The retire verb deletes the named schedule, answers absent for a missing one, deletes only the lane queue schedule for
+      that source and only the lab fill schedule for the default source. The file fails at the merge base, where the verb
+      has no --retire flag and the module has no retire_schedule, and runs hosted.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_retire_schedule.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28029-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the retire verb's test file runs through the lab work unit. It binds no acceptance criterion; AC3 is the read of the lab Temporal server that the pull request's Lab line carries.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28029 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_retire_schedule.py -q --no-cov -p no:randomly"
+        cwd: "."

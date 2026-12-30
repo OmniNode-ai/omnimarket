@@ -21,7 +21,7 @@ A lane does GitHub work through this command and no ``gh`` verb:
 - **PR authoring writes** (pr-create, pr-edit, pr-ready, pr-close, pr-comment,
   pr-thread-reply, pr-thread-resolve, pr-review-post, pr-label, workflow-run,
   check-run-create, commit-status-create, required-context-apply, variable-set, variable-get, runner-list, runner-remove,
-  runner-group-get, org-secret-set)
+  runner-group-get, runner-group-member-add, runner-group-member-list, org-secret-set, repo-secret-set)
   publish node_github_repo_write_effect's typed
   request. Its guards apply: quota floor, expected head, idempotency, and the claim pr-close
   needs. pr-edit, pr-ready, pr-close, pr-review-post and pr-label take the expected head from the
@@ -99,13 +99,21 @@ from omnimarket.handlers.scm.handler_scm_local_state import (
 from omnimarket.handlers.scm.scm_duplicate_guard import (
     duplicate_check_command,
     refuse_or_continue,
+    slow_note_every_s,
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
+from omnimarket.handlers.scm.scm_ready_place import label_waiting, waiting_label
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
+from omnimarket.handlers.scm.scm_slow_note import (
+    CHECKING,
+    waiting_for,
+    with_slow_note,
+)
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
 from omnimarket.models.model_github_gateway_io import (
+    MAX_LOG_TAIL_BYTES,
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
 )
@@ -176,6 +184,15 @@ def _emit(answer: ModelScmAnswer, *, attempts: int | None = None) -> int:
     if attempts is not None:
         payload["attempts"] = attempts
     click.echo(json.dumps(payload, separators=(",", ":")))
+    number, url = answer.result.get("pr_number"), answer.result.get("html_url")
+    if (
+        answer.operation == EnumRepoWriteOperation.PR_CREATE
+        and answer.outcome == "completed"
+        and answer.result.get("mode") != "dry_run"
+        and isinstance(number, int)
+        and url
+    ):
+        click.echo(f"PR-OPENED {answer.repo}#{number} {url}", err=True)
     return EXIT_FAILED if answer.outcome == "failed" else 0
 
 
@@ -217,7 +234,10 @@ def _call_bus(
     bus_opts: dict[str, object],
     timeout_s: float,
     dispatch_receipt: Path | None = None,
+    terminals: list[ModelScmTerminal] | None = None,
 ) -> int:
+    """``terminals``, when given, receives the terminal event the exit code was read from."""
+
     async def main() -> ModelScmTerminal:
         async with _open_bus({**bus_opts, "scm_node": spec.node}) as opened:
             return await ScmBusCaller(
@@ -266,6 +286,8 @@ def _call_bus(
             ):
                 return EXIT_BUS_UNAVAILABLE
         else:
+            if terminals is not None:
+                terminals.append(terminal)
             failed = (
                 terminal.failed
                 or terminal.payload.get("outcome") == "failed"
@@ -522,8 +544,6 @@ def verbs_command() -> None:
     )
 
 
-# ------------------------------------------------------------------- reads
-
 # Reads that take a pull request or a branch: the target may or may not name a PR.
 _PR_OR_REPO_READS: Final[frozenset[str]] = frozenset({"code_scanning_alerts"})
 
@@ -585,6 +605,37 @@ def _recorded_job_log(
     except (NodeOverlayError, ValueError, OSError):
         return None
     return cast("dict[str, JsonValue] | None", answer)
+
+
+def _run_id_red_jobs(
+    repo: str, given: dict[str, object], source: str, watcher: Path | None
+) -> tuple[int, ...] | None:
+    """The red job ids of the run a job-log ``--job-id`` really names (OMN-27139), else None.
+
+    ``ci.red_facts[2]`` is a workflow run id, shared by every red job of the run; lanes passed it as a job id and
+    each read spent a miss-fill before the 404 fallback could name the jobs. The lane's local watcher state
+    answers first, so the id never reaches the cache, the budget or GitHub.
+    """
+    job_id = given.get("job_id")
+    if source == "bus" or not isinstance(job_id, int):
+        return None
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
+        run_id_red_job_ids,
+    )
+
+    return run_id_red_job_ids(repo=repo, run_id=job_id, watcher_state_path=watcher)
+
+
+def _clamp_log_sizes(given: dict[str, object]) -> None:
+    """Hold a job-log read's byte sizes to the gateway's cap instead of refusing the read.
+
+    A caller that stores the whole log (the lane budget wrapper asks for 1 MiB) names a size above
+    ``MAX_LOG_TAIL_BYTES``; the gateway returns the most it serves, so the request carries the cap.
+    """
+    for name in ("tail_bytes", "length_bytes"):
+        value = given.get(name)
+        if isinstance(value, int) and value > MAX_LOG_TAIL_BYTES:
+            given[name] = MAX_LOG_TAIL_BYTES
 
 
 def _job_log_not_cached(
@@ -726,6 +777,37 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             raise click.UsageError(f"{spec.verb} has no local answer; use the bus")
         given = {name: value for name, value in fields.items() if value is not None}
         if spec.verb == "job-log":
+            run_jobs = _run_id_red_jobs(
+                repo,
+                given,
+                source,
+                Path(watcher_state) if watcher_state else default_watcher_state_path(),
+            )
+            if run_jobs is not None and len(run_jobs) == 1:
+                given["job_id"] = run_jobs[0]
+            elif run_jobs is not None:
+                ids = ", ".join(str(job) for job in run_jobs)
+                sys.exit(
+                    _emit(
+                        ModelScmAnswer(
+                            verb=spec.verb,
+                            node=spec.node,
+                            operation=spec.operation,
+                            repo=repo,
+                            source="watcher",
+                            outcome="failed",
+                            result={
+                                "status": "run_id",
+                                "run_id": cast("int", given["job_id"]),
+                                "red_job_ids": list(run_jobs),
+                                "reason": (
+                                    f"{given['job_id']} is a workflow run id, not a job id; "
+                                    f"its red jobs are: {ids}. No GitHub read or fill was made."
+                                ),
+                            },
+                        )
+                    )
+                )
             recorded = _recorded_job_log(repo, given, source)
             if recorded is not None:
                 sys.exit(
@@ -745,6 +827,8 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             if flag is not None:
                 # OMN-23378: the declared policy sets a lane's job-log read's flag.
                 given[flag] = True
+        if spec.verb == "job-log":
+            _clamp_log_sizes(given)
         correlation_id = uuid.uuid4()
         try:
             request = ModelGithubGatewayRequest(
@@ -770,8 +854,6 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
 
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(command)
 
-
-# ------------------------------------------------------- clone-only reads
 
 # The options each clone-only verb takes, beyond the target and the common ones.
 _LOCAL_OPTIONS: Final[dict[EnumScmLocalRead, tuple[str, ...]]] = {
@@ -882,8 +964,6 @@ def _local_command(spec: ModelScmLocalVerb) -> click.Command:
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(decorated)
 
 
-# ------------------------------------------------------------------ writes
-
 # The options each write verb takes, beyond the target and the common ones.
 _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "pr_create": ("head", "base", "title", "body", "body_file", "draft", "replaces"),
@@ -899,7 +979,10 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "runner_list": (),
     "runner_remove": ("runner",),
     "runner_group_get": ("runner_group",),
+    "runner_group_member_add": ("runner_group", "runner"),
+    "runner_group_member_list": ("runner_group",),
     "org_secret_set": ("org_secret",),
+    "repo_secret_set": ("org_secret",),
     "pr_review_post": ("body", "body_file"),
     "workflow_dispatch": ("workflow", "ref", "input"),
     "commit_status_create": (
@@ -930,7 +1013,10 @@ _REPO_SCOPED_WRITES: Final[frozenset[str]] = frozenset(
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "runner_group_member_add",
+        "runner_group_member_list",
         "org_secret_set",
+        "repo_secret_set",
     }
 )
 _HEAD_FROM_WATCHER: Final[frozenset[str]] = frozenset(
@@ -1067,7 +1153,8 @@ _OPTION_DECORATORS: Final[
         help="The runner's registered name. The pair of the repository's "
         "organization and this name must be in the write node's overlay "
         "runner_removals, and the runner must be offline and idle before it "
-        "is deleted.",
+        "is deleted. For runner-group-member-add it is the runner to move, "
+        "bounded by runner_group_moves.",
     ),
     "runner_group": click.option(
         "--group-id",
@@ -1075,16 +1162,18 @@ _OPTION_DECORATORS: Final[
         required=True,
         type=click.IntRange(min=1),
         help="The runner group's id. The pair of the repository's organization "
-        "and this id must be in the write node's overlay runner_group_reads.",
+        "and this id must be in the write node's overlay runner_group_reads "
+        "(runner_group_moves for runner-group-member-add).",
     ),
     "org_secret": click.option(
         "--secret",
         "secret_name",
         required=True,
-        help="The organization Actions secret's name. The pair of the "
-        "repository's organization and this name must be in the write node's "
-        "overlay org_secret_sets; the value is read from the secret store by "
-        "the entry's declared reference, never from this command line.",
+        help="The Actions secret's name. org-secret-set: the repository's "
+        "organization and this name must be in the write node's overlay "
+        "org_secret_sets. repo-secret-set: the repository and this name must be "
+        "in repo_secret_sets. The value is read from the secret store by the "
+        "entry's declared reference, never from this command line.",
     ),
     "add_label": click.option(
         "--add", "add_labels", multiple=True, help="A label to add (repeatable)."
@@ -1188,21 +1277,30 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                 raise click.UsageError(f"--input {item!r} is not KEY=VALUE")
             inputs[key] = value
         replaces = _replaces_given(fields.pop("replaces", ()))
+        waiting = ""
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
-            refused = refuse_or_continue(
-                repo=repo,
-                head=str(fields["head"]),
-                base=_optional_str(fields.get("base")),
-                title=_optional_str(fields.get("title")),
-                body=body,
-                lane=lane,
-                watcher_state=watcher_state,
-                open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
-                replaces=replaces,
+            refused = with_slow_note(
+                lambda: refuse_or_continue(
+                    repo=repo,
+                    head=str(fields["head"]),
+                    base=_optional_str(fields.get("base")),
+                    title=_optional_str(fields.get("title")),
+                    body=body,
+                    lane=lane,
+                    watcher_state=watcher_state,
+                    open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
+                    replaces=replaces,
+                ),
+                verb=spec.verb,
+                doing=CHECKING,
+                every_s=slow_note_every_s(),
             )
             if refused is not None:
                 sys.exit(refused)
+            waiting = "" if dry_run else waiting_label(repo, fields, body)
+            if waiting:
+                fields["draft"] = True
         run = fields.pop("run", None)
         claims_dir = fields.pop("claims_dir", None)
         claim = (
@@ -1266,7 +1364,24 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
-        sys.exit(_call_bus(spec, repo, request, correlation_id, bus_opts, timeout_s))
+        terminals: list[ModelScmTerminal] = []
+        code = with_slow_note(
+            lambda: _call_bus(
+                spec,
+                repo,
+                request,
+                correlation_id,
+                bus_opts,
+                timeout_s,
+                terminals=terminals,
+            ),
+            verb=spec.verb,
+            doing=waiting_for(correlation_id),
+            every_s=slow_note_every_s(),
+        )
+        if waiting and code == 0:
+            label_waiting(repo, waiting, terminals[-1])
+        sys.exit(code)
 
     decorated: Callable[..., None] = command
     for name in reversed(_WRITE_OPTIONS[spec.operation]):
@@ -1321,9 +1436,6 @@ def _watcher_head(repo: str, number: int | None, watcher_state: str | None) -> s
             f"({local.unanswered_reason or 'no head recorded'})"
         )
     return head
-
-
-# ----------------------------------------------------------------- refused
 
 
 def _refused_command(verb_name: str, handled_by: str) -> click.Command:

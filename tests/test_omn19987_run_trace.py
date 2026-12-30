@@ -536,4 +536,6 @@ def test_the_migrations_follow_the_create_grant_force_split() -> None:
 def test_runtime_dispatch_resolves_only_the_writer() -> None:
     contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
     handlers = contract["handler_routing"]["handlers"]
-    assert [h["handler"]["name"] for h in handlers] == ["RunTraceProjectionWriter"]
+    # OMN-28138: dispatch resolves only the in-process adapter, which runs the standalone writer; the
+    # writer class itself is never a routed handler.
+    assert [h["handler"]["name"] for h in handlers] == ["RunTraceRuntimeWriter"]

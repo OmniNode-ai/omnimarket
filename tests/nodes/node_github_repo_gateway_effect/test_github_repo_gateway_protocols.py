@@ -158,7 +158,7 @@ class _StubTransport:
         self._branch_protection = branch_protection
         self._pr_detail = pr_detail if pr_detail is not None else _PR_DETAIL
 
-    def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
+    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
         return self._open_prs
 
     def fetch_branch_protection(self, repo: str) -> int | None:

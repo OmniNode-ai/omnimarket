@@ -114,53 +114,50 @@ def ledger_lane_rows(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
     floor = datetime.now(UTC) - timedelta(hours=p.since_hours)
     rows: list[JsonValue] = []
     scanned = 0
-    with ctx.ledger_path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
-            line = line.rstrip("\n")
-            match = LEDGER_ROW_RE.match(line)
-            lane: str | None
-            closes: re.Match[str] | None = None
-            if match:
-                stamp, kind, rest = match.groups()
-                lane = _row_lane(kind, rest)
-                closes = re.search(r"closes-claim=([^|]+)", rest, re.I)
-            else:
-                bar = BAR_ROW_RE.match(line)
-                if not bar:
-                    continue
-                stamp, lane_cell, rest = bar.groups()
-                lane = lane_cell.strip()
-                cells = [c.strip() for c in rest.split("|")]
-                kind = next(
-                    (c for c in cells if c in ("CLAIM", "TERMINAL", "CLOSEOUT")), ""
-                )
-            scanned += 1
-            try:
-                when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=UTC
-                )
-            except ValueError:
+    for number, line in enumerate(
+        ctx.rows_reader("morning-ledger-lane-rows", floor), 1
+    ):
+        match = LEDGER_ROW_RE.match(line)
+        lane: str | None
+        closes: re.Match[str] | None = None
+        if match:
+            stamp, kind, rest = match.groups()
+            lane = _row_lane(kind, rest)
+            closes = re.search(r"closes-claim=([^|]+)", rest, re.I)
+        else:
+            bar = BAR_ROW_RE.match(line)
+            if not bar:
                 continue
-            if when < floor:
-                continue
-            cites = any(
-                re.search(rf"lane={re.escape(name)}(?=[\s|]|$)", rest)
-                for name in wanted
+            stamp, lane_cell, rest = bar.groups()
+            lane = lane_cell.strip()
+            cells = [c.strip() for c in rest.split("|")]
+            kind = next(
+                (c for c in cells if c in ("CLAIM", "TERMINAL", "CLOSEOUT")), ""
             )
-            if lane in wanted and kind in ("CLAIM", "TERMINAL", "CLOSEOUT"):
-                pass
-            elif not (cites and (closes or "supersedes-claim=" in rest)):
-                continue
-            rows.append(
-                {
-                    "line": number,
-                    "stamp": stamp,
-                    "type": kind,
-                    "lane": lane,
-                    "closes_claim": closes.group(1).strip() if closes else None,
-                    "text": line[:600],
-                }
-            )
+        scanned += 1
+        try:
+            when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if when < floor:
+            continue
+        cites = any(
+            re.search(rf"lane={re.escape(name)}(?=[\s|]|$)", rest) for name in wanted
+        )
+        if lane in wanted and kind in ("CLAIM", "TERMINAL", "CLOSEOUT"):
+            pass
+        elif not (cites and (closes or "supersedes-claim=" in rest)):
+            continue
+        rows.append(
+            {
+                "line": number,
+                "stamp": stamp,
+                "type": kind,
+                "lane": lane,
+                "closes_claim": closes.group(1).strip() if closes else None,
+                "text": line[:600],
+            }
+        )
     return {
         "ledger": ctx.ledger_path.name,
         "rows_scanned": scanned,
@@ -292,6 +289,31 @@ def kb_artifact_status(ctx: ModelMorningToolContext, params: BaseModel) -> Resul
 # --- knowledge-base worktree, scrub and commit -------------------------------------------
 
 
+def _landed_on(repo: Path, ref: str, base: str) -> bool:
+    """True when ``ref`` is an ancestor of ``base`` or its work landed on ``base`` by squash.
+
+    A squash merge leaves the branch's commits out of ``base``'s history, so the ancestor test
+    reads a landed branch as unmerged. The branch counts as landed when every path it changed since
+    its merge-base with ``base`` is identical at ``base``; any path that differs keeps it unmerged
+    (OMN-18071)."""
+    if _git(repo, "merge-base", "--is-ancestor", ref, base)["exit"] == 0:
+        return True
+    fork = _git_out(repo, "merge-base", ref, base)
+    if not fork:
+        return False
+    changed = _git_out(repo, "diff", "--name-only", "-z", fork, ref)
+    if changed is None:
+        return False
+    paths = [path for path in changed.split("\0") if path]
+    for start in range(0, len(paths), 200):
+        differing = _git_out(
+            repo, "diff", "--name-only", ref, base, "--", *paths[start : start + 200]
+        )
+        if differing is None or differing:
+            return False
+    return True
+
+
 def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     """WORKTREE SETUP (OMN-18071), as one deterministic operation."""
     clone, kb, branch = ctx.kb_clone, ctx.kb_worktree, ctx.kb_branch
@@ -322,7 +344,11 @@ def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
             clone, "rev-parse", "--path-format=absolute", "--git-common-dir"
         )
         top = _git_out(kb, "rev-parse", "--show-toplevel")
-        if not ((kb / ".git").is_file() and top == str(kb) and common == clone_common):
+        if not (
+            (kb / ".git").is_file()
+            and Path(top or "/").resolve() == kb.resolve()
+            and common == clone_common
+        ):
             raise MorningToolRefusalError(
                 "BLOCKED: existing path is not this clone's linked worktree"
             )
@@ -334,17 +360,14 @@ def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
         current = _git_out(kb, "branch", "--show-current")
         action = "reused"
         if current != branch:
-            if _git(kb, "merge-base", "--is-ancestor", "HEAD", base)["exit"] != 0:
+            if not _landed_on(kb, "HEAD", base):
                 raise MorningToolRefusalError(
                     "BLOCKED: prior branch has unmerged work; preserve it"
                 )
             target_exists = _git(
                 kb, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"
             )
-            if (
-                target_exists["exit"] == 0
-                and _git(kb, "merge-base", "--is-ancestor", branch, base)["exit"] != 0
-            ):
+            if target_exists["exit"] == 0 and not _landed_on(kb, branch, base):
                 raise MorningToolRefusalError(
                     "BLOCKED: target branch has unmerged work"
                 )

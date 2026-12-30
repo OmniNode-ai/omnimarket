@@ -161,6 +161,7 @@ def test_guard_schedule_render(
     assert f'ExecStart="{python}" -m {NODE_MODULE} --state-dir "{state}"\n' in out
     assert "--omni-home" not in out
     assert "--bus-lane" not in out
+    assert f'Environment="OMNI_HOME={root}"' in out
     assert 'Environment="ONEX_CONSUMER_GROUP_GUARD_BUS_LANE=dev"' in out
     assert 'Environment="ONEX_WORKSPACE_CONFIG_ROOT=/srv/fixture/config"' in out
     assert f'Environment="HOME={home}"' in out

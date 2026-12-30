@@ -78,10 +78,10 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
         return self.subscribe_topics
 
     def project_request(self, request: ModelProjectionRequest) -> dict[str, Any]:
-        data = dict(request.payload)
-        # The kernel injects its synchronous adapter. This runner owns the
+        # The runtime's bookkeeping keys, its synchronous ``_db`` adapter among
+        # them, are not part of the run record. This runner owns the
         # tenant-scoped async pool, connected inside the dispatch loop below.
-        data.pop("_db", None)
+        data = request.record_payload()
         meta = request.message_meta(request.topic_or(self.subscribe_topics[0]))
         return asyncio.run(self._project_one_message(data, meta))
 

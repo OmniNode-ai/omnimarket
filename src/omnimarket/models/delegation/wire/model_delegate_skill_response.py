@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, Self
@@ -51,9 +52,11 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_delegation_stop_reason import EnumDelegationStopReason
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
+from omnimarket.handlers.provider_secret_scrubbing import scrub_secrets
 from omnimarket.models.delegation.credential_withheld_rung import (
     ModelCredentialWithheldRung,
 )
@@ -73,8 +76,15 @@ from omnimarket.models.delegation.wire.model_delegation_output_files import (
     ModelDelegationOutputFile,
     ModelDelegationOutputManifest,
 )
+from omnimarket.models.delegation.wire.model_quality_gate_record import (
+    ModelQualityGateRecord,
+)
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
+)
+from omnimarket.models.model_answer_limit_facts import (
+    ANSWER_LIMIT_WIRE_KEYS,
+    ModelAnswerLimitFacts,
 )
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 
@@ -118,12 +128,9 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # the field and has both dispatch ports fill it per attempt, after a release
 # carrying this consumer reaches omniclaude's pin.
 #
-# OMN-21842 adds ``gate_record``: the checks the in-process gate evaluated,
-# skipped and failed on an attempt and the rule that decided, keyed by
-# correlation id and attempt index. The port stamps it on its own attempt
-# entry and publishes it to the quality-gate-result topic; this consumer
-# accepts and drops it first (OMN-18868 consumer-first), and the declared
-# field lands once omniclaude's pin carries this consumer.
+# OMN-21842 declared ``gate_record`` below (step 2 of its two-PR delivery,
+# after omniclaude's pin carried the consumer that accepted it), so it is no
+# longer listed here.
 #
 # OMN-22224 adds ``duration_ms``: how long a rung took, 0 for a rung never
 # sent. This consumer-first step 1 of 2 accepts and drops it; a later change
@@ -131,8 +138,22 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 #
 # OMN-22474 declared ``secret_ref`` below (step 2 of OMN-19996's two-PR
 # delivery), so it is no longer listed here.
+#
+# OMN-26043 adds ``inference_posts`` and ``file_tool_calls``: the chat-completion
+# POSTs a rung sent and each read-only file tool call it made (OMN-19998). The
+# C14 routing check counts POSTs against rungs and could not tell a tool round
+# from a call nothing recorded. This consumer accepts and drops them first (step
+# 1 of 2, OMN-18868 consumer-first); a later change declares the fields once
+# omniclaude's pin carries this consumer.
+#
+# OMN-27977 declared ``inference_posts`` and ``file_tool_calls`` below (step 2 of
+# OMN-26043's two-PR delivery, after omniclaude's pin carried the consumer that
+# accepted them), so they are no longer listed here.
+#
+# OMN-21313 adds ``endpoint_source``, the declared source that supplied the rung's
+# endpoint, under the same consumer-first order.
 _FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
-    {"backend_pinned", "duration_ms", "gate_record"}
+    {"backend_pinned", "duration_ms", "endpoint_source"}
 )
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
@@ -177,6 +198,19 @@ def _without_forthcoming_keys(data: Any, keys: frozenset[str]) -> Any:
     if not isinstance(data, dict) or keys.isdisjoint(data):
         return data
     return {key: value for key, value in data.items() if key not in keys}
+
+
+def _accept_answer_limit_facts(data: Any, declared: Mapping[str, object]) -> Any:
+    """Check the two answer-limit facts, then drop the ones this class does not declare.
+
+    OMN-28664, consumer first: no producer writes them yet, and a consumer released
+    before this one forbids them. A bad or half pair is refused, never dropped.
+    """
+    if not isinstance(data, Mapping) or ANSWER_LIMIT_WIRE_KEYS.isdisjoint(data):
+        return data
+    ModelAnswerLimitFacts.model_validate(dict(data))
+    undeclared = ANSWER_LIMIT_WIRE_KEYS - declared.keys()
+    return {key: item for key, item in data.items() if key not in undeclared}
 
 
 #: The terminal key that carries the ticket a delegation worked (OMN-19514).
@@ -275,6 +309,29 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description="Minted tenant key reference this rung ran on; absent otherwise.",
+    )
+    # OMN-27977: the chat-completion POSTs this rung sent and each read-only file
+    # tool call it made (OMN-26043), so a reader can tell a tool round from a call
+    # nothing recorded. Left out of the dump when absent: absent is "not
+    # measured", never a zero to compare against.
+    inference_posts: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description="Chat-completion POSTs this rung sent; absent when not measured.",
+    )
+    file_tool_calls: list[dict[str, Any]] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Each read-only file tool call this rung made; absent when not measured.",
+    )
+    # OMN-21842: what this rung's gate decision evaluated, skipped and failed and
+    # the rule that decided, keyed by correlation id and attempt index. Left out of
+    # the dump when absent, so an attempt no gate judged serialises as before.
+    gate_record: ModelQualityGateRecord | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The port-path quality-gate decision record; absent when no gate judged this attempt.",
     )
     # OMN-16932: the accept/climb verdict for this rung, carried onto the
     # CONSUMER-facing terminal rather than left in orchestrator-internal state.
@@ -419,7 +476,28 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
+
+    @property
+    def stop_reason(self) -> EnumDelegationStopReason | None:
+        """Why this rung's answer ended, read from its finish reason and failure class.
+
+        Not a wire field: a pinned consumer refuses a key it does not know, so the
+        value is derived here and carried to the receipt only after a consumer that
+        accepts the key lands (the wire gate's consumer-first order).
+        """
+        failure = (self.failure_class or "").lower()
+        if "timeout" in failure or "timed_out" in failure:
+            return EnumDelegationStopReason.TIMEOUT
+        reason = self.finish_reason
+        if reason is None or reason == EnumProviderFinishReason.ABSENT:
+            return None
+        if reason == EnumProviderFinishReason.LENGTH:
+            return EnumDelegationStopReason.MAX_TOKENS
+        if reason == EnumProviderFinishReason.STOP:
+            return EnumDelegationStopReason.END_TURN
+        return EnumDelegationStopReason.OTHER
 
     @model_validator(mode="before")
     @classmethod
@@ -480,6 +558,20 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
         ),
     )
     latency_ms: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def total_covers_the_reported_tokens(self) -> Self:
+        """OMN-27692: readers take total_tokens; a producer that sent none gets one.
+
+        An unset total is filled once, here, from input and output (a producer
+        with cache counts sends the total itself), so no reader adds input and
+        output on its own.
+        """
+        if self.total_tokens == 0 and self.input_tokens + self.output_tokens:
+            object.__setattr__(
+                self, "total_tokens", self.input_tokens + self.output_tokens
+            )
+        return self
 
 
 class ModelDelegateSkillResponse(BaseModel):
@@ -607,7 +699,8 @@ class ModelDelegateSkillResponse(BaseModel):
             {key: value for key, value in data.items() if key != "response_reasoning"}
         ).retain_response_reasoning(reasoning)
 
-    quality_gate_passed: bool = Field(default=False)
+    # OMN-28293: None is a completed code answer that no test ran.
+    quality_gate_passed: bool | None = Field(default=False)
     # None means the terminal was never scored. A terminal whose construction
     # failed carries None on purpose: a graded zero would read as a measured
     # failing score (OMN-19013).
@@ -1019,6 +1112,7 @@ class ModelDelegateSkillResponse(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode a terminal from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_TERMINAL_KEYS)
 
     @model_validator(mode="before")
@@ -1428,6 +1522,14 @@ _INFERENCE_TIMEOUT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# OMN-21370: the words every settings reader raises when its store is silent.
+_SETTINGS_STORE_UNANSWERED_PATTERN = re.compile(r"\bsettings store did not answer\b")
+
+
+def names_unanswered_settings_store(text: str) -> bool:
+    """Whether ``text`` reports that the settings store did not answer (OMN-21370)."""
+    return _SETTINGS_STORE_UNANSWERED_PATTERN.search(text) is not None
+
 
 # OMN-18696: the escalation taxonomy (``EnumDelegationFailureClass``) and the
 # terminal cause vocabulary (``EnumDelegationTerminalFailureCause``) are two
@@ -1553,6 +1655,8 @@ def resolve_terminal_failure_cause(
        3 and read as ``PROVIDER_ERROR``, and a real 429 on the last rung of a
        gate-refused ladder used to name the whole run quota-exhausted. That
        429 stays on its own rung's record.
+    0c. **The settings store was silent (OMN-21370).** The outer error or the
+        last rung says so: ``SETTINGS_STORE_UNAVAILABLE``, no provider failed.
     1. **Typed evidence.** An attempt whose ``failure_class`` equals a known
        enum value is authoritative, so a port that learns to classify its own
        failures takes precedence over text matching without a change here.
@@ -1584,6 +1688,11 @@ def resolve_terminal_failure_cause(
         return None
     if _gate_decided(attempts):
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the run's own report, or its last rung's, says the settings store
+    # was silent. That ended the run; an earlier rung's refusal did not.
+    last_error = attempts[-1].error_message if attempts else ""
+    if any(map(names_unanswered_settings_store, (error_message, last_error))):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
 
     observed = [
         text
@@ -1626,6 +1735,41 @@ _RATE_LIMITED_CLASS = EnumDelegationFailureClass.RATE_LIMITED.value
 _UNREACHABLE_CLASS = EnumDelegationFailureClass.MODEL_UNAVAILABLE.value
 
 
+#: Causes that stop a run without the ladder having been exhausted: such a run
+#: is not handed back to its caller (OMN-21264).
+NOT_AN_EXHAUSTED_LADDER = frozenset(
+    {
+        EnumDelegationTerminalFailureCause.TIMEOUT,
+        EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
+        EnumDelegationTerminalFailureCause.NO_TERMINAL,
+        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE,
+    }
+)
+
+
+def ladder_is_handed_back(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+    *,
+    failed: bool,
+    error_message: str = "",
+) -> bool:
+    """True when a failed run with a recorded ladder goes back to its caller.
+
+    One rule for the receipt the caller reads (``_response_from_result``) and
+    the row the local port stores (OMN-26690): the run failed, it recorded at
+    least one attempt, no attempt passed the quality gate and the ladder's own
+    cause is not one that stops a run before the ladder is exhausted.
+    """
+    return (
+        failed
+        and bool(attempts)
+        and not any(attempt.quality_gate_passed for attempt in attempts)
+        and resolve_terminal_failure_cause(attempts, error_message=error_message)
+        not in NOT_AN_EXHAUSTED_LADDER
+    )
+
+
 def resolve_end_of_ladder_reason(
     attempts: Sequence[ModelDelegateSkillAttemptRecord],
     *,
@@ -1643,7 +1787,8 @@ def resolve_end_of_ladder_reason(
     3. the quality gate refused an answer and none was accepted,
        ``quality_veto``;
     4. every rung answered with a rate limit, ``every_rung_rate_limited``;
-    5. every rung was unreachable, ``no_rung_reachable``;
+    5. every rung was unreachable, ``no_rung_reachable``; a server that refused
+       the task (a 4xx) was reached (OMN-26620 AC208);
     6. anything else, ``every_rung_failed``.
     """
     if not attempts:
@@ -1658,7 +1803,10 @@ def resolve_end_of_ladder_reason(
         for cls, attempt in zip(classes, attempts, strict=True)
     ):
         return EnumDelegationEndOfLadderReason.EVERY_RUNG_RATE_LIMITED
-    if all(cls == _UNREACHABLE_CLASS for cls in classes):
+    if all(
+        cls == _UNREACHABLE_CLASS and (attempt.http_status or 0) // 100 != 4
+        for cls, attempt in zip(classes, attempts, strict=True)
+    ):
         return EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE
     return EnumDelegationEndOfLadderReason.EVERY_RUNG_FAILED
 
@@ -1674,7 +1822,7 @@ def _authoritative_attempt_ladder_verdict(
     return any(attempt.quality_gate_passed for attempt in response.attempts)
 
 
-def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool:
+def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool | None:
     """Status-independent success evidence for validating failed terminals."""
     if (
         response.operational_outcome
@@ -1809,6 +1957,87 @@ class ModelDelegateSkillFailed(ModelDelegateSkillResponse):
         return self
 
 
+_PROVIDER_BODY_MARKER = "| provider response:"
+_PROVIDER_TYPE_PATTERN = re.compile(r'"type"\s*:\s*"([a-z_]+_error)"')
+_PROVIDER_MESSAGE_PATTERN = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)')
+_PROVIDER_REASON_MAX_CHARS = 600
+
+
+def provider_failure_reason(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+) -> str:
+    """The provider's own error type and message from the attempts, secrets removed (OMN-27999).
+
+    The call effect appends the provider's response body to an attempt's
+    ``error_message`` after ``| provider response:``. This reads the error type and
+    message out of that body (the body may be cut mid-string, so the fields are
+    read by pattern when it is not whole JSON) and returns ``"<type>: <message>"``.
+    Empty when no attempt carries a provider body, so a failure with nothing to
+    say keeps the reason it had.
+    """
+    for attempt in reversed(attempts):
+        _, marker, body = attempt.error_message.partition(_PROVIDER_BODY_MARKER)
+        if not marker or not body.strip():
+            continue
+        body = body.strip()
+        error_type = message = ""
+        try:
+            parsed: Any = json.loads(body)
+        except ValueError:
+            parsed = None
+        error = parsed.get("error") if isinstance(parsed, Mapping) else None
+        if isinstance(error, Mapping):
+            error_type = str(error.get("type") or "")
+            message = str(error.get("message") or "")
+        else:
+            type_match = _PROVIDER_TYPE_PATTERN.search(body)
+            message_match = _PROVIDER_MESSAGE_PATTERN.search(body)
+            error_type = type_match.group(1) if type_match else ""
+            message = message_match.group(1) if message_match else ""
+        reason = ": ".join(part for part in (error_type, message) if part) or body
+        return scrub_secrets(reason[:_PROVIDER_REASON_MAX_CHARS])
+    return ""
+
+
+def _name_a_silent_failure(
+    response: ModelDelegateSkillResponse, data: dict[str, Any]
+) -> None:
+    """Give a failed terminal the cause and the words its producer left out.
+
+    OMN-18925: the caller reads these two fields to learn why the run ended. A
+    port that reports a failure and nothing else is named as exactly that; no
+    provider is blamed for a failure nobody described.
+    """
+    if data.get("terminal_failure_cause") is None:
+        data["terminal_failure_cause"] = (
+            EnumDelegationTerminalFailureCause.TIMEOUT
+            if response.status == "timeout"
+            else EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+            if response.status == "completed" and not response.quality_gate_passed
+            else resolve_terminal_failure_cause(
+                response.attempts, error_message=str(data.get("error_message") or "")
+            )
+            or EnumDelegationTerminalFailureCause.NO_TERMINAL
+        )
+    if not str(data.get("error_message") or "").strip():
+        cause = EnumDelegationTerminalFailureCause(data["terminal_failure_cause"])
+        said = next(
+            (
+                words
+                for attempt in reversed(response.attempts)
+                if (words := attempt.error_message.strip())
+            ),
+            "",
+        )
+        data["error_message"] = (
+            f"delegation ended as {cause.value}; its last attempt reported: "
+            f"{scrub_secrets(said)[:_PROVIDER_REASON_MAX_CHARS]}"
+            if said
+            else f"delegation ended as {cause.value} and the dispatch gave no reason: "
+            f"{len(response.attempts)} attempt(s) are on its record"
+        )
+
+
 def delegate_skill_terminal_from_response(
     response: ModelDelegateSkillResponse,
 ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
@@ -1838,6 +2067,16 @@ def delegate_skill_terminal_from_response(
             content_verdict="undetermined",
             terminal_failure_reason=_CONSTRUCTION_FAILED,
         )
+    if (
+        not data.get("error_message")
+        and (
+            response.terminal_failure_cause
+            or resolve_terminal_failure_cause(response.attempts)
+        )
+        is EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    ):
+        # OMN-27999: a provider's 400 keeps its error type and message.
+        data["error_message"] = provider_failure_reason(response.attempts)
     if data.get("status") == "completed":
         data["status"] = "failed"
         data["quality_gate_passed"] = False
@@ -1875,12 +2114,15 @@ def delegate_skill_terminal_from_response(
                     )
                 )
             )
+    if not response.terminal_construction_failed:
+        _name_a_silent_failure(response, data)
     return ModelDelegateSkillFailed.model_validate(data)
 
 
 __all__ = [
     "CALLER_LANE_WIRE_KEY",
     "ESCALATION_LIMIT_PORT_REASON",
+    "NOT_AN_EXHAUSTED_LADDER",
     "SESSION_ID_WIRE_KEY",
     "TICKET_ID_WIRE_KEY",
     "ModelDelegateSkillAttemptRecord",
@@ -1892,6 +2134,9 @@ __all__ = [
     "delegate_skill_succeeded",
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
+    "ladder_is_handed_back",
+    "names_unanswered_settings_store",
+    "provider_failure_reason",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",
 ]

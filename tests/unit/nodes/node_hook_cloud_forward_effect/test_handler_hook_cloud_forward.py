@@ -18,6 +18,11 @@ import pytest
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ModelIngestReply,
 )
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelHookCloudForwardOutcome,
+    ModelSourceRead,
+    ModelSourceRecord,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     ModelHookCloudCaptureOverlay,
 )
@@ -33,11 +38,6 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_sour
 from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
     HandlerHookCloudForward,
     lab_event_key,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelHookCloudForwardOutcome,
-    ModelSourceRead,
-    ModelSourceRecord,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.runtime_hook_cloud_forward_tick import (
     default_spool_dir,
@@ -70,6 +70,12 @@ def _forward(**overrides: object) -> ModelHookCloudForwardOverlay:
         "endpoint": DOOR,
         "token_ref": "env:GATEWAY_INGEST_TOKEN",
         "topic": CLOUD_TOPIC,
+        "batch_size": 50,
+        "max_batch_bytes": 240_000,
+        "max_intake_records": 5_000,
+        "request_timeout_seconds": 30,
+        "backoff_initial_seconds": 2,
+        "backoff_max_seconds": 300,
     }
     values.update(overrides)
     return ModelHookCloudForwardOverlay.model_validate(values)

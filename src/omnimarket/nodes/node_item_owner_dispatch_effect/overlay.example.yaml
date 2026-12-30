@@ -12,7 +12,7 @@ policy:
   lane_prefix: own
   cause_prefix: item
   item_outcomes: [blocked, partial]
-  ruling_pending_cell: mechanism-pending
+  ruling_pending_cells: [mechanism-pending, mechanism-ticket]
   ruling_done_cell: mechanism
   capture_lane: operator-capture
   capture_open_states: [open]

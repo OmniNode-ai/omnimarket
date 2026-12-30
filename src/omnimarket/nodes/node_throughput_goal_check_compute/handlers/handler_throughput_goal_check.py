@@ -24,6 +24,7 @@ from omnimarket.nodes.node_throughput_goal_check_compute.models.model_throughput
     UNLISTED,
     ModelGoalFinding,
     ModelGoalScope,
+    ModelPathStep,
     ModelThroughputGoalCheckRequest,
     ModelThroughputGoalCheckResult,
 )
@@ -137,6 +138,64 @@ def _goal_trend(previous: Mapping[str, Any] | None, now: int) -> tuple[str, int 
     return ("up" if now > before else "down" if now < before else "flat"), before
 
 
+def path_score(steps: Collection[ModelPathStep]) -> dict[str, dict[str, Any]]:
+    """Per environment: steps passing, steps read, the red steps and the unread ones, in the order given."""
+    score: dict[str, dict[str, Any]] = {}
+    for s in steps:
+        row = score.setdefault(
+            s.environment, {"pass": 0, "total": 0, "red": [], "unread": []}
+        )
+        row["total"] += 1
+        if s.state == "pass":
+            row["pass"] += 1
+        elif s.state == "fail":
+            row["red"].append(s.step)
+        else:
+            row["unread"].append(s.step)
+    return score
+
+
+def _with_path(
+    result: ModelThroughputGoalCheckResult, steps: list[ModelPathStep]
+) -> ModelThroughputGoalCheckResult:
+    """Lead the GOAL line with the customer-path score; the merge count stays as the velocity detail after it."""
+    if not steps:
+        return result.model_copy(
+            update={
+                "goal_line": f"GOAL path unread | no customer-path steps were read, so no environment was scored | {result.goal_line}",
+                "findings": [
+                    *result.findings,
+                    ModelGoalFinding(
+                        level="unknown",
+                        loop="goal-path",
+                        why="no customer-path step was read for any environment",
+                        fix="read the beta board's probe states into the goal check's path_steps",
+                    ),
+                ],
+            }
+        )
+    score = path_score(steps)
+    head = " ".join(f"{env}={r['pass']}/{r['total']}" for env, r in score.items())
+    findings = list(result.findings)
+    for env, r in score.items():
+        for step in r["red"]:
+            findings.append(
+                ModelGoalFinding(
+                    level="missing",
+                    loop=f"goal-path:{env}:{step}",
+                    why=f"customer-path step {step} fails on {env}; beta blockers come first in every fill",
+                    fix=f"fix the work blocking {step} on {env} before any factory work",
+                )
+            )
+    return result.model_copy(
+        update={
+            "goal_line": f"GOAL path {head} | velocity {result.goal_line.removeprefix('GOAL ')}",
+            "findings": findings,
+            "cells": {**result.cells, "path_score": score},
+        }
+    )
+
+
 def merge_scope(
     scope: ModelGoalScope, admissions: Mapping[str, Mapping[str, Any]], ref: str
 ) -> str:
@@ -172,7 +231,12 @@ class HandlerThroughputGoalCheck:
             return ModelThroughputGoalCheckResult(
                 goal_line="GOAL unread | no PR watcher state, so no goal condition was measured (the merges finding names the read)"
             )
-        return self._report(request, request.scope)
+        result = self._report(request, request.scope)
+        return (
+            result
+            if request.path_steps is None
+            else _with_path(result, request.path_steps)
+        )
 
     def _report(
         self, request: ModelThroughputGoalCheckRequest, scope: ModelGoalScope

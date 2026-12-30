@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable, Sequence
 
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -46,7 +47,10 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     load_bifrost_backend_placements,
 )
 from omnimarket.enums.enum_backend_placement_mode import EnumBackendPlacementMode
-from omnimarket.handlers.routing.endpoint_load_pick import pick_least_busy_index
+from omnimarket.handlers.routing.endpoint_load_pick import (
+    pick_idle_index,
+    pick_least_busy_index,
+)
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
@@ -63,6 +67,8 @@ from omnimarket.models.delegation.wire import (
     ModelTierModel,
 )
 
+_log = logging.getLogger(__name__)
+
 
 class ModelLeadTierModel(ModelTierModel):
     """A tier entry mirrored by a ``lead`` placement (OMN-23329).
@@ -71,6 +77,12 @@ class ModelLeadTierModel(ModelTierModel):
     tell a lead rung from the tier's own rungs without a second source of truth
     that could drift from the ladder it was applied to.
     """
+
+
+class ModelFallbackTierModel(ModelTierModel):
+    """A tier entry mirrored by a ``fallback`` placement, naming the rung it backs (OMN-19215)."""
+
+    stands_in_for: str
 
 
 def _entry_type(placement: ModelDelegationBackendPlacement) -> type[ModelTierModel]:
@@ -114,7 +126,13 @@ def _mirror(
                 f"use_for {sorted(placement.use_for)} shares no task class with "
                 f"rung {rung.backend_ref!r} (rung use_for: {sorted(rung.use_for)})",
             )
-    return _entry_type(placement)(
+    entry_type = _entry_type(placement)
+    stands_in: dict[str, str] = {}
+    if placement.mode is EnumBackendPlacementMode.FALLBACK:
+        entry_type = ModelFallbackTierModel
+        stands_in = {"stands_in_for": rung.backend_ref}
+    return entry_type(
+        **stands_in,
         # The placed backend's own served id: routing sends a local tier's
         # entry id as the request model, and the served-model guard checks it.
         id=backend.model_name,
@@ -148,8 +166,15 @@ def _standalone(
 def apply_backend_placements(
     config: ModelDelegationConfig,
     placed: Sequence[ModelPlacedDelegationBackend],
+    unoffered_rungs: frozenset[str] = frozenset(),
 ) -> ModelDelegationConfig:
     """Return ``config`` with every placed backend mirrored into its tier.
+
+    A fallback rung in ``unoffered_rungs`` is one the tiers file declares but the
+    parse left out because no source declares its window (OMN-19215): that mirror
+    is skipped with a log line naming the backend and the rung, because the tier
+    never offered the rung there is nothing to be a fallback for. A rung the file
+    never names still refuses.
 
     Returns ``config`` itself when ``placed`` is empty. Raises
     :class:`ProtocolConfigurationError` naming the backend when a placement
@@ -186,6 +211,16 @@ def apply_backend_placements(
             mirrors.append(_standalone(backend, placement))
         for rung_ref in placement.fallback_for:
             rung = declared.get(rung_ref)
+            if rung is None and rung_ref in unoffered_rungs:
+                _log.warning(
+                    "Bifrost backend %r is placed as a fallback for rung %r, "
+                    "which tier %r does not offer because its input window is "
+                    "undeclared; no mirror is added for it (OMN-19215).",
+                    backend.backend_id,
+                    rung_ref,
+                    tier.name,
+                )
+                continue
             if rung is None:
                 raise _refuse(
                     backend.backend_id,
@@ -226,6 +261,34 @@ def spread_groups(
     return {rung: tuple(peers) for rung, peers in groups.items()}
 
 
+def _eligible_members(
+    refs: Sequence[str],
+    tier_models: Sequence[ModelTierModel],
+    task_type: str,
+    estimated_tokens: int,
+    exclude_backend_refs: frozenset[str],
+    routable: Callable[[str], bool],
+) -> list[ModelTierModel]:
+    """The entries of ``refs`` that pass the rules the rung itself met."""
+    members: list[ModelTierModel] = []
+    for ref in refs:
+        if ref in exclude_backend_refs or not routable(ref):
+            continue
+        member = next(
+            (
+                model
+                for model in tier_models
+                if model.backend_ref == ref
+                and task_type in model.use_for
+                and estimated_tokens <= model.max_context_tokens
+            ),
+            None,
+        )
+        if member is not None:
+            members.append(member)
+    return members
+
+
 def pick_spread_member(
     selected: ModelTierModel,
     tier_models: Sequence[ModelTierModel],
@@ -249,24 +312,37 @@ def pick_spread_member(
     is returned instead (ties in group order, an unreadable member skipped); the
     hash pick above is the answer only when ``load`` is absent or reads no member.
     """
-    group: list[ModelTierModel] = [selected]
-    for peer_ref in spread_peers.get(selected.backend_ref, ()):
-        if peer_ref in exclude_backend_refs or not routable(peer_ref):
-            continue
-        member = next(
-            (
-                model
-                for model in tier_models
-                if model.backend_ref == peer_ref
-                and task_type in model.use_for
-                and estimated_tokens <= model.max_context_tokens
-            ),
-            None,
-        )
-        if member is not None:
-            group.append(member)
+    group: list[ModelTierModel] = [
+        selected,
+        *_eligible_members(
+            spread_peers.get(selected.backend_ref, ()),
+            tier_models,
+            task_type,
+            estimated_tokens,
+            exclude_backend_refs,
+            routable,
+        ),
+    ]
     if len(group) == 1:
-        return selected
+        # OMN-19215 AC6: a fallback placement is a second server standing in for
+        # its rung. Reached by order only, it idled while runs queued on the rung.
+        stand_ins = _eligible_members(
+            [
+                model.backend_ref
+                for model in tier_models
+                if isinstance(model, ModelFallbackTierModel)
+                and model.stands_in_for == selected.backend_ref
+            ],
+            tier_models,
+            task_type,
+            estimated_tokens,
+            exclude_backend_refs,
+            routable,
+        )
+        idle = pick_idle_index(
+            selected.backend_ref, [m.backend_ref for m in stand_ins], load
+        )
+        return selected if idle is None else stand_ins[idle]
     least_busy = pick_least_busy_index([m.backend_ref for m in group], load)
     if least_busy is not None:
         return group[least_busy]
@@ -352,6 +428,7 @@ def load_bound_bifrost_placements() -> tuple[ModelPlacedDelegationBackend, ...]:
 
 
 __all__: list[str] = [
+    "ModelFallbackTierModel",
     "ModelLeadTierModel",
     "apply_backend_placements",
     "lead_models",

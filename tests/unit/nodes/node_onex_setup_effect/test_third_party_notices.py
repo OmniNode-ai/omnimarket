@@ -312,3 +312,42 @@ def test_a_planted_marker_without_its_entry_fails(tmp_path: Path) -> None:
     assert any(p.startswith("AC13-M1") and _PLANTED_FILE in p for p in problems), (
         problems
     )
+
+
+# A 2026-12-15 review found that only the missing-entry branch had a failing fixture;
+# these two plant the other two ways AC13's falsifier says a copied file must fail.
+
+
+def _planted_variant(root: Path, *, licence: str, header: bool) -> Path:
+    """A planted copied file and its full notice entry, with the licence named and
+    the licence header present or not."""
+    planted = root / _PLANTED_FILE
+    planted.parent.mkdir(parents=True)
+    head = (
+        f"# {licence} License, Copyright (c) example contributors\n" if header else ""
+    )
+    planted.write_text(
+        f"# Copied from: example ({licence}) at {_PLANTED_SHA}\n{head}frames: [a, b]\n"
+    )
+    (root / "THIRD_PARTY_NOTICES").write_text(
+        "Third-party notices\n\n"
+        f"File: {_PLANTED_FILE}\nSource: example\nLicence: {licence}\n"
+        f"Commit: {_PLANTED_SHA}\n"
+    )
+    return root
+
+
+def test_a_planted_copy_without_its_licence_header_fails(tmp_path: Path) -> None:
+    """AC13: a copied file listed in full but with no licence header fails (AC13-M3)."""
+    root = _planted_variant(tmp_path, licence="MIT", header=False)
+    problems = _problems(root)
+    assert any(p.startswith("AC13-M3") and _PLANTED_FILE in p for p in problems), (
+        problems
+    )
+
+
+def test_a_planted_copy_under_another_licence_fails(tmp_path: Path) -> None:
+    """AC13: a copied file listed in full, header kept, under GPL-3.0 fails (AC13-M1, M2)."""
+    root = _planted_variant(tmp_path, licence="GPL-3.0", header=True)
+    problems = _problems(root)
+    assert any("GPL-3.0" in p and _PLANTED_FILE in p for p in problems), problems

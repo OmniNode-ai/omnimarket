@@ -1,0 +1,65 @@
+schema_version: 1.0.0
+ticket_id: OMN-28072
+title: Each lane-pr-open answer carries its own id and a refused append says why
+summary: The lane-pr-open tick built every answer id from one per-pass stamp, so the ledger host refused every answer after the first in a pass (exit 65) and the unit stayed past its run limit. Each answer id now carries a digest of the request it answers, and a refused append reports the receipt's message.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28072-answer-id-unique
+  statement: Two answers built in one pass carry different ids, and one request always yields the same answer id.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: two answers built in one pass carry different ids, and the same request id always yields the same answer id'
+- id: req-omn28072-refusal-reason
+  statement: A bus append that ends with a refusal receipt on standard output reports that receipt's message.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a bus append that ends with a refusal receipt on stdout reports that receipt message in its failure text'
+evidence_requirements:
+- kind: tests
+  description: The answer id and refusal message tests pass at the pushed head and fail at the merge base.
+  command: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py tests/unit/handlers/test_ledger_append_via_node.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28072-answer-id
+  description: The answer id test passes at the pushed head and fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k answer_id
+    cwd: .
+- id: dod-omn28072-refusal-message
+  description: The refusal message test passes at the pushed head and fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/test_ledger_append_via_node.py -q --no-cov -p no:randomly -k append_row_via_bus_refusal
+    cwd: .
+- id: dod-omn28072-answer-id-grammar
+  description: The answers of one pass pass the ledger row grammar with distinct ids; the test fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k answer_id_rows_of_one_pass
+    cwd: .
+- id: dod-omn28072-integration-proof
+  description: The pushed head, run on a lab host, passes both tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28072 --kind test -- uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py tests/unit/handlers/test_ledger_append_via_node.py -q --no-cov -p no:randomly
+    cwd: .

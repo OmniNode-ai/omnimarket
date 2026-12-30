@@ -5,6 +5,7 @@
 from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_host_drift_declaration import (
+    ModelFleetReadOnlyHosts,
     ModelHostDriftDeclaration,
     ModelHostDriftDeclaredHost,
 )
@@ -15,6 +16,7 @@ from .model_silent_failure_alarm_result import ModelSilentFailureAlarmResult
 __all__ = [
     "ModelCloserLivenessOptions",
     "ModelDrainerWatchOptions",
+    "ModelFleetReadOnlyHosts",
     "ModelHostDriftDeclaration",
     "ModelHostDriftDeclaredHost",
     "ModelSilentFailureAlarmOptions",

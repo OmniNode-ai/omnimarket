@@ -156,6 +156,7 @@ def test_s3_deploy_agent_job_terminal_events() -> None:
         "onex.cmd.omnimarket.branch-deploy-requested.v1",
         "onex.evt.omnimarket.branch-deploy-command-completed.v1",
         "onex.evt.omnimarket.branch-deploy-probe-completed.v1",
+        "onex.evt.omnimarket.branch-deploy-slot-completed.v1",
         "onex.evt.omnimarket.host-install-state-updated.v1",
         "onex.evt.deploy.rebuild-completed.v1",
         "onex.evt.deploy.rebuild-rejected.v1",

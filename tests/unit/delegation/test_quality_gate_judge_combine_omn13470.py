@@ -93,8 +93,8 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.judge.adapter_routing
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from tests.fixtures.judge_inference import RecordedJudgeReplayAdapter
 
@@ -568,7 +568,7 @@ class TestJudgeCombineRealBusChain:
         )
 
         workflow = HandlerDelegationWorkflow(workflows={})
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
 
         request = ModelDelegationRequest(
@@ -594,7 +594,7 @@ class TestJudgeCombineRealBusChain:
             ]
 
         # --- routing reducer resolves a concrete backend (REAL resolution) ---
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         inference_intents = workflow.handle_routing_decision(decision)
         assert isinstance(inference_intents[0], ModelInferenceIntent)
 

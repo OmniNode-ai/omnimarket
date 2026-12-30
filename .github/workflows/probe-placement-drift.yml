@@ -33,7 +33,9 @@ concurrency:
 jobs:
   drift:
     # Pinned to dev after omnibase_infra#4246 (the pin gate refuses @dev).
-    uses: OmniNode-ai/omnibase_infra/.github/workflows/probe-placement-drift-reusable.yml@dev-20261016190557-eba666a96202
+    # The pin names a reusable whose job is on a literal hosted label: this run
+    # is scheduled and the repository is public (OMN-22949).
+    uses: OmniNode-ai/omnibase_infra/.github/workflows/probe-placement-drift-reusable.yml@dev-20261222121632-8baa55d58e48
     with:
       repo: omnimarket
       vars-json: ${{ toJSON(vars) }}

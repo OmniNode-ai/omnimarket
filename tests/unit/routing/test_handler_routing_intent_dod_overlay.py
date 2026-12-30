@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The deployed-lane routing consumer reads the DoD pass rate (OMN-19528, AC3).
 
-``HandlerRoutingIntent`` is the routing consumer the deployed runtime runs for
+``RoutingIntentDecider`` is the routing consumer the deployed runtime runs for
 every delegation (``onex.cmd.omnibase-infra.delegation-routing-request.v1``).
 Before OMN-19528 it passed no outcome overlay to the reducer at all, so no
 stored outcome could move a deployed-lane decision. These tests pin that it now
@@ -27,8 +27,8 @@ from omnibase_core.models.delegation.wire import (
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from tests.unit.delegation.test_roi_overlay_routing_omn14001 import (
     _BIFROST_THREE_TIER,
@@ -120,10 +120,10 @@ def _intent(tenant_id: str | None = TENANT_ID) -> ModelRoutingIntent:
 
 @pytest.mark.unit
 def test_no_reader_wired_decides_exactly_as_before() -> None:
-    handler = HandlerRoutingIntent(tenant_overlay_db=_NoTenantOverlay())
+    handler = RoutingIntentDecider(tenant_overlay_db=_NoTenantOverlay())
     intent = _intent()
 
-    decision = handler.handle(intent)
+    decision = handler.decide(intent)
     static = routing.delta(intent.payload, surface=routing.EnumDelegationSurface.CLOUD)
 
     assert decision.tier_name == static.tier_name == "local"
@@ -143,13 +143,13 @@ class _EvalLine:
 @pytest.mark.unit
 def test_dod_suppressed_tier_moves_the_deployed_decision() -> None:
     reader = _Reader([_joined(outcome="refused") for _ in range(5)])
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(),
         dod_outcome_reader=reader,
         eval_line_reader=_EvalLine("met"),
     )
 
-    decision = handler.handle(_intent())
+    decision = handler.decide(_intent())
 
     assert reader.calls == [(TASK_TYPE, TENANT_ID)]
     assert decision.tier_name != "local"
@@ -162,13 +162,13 @@ def test_eval_not_met_is_unknown_on_the_deployed_decision(line: str | None) -> N
     """OMN-19797 AC1 on the deployed consumer: a class whose line is not MET
     (or has no readout) never suppresses a tier, however bad its DoD rate."""
     intent = _intent()
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(),
         dod_outcome_reader=_Reader([_joined(outcome="refused") for _ in range(5)]),
         eval_line_reader=_EvalLine(line),
     )
 
-    decision = handler.handle(intent)
+    decision = handler.decide(intent)
     static = routing.delta(intent.payload, surface=routing.EnumDelegationSurface.CLOUD)
 
     assert decision.tier_name == static.tier_name == "local"
@@ -178,11 +178,11 @@ def test_eval_not_met_is_unknown_on_the_deployed_decision(line: str | None) -> N
 @pytest.mark.unit
 def test_passing_tier_keeps_the_static_decision() -> None:
     reader = _Reader([_joined(outcome="done") for _ in range(5)])
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(), dod_outcome_reader=reader
     )
 
-    decision = handler.handle(_intent())
+    decision = handler.decide(_intent())
 
     assert decision.tier_name == "local"
 
@@ -193,13 +193,13 @@ def test_one_log_line_cites_each_tier_model_rate(
 ) -> None:
     rows = [_joined(outcome="done"), _joined(outcome="refused")]
     rows += [_joined(outcome="refused", tier="cheap_cloud", model="glm-5.3-flash")]
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(), dod_outcome_reader=_Reader(rows)
     )
     intent = _intent()
 
     with caplog.at_level(logging.INFO):
-        handler.handle(intent)
+        handler.decide(intent)
 
     lines = [
         r.getMessage() for r in caplog.records if "DoD routing read" in r.getMessage()
@@ -219,12 +219,12 @@ def test_log_line_counts_joined_verdicts_that_decided_nothing(
 ) -> None:
     skipped = _joined(outcome="refused")
     skipped["verdict_status"] = "skipped"
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(), dod_outcome_reader=_Reader([skipped])
     )
 
     with caplog.at_level(logging.INFO):
-        decision = handler.handle(_intent())
+        decision = handler.decide(_intent())
 
     (line,) = [
         r.getMessage() for r in caplog.records if "DoD routing read" in r.getMessage()
@@ -242,20 +242,20 @@ def test_read_failure_falls_back_to_the_static_decision() -> None:
         ) -> list[dict[str, object]]:
             raise ConnectionError("projection DB unreachable")
 
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(), dod_outcome_reader=_Broken()
     )
 
-    assert handler.handle(_intent()).tier_name == "local"
+    assert handler.decide(_intent()).tier_name == "local"
 
 
 @pytest.mark.unit
 def test_request_without_tenant_reads_under_the_lane_tenant() -> None:
     reader = _Reader([])
-    handler = HandlerRoutingIntent(
+    handler = RoutingIntentDecider(
         tenant_overlay_db=_NoTenantOverlay(), dod_outcome_reader=reader
     )
 
-    handler.handle(_intent(tenant_id=None))
+    handler.decide(_intent(tenant_id=None))
 
     assert reader.calls == [(TASK_TYPE, TENANT_ID)]

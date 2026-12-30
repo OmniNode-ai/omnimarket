@@ -8,8 +8,12 @@ cause from a row's evidence; the actor then acts on it:
 - NO-ROUTE with an answering path the launching host verified (``answered=<host>:tcp``): record that
   path in the host row proposal, so the owner declares it;
 - PROBE-UNREAD and UNREAD: the measurement failed, so the read is retried (up to ``max_retries``);
-- NO-ROUTE with no answering path, a retry bound spent, or a cause not recognised: the case stays
-  queued for the operator, as the control of a truly down host.
+- NO-ROUTE with no answering path recorded but other paths declared in the host table: the read is
+  retried through those paths (up to ``max_retries``); once spent, the host is marked out of placement
+  and its recorded owner is named (OMN-27123), so the row is not a decision row;
+- NO-ROUTE where every declared path was probed and none answered (``answered=none``), PROBE-UNREAD or
+  UNREAD with the retry bound spent, or a cause not recognised: the case stays queued for the operator,
+  as the control of a truly down host.
 
 An unreadable read is never memory pressure: no action here frees a slot or reads load.
 """
@@ -30,6 +34,8 @@ _CAUSE = re.compile(r"cause=([A-Z]+(?:-[A-Z]+)*)")
 _CAUSE_UNREAD_PROSE = re.compile(r"cause of \S+ unread:")
 _TARGET = re.compile(r"target=(\S+)")
 _ANSWERED = re.compile(r"answered=(\S+)")
+_PATHS = re.compile(r"paths=(\S+)")
+_OWNER = re.compile(r"/ owner: (.+?)(?: \(.*\))?\s*$")
 _CAUSES = {
     "NO-ROUTE": EnumUnreadableCause.NO_ROUTE,
     "PROBE-UNREAD": EnumUnreadableCause.PROBE_UNREAD,
@@ -50,7 +56,12 @@ def detect(row: ModelHostUnreadableRow) -> ModelHostUnreadableDetection:
     answered_path = None
     if answered and answered.group(1) != "none":
         answered_path = answered.group(1).removesuffix(":tcp")
+    paths = _PATHS.search(row.evidence)
+    owner = _OWNER.search(row.evidence)
     return ModelHostUnreadableDetection(
+        declared_paths=tuple(paths.group(1).split(",")) if paths else (),
+        owner=owner.group(1).strip() if owner else None,
+        answered_none=bool(answered and answered.group(1) == "none"),
         row_id=row.row_id,
         key=row.key,
         cause=cause,
@@ -77,7 +88,35 @@ def act(
                 ),
                 reason="no route on the declared path while another path answers",
             )
-        return _queued(detection, "no route and no path answered: the host may be down")
+        if detection.answered_none:
+            return _queued(
+                detection, "no route and no path answered: the host may be down"
+            )
+        if detection.declared_paths and retries_done < max_retries:
+            return ModelHostUnreadableResolution(
+                detection=detection,
+                action=EnumUnreadableAction.RETRY_OTHER_PATHS,
+                resolved_in_code=True,
+                proposal=(
+                    f"{detection.key}: read the host again through its other declared paths "
+                    f"({', '.join(detection.declared_paths)}) on the next tick; "
+                    "the declared path timed out, which says nothing of its load or memory."
+                ),
+                reason="no route on the declared path; the host table declares other paths",
+            )
+        if detection.owner:
+            return ModelHostUnreadableResolution(
+                detection=detection,
+                action=EnumUnreadableAction.MARK_OUT_OF_PLACEMENT,
+                resolved_in_code=True,
+                proposal=(
+                    f"{detection.key}: mark the host out of placement until a read returns; "
+                    f"owner: {detection.owner}, who declares a reachable path in the host's row. "
+                    "This is not memory pressure."
+                ),
+                reason="no declared path answers and the host row names its owner",
+            )
+        return _queued(detection, "no route, no answering path and no owner recorded")
     if cause in (EnumUnreadableCause.PROBE_UNREAD, EnumUnreadableCause.UNREAD):
         if retries_done >= max_retries:
             return _queued(detection, f"read still unread after {retries_done} retries")

@@ -53,6 +53,9 @@ runtime:
   schedule_overlay:
     overlay_id: node_host_drift_orchestrator
     model: omnimarket.models.model_host_drift_orchestrator.ModelHostDriftOrchestratorOverlay
+# Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): a bound the overlay does not name is this default; the overlay and the settings store override one key at a time.
+timeouts:
+  result_timeout_seconds: 300
 overlay_profiles:
   in_memory: overlays/in_memory.yaml
   lab_work: overlays/lab_work.example.yaml

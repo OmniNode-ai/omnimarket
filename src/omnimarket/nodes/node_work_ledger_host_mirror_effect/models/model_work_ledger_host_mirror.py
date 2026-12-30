@@ -7,8 +7,20 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
+
+_DELIVERY = cast(
+    "dict[str, float]",
+    lay_contract_section_under("node_work_ledger_host_mirror_effect", "delivery", {}),
+)
+#: Below this much of the budget left, a resumed tick leaves the read to the next tick.
+MIN_REREAD_SECONDS: Final[float] = float(_DELIVERY["min_reread_seconds"])
 
 
 class EnumHostMirrorStatus(StrEnum):
@@ -35,6 +47,14 @@ class ModelHostMirrorRequest(BaseModel):
     page_size: int = Field(default=200, ge=1, le=5000)
     # Ten pages of about 5 s each, for two files, fit the tick's 100 s run limit; a longer backfill resumes on the next tick.
     max_pages: int = Field(default=10, ge=1)
+    # How many timed-out reads a tick with no watermark asks again, in all. Two cover about 200 s with the read command's
+    # 60 s bound, past the 96 s the ledger reader was without a ready pod on 2026-12-22, and end inside the fill pod's
+    # 590 s deadline.
+    timeout_rereads: int = Field(default=2, ge=0)
+    # Unit run limit is 100 s; start allowance 10 s.
+    resume_reread_budget_seconds: float = Field(
+        default=float(_DELIVERY["resume_reread_budget_seconds"]), ge=0
+    )
     now: datetime | None = None
 
 

@@ -1,0 +1,42 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27949"
+title: "Delegation receipts are signed by the runtime that ran them and chained to their parent run and previous receipt"
+summary: "A delegation receipt can now be written as a signed link carrying the signing runtime, its parent run id, its position and the hash of the previous link, so an edit or a deletion fails the chain check and a tenant's exported chain verifies from the export alone. The signing key comes by store reference. The integrated reading on the running dev runtime is taken after the roll, not by this change."
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27949-signed-chained-receipt"
+    statement: "A receipt is written with a runtime signature, its parent run id and the previous receipt's hash, and the chain check rejects an edit, a deletion and an unverifiable export."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a receipt written by the runtime that ran the delegation carries a signature from that runtime, its parent run id and the hash of the previous receipt of the chain -- falsifier: uv run pytest -q -k receipt_signed_chained fails when a receipt is written without any of the three"
+      - id: "AC2"
+        statement: "AC2: a receipt edited after it was written fails the chain check -- falsifier: uv run pytest -q -k edited_receipt_fails_chain exits non-zero at the merge base, where a changed receipt is accepted, and zero on the change"
+      - id: "AC3"
+        statement: "AC3: a receipt deleted from the middle of a chain fails the chain check -- falsifier: uv run pytest -q -k deleted_receipt_fails_chain exits non-zero at the merge base, where a chain with a missing receipt is accepted, and zero on the change"
+      - id: "AC4"
+        statement: "AC4: a tenant can export its chain, and the exported chain verifies from the export alone -- falsifier: uv run pytest -q -k exported_chain_verifies fails when the export needs anything from the runtime"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27949-receipt-chain-tests"
+    description: "The signed-chain, edit, deletion and export tests pass beside the node's existing tests."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_verdict_compute/test_receipt_chain.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27949-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27949 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_receipt_verdict_compute/test_receipt_chain.py -q --no-cov -p no:randomly"
+        cwd: "."

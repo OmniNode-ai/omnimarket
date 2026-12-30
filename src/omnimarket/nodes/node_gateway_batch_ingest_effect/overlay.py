@@ -9,18 +9,21 @@ runs on an overlay it could not honour. The tenant registry holds ids and slugs 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Literal, Self
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
     ModelTenantBinding,
 )
 
 NODE_NAME = "node_gateway_batch_ingest_effect"
-OVERLAY_FILE_ENV = "GATEWAY_BATCH_INGEST_OVERLAY_FILE"
 
 ConfigRoot = Annotated[str, Field(pattern=r"^/[A-Za-z0-9._/-]*$")]
 
@@ -138,9 +141,9 @@ class ModelKafkaOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     lane: str = Field(min_length=1)
-    # The directory holding config/lab/ci_bus_lanes.yaml in the runtime that serves the door. A runtime that
-    # mounts it but exports no ONEX_WORKSPACE_CONFIG_ROOT cannot resolve the lane, and the door's lifespan then
-    # fails. The overlay declares the mount; a root the environment already names wins.
+    # The directory holding config/lab/ci_bus_lanes.yaml in the runtime that serves the door. It wins over the
+    # ONEX_WORKSPACE_CONFIG_ROOT the runtime exports, which may hold another lane file for its other nodes. Absent,
+    # the exported root is read; with neither the door's lifespan fails.
     workspace_config_root: ConfigRoot | None = None
     producer_max_request_bytes: int = Field(gt=0)
     message_timeout_ms: int = Field(gt=0)
@@ -156,6 +159,9 @@ class ModelBatchIngestOverlay(BaseModel):
     claims: Annotated[
         ModelClaimsOverlay | ModelIssuerClaimsOverlay, Field(discriminator="verifier")
     ]
+    # A second verifier beside `claims`: the sign-in issuer whose attach token a customer's machine holds. Absent, the
+    # door trusts `claims` alone. Which of the two checks a token is chosen by its issuer, so the two must differ.
+    sign_in_claims: ModelIssuerClaimsOverlay | None = None
     # Retirements and held slugs only. A tenant the verified token names and this list does not hold is admitted on
     # its own tenant-<slug> topics, so a sign-up needs no row here.
     tenants: tuple[ModelTenantBinding, ...] = ()
@@ -163,6 +169,15 @@ class ModelBatchIngestOverlay(BaseModel):
     proxy_headers: tuple[ModelProxyHeader, ...] = ()
     limits: ModelLimitsOverlay
     kafka: ModelKafkaOverlay
+
+    @model_validator(mode="after")
+    def _distinct_issuers(self) -> Self:
+        if (
+            self.sign_in_claims is not None
+            and self.sign_in_claims.issuer == self.claims.issuer
+        ):
+            raise ValueError("sign_in_claims repeats the issuer of claims")
+        return self
 
     @model_validator(mode="after")
     def _registry(self) -> Self:
@@ -231,16 +246,43 @@ class ModelBatchIngestOverlay(BaseModel):
 
 
 def load_overlay(
-    environ: Mapping[str, str] | None = None, *, explicit: object | None = None
+    environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelBatchIngestOverlay:
-    """The overlay document, from an explicit value, ``GATEWAY_BATCH_INGEST_OVERLAY_FILE`` or the overlay roots."""
-    return load_structured_overlay(
+    """The settings document, from an explicit value or the settings store; the node has no contract default."""
+    return load_store_setting(
         NODE_NAME,
         ModelBatchIngestOverlay,
         environ,
         explicit=explicit,
-        file_env=OVERLAY_FILE_ENV,
+        store=store,
     )
+
+
+def record_reader(
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[], Awaitable[ModelBatchIngestOverlay | None]] | None:
+    """A read of the record the declared store holds, or ``None`` when the process declares no store.
+
+    The read answers ``None`` when the store holds no record, or the one it held at the read before, so a door may ask at
+    every request and an unusable record is judged once. The store is this reader's own: its client belongs to the loop
+    that first reads through it, the door's serving loop."""
+    store = declared_store_from_inputs(NODE_NAME, environ)
+    if store is None:
+        return None
+    seen: str | None = None
+
+    async def read() -> ModelBatchIngestOverlay | None:
+        nonlocal seen
+        record = await store.read_current(NODE_NAME)
+        if record is None or record["digest"] == seen:
+            return None
+        seen = str(record["digest"])
+        return ModelBatchIngestOverlay.model_validate(record["document"])
+
+    return read
 
 
 __all__ = [
@@ -248,7 +290,6 @@ __all__ = [
     "KAFKA_MAX_TOPIC_CHARS",
     "MAX_SLUG_CHARS",
     "NODE_NAME",
-    "OVERLAY_FILE_ENV",
     "SLUG_PATTERN",
     "TENANT_PREFIX",
     "ModelBatchIngestOverlay",
@@ -259,4 +300,5 @@ __all__ = [
     "ModelOverlayTopic",
     "ModelProxyHeader",
     "load_overlay",
+    "record_reader",
 ]

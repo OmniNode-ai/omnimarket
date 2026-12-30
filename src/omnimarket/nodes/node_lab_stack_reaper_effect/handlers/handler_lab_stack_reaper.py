@@ -3,7 +3,8 @@
 """One bounded, lease-based reaper pass.
 
 A TERMINAL closes exactly the CLAIM it names. File order, ticket membership and clock order
-are never ownership evidence. All subprocesses, including ledger appends, use the injected runner.
+are never ownership evidence. Docker commands use the injected runner. CLAIM and TERMINAL rows are read over the bus-backed
+work-ledger reader and rows are appended over the bus; no ledger file is opened (OMN-26525).
 """
 
 from __future__ import annotations
@@ -17,19 +18,26 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from omnimarket.handlers.claim_index import ClaimStoreIncompleteError, window_sources
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 
 from ..models import (
     ModelLabStackReaperRequest,
     ModelLabStackReaperResult,
     ProjectDecision,
+)
+from .lab_stack_claim_read import (
+    WINDOW_HOURS,
+    ClaimRowsSource,
+    claim_rows_over_bus,
+    lane_claim_rows,
+    read_claim_rows,
 )
 from .lab_stack_reaper_leases import (
     LeaseRecord,
@@ -41,10 +49,11 @@ from .lab_stack_support import (
     DOCKER_HOST_RE,
     PROJECT_LABEL,
     STAMP_RE,
+    Appender,
     Completed,
     Runner,
     acting_user,
-    append_argv,
+    append_over_bus,
     cell,
     cell_value,
     cells_of,
@@ -80,61 +89,62 @@ print(json.dumps({'host': socket.gethostname(), 'at': datetime.now(timezone.utc)
                   'roots_checked': len(paths), 'entries': entries}))
 """
 
-# Executed on the ledger host by the installed timer, on an interpreter that has omnimarket. It
-# uses the shared claim window reader and the writer's mutex, so a concurrent archive roll cannot
-# hide an owning CLAIM. Arguments: the ledger path relative to OMNI_HOME, then optionally the ssh
-# target of the ticket inventory host and the extra worktree roots that host inventories. The lane
-# census path comes from ONEX_LANE_MANIFEST on the ledger host.
+# Executed on the census host by the installed timer. It reads the lane census and, when an ssh
+# target is given, probes the ticket roots there. It reads no ledger: CLAIM and TERMINAL rows come
+# over the bus reader (OMN-26525). The first positional argument is what installed units pass as
+# the ledger path and is not used; a second is the ssh target of the ticket inventory host,
+# followed by the extra worktree roots that host inventories. Flags are accepted and ignored.
 SNAPSHOT_SCRIPT = """import json, os, sys, shlex, subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from omnimarket.handlers.claim_index import window_sources
-from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.ledger_writer_lock import (
-    LedgerWriterLock,
-)
-ledger = Path(os.environ['OMNI_HOME']) / sys.argv[1]
+argv = [arg for arg in sys.argv[1:] if not arg.startswith('--')]
 manifest = Path(os.environ['ONEX_LANE_MANIFEST'])
 inventory = None
-if len(sys.argv) > 2:
-    probe = shlex.join(['python3', '-c', __TICKET_PROBE__, *sys.argv[3:]])
+if len(argv) > 1:
+    probe = shlex.join(['python3', '-c', __TICKET_PROBE__, *argv[2:]])
     done = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
-                           sys.argv[2], probe], capture_output=True, text=True,
+                           argv[1], probe], capture_output=True, text=True,
                           check=True, timeout=30)
     inventory = json.loads(done.stdout)
 now = datetime.now(UTC)
-with LedgerWriterLock(ledger, 30):
-    sources = window_sources(ledger, ledger.name, now=now, hours=336)
-    print(json.dumps({'at': now.isoformat(), 'census': manifest.read_text(),
-                     'ticket_inventory': inventory, 'sources': [
-        {'name': s.name, 'text': s.text} for s in sources]}))
+print(json.dumps({'at': now.isoformat(), 'census': manifest.read_text(),
+                  'ticket_inventory': inventory}))
 """.replace("__TICKET_PROBE__", repr(TICKET_INVENTORY_SCRIPT))
 
 
-def closed_claims(ledger: Path, now: datetime) -> set[ClaimKey]:
-    """Only unambiguous CLAIM identities with an explicit closing TERMINAL are closed."""
+def closed_claims(
+    rows: Sequence[str],
+    now: datetime,
+    lanes: Collection[str],
+    tickets: Collection[str] = (),
+) -> set[ClaimKey]:
+    """Only unambiguous CLAIM identities with an explicit closing TERMINAL are closed.
+
+    Judged per lane: only the rows of the judged lanes, and of the lanes that claimed a judged
+    ticket, are folded.
+    """
     claims: Counter[ClaimKey] = Counter()
     terminals: set[ClaimKey] = set()
-    cutoff = now - timedelta(hours=336)
-    for source in window_sources(ledger, ledger.name, now=now, hours=336):
-        for line in source.text.splitlines():
-            cells = cells_of(line)
-            if len(cells) < 3 or not STAMP_RE.fullmatch(cells[0]):
-                continue
-            try:
-                stamp = datetime.strptime(cells[0], "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=UTC
-                )
-            except ValueError:
-                continue
-            if stamp < cutoff:
-                continue
-            lane = cell_value(cells, "lane").lower()
-            if not lane:
-                continue
-            if cells[1].upper() == "CLAIM":
-                claims[lane, cells[0]] += 1
-            elif cells[1].upper() == "TERMINAL":
-                terminals.add((lane, cell_value(cells, "closes-CLAIM")))
+    cutoff = now - timedelta(hours=WINDOW_HOURS)
+    for line in lane_claim_rows(rows, lanes, tickets):
+        cells = cells_of(line)
+        if len(cells) < 3 or not STAMP_RE.fullmatch(cells[0]):
+            continue
+        try:
+            stamp = datetime.strptime(cells[0], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+        except ValueError:
+            continue
+        if stamp < cutoff:
+            continue
+        lane = cell_value(cells, "lane").lower()
+        if not lane:
+            continue
+        if cells[1].upper() == "CLAIM":
+            claims[lane, cells[0]] += 1
+        elif cells[1].upper() == "TERMINAL":
+            terminals.add((lane, cell_value(cells, "closes-CLAIM")))
     return {key for key in terminals if claims[key] == 1}
 
 
@@ -200,10 +210,16 @@ def declared(request: ModelLabStackReaperRequest) -> tuple[set[str], set[str], s
 
 class HandlerLabStackReaper:
     def __init__(
-        self, run: Runner = run_process, evidence_ledger: Path | None = None
+        self,
+        run: Runner = run_process,
+        *,
+        claim_rows: ClaimRowsSource = claim_rows_over_bus,
+        append: Appender = append_over_bus,
     ) -> None:
         self._run = run
-        self._evidence_ledger = evidence_ledger
+        self._append = append
+        self._read_rows = claim_rows
+        self._claim_rows: Sequence[str] = ()
 
     def handle(self, request: ModelLabStackReaperRequest) -> ModelLabStackReaperResult:
         if request.verb == "reap" and request.ledger_snapshot_command:
@@ -234,12 +250,13 @@ class HandlerLabStackReaper:
         listed_projects: set[str] = set()
         end = time.monotonic() + request.cap_min * 60
         try:
-            self._validate(request, now)
-            assert request.ledger is not None
-            closed = closed_claims(request.ledger, now)
+            self._validate(request)
             projects = store.projects()
             # Validate the entire store before any removal: corrupt/unreadable is not unleased.
             records = {project: store.read(project) for project in projects}
+            lanes, tickets, inventory = self._judged(request, records, end)
+            self._claim_rows = read_claim_rows(self._read_rows, lanes, tickets)
+            closed = closed_claims(self._claim_rows, now, lanes, tickets)
             protected, names, _ = declared(request)
             listing = self._listing(request, end)
             listed_projects = project_names(listing)
@@ -323,14 +340,16 @@ class HandlerLabStackReaper:
                 alarms.append(f"{project}: unleased stack; ownership cannot be proved")
             if request.harnesses:
                 decisions.extend(
-                    self._harnesses(request, now, closed, protected, names, end)
+                    self._harnesses(
+                        request, now, closed, protected, names, end, inventory
+                    )
                 )
         except (
             OSError,
             ValueError,
             KeyError,
             TypeError,
-            ClaimStoreIncompleteError,
+            LedgerRowsUnreadableError,
         ) as exc:
             alarms.append(f"pass refused: {exc}")
             return self._finish(request, now, "refused", decisions, alarms)
@@ -346,25 +365,59 @@ class HandlerLabStackReaper:
             return self._finish(request, now, "aborted", decisions, alarms)
         return self._finish(request, now, "completed", decisions, alarms)
 
+    def _judged(
+        self,
+        request: ModelLabStackReaperRequest,
+        records: dict[str, LeaseRecord],
+        end: float,
+    ) -> tuple[set[str], set[str], tuple[list[str], list[dict[str, Any]]] | None]:
+        """The lanes and tickets this pass judges: its leased lanes, and any harness owner.
+
+        With harnesses enabled it also returns the one container inventory it read, which the
+        harness judgement reuses, so a pass lists and inspects the daemon once up front.
+        """
+        lanes = {lease.lane for record in records.values() for lease in record.leases}
+        tickets: set[str] = set()
+        inventory: tuple[list[str], list[dict[str, Any]]] | None = None
+        if request.harnesses:
+            listed = self._docker(request, ["ps", "-aq", "--no-trunc"], end)
+            if listed.returncode:
+                raise ValueError(f"harness inventory failed: {tail(listed.stderr)}")
+            ids = listed.stdout.splitlines()
+            if any(not re.fullmatch(r"[a-f0-9]{64}", item) for item in ids):
+                raise ValueError("invalid harness container id")
+            containers = self._containers(request, ids, end)
+            inventory = (ids, containers)
+            for container in containers:
+                labels = container.get("Labels") or {}
+                if not isinstance(labels, dict):
+                    raise ValueError("invalid container labels")
+                harness = [key for key in labels if HARNESS_LABEL.fullmatch(key)]
+                if not harness:
+                    continue
+                tickets |= set().union(*(tickets_of(key) for key in harness))
+                if lane := str(labels.get("com.omninode.lane", "")):
+                    lanes.add(lane)
+        return lanes, tickets, inventory
+
     def _with_snapshot(
         self, request: ModelLabStackReaperRequest
     ) -> ModelLabStackReaperResult:
         now = request.now or datetime.now(UTC)
         started = time.monotonic()
         try:
-            if request.ledger is None:
-                raise ValueError("no ledger supplied for run evidence")
+            command = request.ledger_snapshot_command
             done: Completed | subprocess.CompletedProcess[str]
             if self._run is run_process:
                 done = subprocess.run(
-                    request.ledger_snapshot_command,
+                    command,
                     capture_output=True,
                     text=True,
                     check=False,
                     timeout=min(120, request.cap_min * 60),
                 )
             else:
-                done = self._run(request.ledger_snapshot_command)
+                done = self._run(command)
             now = request.now or datetime.now(UTC)
             if done.returncode:
                 raise ValueError(f"ledger snapshot failed: {tail(done.stderr)}")
@@ -372,33 +425,8 @@ class HandlerLabStackReaper:
             at = datetime.fromisoformat(data["at"])
             if not 0 <= (now - at).total_seconds() <= request.max_ledger_age_s:
                 raise ValueError("stale ledger snapshot")
-            sources = data["sources"]
-            if not isinstance(sources, list) or not sources:
-                raise ValueError("empty ledger snapshot")
-            with tempfile.TemporaryDirectory(prefix="lab-stack-ledger-") as directory:
+            with tempfile.TemporaryDirectory(prefix="lab-stack-census-") as directory:
                 root = Path(directory)
-                seen: set[str] = set()
-                for source in sources:
-                    name, text = source["name"], source["text"]
-                    if not isinstance(name, str) or not isinstance(text, str):
-                        raise ValueError("invalid ledger snapshot source")
-                    relative = Path(name)
-                    if (
-                        relative.is_absolute()
-                        or ".." in relative.parts
-                        or name in seen
-                        or relative.as_posix() != name
-                    ):
-                        raise ValueError("invalid ledger snapshot path")
-                    seen.add(name)
-                    path = root / relative
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(text, encoding="utf-8")
-                    os.utime(path, (now.timestamp(), now.timestamp()))
-                # The snapshot lists the live ledger last, after any roll archives.
-                ledger = root / sources[-1]["name"]
-                if not ledger.is_file():
-                    raise ValueError("ledger snapshot lacks the rolling ledger")
                 census_text = data["census"]
                 if not isinstance(census_text, str):
                     raise ValueError("ledger snapshot lacks the lane census")
@@ -429,25 +457,18 @@ class HandlerLabStackReaper:
                     ):
                         raise ValueError("invalid ticket-lane inventory")
                     entries = tuple(inventory["entries"])
-                if not any(" | CLAIM | " in source["text"] for source in sources):
-                    raise ValueError(
-                        "ledger snapshot carries no CLAIM positive control"
-                    )
-                # Keep the configured append target, independently of this read-only view.
                 remaining = request.cap_min - (time.monotonic() - started) / 60
                 if remaining <= 0:
                     raise ValueError("ledger snapshot exhausted the pass budget")
-                result = self._reap_snapshot(
+                return self._reap_snapshot(
                     request.model_copy(
                         update={
                             "cap_min": remaining,
                             "census": census,
                             "ticket_lane_entries": entries,
                         }
-                    ),
-                    ledger,
+                    )
                 )
-                return result
         except (
             OSError,
             ValueError,
@@ -458,15 +479,17 @@ class HandlerLabStackReaper:
             return self._finish(request, now, "refused", [], [f"pass refused: {exc}"])
 
     def _reap_snapshot(
-        self, request: ModelLabStackReaperRequest, ledger: Path
+        self, request: ModelLabStackReaperRequest
     ) -> ModelLabStackReaperResult:
-        handler = HandlerLabStackReaper(self._run, evidence_ledger=request.ledger)
+        handler = HandlerLabStackReaper(
+            self._run, claim_rows=self._read_rows, append=self._append
+        )
         return handler.handle(
-            request.model_copy(update={"ledger": ledger, "ledger_snapshot_command": ()})
+            request.model_copy(update={"ledger_snapshot_command": ()})
         )
 
     @staticmethod
-    def _validate(request: ModelLabStackReaperRequest, now: datetime) -> None:
+    def _validate(request: ModelLabStackReaperRequest) -> None:
         values = (
             request.interval_min,
             request.cap_min,
@@ -486,10 +509,6 @@ class HandlerLabStackReaper:
             raise ValueError(
                 "harness ticket-lane proof requires the local docker daemon"
             )
-        if request.ledger is None or not request.ledger.is_file():
-            raise ValueError("ledger is not a file")
-        if now.timestamp() - request.ledger.stat().st_mtime > request.max_ledger_age_s:
-            raise ValueError("stale ledger view")
 
     def _docker(
         self, request: ModelLabStackReaperRequest, args: Sequence[str], end: float
@@ -618,8 +637,8 @@ class HandlerLabStackReaper:
             raise ValueError("incomplete harness inventory")
         return records
 
-    @staticmethod
     def _harness_reason(
+        self,
         request: ModelLabStackReaperRequest,
         container: dict[str, Any],
         now: datetime,
@@ -650,26 +669,22 @@ class HandlerLabStackReaper:
         claim = str(labels.get("com.omninode.claim", ""))
         if not tickets and not lane:
             return "no-owner-identity"
-        assert request.ledger is not None
         owners: set[ClaimKey] = set()
-        for source in window_sources(
-            request.ledger, request.ledger.name, now=now, hours=336
-        ):
-            for line in source.text.splitlines():
-                cells = cells_of(line)
-                if len(cells) < 3 or cells[1] != "CLAIM":
-                    continue
-                owner = cell_value(cells, "lane").lower()
-                owned_tickets = tickets_of(
-                    cell_value(cells, "ticket") + " " + cell_value(cells, "tickets")
+        for line in lane_claim_rows(self._claim_rows, (lane,) if lane else (), tickets):
+            cells = cells_of(line)
+            if len(cells) < 3 or cells[1] != "CLAIM":
+                continue
+            owner = cell_value(cells, "lane").lower()
+            owned_tickets = tickets_of(
+                cell_value(cells, "ticket") + " " + cell_value(cells, "tickets")
+            )
+            if (lane and owner == lane) or owned_tickets & tickets:
+                claimed_at = datetime.strptime(cells[0], "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=UTC
                 )
-                if (lane and owner == lane) or owned_tickets & tickets:
-                    claimed_at = datetime.strptime(
-                        cells[0], "%Y-%m-%dT%H:%M:%SZ"
-                    ).replace(tzinfo=UTC)
-                    if claimed_at < now - timedelta(hours=336):
-                        continue
-                    owners.add((owner, cells[0]))
+                if claimed_at < now - timedelta(hours=WINDOW_HOURS):
+                    continue
+                owners.add((owner, cells[0]))
         if any(owner not in closed for owner in owners):
             return "live-or-unproven-claim"
         if lane and claim and (lane, claim) not in closed:
@@ -710,15 +725,12 @@ class HandlerLabStackReaper:
         protected: set[str],
         names: set[str],
         end: float,
+        inventory: tuple[list[str], list[dict[str, Any]]] | None,
     ) -> list[ProjectDecision]:
-        listed = self._docker(request, ["ps", "-aq", "--no-trunc"], end)
-        if listed.returncode:
-            raise ValueError(f"harness inventory failed: {tail(listed.stderr)}")
-        ids = listed.stdout.splitlines()
-        if any(not re.fullmatch(r"[a-f0-9]{64}", item) for item in ids):
-            raise ValueError("invalid harness container id")
+        assert inventory is not None
+        ids, containers = inventory
         decisions: list[ProjectDecision] = []
-        for container in self._containers(request, ids, end):
+        for container in containers:
             reason = self._harness_reason(
                 request, container, now, closed, protected, names
             )
@@ -974,20 +986,10 @@ class HandlerLabStackReaper:
             f" | {cell(summary, 1200)}; alarms={len(alarms)}"
         )
         errors: list[str] = []
-        if request.ledger is not None:
-            for row in rows:
-                try:
-                    done = self._run(
-                        append_argv(self._evidence_ledger or request.ledger, row)
-                    )
-                    if done.returncode:
-                        errors.append(
-                            f"ledger append failed: {tail(done.stderr or done.stdout)}"
-                        )
-                except OSError as exc:
-                    errors.append(f"ledger append failed: {exc}")
-        else:
-            errors.append("no ledger supplied for run evidence")
+        for row in rows:
+            appended, detail = self._append(row)
+            if not appended:
+                errors.append(f"ledger append failed: {tail(detail)}")
         try:
             atomic_json(
                 request.lease_dir / "last-run.json",

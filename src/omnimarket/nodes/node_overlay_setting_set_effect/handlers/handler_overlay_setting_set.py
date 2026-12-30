@@ -10,6 +10,12 @@ the revision it was built on and its audit row (who, the previous value, the new
 only on that revision, in one transaction with the audit row, and answers under the write id. A conflict reply means
 another set committed first: the command reads the store again and builds the write again on what it now holds, up to
 ``max_attempts`` times. No reply within the timeout publishes the same write id again, which the store applies once.
+A request that names ``expected_revision`` (the revision its caller read the value from) is never built again: the store
+holding another revision refuses it, because the caller computed the value from that revision (OMN-24028).
+A request that names ``remove`` deletes the value at the declared key instead: the same read, revision check, model
+validation and audit row, and a write whose ``removed_paths`` makes the store drop the operator mark, so the next load
+fills the setting from the overlay home again (OMN-26495). A key that holds no value, and a removal the overlay's model
+refuses, are refused like any other set.
 A key the contract does not declare for that overlay, a value the overlay's model refuses, an overlay the store does not
 hold and a live record too old to trust are each refused with a typed error before anything is published.
 """
@@ -17,11 +23,14 @@ hold and a live record too old to trust are each refused with a typed error befo
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
+import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -31,6 +40,8 @@ from omnimarket.handlers.overlay_store.setting_paths import (
     _Missing,
     escape_key,
     get_at,
+    paths_outside,
+    remove_at,
 )
 from omnimarket.handlers.overlay_store.setting_paths import (
     set_at as put_at,
@@ -71,8 +82,16 @@ class OverlayNotInStoreError(OverlaySettingSetRefusedError):
     """The store holds no record of the overlay, so there is no live document to set a key of."""
 
 
+class SettingSourceUnreadError(OverlaySettingSetRefusedError):
+    """The source file a generated record is written from is absent, unreadable or malformed."""
+
+
 class SettingParentMissingError(OverlaySettingSetRefusedError):
     """The live document has no mapping at the key's parent path."""
+
+
+class SettingNotStoredError(OverlaySettingSetRefusedError):
+    """A removal named a setting the store holds no value of."""
 
 
 class LiveRecordStaleError(OverlaySettingSetRefusedError):
@@ -81,6 +100,14 @@ class LiveRecordStaleError(OverlaySettingSetRefusedError):
 
 class SettingWriteConflictError(OverlaySettingSetRefusedError):
     """Every attempt was built on a revision another set had already replaced; nothing of this set was written."""
+
+
+class SettingBaseRevisionStaleError(OverlaySettingSetRefusedError):
+    """The caller named the revision its value was read from and the store holds a newer one: the value may undo it."""
+
+
+class SettingBaseDigestMismatchError(SettingBaseRevisionStaleError):
+    """The caller named the digest of the record it read and the store holds another document at that revision."""
 
 
 class SettingReplyTimeoutError(NodeOverlayError):
@@ -137,6 +164,34 @@ def _document_model(spec: ModelSettableSetting) -> type[BaseModel]:
             f"{spec.overlay_id}: {spec.document_model} is not a model"
         )
     return model
+
+
+def record_from_source_file(
+    spec: ModelSettableSetting, source: Path
+) -> dict[str, JsonValue]:
+    """The record the contract declares for ``source``: its declared keys and the hash of its bytes.
+
+    A file that is absent, unreadable, not a JSON mapping or missing a declared key is refused, never read as empty.
+    """
+    try:
+        content = source.read_bytes()
+        document = json.loads(content)
+    except (OSError, ValueError) as exc:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is unreadable ({type(exc).__name__}); nothing was written"
+        ) from None
+    if not isinstance(document, dict):
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is not a mapping; nothing was written"
+        )
+    missing = [key for key in spec.source_file_keys if key not in document]
+    if missing or spec.source_digest_key is None:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file holds no {missing}; nothing was written"
+        )
+    record: dict[str, JsonValue] = {k: document[k] for k in spec.source_file_keys}
+    record[spec.source_digest_key] = hashlib.sha256(content).hexdigest()
+    return record
 
 
 def _utc_now() -> datetime:
@@ -217,6 +272,16 @@ class HandlerOverlaySettingSet:
                     write_id=str(write.write_id),
                     revision=reply.revision,
                     attempts=attempt,
+                    removed=request.remove,
+                )
+            if (
+                request.expected_revision is not None
+                or request.expected_digest is not None
+            ):
+                # The caller's value was computed from the revision it named; building it again on a newer one would undo that.
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
+                    f"moved to revision {reply.revision} first; read it again and set it again; nothing was written"
                 )
             if attempt < self._max_attempts:
                 # Another set committed on the revision this one was built on: read the store again and build again.
@@ -235,6 +300,17 @@ class HandlerOverlaySettingSet:
         live = await self._reader.read_current(request.overlay_id)
         now = self._clock()
         if live is None:
+            if request.remove:
+                raise SettingNotStoredError(
+                    f"{request.overlay_id}: the store holds no record of this overlay, so there is no value of "
+                    f"{request.key} to remove; nothing was written"
+                )
+            if request.expected_revision or request.expected_digest:
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision}, digest "
+                    f"{request.expected_digest}, and the read "
+                    "found no record of the overlay; nothing was written"
+                )
             if spec.first_document is None:
                 raise OverlayNotInStoreError(
                     f"{request.overlay_id}: the store holds no record of this overlay and the contract declares "
@@ -245,6 +321,23 @@ class HandlerOverlaySettingSet:
             live_operator_paths: tuple[str, ...] = ()
             source_ref = f"{request.overlay_id}@store-first-record"
         else:
+            held_revision = int(live.get("revision") or 0)
+            if (
+                request.expected_revision is not None
+                and held_revision != request.expected_revision
+            ):
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
+                    f"holds revision {held_revision}; read it again and set it again; nothing was written"
+                )
+            held_digest = str(live["digest"])
+            if request.expected_digest is not None and not held_digest.startswith(
+                request.expected_digest
+            ):
+                raise SettingBaseDigestMismatchError(
+                    f"{request.overlay_id}: {request.key} was read from digest {request.expected_digest} and the store "
+                    f"holds digest {held_digest[:12]} at revision {held_revision}; nothing was written"
+                )
             live_loaded_at = datetime.fromisoformat(str(live["loaded_at"]))
             age = (now - live_loaded_at).total_seconds()
             if spec.loader_asserted and age > self._max_live_age_s:
@@ -258,15 +351,37 @@ class HandlerOverlaySettingSet:
             )
             source_ref = str(live["source_ref"])
         document: dict[str, JsonValue] = copy.deepcopy(dict(live_document))
-        if spec.whole_document:
+        removed_paths: tuple[str, ...] = ()
+        previous_value: JsonValue
+        set_paths: tuple[str, ...]
+        if request.remove:
+            if spec.whole_document:
+                raise SettingValueInvalidError(
+                    f"{request.overlay_id}: {request.key} is the whole document and a record is never empty; "
+                    "nothing was written"
+                )
+            held = get_at(document, path)
+            if isinstance(held, _Missing):
+                raise SettingNotStoredError(
+                    f"{request.overlay_id}: the store holds no value of {request.key}; nothing was written"
+                )
+            previous_present = True
+            previous_value = copy.deepcopy(held)
+            remove_at(document, path)
+            if not document:
+                raise SettingValueInvalidError(
+                    f"{request.overlay_id}: {request.key} is the only setting of the document and a record is never "
+                    "empty; nothing was written"
+                )
+            set_paths = ()
+            removed_paths = (path,)
+        elif spec.whole_document:
             if not isinstance(request.value, dict):
                 raise SettingValueInvalidError(
                     f"{request.overlay_id}: {request.key} is the whole document and takes a mapping; nothing was written"
                 )
             previous_present = live is not None
-            previous_value: JsonValue = (
-                copy.deepcopy(document) if live is not None else None
-            )
+            previous_value = copy.deepcopy(document) if live is not None else None
             document = copy.deepcopy(request.value)
             set_paths = tuple(escape_key(k) for k in document)
         else:
@@ -291,12 +406,15 @@ class HandlerOverlaySettingSet:
                 {".".join(str(part) for part in err["loc"]) for err in exc.errors()}
             )
             raise SettingValueInvalidError(
-                f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} set; "
+                f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} "
+                f"{'removed' if request.remove else 'set'}; "
                 f"fields {fields}; nothing was written"
             ) from None
         set_at = max(now, live_loaded_at + timedelta(milliseconds=1))
         digest = document_digest(document)
-        operator_paths = tuple(sorted({*live_operator_paths, *set_paths}))
+        operator_paths = tuple(
+            paths_outside([*live_operator_paths, *set_paths], removed_paths)
+        )
         audit = ModelOverlaySettingAudit(
             overlay_id=request.overlay_id,
             key=request.key,
@@ -307,6 +425,7 @@ class HandlerOverlaySettingSet:
             new_value=request.value,
             document_digest=digest,
             set_at=set_at,
+            removed=request.remove,
         )
         write = ModelOverlayStoreWrite(
             overlay_id=request.overlay_id,
@@ -316,6 +435,7 @@ class HandlerOverlaySettingSet:
             loaded_by=request.actor,
             loaded_at=set_at,
             operator_paths=operator_paths,
+            removed_paths=removed_paths,
             write_id=self._write_id(),
             based_on_revision=int((live or {}).get("revision") or 0),
             audit=audit,
@@ -352,10 +472,14 @@ __all__ = [
     "ProtocolOverlayBus",
     "ProtocolPendingReply",
     "ProtocolWriteReplies",
+    "SettingBaseDigestMismatchError",
+    "SettingBaseRevisionStaleError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingReplyTimeoutError",
+    "SettingSourceUnreadError",
     "SettingValueInvalidError",
     "SettingWriteConflictError",
     "load_settable_settings",
+    "record_from_source_file",
 ]

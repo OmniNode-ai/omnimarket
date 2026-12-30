@@ -53,6 +53,9 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.memory-pilot-completed.v1
     failure: onex.evt.omnimarket.memory-pilot-failed.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_memory_pilot_effect.runtime_memory_pilot_run
+    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.memory-pilot-completed.v1
 event_bus:
   subscribe_topics:

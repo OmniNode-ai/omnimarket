@@ -20,6 +20,9 @@ from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_io i
     ModelRepoWriteRunner,
     ModelRepoWriteRunnerGroup,
 )
+from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lab_parity import (
+    ModelRepoWriteLabParity,
+)
 from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lease import (
     EnumRepoWriteFenceStatus,
     ModelRepoWriteLease,
@@ -43,6 +46,7 @@ __all__ = [
     "ModelRepoWriteCompleted",
     "ModelRepoWriteConfig",
     "ModelRepoWriteFailed",
+    "ModelRepoWriteLabParity",
     "ModelRepoWriteLease",
     "ModelRepoWriteRequest",
     "ModelRepoWriteRunner",

@@ -13,6 +13,7 @@ Failure modes this suite is written against (enumerated before the code):
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import warnings
 from collections.abc import Callable
@@ -34,6 +35,7 @@ async def test_a_read_asked_for_twice_runs_once_and_is_awaited(
     reads: list[str] = []
 
     async def load_usage() -> Any:
+        await asyncio.sleep(0)  # a real read waits, and can be called off there
         reads.append("usage")
         return usage()
 
@@ -41,6 +43,7 @@ async def test_a_read_asked_for_twice_runs_once_and_is_awaited(
     state = made.dashboard_state
 
     async def dashboard_state() -> Any:
+        await asyncio.sleep(0)
         reads.append("dashboard")
         return await state()
 

@@ -45,6 +45,8 @@ from omnimarket.nodes.node_secret_reading_effect.protocols import (
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 _ROW_TYPE = "STATUS"
+_UNREADABLE_NAMED = 5
+_DETAIL_CHARS = 240
 _ROW_SOURCE_CELL = "src=secret-reading"
 
 
@@ -56,6 +58,14 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _dummy_cell(scan: ModelExposureScan) -> str:
+    """found; unreadable when the dummy's own surface could not be read (the control never ran);
+    missed when the scan read it and the marker was not there."""
+    if scan.dummy_found:
+        return "found"
+    return "unreadable" if scan.dummy_surface_unreadable else "missed"
 
 
 def _clean(text: str) -> str:
@@ -137,6 +147,7 @@ class HandlerSecretReading:
                     key=handle.key,
                     outcome=resolved.outcome,
                     verdict=resolved.outcome.verdict,
+                    detail=resolved.detail,
                 )
             )
             if resolved.value is not None:
@@ -169,15 +180,22 @@ class HandlerSecretReading:
         """Search every surface for every resolved value and the dummy for its marker."""
         settings = self._overlay.exposure
         dummy = settings.planted_dummy
-        patterns = (*settings.surfaces, dummy.surface)
+        optional = frozenset(settings.optional_surfaces)
+        patterns = (*settings.surfaces, *settings.optional_surfaces, dummy.surface)
         unreadable: list[str] = []
+        unmatched_optional: list[str] = []
         exposures: list[str] = []
         dummy_found = False
+        dummy_unreadable = False
         seen: set[str] = set()
         for pattern in patterns:
             paths = self._surfaces.paths(pattern)
             if not paths:
-                unreadable.append(pattern)
+                if pattern in optional and pattern not in settings.surfaces:
+                    unmatched_optional.append(pattern)
+                else:
+                    unreadable.append(pattern)
+                    dummy_unreadable = dummy_unreadable or pattern == dummy.surface
             for path in paths:
                 if path in seen:
                     continue
@@ -188,6 +206,7 @@ class HandlerSecretReading:
                     )
                 except OSError:
                     unreadable.append(path)
+                    dummy_unreadable = dummy_unreadable or pattern == dummy.surface
                     continue
                 if pattern == dummy.surface and dummy.marker in text:
                     dummy_found = True
@@ -197,8 +216,10 @@ class HandlerSecretReading:
         return ModelExposureScan(
             surfaces=len(seen),
             unreadable=tuple(unreadable),
+            unmatched_optional=tuple(unmatched_optional),
             exposures=tuple(sorted(exposures)),
             dummy_found=dummy_found,
+            dummy_surface_unreadable=dummy_unreadable and not dummy_found,
         )
 
     def _failed(
@@ -243,9 +264,18 @@ class HandlerSecretReading:
             f"passed={len(result.probes) - len(failed)}",
             "failed_consumers="
             + (",".join(f"{p.consumer}:{p.outcome.value}" for p in failed) or "none"),
+            "consumer_detail="
+            + (
+                _clean(
+                    "; ".join(f"{p.consumer}: {p.detail}" for p in failed if p.detail)
+                )[:_DETAIL_CHARS]
+                or "none"
+            ),
             f"surfaces={result.scan.surfaces}",
             f"exposures={len(result.scan.exposures)}",
-            f"planted_dummy={'found' if result.scan.dummy_found else 'missed'}",
+            "unreadable="
+            + (_clean(",".join(result.scan.unreadable[:_UNREADABLE_NAMED])) or "none"),
+            f"planted_dummy={_dummy_cell(result.scan)}",
             f"open_exposures={result.open_exposures}",
             f"backend={self._overlay.store.backend_name}",
             f"probed_at={stamp_text(now)}",

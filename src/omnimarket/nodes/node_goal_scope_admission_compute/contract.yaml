@@ -53,6 +53,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.goal-scope-admission-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.goal-scope-admission-requested.v1
+  # The merge sweep read and the landing watcher facts pass run this rule in process.
+  callers:
+    - path: src/omnimarket/nodes/node_merge_sweep_reading_compute/handlers/handler_merge_sweep_read.py
+    - path: src/omnimarket/nodes/node_pr_landing_watcher_facts_effect/runtime_watcher_facts.py
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.goal-scope-admission-requested.v1

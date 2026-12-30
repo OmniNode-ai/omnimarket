@@ -28,6 +28,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_credential_sl
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_reply_charge_evidence import (
+    ModelReplyChargeEvidence,
+)
 
 
 class ModelLlmDelegationCallResult(BaseModel):
@@ -49,10 +52,26 @@ class ModelLlmDelegationCallResult(BaseModel):
     def local_output_ceiling(self) -> int | None:
         return self._local_output_ceiling
 
+    _charge_evidence: ModelReplyChargeEvidence | None = PrivateAttr(default=None)
+
+    def record_charge_evidence(self, evidence: ModelReplyChargeEvidence) -> None:
+        """Carry what the reply said of its charge to the credit guard, off the wire (OMN-27099)."""
+        self._charge_evidence = evidence
+
+    @property
+    def charge_evidence(self) -> ModelReplyChargeEvidence | None:
+        return self._charge_evidence
+
     request_id: str
     success: bool
     file_tool_calls: tuple[dict[str, Any], ...] = ()
     """OMN-19998: every read-only file tool call the model made, with its result."""
+    inference_posts: int = Field(default=0, ge=0)
+    """OMN-26043: chat-completion POSTs this call sent, tool rounds included.
+
+    0 on a result that never reached the POST (a refusal before the call, an
+    unhealthy endpoint), which is "none sent", not a count to compare against.
+    """
 
     # Populated on success
     content: str | None = None

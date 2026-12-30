@@ -19,12 +19,24 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError, resolve_setting
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    OverlayStoreChoice,
+    load_structured_overlay,
+    not_configured_message,
+)
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.overlay_documents.model_umbrella_ticket_overlay import (
+    ModelUmbrellaTicketOverlay,
+)
 from omnimarket.nodes.node_umbrella_ticket_compute.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
     ModelUmbrellaTicketResult,
 )
 
+NODE_NAME = "node_umbrella_ticket_compute"
 EVIDENCE_PREFIX = "Umbrella evidence:"
 # A line of its own, optionally a list item; a placeholder reason (`<reason>`) or a prose mention is no evidence.
 EVIDENCE_RE = re.compile(
@@ -140,15 +152,32 @@ def _validated_tickets(values: Sequence[str]) -> frozenset[str]:
     return frozenset(values)
 
 
-def umbrella_tickets(environ: Mapping[str, str] | None = None) -> frozenset[str]:
-    value = resolve_setting(
-        "node_umbrella_ticket_compute",
-        "umbrella_tickets",
-        fields=frozenset({"umbrella_tickets"}),
-        env_vars=("ONEX_UMBRELLA_TICKETS",),
-        environ=environ,
-    )
-    return _validated_tickets(tuple(ticket.strip() for ticket in value.split(",")))
+def umbrella_tickets(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+) -> frozenset[str]:
+    """The umbrella ticket set: ``ONEX_UMBRELLA_TICKETS`` first, else the settings store, else the overlay file (OMN-26962).
+
+    The file only bootstraps a host while the store holds no record; a declared store that does not answer refuses.
+    """
+    env = process_environment() if environ is None else environ
+    value = env.get("ONEX_UMBRELLA_TICKETS", "").strip()
+    if value:
+        return _validated_tickets(tuple(ticket.strip() for ticket in value.split(",")))
+    try:
+        overlay = load_structured_overlay(
+            NODE_NAME,
+            ModelUmbrellaTicketOverlay,
+            env,
+            store=store,
+            missing_message=not_configured_message(
+                NODE_NAME, "umbrella_tickets", ("ONEX_UMBRELLA_TICKETS",)
+            ),
+        )
+    except NodeOverlayNotFoundError as exc:
+        raise NodeOverlayError(str(exc)) from None
+    return _validated_tickets(overlay.umbrella_tickets)
 
 
 class HandlerUmbrellaTicket:

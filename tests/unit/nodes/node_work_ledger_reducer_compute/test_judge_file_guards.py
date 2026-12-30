@@ -34,7 +34,7 @@ FIRST_RULING = RULING.format(stamp="2026-12-05T21:59:00Z")
 SECOND_RULING = RULING.format(stamp="2026-12-05T22:00:10Z")
 TERMINAL_WITH_FRICTION = (
     "2026-12-05T22:00:10Z | TERMINAL | lane=lane-f | ticket=OMN-990002 | outcome=blocked | "
-    "friction=the lab was down | delegated=0 delegation_reason=(blocked)"
+    "friction=the lab was down | delegated=0 delegation_reason=not-attempted:blocked"
 )
 FRICTION_ROW = "2026-12-05T21:00:00Z | FRICTION | lane=lane-f | ticket=OMN-990002 | cost=~1 lane-hours | lab down"
 FRICTION_WITHOUT_COST = "2026-12-05T22:00:10Z | FRICTION | lane=lane-f | ticket=OMN-990002 | the lab was down"
@@ -57,7 +57,7 @@ CLAIM_WITH_DISPOSITION = (
 )
 TERMINAL_KEEPING_IT = (
     "2026-12-05T22:00:10Z | TERMINAL | lane=lane-w | ticket=OMN-990004 | outcome=blocked | "
-    "friction=none | delegated=0 delegation_reason=(blocked) | "
+    "friction=none | delegated=0 delegation_reason=not-attempted:blocked | "
     "worktree=kept:omni_worktrees/OMN-990004/omnimarket:removal-not-authorized"
 )
 

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
+import importlib.util
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -28,13 +30,15 @@ from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
 )
 from omnimarket.handlers.runtime_delivery_host import RuntimeDeliveryHost
-
-# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
-# when their proof skipped. Importing the hooks here loads them for every run.
 from tests.bus_lane_guard import (
     assert_broker_in_declared_lane,
     resolve_test_bus_broker,
 )
+
+# OMN-19987: the --refuse-skips option, for evidence checks that must not pass
+# when their proof skipped. Importing the hooks here loads them for every run.
+from tests.helpers.admit_limits import ADMIT_LIMITS
+from tests.helpers.operating_limits import LimitsStore
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
 )
@@ -44,6 +48,7 @@ from tests.refuse_skips import (
 from tests.refuse_skips import (
     pytest_terminal_summary as pytest_terminal_summary,
 )
+from tests.worker_postgres import use_worker_postgres
 
 # pytest finds the three hooks above by their names on this module, and
 # tests/test_refuse_skips_omn19987.py reads them here; nothing in this file
@@ -221,6 +226,105 @@ def fake_omni_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _no_github_usage_rows_from_tests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep the suite out of the real GitHub usage log (OMN-26906).
+
+    Every GitHub call the runtime's transports make appends a row to
+    ``$XDG_CACHE_HOME/omni/gh-usage``, the file the lane budget reads. A test that
+    drives a transport with a fake ``urlopen`` must not add fixture calls to it, so the
+    cache home is a temporary directory; the tests of the log itself read that directory.
+    """
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real settings store's admission limits (OMN-28225).
+
+    A test that places work or computes host capacity names its own values with ``lab_admit_limits``.
+    """
+
+    def _refuse() -> object:
+        raise ConnectionError("tests read no live settings store")
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document", _refuse
+    )
+
+
+@pytest.fixture(autouse=True)
+def operating_limits_store(monkeypatch: pytest.MonkeyPatch) -> LimitsStore:
+    """No test reads the real settings store's operating limits (OMN-28340); a test edits ``records`` to change them."""
+    store = LimitsStore()
+    monkeypatch.setattr(
+        "omnimarket.handlers.operating_limits._process_store", lambda **_: store
+    )
+    return store
+
+
+@pytest.fixture
+def lab_admit_limits(
+    _no_live_admit_limits: None, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, float]:
+    """The store's admission limits for one test, at the test's own values."""
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document",
+        lambda: {"admit": dict(ADMIT_LIMITS)},
+    )
+    return dict(ADMIT_LIMITS)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real model server for its window or token count (OMN-23885).
+
+    The process's reader answers like a server that states nothing, so only the
+    settings declaration bounds a member. A test of the reading builds its own reader.
+    """
+    # The evidence gate runs this file over an older merged fix, whose tree has no
+    # reader to block (OMN-28298).
+    name = "omnimarket.handlers.routing.served_window_reader"
+    if importlib.util.find_spec(name) is None:
+        return
+    from omnimarket.handlers.routing import served_window_reader
+
+    def _states_nothing(*_args: object) -> object:
+        raise ValueError("tests read no live model server")
+
+    monkeypatch.setattr(
+        served_window_reader,
+        "_DEFAULT_READER",
+        served_window_reader.ServedWindowReader(
+            get_json=_states_nothing, post_json=_states_nothing
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
+    monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _lane_overlay_files_switch_ends_with_the_test() -> Iterator[None]:
+    """A test that starts the lane command in-process leaves its process-wide switch as it found it (OMN-19684).
+
+    ``allow_lane_overlay_files`` only ever turns the switch on. Left on, a later
+    customer-path test in the same process searched the overlay roots and failed,
+    depending on which file ran first.
+    """
+    name = "omnimarket.models.delegation.wire"
+    before = getattr(sys.modules.get(name), "_lane_overlay_files", False)
+    yield
+    wire = sys.modules.get(name)
+    if wire is not None:
+        vars(wire)["_lane_overlay_files"] = before
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
@@ -240,6 +344,18 @@ def _declared_dod_verify_start_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     way the runtime does. A test of the refusal removes it in its own body.
     """
     monkeypatch.setenv("DOD_VERIFY_START_BUDGET_S", "540")
+
+
+@pytest.fixture(autouse=True)
+def _lane_overlay_files_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test inherits the lane's overlay-file read from an earlier one (OMN-19215, OMN-27465).
+
+    ``select_delegation_dispatch_port`` sets a process-wide flag for the ``onex delegate`` command, whose process then
+    ends. A test process does not, and a later customer-path test then searched the overlay roots.
+    """
+    from omnimarket.models.delegation import wire
+
+    monkeypatch.setattr(wire, "_lane_overlay_files", False)
 
 
 @pytest.fixture(autouse=True)
@@ -319,6 +435,19 @@ def _no_real_byok_model_list_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_model_servers_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test looks for the model servers of the machine it runs on (OMN-26620).
+
+    The Providers page and ``onex models add local`` ask the usual ports of Ollama, LM
+    Studio, llama.cpp and vLLM on 127.0.0.1, and one may answer on a developer's machine.
+    A test about them names its own ports (``test_find_local_servers_omn26620_a30.py``).
+    """
+    from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
+
+    monkeypatch.setattr(local_server_search, "known_servers", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def _ensure_delegation_routing_tiers_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bind DELEGATION_ROUTING_TIERS_PATH to the canonical packaged file,
     UNCONDITIONALLY (OMN-16435, tightening OMN-15628).
@@ -377,6 +506,21 @@ def _paid_rung_size_band_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     monkeypatch.setattr(port_mod, "resolve_paid_from_size_band", lambda _t: None)
+
+
+@pytest.fixture(autouse=True)
+def _bus_binding_backoff_does_not_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bus binding's health-read backoff costs no wall time in tests (OMN-27122).
+
+    A fake bus that stays down is read ``health_read_attempts`` times with doubling sleeps between; the retry
+    window tests inject their own fake clock through ``open_bound_bus(sleep=...)``.
+    """
+    from omnimarket.handlers.bus_binding import select as bus_select
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(bus_select, "backoff_sleep", _no_sleep)
 
 
 @pytest.fixture(autouse=True)
@@ -757,6 +901,7 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch) -> Any:
 # Integration fixtures (only active under @pytest.mark.integration)
 # ---------------------------------------------------------------------------
 
+use_worker_postgres(os.environ)
 _POSTGRES_HOST = os.environ.get("INTEGRATION_POSTGRES_HOST", "localhost")
 _POSTGRES_PORT = int(os.environ.get("INTEGRATION_POSTGRES_PORT", "5432"))
 _POSTGRES_USER = os.environ.get("INTEGRATION_POSTGRES_USER", "postgres")
@@ -1089,18 +1234,27 @@ def pytest_collect_file(parent: pytest.Collector, file_path: Any) -> None:
 # OMN-18159: roles a real lane provisions before the node migrations run.
 # ---------------------------------------------------------------------------
 
+# Two xdist workers can both see a role missing on a fresh cluster, so each role
+# has its own block, whose handler takes the other worker's role (OMN-27629).
 _CROSS_NODE_MIGRATION_ROLES = """
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_dashboard') THEN
         CREATE ROLE app_dashboard;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
+END$$;
+DO $$
+BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles WHERE rolname = 'tenant_projection_writer'
     ) THEN
         CREATE ROLE tenant_projection_writer WITH NOLOGIN NOSUPERUSER
             NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
 END$$;
 """
 
@@ -1351,6 +1505,50 @@ def code_budget_overlay_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+class _RootsBackedStore:
+    """A settings store whose records are the overlay documents of the roots the test environment names (OMN-27465).
+
+    The customer-path readers open no overlay root; a test that brings its own overlay file therefore reaches them as the
+    store's record of it, which is what a deployment's loaded store holds.
+    """
+
+    async def write_version(self, record: Any) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        import yaml
+
+        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep):
+            path = Path(root) / overlay_id / "overlay.yaml" if root else None
+            if path is not None and path.is_file():
+                return {
+                    "overlay_id": overlay_id,
+                    "document": yaml.safe_load(path.read_text(encoding="utf-8")),
+                }
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-27465: a customer-path read in a process that declares no store gets the roots-backed store.
+
+    A test that declares its own store kind keeps the real declared source.
+    """
+    from omnimarket.handlers.overlay_store import declared_source
+    from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
+
+    real = declared_source.resolve_declared_overlay_store
+
+    @functools.wraps(real)
+    def _resolve(environ: Any, **kwargs: Any) -> Any:
+        if str(environ.get(KIND_INPUT, "")).strip():
+            return real(environ, **kwargs)
+        # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
+        return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
+
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", _resolve)
+
+
 @pytest.fixture(autouse=True)
 def _code_budget_overlay_in_roots(
     monkeypatch: pytest.MonkeyPatch, code_budget_overlay_root: Path
@@ -1527,8 +1725,15 @@ def compaction_bus():
 
 
 @pytest.fixture
-def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The ``host_capacity`` overlay at the starting values the node ships as its example (OMN-23337)."""
+def host_capacity_overlay(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lab_admit_limits: dict[str, float],
+) -> Path:
+    """The ``host_capacity`` overlay at the node's example values and this test's own load bar (OMN-23337).
+
+    The pressure bars come from the settings store, which ``lab_admit_limits`` stands in for.
+    """
     example = (
         Path(__file__).resolve().parents[1]
         / "src/omnimarket/nodes/node_host_capacity_compute/overlay.example.yaml"
@@ -1536,7 +1741,10 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     root = tmp_path / "overlay_roots"
     target = root / "host_capacity" / "overlay.yaml"
     target.parent.mkdir(parents=True)
-    target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(
+        example.read_text(encoding="utf-8") + "max_load_per_core: 0.25\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
 

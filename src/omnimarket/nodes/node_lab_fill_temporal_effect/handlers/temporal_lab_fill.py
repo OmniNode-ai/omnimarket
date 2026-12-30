@@ -3,7 +3,7 @@
 """The lab fill as a Temporal workflow: one plan step, then one launch step, each an activity running a node command.
 
 The plan step is the lab-fill tick's plan mode (it reads the pool, selects, and prints the tick request); the launch
-step is the tick entry, which reads that request on stdin and launches the lanes. The workflow body orders the two and
+step is the whole tick, which reads the work again and launches the lanes. The workflow body orders the two and
 decides nothing else. Every activity declares a schedule-to-start timeout (no worker polling the queue fails it, it is
 not retried) and a start-to-close timeout; the schedule starts each run with an execution timeout.
 """

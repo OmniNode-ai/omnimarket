@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.5",
+  "onex_version": "0.0.11",
   "commands": [
     {
       "name": "/config",
@@ -43,6 +43,11 @@
       "text": "Your account, look and notifications."
     },
     {
+      "name": "/privacy",
+      "hint": "what leaves this computer",
+      "text": "See what leaves this computer, and keep it all here."
+    },
+    {
       "name": "/theme",
       "hint": "pick a colour theme",
       "text": "Pick a colour theme with a live preview."
@@ -65,12 +70,17 @@
     {
       "name": "/clear",
       "hint": "clear the screen",
-      "text": "Clear the output."
+      "text": "Clear the output and start afresh."
     },
     {
       "name": "/help",
       "hint": "keys and how commands work",
       "text": "Show keys and how commands work."
+    },
+    {
+      "name": "/feedback",
+      "hint": "report a problem or an idea",
+      "text": "Report a problem or an idea on GitHub."
     },
     {
       "name": "/quit",
@@ -135,16 +145,28 @@
           "does": "delegate the task you typed"
         },
         {
+          "key": "@",
+          "does": "choose a file to send along"
+        },
+        {
+          "key": "+",
+          "does": "follow up on the last answer"
+        },
+        {
           "key": "↑↓",
-          "does": "earlier tasks, or the / menu"
+          "does": "earlier tasks, or the open menu"
         },
         {
           "key": "tab",
-          "does": "complete a command"
+          "does": "complete a command or a file"
         },
         {
           "key": "alt+↑↓",
           "does": "move between answers"
+        },
+        {
+          "key": "ctrl+y",
+          "does": "copy the newest answer"
         },
         {
           "key": "c",
@@ -156,7 +178,40 @@
         },
         {
           "key": "esc",
-          "does": "close the / menu, or stop a task"
+          "does": "close the menu, or stop a task"
+        },
+        {
+          "key": "shift+tab",
+          "does": "local or cloud for the next task"
+        },
+        {
+          "key": "ctrl+t",
+          "does": "the cloud task type"
+        }
+      ]
+    },
+    {
+      "title": "Update",
+      "rows": [
+        {
+          "key": "←→",
+          "does": "choose a button"
+        },
+        {
+          "key": "enter",
+          "does": "press it"
+        },
+        {
+          "key": "w",
+          "does": "work on, the update goes on"
+        },
+        {
+          "key": "b",
+          "does": "load new versions while you work"
+        },
+        {
+          "key": "esc",
+          "does": "stop the update, or close"
         }
       ]
     },
@@ -239,7 +294,7 @@
         },
         {
           "key": "enter",
-          "does": "open the task"
+          "does": "flip the switch, or open a link"
         },
         {
           "key": "pgdn",
@@ -259,28 +314,16 @@
           "does": "open the dashboard in a browser"
         },
         {
+          "key": "c",
+          "does": "open the cloud dashboard"
+        },
+        {
           "key": "s",
           "does": "start or stop the dashboard"
         },
         {
           "key": "r",
-          "does": "refresh the figures"
-        },
-        {
-          "key": "pgdn",
-          "does": "scroll down"
-        },
-        {
-          "key": "pgup",
-          "does": "scroll up"
-        },
-        {
-          "key": "home",
-          "does": "top of the page"
-        },
-        {
-          "key": "end",
-          "does": "bottom of the page"
+          "does": "read its state again"
         }
       ]
     },
@@ -323,6 +366,23 @@
         {
           "key": "enter",
           "does": "press the button"
+        }
+      ]
+    },
+    {
+      "title": "What leaves this computer",
+      "rows": [
+        {
+          "key": "enter",
+          "does": "press the button"
+        },
+        {
+          "key": "pgdn",
+          "does": "scroll down"
+        },
+        {
+          "key": "pgup",
+          "does": "scroll up"
         }
       ]
     },
@@ -392,12 +452,94 @@
   ],
   "changelog": [
     {
+      "version": "0.0.11",
+      "summary": "More kinds of keys in a prompt stay with Claude Code.",
+      "changes": [
+        "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others.",
+        "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider.",
+        "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over.",
+        "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works.",
+        "Saving a result stays fast when many results wait in the event folder.",
+        "The example task in an empty prompt is shortened to fit a small terminal.",
+        "A damaged settings file is named in one plain sentence, with the next step.",
+        "onex now installs omnimarket 0.4.366, with OmniDash 1.1.21 as the local dashboard."
+      ]
+    },
+    {
+      "version": "0.0.10",
+      "summary": "Updates that load only what changed and never take your working onex away.",
+      "changes": [
+        "An update or a repeated install prepares the new onex beside the one you have, checks that it starts, and only then changes over. Stop it at any time: your onex still works.",
+        "An update loads only the parts that changed, and shows the megabytes, the speed and the time left. A load that was stopped goes on where it stopped.",
+        "[[cmd:/update]] opens one window that does the whole update. [[key:esc]] stops it, and Work on hides it while you go on. Afterwards onex opens again on the same page, with your answers and the text you typed.",
+        "The installer asks with arrow keys what you want, names each step, and offers to start onex. With -y, or in a script, it asks nothing.",
+        "While a task runs you see its real steps, the model that answers, the time and the tokens. The onex TUI starts about 40% faster.",
+        "Start a task with + to follow up on the last answer, and type @ to choose a file of your project to send along.",
+        "A new first screen and a new start screen. You can work on this computer without an account.",
+        "The result says where your text went, and [[cmd:/privacy]] shows what leaves this computer. One switch there keeps every task on models that you run yourself.",
+        "Pasted text keeps its lines, the up key also brings back tasks of earlier days, one [[key:esc]] cancels a task, and [[key:ctrl+y]] copies the newest answer.",
+        "cat notes.txt | onex \"summarize\" - sends the text along with the task. Without the - onex never reads it.",
+        "A task that is too long for your models is named as that, and your text goes back into the prompt.",
+        "onex completion sets up the Tab key for onex commands in zsh, bash and fish.",
+        "When you quit, onex prints how many tasks were done, what they cost and what was saved.",
+        "The Delegation and Dashboard pages have no numbers any more: the dashboard in your browser has them, and onex metering prints them.",
+        "onex now installs omnimarket 0.4.363, with OmniDash 1.1.21 as the local dashboard."
+      ]
+    },
+    {
+      "version": "0.0.9",
+      "summary": "Your own model servers are found by themselves, and your files stay private.",
+      "changes": [
+        "onex finds Ollama, LM Studio, llama.cpp and vLLM on this computer and offers to add them. It asks no other computer and adds nothing without your yes.",
+        "Type a task in the onex TUI before you have set up a model, and onex keeps it, opens the Providers page, and runs the task once after you add one.",
+        "Commands are simpler: onex \"your task\" runs a task, onex models lists your models, and a mistyped command names the one you meant.",
+        "The help shows the everyday commands first, each with one plain sentence. Add --all for the rest.",
+        "onex doctor shows which checks need fixing and which pass, and puts the skipped ones on one line.",
+        "In the onex TUI a finished task shows the time you really waited.",
+        "onex does not let a model read known secret files, such as .env or id_rsa, and offers it no files when you start onex in your home folder.",
+        "The files that keep your tasks' events can be read only by you.",
+        "Closing the terminal window ends onex and every task it started within 10 seconds.",
+        "Models written in the settings file are listed, and used while no model added in onex works.",
+        "A model on this computer works behind a company proxy.",
+        "onex now installs omnimarket 0.4.361, with OmniDash 1.1.20 as the local dashboard."
+      ]
+    },
+    {
+      "version": "0.0.8",
+      "summary": "Local routing reads true on a clean install.",
+      "changes": [
+        "A delegated call now counts the requests it sends to the model and names the file tools it used, so the local routing check on a clean onex install reads what really ran.",
+        "onex now installs omnimarket 0.4.357."
+      ]
+    },
+    {
+      "version": "0.0.7",
+      "summary": "Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.",
+      "changes": [
+        "The onex CLI and the onex TUI offer the same ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible.",
+        "Local Provider is a server you run, with or without a key, and its window shows example addresses for Ollama, LM Studio, vLLM, llama.cpp and another machine. OpenAI-Compatible is any hosted address with a key.",
+        "Hopscotch and the other providers outside the ten are no longer offered, and onex setup refuses them before asking for a key. A key you saved for one earlier still reads.",
+        "A wrong key in onex models add now says the provider refused it, and onex no longer suggests a key option to a Local Provider that has none.",
+        "The onex TUI offers the long-lived sign-in, so you stay signed in, and tells you when a sign-in has ended.",
+        "Signed out, the welcome line says local work runs and that signing in adds the cloud.",
+        "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does, and says which it picked.",
+        "A cloud run from the onex CLI or the onex TUI also shows on your local onex dashboard Runs page, with its tokens and cost."
+      ]
+    },
+    {
+      "version": "0.0.6",
+      "summary": "pip and pipx install the newest onex.",
+      "changes": [
+        "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
+      ]
+    },
+    {
       "version": "0.0.5",
       "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",
       "changes": [
         "onex uninstall also switches off the Claude Code plugin when it was installed under its older name.",
         "In a basic terminal, onex uninstall prints plain lines.",
-        "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+        "onex now installs omnibase-infra 0.38.105 and omnimarket 0.4.348."
       ]
     },
     {

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_arm_outcomes_compute
+version: 1.0.0
+description: Report per RSD arm the hand-offs, lane-hours, merges, reds, spend, reopens, blocked outcomes and the pre-registered primary outcome, with n and unread for a source nobody read.
+pack: operator_tooling
+node_role: compute
+display_name: RSD Arm Outcomes Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_rsd_arm_outcomes_compute: omnimarket.nodes.node_rsd_arm_outcomes_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+- pyyaml>=6.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- rsd-arm-outcomes
+- OMN-28005

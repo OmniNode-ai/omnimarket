@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Remote lane prepare verdict COMPUTE (OMN-21414)
+#
+# The remote lane runner's prepare step answers yes or no under one exit; this verdict is typed.
+# Pure: no clock, no I/O. Exemplar: node_install_probe_spec_compute.
+name: node_remote_lane_prepare_compute
+contract_name: node_remote_lane_prepare_compute
+node_name: node_remote_lane_prepare_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Typed verdict of a remote lane's prepare step over facts the runner already read. A merged or closed PR, or zero
+  branches at a pull head, gives pr-closed (terminal: close the queue line, not a retryable exit). A plugin clone with
+  core.bare=true and a .git directory inside is read as a working-tree clone. A sha no remote-tracking branch holds gives its
+  merge-base with the default branch as the probe worktree ref.
+
+handler:
+  module: omnimarket.nodes.node_remote_lane_prepare_compute.handlers.handler_remote_lane_prepare
+  class: HandlerRemoteLanePrepare
+  input_model: omnimarket.nodes.node_remote_lane_prepare_compute.models.model_remote_lane_prepare.ModelRemoteLanePrepareRequest
+  output_model: omnimarket.nodes.node_remote_lane_prepare_compute.models.model_remote_lane_prepare.ModelRemoteLanePrepareVerdict
+
+input_model:
+  name: ModelRemoteLanePrepareRequest
+  module: omnimarket.nodes.node_remote_lane_prepare_compute.models.model_remote_lane_prepare
+  description: PR state, pull head branch count, plugin clone facts and the probe sha facts.
+output_model:
+  name: ModelRemoteLanePrepareVerdict
+  module: omnimarket.nodes.node_remote_lane_prepare_compute.models.model_remote_lane_prepare
+  description: The typed verdict.
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+  timeout_ms: 1000
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the remote lane runner's prepare step.
+  on_demand:
+    command: the runner builds HandlerRemoteLanePrepare in process and calls handle with the facts it already read
+    owner: OmniNode Platform Team
+metadata:
+  ticket: OMN-21414
+  transport_type: local

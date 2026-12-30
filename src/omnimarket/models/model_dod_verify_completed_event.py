@@ -17,6 +17,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     ModelEvidenceCheckResult,
@@ -76,6 +77,8 @@ class ModelDodVerifyCompletedEvent(BaseModel):
     budget_checks_not_run: int | None = Field(
         default=None, ge=0, exclude_if=lambda value: value is None
     )
+    # OMN-27905: mirrors the state field (OMN-19998 seam); never published.
+    dispatch_budget_s: float | None = Field(default=None, exclude=True)
     # OMN-15391: executed, exited 0, but exit-status-invariant over the product
     # change. Provenance, never completion — see ModelDodVerifyState.
     non_probative_count: int = Field(default=0, ge=0)
@@ -114,6 +117,10 @@ class ModelDodVerifyCompletedEvent(BaseModel):
         default=(), exclude_if=lambda value: not value
     )
     acceptance_unbound_criteria: tuple[str, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
     # OMN-20858: see the state.

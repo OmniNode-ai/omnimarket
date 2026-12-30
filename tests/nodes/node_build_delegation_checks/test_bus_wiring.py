@@ -28,7 +28,7 @@ from omnimarket.nodes.node_build_delegation_checks.models.model_build_delegation
     EnumBuildChecksStatus,
     ModelRebuildCompletedObserved,
 )
-from omnimarket.nodes.node_build_delegation_checks.overlay import FILE_ENV
+from omnimarket.nodes.node_build_delegation_checks.overlay import NODE_NAME
 
 NODE_DIR = (
     Path(__file__).resolve().parents[3]
@@ -103,7 +103,8 @@ def test_the_no_argument_handler_publishes_each_output_topic_once(
     red = _git(clone, "rev-parse", "HEAD")
     replay = tmp_path / "recorded.json"
     _recorded(replay, green, red)
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "settings" / NODE_NAME / "overlay.yaml"
+    overlay.parent.mkdir(parents=True)
     overlay.write_text(
         yaml.safe_dump({"checks": ["C14", "C29"], "owner": "delegation-owner"}),
         encoding="utf-8",
@@ -111,7 +112,8 @@ def test_the_no_argument_handler_publishes_each_output_topic_once(
     monkeypatch.setenv(OMNI_HOME_ENV, str(tmp_path))
     monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv(REPLAY_ENV, str(replay))
-    monkeypatch.setenv(FILE_ENV, str(overlay))
+    # the roots-backed settings store of tests/conftest.py serves this document as the store's record
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "settings"))
     sent: list[tuple[str, str]] = []
 
     async def capture(

@@ -11,6 +11,7 @@ and a Postgres accepted the bytes is the lab proof.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -94,15 +95,19 @@ def test_hop3_the_writer_republishes_the_row_and_the_terminal_declares_its_event
     )
 
 
-def test_hop4_the_orchestrators_published_transition_records_become_rows() -> None:
-    """Reducer event to projection row: what the orchestrator publishes on the
-    transition topic (the whole record, receipt nested) is what the writer folds."""
+def _walk_orchestrator_records(
+    db: Any, drive: Callable[[Rig], None] | None = None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fold every record the orchestrator publishes on the transition topic through
+    the writer over ``db``; return each write's result and the topics published."""
     rig = Rig()
-    rig.to_handed_off()
+    if drive is None:
+        rig.to_handed_off()
+    else:
+        drive(rig)
     records = [p for _, p in rig.orchestrator.journal.read("transition")]
-    assert len(records) == 8
     writer = LaneWorkProjectionWriter()
-    cast(Any, writer)._db = _FakeDb()
+    cast(Any, writer)._db = db
     published: list[str] = []
 
     async def _capture(exposure: Any, **_kwargs: Any) -> bool:
@@ -114,8 +119,8 @@ def test_hop4_the_orchestrators_published_transition_records_become_rows() -> No
 
     cast(Any, writer).publish_snapshot_delta = _capture
     cast(Any, writer)._stop_producer = _no_producer
-    for offset, payload in enumerate(records):
-        written = writer.project_request(
+    written = [
+        writer.project_request(
             ModelProjectionRequest(
                 topic=TOPIC_LANE_WORK_TRANSITION,
                 partition=0,
@@ -125,6 +130,78 @@ def test_hop4_the_orchestrators_published_transition_records_become_rows() -> No
                 payload=payload,
             )
         )
-        assert written["rows_upserted"] == 1
+        for offset, payload in enumerate(records)
+    ]
+    return written, published
+
+
+def test_hop4_the_orchestrators_published_transition_records_become_rows() -> None:
+    """Reducer event to projection row: what the orchestrator publishes on the
+    transition topic (the whole record, receipt nested) is what the writer folds."""
+    db = _FakeDb()
+    written, published = _walk_orchestrator_records(db)
+    assert [w["rows_upserted"] for w in written] == [1] * 8
     assert published.count(TOPIC_EXPOSURE_WORKFLOW) == 8
     assert published.count(TOPIC_EXPOSURE_TERMINAL) == 1
+    # One row per workflow, holding the final state of the chain.
+    assert len(db.table) == 1
+    (row,) = db.table.values()
+    assert row["terminal_kind"] == "handed_off"
+    assert row["transitions_taken"] >= 1
+
+
+class _NoWriteDb(_FakeDb):
+    """The projection write hop removed: the upsert holds nothing."""
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        if sql == module_upsert():
+            return None
+        return await super().fetchval(sql, *args)
+
+
+def module_upsert() -> str:
+    from omnimarket.nodes.node_projection_lane_work.handlers import (
+        handler_projection_lane_work as module,
+    )
+
+    return str(module._UPSERT)
+
+
+def test_hop4_control_without_the_write_hop_no_row_and_no_snapshot() -> None:
+    """The falsifier of hop 4: with the write removed the chain yields no row,
+    no snapshot delta and zero rows upserted, so hop 4 above cannot pass on it."""
+    db = _NoWriteDb()
+    written, published = _walk_orchestrator_records(db)
+    assert [w["rows_upserted"] for w in written] == [0] * 8
+    assert published == []
+    assert db.table == {}
+
+
+def test_hop4_a_never_started_worker_still_leaves_a_blocked_row() -> None:
+    """The worker-never-started error path leaves a blocked row. The ledger records
+    that workflow omninode-ai-omnimarket-7227-1 went from start to blocked
+    worker_never_started."""
+    record_count: list[int] = []
+
+    def _drive_blocked(rig: Rig) -> None:
+        rig.send("start", worker_tier="claude-medium")
+        armed = rig.orchestrator.state_of(rig.workflow_id or "").armed_deadlines[
+            "worker"
+        ]
+        rig.send("deadline_passed", deadline_id="worker", deadline_attempt=armed)
+        assert rig.name == "blocked"
+        assert [p["reason"] for _, p in rig.orchestrator.journal.read("terminal")] == [
+            "worker_never_started"
+        ]
+        record_count.append(len(rig.orchestrator.journal.read("transition")))
+
+    db = _FakeDb()
+    written, published = _walk_orchestrator_records(db, drive=_drive_blocked)
+    assert all(w["rows_upserted"] == 1 for w in written)
+    assert len(written) == record_count[0] >= 2
+    assert published.count(TOPIC_EXPOSURE_WORKFLOW) == record_count[0]
+    assert published.count(TOPIC_EXPOSURE_TERMINAL) == 1
+    assert len(db.table) == 1
+    (row,) = db.table.values()
+    assert row["state"] == "blocked"
+    assert row["terminal_kind"] == "blocked"

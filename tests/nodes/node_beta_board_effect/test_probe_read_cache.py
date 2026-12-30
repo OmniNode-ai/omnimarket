@@ -40,8 +40,8 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.cached_source_reade
 from omnimarket.nodes.node_source_read_cache_effect.handlers.handler_source_read_cache import (
     HandlerSourceReadCache,
 )
-from omnimarket.nodes.node_source_read_cache_effect.handlers.schedule_revision import (
-    schedule_slot,
+from omnimarket.nodes.node_source_read_cache_effect.handlers.slot_read import (
+    declared_runtime_int,
 )
 from tests.nodes.node_beta_board_effect.support import NOW, OVERLAY, run_list_answer
 from tests.nodes.node_source_read_cache_effect.support import (
@@ -151,16 +151,22 @@ def test_a_new_schedule_slot_is_a_miss_and_is_read_again(tmp_path: Path) -> None
     assert runner.calls.count("local.yml") == 2
 
 
-def test_a_slot_whose_run_has_not_finished_is_read_again_every_cycle(
+def test_a_slot_whose_run_has_not_finished_is_served_pending_and_rechecked_once_per_interval(
     tmp_path: Path,
 ) -> None:
     cache, backend = memory_reader()
     runner = Runner(status="in_progress")
     at = NOW + timedelta(minutes=2)
     _refresh(tmp_path, runner, at, cache)
-    _refresh(tmp_path, runner, _past_interval(at), cache)
+    inside = _refresh(tmp_path, runner, _past_interval(at), cache)
+    assert runner.calls.count("local.yml") == 1
+    local = next(r for r in inside.reads if r.source_id == "probe-local")
+    assert local.pending is True
+    assert local.read_at == at
+    after = at + timedelta(seconds=declared_runtime_int("pending_recheck_seconds"))
+    _refresh(tmp_path, runner, after, cache)
     assert runner.calls.count("local.yml") == 2
-    assert backend.keys == []
+    assert backend.keys != []
 
 
 def test_a_probe_with_no_schedule_is_read_every_cycle(tmp_path: Path) -> None:
@@ -205,22 +211,16 @@ def test_the_overlay_refuses_a_cron_it_cannot_parse() -> None:
     assert ModelBetaBoardOverlay.model_validate(doc).probes[0].cron == "0 * * * *"
 
 
-def test_named_injected_break_a_slot_that_changes_every_call_reads_again(
+def test_named_injected_break_an_interval_of_zero_reads_an_unfinished_slot_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cache, _ = memory_reader()
-    runner = Runner()
+    runner = Runner(status="in_progress")
     at = NOW + timedelta(minutes=2)
     _refresh(tmp_path, runner, at, cache)
-    real = schedule_slot
-    counter = {"n": 0}
-
-    def drifting(crons: Sequence[str], now: datetime) -> datetime | None:
-        counter["n"] += 1
-        base = real(crons, now)
-        return base - timedelta(minutes=counter["n"]) if base else None
-
-    monkeypatch.setattr(adapter_beta_board_sources, "schedule_slot", drifting)
+    monkeypatch.setattr(
+        adapter_beta_board_sources, "declared_runtime_int", lambda _name: 0
+    )
     _refresh(tmp_path, runner, _past_interval(at), cache)
     assert runner.calls.count("local.yml") == 2
 

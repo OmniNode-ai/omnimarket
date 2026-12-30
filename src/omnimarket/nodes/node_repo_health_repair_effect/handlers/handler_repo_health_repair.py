@@ -47,6 +47,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.inference.secret_store_resolver import resolve_api_key
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
+    EnumRepoHealthStage,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_repo_health_repair_effect.models.model_repair_command import (
     ModelRepoHealthRepairCommand,
@@ -166,36 +170,23 @@ class LinearRepairHttpClient:
         return data
 
     def search_issues_by_content_key(self, *, content_key: str) -> str | None:
-        """Search for an existing repair ticket by content key label.
+        """Return the ticket whose description carries the content key, or None.
 
-        Linear does not support label-text search directly via GraphQL in a
-        single query, so we search issues with a title prefix that includes the
-        key.  The title convention is:
-            "[onex-repair] <content_key_prefix> <short description>"
-        We search by the label prefix and return the first match identifier.
+        The create writes the key into the description, so that is the field
+        searched. A failed search raises: read as "not found" it would open a
+        second ticket.
         """
-        label_filter = f"{_CONTENT_KEY_LABEL_PREFIX}{content_key}"
         query = """
-        query SearchByLabel($filter: String!) {
-          issues(
-            first: 1,
-            filter: { labels: { name: { containsIgnoreCase: $filter } } }
-          ) {
+        query SearchByContentKey($needle: String!) {
+          issues(first: 1, filter: { description: { contains: $needle } }) {
             nodes { identifier }
           }
         }
         """
-        try:
-            data = self._post(query, {"filter": label_filter})
-            nodes = data.get("data", {}).get("issues", {}).get("nodes", [])
-            if nodes:
-                return str(nodes[0]["identifier"])
-        except Exception as exc:
-            logger.warning(
-                "Linear search for content_key %s failed: %s — treating as not found",
-                content_key[:16],
-                exc,
-            )
+        data = self._post(query, {"needle": content_key})
+        nodes = data["data"]["issues"]["nodes"]
+        if nodes:
+            return str(nodes[0]["identifier"])
         return None
 
     def create_issue(
@@ -341,7 +332,7 @@ class HandlerRepoHealthRepairEffect:
 
     async def handle(
         self, command: ModelRepoHealthRepairCommand
-    ) -> ModelRepoHealthRepairEmittedEvent:
+    ) -> ModelRepoHealthRepairEmittedEvent | ModelRepoHealthRefusal:
         """Emit (or idempotently reference) a durable Linear repair task.
 
         Args:
@@ -349,8 +340,33 @@ class HandlerRepoHealthRepairEffect:
 
         Returns:
             ``ModelRepoHealthRepairEmittedEvent`` with the content_key and
-            ticket ref (or None in dry_run mode).
+            ticket ref (or None in dry_run mode); or a
+            ``ModelRepoHealthRefusal`` naming the required fields the command
+            did not carry.
         """
+        missing = tuple(
+            name
+            for name, value in (
+                ("correlation_id", command.correlation_id),
+                ("classification", command.classification),
+            )
+            if value is None
+        )
+        if missing or command.classification is None or command.correlation_id is None:
+            logger.info(
+                "repo-health-repair-effect: refused command (correlation_id=%s): "
+                "missing %s",
+                command.correlation_id,
+                ", ".join(missing),
+            )
+            return ModelRepoHealthRefusal(
+                stage=EnumRepoHealthStage.REPAIR,
+                correlation_id=command.correlation_id,
+                missing_fields=missing,
+                reason=(
+                    f"repair command is missing required field(s): {', '.join(missing)}"
+                ),
+            )
         cls = command.classification
         content_key = _derive_content_key(cls.failing_command, cls.matched_paths)
 

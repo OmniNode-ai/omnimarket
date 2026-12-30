@@ -1,0 +1,4 @@
+# The factory dashboard publish's tally lines as recorded on 2026-11-20 (cycle about 142 s), before the pending read.
+source-cache: step=beta_board backend=valkey hits=0 misses=5 stores=0 bypassed=0 unavailable=0 source_reads=2 source_seconds=50.0 off=none
+source-cache: step=factory_floor backend=valkey hits=15 misses=0 stores=0 bypassed=0 unavailable=0 source_reads=0 source_seconds=0.0 off=none
+source-cache: step=mvp_launch_reads backend=valkey hits=0 misses=7 stores=0 bypassed=0 unavailable=0 source_reads=3 source_seconds=75.0 off=none

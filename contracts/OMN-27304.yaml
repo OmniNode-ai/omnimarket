@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27304"
+title: "The work state panel reducer folds with the contract's default panel when the runtime supplies no overlay"
+summary: >-
+  The dev runtime raised NodeOverlayNotFoundError in node_work_state_panel_reducer. An absent overlay now reads the
+  contract's default_panel; a broken one still refuses. The lab alarm delivery failure (a relative state path) was
+  already corrected on dev by OMN-24939, and its test is bound here unchanged. AC1 and AC3 are not shown by this change
+  and stay unbound.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27304-runtime-failures"
+    statement: "The lab alarm delivery and the work state panel reducer no longer fail for the two causes read on dev."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the lab alarm deliver and work state panel failures have a failing test first and a fix that passes it -- falsifier: uv run pytest of the new test on the unfixed code"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27304-panel-and-alarm"
+    description: >-
+      The reducer folds an event when no overlay is supplied (that case fails at 7a0fec6a67 with
+      NodeOverlayNotFoundError) and still refuses a broken one; the alarm delivery writes a relative state path under the
+      state root.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_work_state_panel_reducer/test_overlay_absent.py tests/nodes/node_lab_alarm_deliver_effect/test_state_path_under_state_root.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn27304-integration-proof"
+    description: >-
+      Deploy check, unbound: the reducer and alarm tests run on a lab host at the pushed sha. Hosted CI cannot reach the
+      lab, so only the local Done gate runs it.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27304 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_state_panel_reducer tests/nodes/node_lab_alarm_deliver_effect/test_state_path_under_state_root.py -q --no-cov -p no:randomly'
+        cwd: "."

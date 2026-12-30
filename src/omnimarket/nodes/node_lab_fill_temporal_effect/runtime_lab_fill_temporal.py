@@ -3,14 +3,16 @@
 """CLI of the lab fill workflow node.
 
 worker      run the Temporal worker for the lab fill task queue
-schedule    create (or update) the recurring lab fill schedule
+schedule    create (or update) the recurring lab fill schedule; ``--retire`` deletes the schedule its ``--source`` names instead (``--source lane-queue``: the shared lane queue's)
 read        print a finished workflow run's result
+queue-*     the lane queue fill's steps and its queue (runtime_lane_queue_fill)
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import shutil
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -33,10 +35,19 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    VERBS as QUEUE_VERBS,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    add_arguments,
+    load_queue_config,
+    queue_argv,
+    run_verb,
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 TICK_MODULE = "omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick"
-LAUNCH_MODULE = "omnimarket.nodes.node_lab_fill_effect.tick_entry"
+THIS_MODULE = "omnimarket.nodes.node_lab_fill_temporal_effect"
 
 
 def load_config() -> dict[str, object]:
@@ -57,19 +68,58 @@ def build_plan(
             "the lab fill steps need the overlay roots the host's lab-fill tick unit carries "
             "(ONEX_SKILL_OVERLAY_ROOTS): without them the tick loads work sources the host does not hold"
         )
+    uv = shutil.which("uv")
+    if uv is None:
+        raise ValueError(
+            "the lab fill steps run `uv`, and the scheduling host has none on PATH"
+        )
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
         plan_argv=(python, "-m", TICK_MODULE, "--plan"),
-        launch_argv=(python, "-m", LAUNCH_MODULE),
+        # The whole pass, not the tick entry on the planned request: the request names the live work rows, which only the
+        # process that read them holds, so a second process opened that name as a file and placed nothing (OMN-19998).
+        launch_argv=(python, "-m", TICK_MODULE),
         max_attempts=int(cast(int, cfg["max_attempts"])),
         retry_initial_seconds=int(cast(int, cfg["retry_initial_seconds"])),
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
         step_env={
             key: str(value).format(
-                registry_root=registry_root, overlay_roots=overlay_roots
+                registry_root=registry_root,
+                overlay_roots=overlay_roots,
+                uv_dir=str(Path(uv).parent),
+                python=python,
+                activity_timeout_seconds=cfg["activity_timeout_seconds"],
             )
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },
+    )
+
+
+def build_queue_plan(
+    cfg: dict[str, object],
+    *,
+    task_queue: str,
+    python: str,
+    registry_root: str,
+    overlay_roots: str,
+) -> ModelLabFillTemporalPlan:
+    """The lane queue fill: the same two-step workflow, its steps the queue verbs."""
+    base = build_plan(
+        cfg,
+        task_queue=task_queue,
+        python=python,
+        registry_root=registry_root,
+        overlay_roots=overlay_roots,
+    )
+    plan_argv, launch_argv = queue_argv(python, THIS_MODULE, registry_root)
+    queue_cfg = load_queue_config(registry_root)
+    return base.model_copy(
+        update={
+            "plan_argv": tuple(plan_argv),
+            "launch_argv": tuple(launch_argv),
+            "activity_timeout_seconds": int(queue_cfg["activity_timeout_seconds"]),
+            "retry_initial_seconds": int(queue_cfg["retry_initial_seconds"]),
+        }
     )
 
 
@@ -161,6 +211,24 @@ async def create_schedule(
         return "updated"
 
 
+async def retire_schedule(target: str, namespace: str, schedule_id: str) -> str:
+    """Delete the named schedule: ``retired``, or ``absent`` when the server holds none by that id.
+
+    A schedule is retired through the verb that creates it, so a duplicate sender of the lane queue goes through the same
+    door as the one that made it. The worker and every other schedule on the task queue are untouched.
+    """
+    from temporalio.service import RPCError, RPCStatusCode
+
+    client = await _client(target, namespace)
+    try:
+        await client.get_schedule_handle(schedule_id).delete()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return "absent"
+        raise
+    return "retired"
+
+
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
     client = await _client(target, namespace)
     return cast(str, await client.get_workflow_handle(workflow_id).result())
@@ -178,7 +246,19 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--workflow-id", default=None)
         p.add_argument("--registry-root", default="")
         p.add_argument("--overlay-roots", default="")
+        p.add_argument(
+            "--source", choices=("lab-fill", "lane-queue"), default="lab-fill"
+        )
+        p.add_argument(
+            "--retire",
+            action="store_true",
+            help="schedule only: delete the schedule --source names instead of creating it",
+        )
+    for verb in QUEUE_VERBS:
+        add_arguments(sub.add_parser(verb), verb)
     args = ap.parse_args(argv)
+    if args.verb in QUEUE_VERBS:
+        return run_verb(args)
     if args.verb == "run":
         if not args.registry_root:
             ap.error("run needs --registry-root")
@@ -200,9 +280,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.registry_root:
         ap.error("schedule needs --registry-root")
+    queued = args.source == "lane-queue"
+    if args.retire:
+        named = load_queue_config(args.registry_root) if queued else cfg
+        schedule_id = str(named["schedule_id"])
+        outcome = asyncio.run(
+            retire_schedule(args.target_host, args.namespace, schedule_id)
+        )
+        sys.stdout.write(f"{outcome} {schedule_id}\n")
+        return 0
     if not args.overlay_roots:
         ap.error("schedule needs --overlay-roots")
-    plan = build_plan(
+    recurrence = load_queue_config(args.registry_root) if queued else cfg
+    plan = (build_queue_plan if queued else build_plan)(
         cfg,
         task_queue=args.task_queue,
         python=sys.executable,
@@ -216,8 +306,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.namespace,
                 args.task_queue,
                 plan,
-                str(cfg["schedule_id"]),
-                timedelta(seconds=int(cast(int, cfg["interval_seconds"]))),
+                str(recurrence["schedule_id"]),
+                timedelta(seconds=int(cast(int, recurrence["interval_seconds"]))),
             )
         )
         + "\n"

@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     TOPIC_SCOPED_TRANSFORM_REGISTRY,
     UNCONDITIONAL_ENRICHMENT_FIELDS,
@@ -66,6 +67,7 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HARNESS_PATH = REPO_ROOT / "scripts" / "shadow_mode_parity_proof.py"
+NODE_CONTRACT = REPO_ROOT / "src/omnimarket/nodes/node_event_emit_effect/contract.yaml"
 
 FROZEN_AT = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 FROZEN_CORR = "00000000-0000-4000-8000-000000000000"
@@ -185,6 +187,15 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # so the local and CI runs measure the identical surface.
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("KAFKA_BOOTSTRAP_SERVERS", raising=False)
+    # Parity is what a process that is no test sends. Under a test runner the node
+    # also declares a delegation terminal synthetic (OMN-18925), which the daemon
+    # never did; test_delegation_test_run_mark_omn18925.py holds that mark.
+    signals = contract_section(
+        NODE_CONTRACT, "test_run_provenance", "environment_signals"
+    )
+    assert isinstance(signals, list)
+    for name in signals:
+        monkeypatch.delenv(str(name), raising=False)
 
     harness = _load_harness()
 
@@ -261,7 +272,9 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # record event, held byte-identical by the same assertion: 110 -> 111.
     # OMN-26905 registers delegation.harness.attempt.recorded, held
     # byte-identical by the same assertion: 114 -> 115.
-    assert len(event_types) == 115, (
+    # 115 -> 116: OMN-27735 registers the port's quality gate observation.
+    # 116 -> 117: OMN-27492 registers compaction.restore.requested.
+    assert len(event_types) == 117, (
         f"registry drifted to {len(event_types)} event types; update the "
         "expected parity count deliberately, do not auto-follow it"
     )
@@ -311,7 +324,9 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 114 -> 116: OMN-19966's two probe run events each fan out to exactly one topic.
     # 116 -> 117: OMN-25630's work.ledger.row_accepted fans out to exactly one topic.
     # 117 -> 118: OMN-26905's delegation.harness.attempt.recorded fans out to exactly one topic.
-    assert total_old == total_new == 118
+    # 118 -> 119: OMN-27735 adds one single-topic publication.
+    # 119 -> 120: OMN-27492's compaction.restore.requested fans out to exactly one topic.
+    assert total_old == total_new == 120
     enriched = sum(
         1
         for msgs in new_by_event.values()
@@ -322,7 +337,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     keyed = sum(1 for msgs in new_by_event.values() for m in msgs if m.key is not None)
     # 65 -> 70: every published record is unconditionally enriched, so this
     # count tracks total_new exactly (OMN-17019 C9 registry growth).
-    assert enriched == 118, f"only {enriched}/118 new-path messages were enriched"
+    # 119 -> 120: OMN-27492's compaction.restore.requested is enriched like the rest.
+    assert enriched == 120, f"only {enriched}/120 new-path messages were enriched"
     # 2 of the 67 registered events declare no partition_key_field; the daemon
     # publishes those with a null key, so 68 is the correct non-null count.
     # All five OMN-17019 obligation kinds declare partition_key_field:
@@ -354,7 +370,9 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 111 -> 113: OMN-19966 publishes the C30 and C31 probe run events keyed (criterion).
     # 113 -> 114: OMN-25630's work.ledger.row_accepted is published keyed (ledger_id).
     # 114 -> 115: OMN-26905's delegation.harness.attempt.recorded is published keyed (request_id).
-    assert keyed == 115, f"only {keyed}/115 new-path messages carried a partition key"
+    # 115 -> 116: OMN-27735 keys the observation by correlation_id.
+    # 116 -> 117: OMN-27492's compaction.restore.requested is keyed by session_id.
+    assert keyed == 117, f"only {keyed}/117 new-path messages carried a partition key"
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -50,8 +51,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpResponse,
 )
 from omnimarket.models.github_landing.model_transport_error import (
-    GitHubNotFoundError,
+    GitHubRateLimitedError,
     GitHubTransportError,
+    refusal_error,
 )
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_ARTIFACT_MAX_BYTES,
@@ -109,7 +111,9 @@ from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
 # A runaway paging guard: MAX_LIST_LIMIT items need at most 3 pages of 100.
 _MAX_PAGES = 10
 
-_OverallState = Literal["green", "red", "pending"]
+logger = logging.getLogger(__name__)
+
+_OverallState = Literal["green", "red", "pending", "unread"]
 
 # Conclusions/statuses that mark a required check as passed or failed. Mirrors
 # node_merge_sweep_compute's required-check classification so the gateway agrees
@@ -166,6 +170,25 @@ def _classify_required_checks(
     return overall, failing_names, total, passed, failed, pending
 
 
+def _classify_pr_rollup(
+    pr: dict[str, Any],
+) -> tuple[_OverallState, list[str], int, int, int, int]:
+    """Classify a PR detail's contexts; a partial list is ``unread``.
+
+    Unread rows are counted as pending, so ``total`` is never 0 on a partial
+    list and a caller that reads only the counts cannot take it for "no checks".
+    """
+    overall, failing, total, passed, failed, pending = _classify_required_checks(
+        pr.get("statusCheckRollup") or []
+    )
+    unread = int(pr.get("rollupUnread") or 0)
+    if unread:
+        overall = "unread"
+        total += unread
+        pending += unread
+    return overall, failing, total, passed, failed, pending
+
+
 def _normalize_merge_state(value: object) -> str:
     normalized = str(value or "UNKNOWN").upper()
     return normalized or "UNKNOWN"
@@ -176,9 +199,7 @@ def read_pr_status(
 ) -> ModelPrStatusResult:
     """Merge-readiness summary for one PR."""
     pr = transport.fetch_pr_detail(repo, pr_number)
-    overall, failing, _total, _passed, _failed, _pending = _classify_required_checks(
-        pr.get("statusCheckRollup") or []
-    )
+    overall, failing, _total, _passed, _failed, _pending = _classify_pr_rollup(pr)
     merge_state = _normalize_merge_state(pr.get("mergeStateStatus"))
     blocked = overall != "green" or merge_state != "CLEAN"
     return ModelPrStatusResult(
@@ -197,9 +218,7 @@ def read_ci_checks(
 ) -> ModelCiChecksResult:
     """Required-check rollup with per-state counts for one PR."""
     pr = transport.fetch_pr_detail(repo, pr_number)
-    overall, failing, total, passed, failed, pending = _classify_required_checks(
-        pr.get("statusCheckRollup") or []
-    )
+    overall, failing, total, passed, failed, pending = _classify_pr_rollup(pr)
     return ModelCiChecksResult(
         repo=repo,
         pr_number=pr_number,
@@ -216,7 +235,7 @@ def read_open_prs_list(
     transport: GitHubReadTransportProtocol, repo: str
 ) -> ModelOpenPrsResult:
     """List open PRs for a repo (repo-scoped canary read)."""
-    raw = transport.fetch_open_prs(repo)
+    raw = transport.fetch_open_pr_summaries(repo)
     prs = [
         ModelOpenPrSummary(
             number=pr["number"],
@@ -293,10 +312,11 @@ def _checked(
 ) -> dict[str, object]:
     """The response body of a 2xx answer; any other status raises."""
     if not 200 <= response.status < 300:
-        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
-        raise error(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub {request.method} {request.path} answered HTTP "
-            f"{response.status}: {response.message()}"
+            f"{response.status}: {response.message()}",
         )
     return response.body or {}
 
@@ -468,7 +488,9 @@ def read_job_log_tail(
     """The last ``tail_bytes`` of one job's log, or a window of it (OMN-17427).
 
     With ``offset_bytes`` or ``step`` set the read keeps ``length_bytes`` from
-    that offset of the whole log, or of the named step's region.
+    that offset of the whole log, or of the named step's region. A named step
+    with ``tail_bytes`` and no ``offset_bytes`` keeps the step's last
+    ``tail_bytes`` instead.
     """
     result = _job_log_read(transport, request, ModelJobLogTailResult)
     assert isinstance(result, ModelJobLogTailResult)
@@ -497,10 +519,11 @@ def _check_log(
     log_request: ModelGithubHttpRequest, response: ModelGithubBytesResponse
 ) -> None:
     if not 200 <= response.status < 300:
-        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
-        raise error(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub GET {log_request.path} answered HTTP {response.status}: "
-            f"{response.content.decode('utf-8', errors='replace')}"
+            f"{response.content.decode('utf-8', errors='replace')}",
         )
 
 
@@ -533,7 +556,15 @@ def _read_job_log_window(
     job_id: int,
 ) -> ModelJobLogTailResult:
     start = request.offset_bytes or 0
-    length = request.length_bytes or DEFAULT_LOG_TAIL_BYTES
+    # A named step with tail_bytes and no offset asks for the step's end (OMN-27139).
+    tail = (
+        request.step is not None
+        and request.offset_bytes is None
+        and "tail_bytes" in request.model_fields_set
+    )
+    length = (
+        request.tail_bytes if tail else request.length_bytes or DEFAULT_LOG_TAIL_BYTES
+    )
     step: ModelJobStep | None = None
     bounds = None
     if request.step is not None:
@@ -556,7 +587,7 @@ def _read_job_log_window(
             else datetime.max.replace(tzinfo=UTC)
         )
         bounds = (started, completed)
-    window = JobLogWindow(start=start, length=length, step_bounds=bounds)
+    window = JobLogWindow(start=start, length=length, step_bounds=bounds, tail=tail)
     log_request = job_log_request(request.repo, job_id)
     response = transport.send_bytes_window_sync(log_request, window=window)
     _check_log(log_request, response)
@@ -795,21 +826,29 @@ def read_pr_heads(
     """Every PR's head commit and merge outcome, newest first (OMN-20977).
 
     Reads pull requests in every state up to the request's limit, then keeps
-    those matching ``branch`` and ``head_sha`` when either is given.
+    those matching ``branch`` and ``head_sha`` when either is given. With a
+    ``branch`` the list itself is narrowed to that head branch of the
+    repository (OMN-26423), so the limit counts only its pull requests; a fork's
+    branch of the same name is not listed.
     """
     raw, total, cut = _collect(
         transport,
         pull_requests_request(
-            request.repo, state="all", per_page=min(request.limit, LIST_PAGE_SIZE)
+            request.repo,
+            state="all",
+            per_page=min(request.limit, LIST_PAGE_SIZE),
+            head=request.branch,
         ),
         item_key="value",
         limit=request.limit,
     )
-    prs = [pr for pr in (_pr_head(item) for item in raw) if pr is not None]
-    if request.branch is not None:
-        prs = [pr for pr in prs if pr.head_ref == request.branch]
-    if request.head_sha is not None:
-        prs = [pr for pr in prs if pr.head_oid == request.head_sha]
+    prs = [
+        pr
+        for pr in (_pr_head(item) for item in raw)
+        if pr is not None
+        and request.branch in (None, pr.head_ref)
+        and request.head_sha in (None, pr.head_oid)
+    ]
     return ModelPrHeadsResult(
         repo=request.repo, prs=prs, total_count=total, truncated=cut
     )
@@ -966,6 +1005,9 @@ def _alert_unavailable_reason(
     """Why GitHub has no alerts to give for the ref, or None for any other answer."""
     if response.status not in (403, 404):
         return None
+    refusal = refusal_error(response.status, response.headers, "")
+    if isinstance(refusal, GitHubRateLimitedError):
+        return None
     message = response.message().lower()
     if "no analysis found" in message:
         return "no_analysis"
@@ -1003,10 +1045,32 @@ def read_code_scanning_alerts(
 
     A 404 or 403 that says there is no analysis for the ref, that scanning is
     not enabled, or that the token cannot read alerts is an ``available=False``
-    answer naming the reason. Any other non-2xx status raises
-    ``GitHubTransportError`` like the other list reads.
+    answer naming the reason. So is any other failed answer, or no answer
+    (``transport_failure``). A quota refusal raises ``GitHubRateLimitedError``,
+    which the dispatcher types as ``rate_limited``.
     """
     ref = _alert_ref(request)
+    try:
+        return _read_alert_pages(transport, request, ref)
+    except GitHubRateLimitedError:
+        raise
+    except GitHubTransportError as exc:
+        logger.warning("code-scanning alerts of %s %s: %s", request.repo, ref, exc)
+        return ModelCodeScanningAlertsResult(
+            repo=request.repo,
+            ref=ref,
+            available=False,
+            unavailable_reason="transport_failure",
+            truncated=False,
+        )
+
+
+def _read_alert_pages(
+    transport: GitHubReadTransportProtocol,
+    request: ModelGithubGatewayRequest,
+    ref: str,
+) -> ModelCodeScanningAlertsResult:
+    """Page the alerts of ``ref`` up to the request's limit."""
     first = code_scanning_alerts_request(
         request.repo, ref, per_page=min(request.limit, LIST_PAGE_SIZE)
     )

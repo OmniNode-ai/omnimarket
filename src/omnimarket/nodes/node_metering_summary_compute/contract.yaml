@@ -162,6 +162,11 @@ metadata:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.metering-summary-requested.v1
+  # Called in process by the per-run saving and the metering summary refresh; the bus
+  # command above is the remote door (OMN-27474).
+  callers:
+    - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_run_savings.py
+    - path: src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_projection_metering_summary.py
 
 # Explicit SINK declaration (contract topic graph closure). No node contract
 # subscribes to this; it leaves the ONEX node graph here, rendered by the CLI.

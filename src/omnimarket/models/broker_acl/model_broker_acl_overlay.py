@@ -53,6 +53,7 @@ class EnumBrokerAclFindingCode(StrEnum):
     CALLED_NODE_COMMAND_NOT_A_COMMAND_TOPIC = "called_node_command_not_a_command_topic"
     CALLED_NODE_TERMINAL_NOT_AN_EVENT_TOPIC = "called_node_terminal_not_an_event_topic"
     TOPIC_OPERATION_WITHOUT_ROW = "topic_operation_without_row"
+    MOVED_WRITE_UNDECLARED = "moved_write_undeclared"
 
 
 class ModelBrokerAclGrant(BaseModel):

@@ -104,7 +104,12 @@ def test_each_group_is_set_up_and_cannot_be_skipped() -> None:
         names = [str(s.get("name")) for s in job["steps"]]
         assert names[1:6] == SETUP_STEPS, group
         assert job["needs"] == "repo-evidence-preflight", group
-        assert job["if"] == "always()", group
+        assert job["if"] in (
+            None,
+            "always()",
+            "${{ !github.event.pull_request.draft }}",
+            "always() && !github.event.pull_request.draft",
+        ), group
         assert not job.get("continue-on-error", False), group
         assert "name" not in job, f"{group} must keep its job id as its context name"
         assert len(names) > len(SETUP_STEPS) + 1, group

@@ -32,6 +32,7 @@ without touching the real file.
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import shutil
 import subprocess
@@ -63,6 +64,16 @@ PINNED_DISTRIBUTIONS = {
     "omninode-memory",
 }
 FIRST_PARTY_PREFIXES = ("omnibase-", "omninode-")
+# OMN-27757: third-party distributions the package caps, never pins, so pip
+# resolves the newest onex with no backtrack. Each is a single '<' cap.
+CAPPED_DISTRIBUTIONS = {
+    "opentelemetry-api",
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
+}
+#: OpenTelemetry contrib 0.(N + offset) pairs with core 1.N (0.66b2 with 1.45.2,
+#: 0.67b2 with 1.46.2).
+OTEL_CONTRIB_MINOR_OFFSET = 21
 
 
 def _project() -> dict[str, object]:
@@ -117,18 +128,51 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # plugin (omniclaude #3374).
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
-    assert "omnibase-core==0.47.91" in dependencies
+    # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
+    # Amended 2026-12-27 (OMN-25070): omnibase-core 0.47.100 and omnibase-infra 0.38.113,
+    # the lowest releases omnimarket allows. Its pyproject.toml says what needs each.
+    assert "omnibase-core==0.47.100" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
     # latest on PyPI, and the 0.0.5 version.
-    assert "omnibase-infra==0.38.99" in dependencies
+    # Amended 2026-12-12 (OMN-27064): omnibase-infra 0.38.102, the first release
+    # that vendors the delegation 0009b and inference-response 0000z migrations.
+    # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
+    # first release that vendors the tenant credentials key slot migration 0011,
+    # and omninode-memory 0.18.20, which locks the same core.
+    assert "omnibase-infra==0.38.113" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
-    assert "omninode-memory==0.18.19" in dependencies
-    assert _project()["version"] == "0.0.5"
+    assert "omninode-memory==0.18.20" in dependencies
+    # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
+    # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
+    # Amended 2026-12-17 (OMN-26044): 0.0.6 carries the OpenTelemetry caps, so an
+    # unpinned pip or pipx install lands on it and not on the release before.
+    # Amended 2026-12-18 (OMN-27629 AC44, operator): 0.0.6 is on PyPI
+    # (2026-12-18T03:33:02Z), so the ten providers, the long-lived sign-in and the
+    # cloud task type picked automatically ship as 0.0.7.
+    # Amended 2026-12-19 (OMN-26044, operator): 0.0.7 is on PyPI pinning omnimarket
+    # 0.4.356, which lacks the C14 local routing fix, so that fix ships as 0.0.8.
+    # Amended 2026-12-24 (OMN-26620, operator): 0.0.8 is on PyPI (2026-12-19) pinning
+    # omnimarket 0.4.357, which still sends a file with secrets to a model, so that fix
+    # (OMN-28180) and the first stages of the onex CLI and TUI work ship as 0.0.9.
+    # Amended 2026-12-25 (OMN-26620, operator): 0.0.9 is on PyPI (2026-12-24) and its update
+    # can take away the onex that works, so the safe update and the rest of the onex CLI
+    # and TUI work ship as 0.0.10.
+    # Amended 2026-12-27 (OMN-26620, operator): 0.0.10 is on PyPI (2026-12-26) pinning
+    # omnimarket 0.4.363, whose check lets some keys in a Claude Code prompt go to a model,
+    # so that fix ships as 0.0.11.
+    assert _project()["version"] == "0.0.11"
     requirements = [Requirement(str(item)) for item in dependencies]
-    assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
+    assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
+        if requirement.name in CAPPED_DISTRIBUTIONS:
+            specifiers = list(requirement.specifier)
+            assert len(specifiers) == 1, requirement
+            assert specifiers[0].operator == "<", requirement
+            assert not requirement.extras, requirement
+            assert requirement.marker is None, requirement
+            continue
         specifiers = list(requirement.specifier)
         assert len(specifiers) == 1, requirement
         assert specifiers[0].operator == "==", requirement
@@ -152,6 +196,7 @@ def test_pins_cover_and_satisfy_omnimarkets_first_party_ranges() -> None:
     pins = {
         r.name: Version(next(iter(r.specifier)).version)
         for r in (Requirement(str(item)) for item in dependencies)
+        if r.name not in CAPPED_DISTRIBUTIONS
     }
     unpinned = sorted(set(ranges) - set(pins))
     assert not unpinned, f"first-party dependencies left unpinned: {unpinned}"
@@ -472,3 +517,286 @@ def test_the_omnimarket_pin_carries_the_onex_005_code() -> None:
     assert len(spec) == 1, spec
     assert spec[0].operator == "==", spec
     assert Version(spec[0].version) >= ONEX_005_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-12 (OMN-27282, onex 0.0.5): the sign-in setting that lets local
+# commands run with no person session lives in the sign-in node contract. It was
+# added by omnimarket#7617 (merged 2026-12-12); 0.4.348 is the first release tag
+# carrying it. A customer install pinned to an older omnimarket still refuses every
+# command until a person signs in. The release is a constant, as for the codes
+# above, because a hosted checkout holds no release tags to derive it from.
+SIGN_IN_CONTRACT = (
+    REPO_ROOT
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_onex_sign_in_effect"
+    / "contract.yaml"
+)
+SIGN_IN_SETTING_RELEASE = Version("0.4.348")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_sign_in_setting() -> None:
+    contract = yaml.safe_load(SIGN_IN_CONTRACT.read_text(encoding="utf-8"))
+    sign_in = contract["config"]["sign_in"]
+    setting = next(key for key in sign_in if key.startswith("require_cloud_sign_in"))
+
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= SIGN_IN_SETTING_RELEASE, (
+        f"omnimarket=={spec[0].version} predates {setting}, first released in "
+        f"{SIGN_IN_SETTING_RELEASE}"
+    )
+
+
+# Amended 2026-12-17 (OMN-26044, onex 0.0.5): omnimarket#8041 makes a prompt that
+# states no task (one or two words, one short plain question) a conversational
+# shape that is sent no acceptance-rules block, so the customer's `onex delegate`
+# answers "What is 2+2?" and "go ahead" instead of refusing them. 0.4.354 is the
+# first release carrying it; 0.4.353 does not. The release is a constant, as for
+# the codes above, because a hosted checkout holds no release tags to derive it
+# from.
+SHORT_QUESTION_DELEGATION_FIX_RELEASE = Version("0.4.354")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_short_question_delegation_fix() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= SHORT_QUESTION_DELEGATION_FIX_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the short-question delegation "
+        f"fix, first released in {SHORT_QUESTION_DELEGATION_FIX_RELEASE}"
+    )
+
+
+# OMN-27757 / OMN-26044: omnibase-infra admits OpenTelemetry core <2.0 but its
+# instrumentation only below a contrib cap, and contrib 0.(N + 21) pairs with
+# core 1.N. Left unpaired, pip takes the newest core, finds no admitted
+# instrumentation for it, backtracks, and steps omninode-onex down one release:
+# `pipx install omninode-onex` installed 0.0.4 (sign-in gate on) while 0.0.5 was
+# newest, and the C13 and C14 customer probes read "Sign in first".
+
+
+def _cap(requirement: Requirement) -> Version:
+    caps = [Version(s.version) for s in requirement.specifier if s.operator == "<"]
+    assert len(caps) == 1, f"{requirement} must carry exactly one '<' cap"
+    return caps[0]
+
+
+def _installed_infra_instrumentation_cap() -> Version:
+    requires = importlib.metadata.requires("omnibase-infra") or []
+    caps = {
+        r.name: _cap(r)
+        for r in (Requirement(item) for item in requires)
+        if r.marker is None and r.name.startswith("opentelemetry-instrumentation")
+    }
+    assert caps, "omnibase-infra declares no opentelemetry-instrumentation dependency"
+    assert len(set(caps.values())) == 1, f"instrumentation caps differ: {caps}"
+    return next(iter(caps.values()))
+
+
+def _core_caps() -> dict[str, Version]:
+    dependencies = _project()["dependencies"]
+    assert isinstance(dependencies, list)
+    return {
+        r.name: _cap(r)
+        for r in (Requirement(str(item)) for item in dependencies)
+        if r.name in CAPPED_DISTRIBUTIONS
+    }
+
+
+def _unpaired_core_caps(
+    core_caps: dict[str, Version], contrib_cap: Version
+) -> dict[str, str]:
+    expected = Version(f"1.{contrib_cap.minor - OTEL_CONTRIB_MINOR_OFFSET}")
+    return {
+        name: f"<{cap}, pairs with <{expected}"
+        for name, cap in core_caps.items()
+        if cap != expected
+    }
+
+
+@pytest.mark.unit
+def test_opentelemetry_core_caps_pair_with_infras_instrumentation_cap() -> None:
+    core_caps = _core_caps()
+    assert set(core_caps) == CAPPED_DISTRIBUTIONS, core_caps
+    unpaired = _unpaired_core_caps(core_caps, _installed_infra_instrumentation_cap())
+    assert not unpaired, (
+        "OpenTelemetry core caps do not pair with omnibase-infra's instrumentation "
+        f"cap, so pip backtracks omninode-onex to an older release: {unpaired}"
+    )
+
+
+@pytest.mark.unit
+def test_the_pairing_check_catches_an_unpaired_cap() -> None:
+    contrib = Version("0.67")
+    paired = dict.fromkeys(CAPPED_DISTRIBUTIONS, Version("1.46.0"))
+    assert _unpaired_core_caps(paired, contrib) == {}
+    assert _unpaired_core_caps({"opentelemetry-api": Version("2.0.0")}, contrib)
+    assert _unpaired_core_caps({"opentelemetry-sdk": Version("1.47.0")}, contrib)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
+    """pip, unpinned, beside the public index, picks the release this package declares.
+
+    pip runs on Python 3.12 for the host it runs on. Fails at the merge base:
+    with no OpenTelemetry caps pip backtracks the 0.0.5 metadata and resolves
+    0.0.4 from the index.
+
+    When the package pins the omnimarket release this checkout becomes, that
+    release is on PyPI only after the merge, so its wheel is built here as well.
+    """
+    uv = shutil.which("uv")
+    assert uv is not None, "uv is not on PATH"
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    with MARKET_PYPROJECT.open("rb") as stream:
+        market = tomllib.load(stream)["project"]["version"]
+    sources = [PACKAGE_DIR]
+    if pins["omnimarket"].specifier.contains(market, prereleases=True):
+        sources.append(REPO_ROOT)
+    for source in sources:
+        built = subprocess.run(
+            [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(source)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        assert built.returncode == 0, built.stderr
+    report = tmp_path / "report.json"
+    resolved = subprocess.run(
+        [
+            uv,
+            "tool",
+            "run",
+            "--python",
+            "3.12",
+            "--from",
+            "pip",
+            "pip",
+            "install",
+            "--dry-run",
+            "--ignore-installed",
+            "--quiet",
+            "--report",
+            str(report),
+            "--find-links",
+            str(tmp_path / "dist"),
+            "omninode-onex",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=1200,
+        env={**os.environ, "PIP_CONFIG_FILE": os.devnull},
+    )
+    assert resolved.returncode == 0, resolved.stderr[-4000:]
+    installs = json.loads(report.read_text(encoding="utf-8"))["install"]
+    versions = {
+        item["metadata"]["name"]: item["metadata"]["version"] for item in installs
+    }
+    assert versions.get("omninode-onex") == _project()["version"], versions
+
+
+# Added 2026-12-18 (OMN-27629, onex 0.0.7): omnimarket#8163 carries the onex 0.0.7 code (the
+# ten-provider list, the long-lived sign-in offered in the onex TUI and the cloud task type picked
+# from the prompt). It merged after 0.4.355 was cut, so 0.4.356 is the first release carrying it and
+# a 0.0.7 package pinned to an older omnimarket would install the 0.0.6 code under the 0.0.7 name.
+# The release is a constant, as for the fixes above, because a hosted checkout holds no release
+# tags to derive it from.
+ONEX_007_CODE_RELEASE = Version("0.4.356")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_007_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_007_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.7 code, "
+        f"first released in {ONEX_007_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-24 (OMN-26620, onex 0.0.9): omnimarket#8535 (a secret file is never sent to a
+# model), #8526, #8699 and #8704 (the first stages of the onex CLI and TUI work) and #8808 (only
+# their owner can read the event files) are first released together in 0.4.361. onex 0.0.8 pins
+# 0.4.357, which has none of them. A constant, as for the fixes around it.
+ONEX_009_CODE_RELEASE = Version("0.4.361")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_009_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_009_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.9 code, "
+        f"first released in {ONEX_009_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-25 (OMN-26620, onex 0.0.10): omnimarket#8922 (an update that never takes away the
+# onex that works) and the change that brings this line (the exact list of parts, the window of
+# /update and the installer's menu) are first released together in 0.4.363. onex 0.0.9 pins
+# 0.4.361, which has neither. A constant, as for the fixes around it.
+ONEX_010_CODE_RELEASE = Version("0.4.363")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_010_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_010_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.10 code, "
+        f"first released in {ONEX_010_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-27 (OMN-26620, onex 0.0.11): omnimarket#9285 keeps a key given to a name, and
+# keys of Groq, xAI, Perplexity, GitLab, npm and Stripe, with Claude. It is on PyPI since
+# 0.4.365; 0.4.366 is the first release that also carries the notes of onex 0.0.11, which
+# /update and the website show. onex 0.0.10 pins 0.4.363, which has neither.
+ONEX_011_CODE_RELEASE = Version("0.4.366")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_011_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_011_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.11 code, "
+        f"first released in {ONEX_011_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-19 (OMN-26044, onex 0.0.8): omnimarket#8209 (the C14 local routing fix, a delegated
+# call counts its inference POSTs and names its file tool calls) is first released in 0.4.357, and
+# onex 0.0.7 pins 0.4.356, so a customer install of 0.0.7 lacks it. The release is a constant, as
+# for the fixes above, because a hosted checkout holds no release tags to derive it from.
+ONEX_008_LOCAL_ROUTING_RELEASE = Version("0.4.357")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_008_local_routing_fix() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_008_LOCAL_ROUTING_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.8 local routing fix, "
+        f"first released in {ONEX_008_LOCAL_ROUTING_RELEASE}"
+    )

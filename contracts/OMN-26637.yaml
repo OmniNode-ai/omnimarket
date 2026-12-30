@@ -1,0 +1,40 @@
+schema_version: 1.0.0
+ticket_id: OMN-26637
+title: A pr-form omnimarket head runs on a pre-PR slot and the branch deploy answers the slot descriptor
+summary: >-
+  The branch deploy command effect refused every omnimarket pull request head, because the dev deploy agent builds from its infra clone and stages omnimarket from dev tags only. A pr-form omnimarket request now goes through the pre-PR slot script (prepr_verify_lane.sh with the composed omnimarket option at the head) and the result is status slotted with the slot descriptor. The fence stays for every other sibling and the dev lane's merged-ref fence is untouched. Nothing is published and no dev tag is minted on this path.
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26637-prform-omnimarket-slot
+    statement: A pr-form omnimarket request is brought up on a pre-PR slot and answered with the slot descriptor, nothing published and no dev tag minted, while every other sibling's pr-form head stays refused.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a pr-form omnimarket request is no longer refused and names the slot, with no dev tag minted and the fence kept for other siblings -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_prform_omnimarket_slot_omn26637.py fails at origin/dev and passes on the PR branch"
+evidence_requirements:
+  - kind: tests
+    description: The pr-form omnimarket slot route, its adapter and the unchanged fence tests.
+    command: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn26637-prform-omnimarket-slot
+    description: A pr-form omnimarket request is answered status slotted with the slot descriptor, publishes nothing and mints no tag; another sibling's pr-form head is still refused; the build repository's own head still publishes.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_prform_omnimarket_slot_omn26637.py tests/nodes/node_branch_deploy_command_effect/test_unbuildable_ref_refused_omn26781.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26637-integration-proof
+    description: The slot adapter and the pr-form route run on a lab host at the pushed head.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26637 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect -q --no-cov -n 0'
+        cwd: .

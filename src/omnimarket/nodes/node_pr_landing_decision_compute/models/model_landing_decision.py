@@ -118,18 +118,23 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "push or rerun."
     ),
     EnumLandingBriefClass.BEHIND: (
-        "This head is behind its base and the controller's update-branch did not "
-        "make it current. Bring the branch up to date with its base and push."
+        "This head is behind its base and the controller could not make it "
+        "current. Where the landing branch requires the head up to date, "
+        "bring the branch up to date with its base and push. Otherwise never merge "
+        "the base unless there is a conflict or a failed check of this head reads "
+        "success at the base tip after this head's failure; rerun the failed jobs "
+        "and keep the head, because a base merge voids the head's Lab line."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
-        "This head conflicts with its base. Rebase onto the base, resolving only "
-        "mechanical conflicts (imports, lockfiles, adjacent edits), and push with "
-        "force-with-lease naming the head you rebased."
+        "This head conflicts with its base. Merge the base into the head, never "
+        "rebase, resolving only mechanical conflicts (imports, lockfiles, adjacent "
+        "edits), commit the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.CONFLICT_SUBSTANTIVE: (
         "This head conflicts with its base and an earlier mechanical attempt did not "
-        "resolve it. Resolve the conflict preserving both sides' behaviour, run the "
-        "focused tests, and push with force-with-lease naming the head you rebased."
+        "resolve it. Merge the base into the head, never rebase, resolve the "
+        "conflict preserving both sides' behaviour, run the focused tests, commit "
+        "the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.COMPANION_RED: (
         "This change-control companion is red while every member is eligible and at "
@@ -158,6 +163,13 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "names an older head, or there is none. Install this exact head where it runs, "
         "read one real run, and put that reading on the Lab line of a PR comment that "
         "starts `Lab: head=<full head sha>`. Do not merge, arm or push."
+    ),
+    EnumLandingBriefClass.MERGED_TREE: (
+        "This head shares an affected area with files merged into its base since it "
+        "branched. Apply the head on the current base head, run on a lab host through "
+        "the lab run path the union of the tests both sides select plus the declared "
+        "whole-repo invariant tests, and put the merged-tree check row (base head, "
+        "tests run, verdict) in a PR comment. Do not merge, arm or push."
     ),
     EnumLandingBriefClass.CAUSE_DIAGNOSIS: (
         "Earlier attempts at this shared cause failed; they are listed in "
@@ -386,9 +398,10 @@ class ModelLandingGateRow(BaseModel):
 
 
 class ModelLandingBlockedHold(BaseModel):
-    """One head held after a worker ended blocked on it with this red set.
+    """One head parked by two blocked results in a row at one red set.
 
-    No new worker is dispatched at the head until the head or its red set changes.
+    The first blocked result holds nothing: the next worker goes out. The park ends when the
+    head or its red set changes, and names its owner until then.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -513,8 +526,8 @@ class ModelLandingDecision(BaseModel):
     blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
         default=(),
         description=(
-            "Heads held this tick because a worker ended blocked on them with the "
-            "red set named here; one row per hold, naming the red checks and the reason."
+            "Heads parked this tick because two workers in a row ended blocked at the same "
+            "head and red set; one row per park, naming the red checks and the reason."
         ),
     )
     next_state: ModelLandingControllerState

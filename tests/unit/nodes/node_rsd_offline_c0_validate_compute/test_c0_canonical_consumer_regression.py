@@ -33,8 +33,8 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_rsd_offline_c0_validate_compute.handlers.handler_rsd_offline_c0 import (
     RsdOfflineC0ValidationError,
@@ -187,7 +187,7 @@ def _c0_input(decision: ModelRoutingDecision) -> ModelRsdOfflineC0Input:
 def _real_decision(workflow: HandlerDelegationWorkflow) -> ModelRoutingDecision:
     intents = workflow.handle_delegation_request(_request())
     assert len(intents) == 1
-    return HandlerRoutingIntent().handle(intents[0])
+    return RoutingIntentDecider().decide(intents[0])
 
 
 def _validate_then_continue(

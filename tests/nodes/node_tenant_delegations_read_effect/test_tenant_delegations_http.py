@@ -54,6 +54,8 @@ def _row(
         quality_gate_passed=passed,
         cost_usd=cost,
         saved_usd=saved,
+        tokens=1234,
+        savings_method="measured",
         occurred_at=datetime(2026, 7, 6, 10 - i, 0, tzinfo=UTC),
     )
 
@@ -93,6 +95,8 @@ async def test_maps_rows_into_the_envelope_newest_first() -> None:
         "status": "passed",
         "cost_usd": 0.01,
         "saved_usd": 0.42,
+        "tokens": 1234,
+        "savings_method": "measured",
         "occurred_at": "2026-07-06T10:00:00Z",
     }
     # Nullable cost and savings are zero (the contract requires numbers).
@@ -101,6 +105,8 @@ async def test_maps_rows_into_the_envelope_newest_first() -> None:
         0.0,
         0.0,
     )
+    # A run with no recorded method is labelled so, never defaulted to measured.
+    assert (second["tokens"], second["savings_method"]) == (0, "unrecorded")
 
 
 async def test_default_limit_is_five_and_the_list_is_bounded() -> None:
@@ -237,3 +243,27 @@ async def test_a_missing_delegation_projection_propagates_for_the_empty_envelope
         await AnalyticsTenantProjectionReader(
             AllMissing(), uncounted_data_sources=("experiment",)
         ).read_recent_delegations(TENANT_A, 5)
+
+
+def test_query_reads_the_persisted_savings_method_never_a_literal() -> None:
+    sql = flat(RECENT_DELEGATIONS_SQL)
+    assert "se.savings_method" in sql
+    assert "s.savings_method AS savings_method" in sql
+    assert "'measured'" not in sql
+    assert "savings_method" not in flat(RECENT_DELEGATIONS_FALLBACK_SQL)
+
+
+async def test_reader_maps_savings_method_and_defaults_to_unrecorded() -> None:
+    stub = TypedAnalyticsStub(
+        rows=[
+            {"run_id": "a", "tokens": 900, "savings_method": "estimated"},
+            {"run_id": "b", "tokens": 5, "savings_method": None},
+        ]
+    )
+    rows = await AnalyticsTenantProjectionReader(
+        stub, uncounted_data_sources=("experiment",)
+    ).read_recent_delegations(TENANT_A, 5)
+    assert [(r.tokens, r.savings_method) for r in rows] == [
+        (900, "estimated"),
+        (5, "unrecorded"),
+    ]

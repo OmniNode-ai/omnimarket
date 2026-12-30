@@ -23,7 +23,11 @@ description: >
   resolve returns the first token, in the order added, whose usage limit has
   passed; mark_limited marks one token (not the host) until its reset; status
   reads the tokens, how many are limited and the next reset, with an ALARM line
-  when every token is limited. Every operation rewrites a status mirror holding
+  when every token is limited. record_usage keeps what a lane's stream reported
+  for the label it ran on (share used, reset, read time), and status answers one
+  reading per label in the usage verdict compute's shape and one line per label
+  (percent used, reset, age of the login), naming a label that started a lane and
+  holds no reading. Every operation rewrites a status mirror holding
   labels and limit times only. No result, refusal or log line carries a value.
   mark_revoked skips a token whose OAuth login was revoked until it is re-added.
   sync_marks makes the limit and revoked marks of the labels a source names equal
@@ -33,7 +37,9 @@ description: >
   when the one in use is limited or revoked, appending one event per rotation. When
   the overlay declares a spread rule, a usable login that has been in use longer than
   the bound, under which the host's lanes have already started, is spread onto a token
-  no host's lanes have used yet. assign installs the pool token an operator names on
+  no host's lanes have used yet. A host's login should be a label no other host's login uses (OMN-27904): the tick
+  reads the other hosts' labels from the login board, a swap or spread takes a free label first, and under the spread
+  rule the host later in the overlay's list moves off a shared usable login, unless an operator assigned it. assign installs the pool token an operator names on
   the host's login, refusing one that is not in the pool, limited or revoked, and
   records one event per assignment. For a NEW lane start, resolve also takes drain_labels (the usage
   verdict's labels close to their limit: skipped while another label is usable, used when nothing else
@@ -62,6 +68,9 @@ description: >
   --evidence-stdin reads the failing engine's closing output on stdin and asks node_claude_pool_revoke_cause_compute
   whether a runner-written revoke is a 403 challenge page, recorded challenged (out of rotation like a revoke until the
   recheck clears it) instead of revoked.
+  A revoke a host saw itself (revoked_here) is not cleared by a newer source snapshot: the sync keeps it until the source
+  holds its own revoke of it or a later probe or limit of the same token, and that host's tick re-tests it under the
+  revoke_recheck block, so a host that does not hold the marks probes only those labels.
   After its pass the tick also says which pool label this host's login is, on a login board of one small record per host
   beside the marks source's mirror (a host name and a label, never a token or a fingerprint), then reads every label fresh
   and rewrites the host's labels mirror: one line naming each label with its limit state, the reset it reads and the hosts
@@ -99,6 +108,13 @@ handler_routing:
         module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_mark_diff
       input_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_mark_event.ModelPoolMarkDiffRequest
       output_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_mark_event.ModelPoolMarkDiffResult
+    # The command line's words parsed into the verb and its values (OMN-27099), read in process by the CLI.
+    - operation: command_line
+      handler:
+        name: HandlerPoolCommandLine
+        module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_command_line
+      input_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line.ModelPoolCommandLineRequest
+      output_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line.ModelPoolCommandLineResult
     # The status the CLI prints (OMN-19998): on a host the overlay does not declare (the launching Mac) it reads the marks from the
     # overlay's marks source, and when the source cannot be read or is over its age bound it prints that it reads an unsynced local
     # copy, with the copy's age, and names no limited or revoked label. The runtime builds it in process with its pool, overlay and

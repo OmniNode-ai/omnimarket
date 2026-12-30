@@ -112,6 +112,27 @@ class ModelOmnidashHostRow(_Frozen):
     # Serve mode: where the dashboard reads its Keycloak client secret, ``store:NAME`` (the settings store) or
     # ``env:NAME``; the node writes this reference to the build's contract.local.yaml, never a value.
     keycloak_client_secret_ref: str = ""
+    # The settings store the updater reads this overlay from first (OMN-28085, parent OMN-24239). A process that declares a
+    # store reads its settings there before any file, so the updater unit declares it: ``settings_bootstrap_file`` is the
+    # bootstrap intake file (names and addresses, never a secret) the unit reads as an environment file, and
+    # ``store_env_command`` is the command words (executable first) the unit runs the updater under, which put the store
+    # login's secret in the updater's environment for that one run. Both empty leaves the updater on the overlay file.
+    settings_bootstrap_file: str = ""
+    store_env_command: tuple[NonEmptyStr, ...] = ()
+
+    @model_validator(mode="after")
+    def _store_fields(self) -> "ModelOmnidashHostRow":
+        if self.settings_bootstrap_file and not self.settings_bootstrap_file.startswith(
+            "/"
+        ):
+            raise ValueError(
+                f"settings bootstrap file {self.settings_bootstrap_file!r} is not an absolute path"
+            )
+        if bool(self.settings_bootstrap_file) != bool(self.store_env_command):
+            raise ValueError(
+                "settings_bootstrap_file and store_env_command are declared together or not at all"
+            )
+        return self
 
     @model_validator(mode="after")
     def _serve_fields(self) -> "ModelOmnidashHostRow":

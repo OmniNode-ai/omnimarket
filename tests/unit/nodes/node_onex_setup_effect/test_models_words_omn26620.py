@@ -116,6 +116,8 @@ async def test_a_failed_test_is_said_plainly(status: str) -> None:
 async def test_a_passed_test_pops_up_done() -> None:
     """W1."""
     the_app = app(_tested("passed"))
+    # A busy machine may take longer than the pop-up's own 3 s to get to the look.
+    the_app._toasts._seconds = dict.fromkeys(the_app._toasts._seconds, 60.0)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await _open(pilot)
         await _go_to(pilot, the_app, AION3)

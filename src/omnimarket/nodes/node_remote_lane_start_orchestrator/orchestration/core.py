@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -46,6 +45,10 @@ from omnibase_spi.contracts.services import (
 )
 from omnibase_spi.protocols.lane import ProtocolLaneHostPool
 
+from omnimarket.handlers.ledger_row_grammar import (
+    DELEGATED_ZERO_REASON_RE,
+    LANE_END_STATUSES,
+)
 from omnimarket.models.remote_lane_close.model_remote_lane_result import (
     ModelRemoteLaneResultRequest,
 )
@@ -105,10 +108,8 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_appe
     ProtocolLedgerReader,
 )
 
-#: The zero reasons a TERMINAL's delegation cell may carry (the runner script's own list, landing_text).
-DELEGATION_REASON_RE = re.compile(
-    r"no-text-or-code|read-only-lane|not-attempted:[A-Za-z0-9._-]+|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
-)
+#: The zero reasons a TERMINAL's delegation cell may carry: the closed list the ledger grammar enforces (OMN-27494).
+DELEGATION_REASON_RE = DELEGATED_ZERO_REASON_RE
 
 #: Namespace of the CLAIM request id: uuid5 of ``lane-claim:<lane>:<attempt>`` is the same id on
 #: every replay, which the ledger append effect deduplicates by its ``req=`` cell.
@@ -187,6 +188,19 @@ def final_message(lines: list[str]) -> str | None:
     return None
 
 
+def engine_events(lines: list[str]) -> tuple[dict[str, Any], ...] | None:
+    """The engine's JSON events in log order (OMN-27914); None when the log holds none, so no call count is read from it."""
+    events: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return tuple(events) or None
+
+
 class RemoteLaneStartOrchestrator:
     """Run one lab lane from placement to close through injected nodes."""
 
@@ -209,6 +223,7 @@ class RemoteLaneStartOrchestrator:
         requesting_host: str = "leader",
         host_availability: HostAvailability | None = None,
         draining_hosts: Callable[[], tuple[str, ...]] | None = None,
+        snapshot_rows_reader: Callable[..., tuple[str, ...]] | None = None,
     ) -> None:
         self._s = settings
         self._availability = host_availability
@@ -237,7 +252,10 @@ class RemoteLaneStartOrchestrator:
         self._lines: list[str] = []
         self._started_at = self._clock()
         self._provisioner = LaneProvisioner(
-            plan=settings.provisioning, host=host, echo=self._say
+            plan=settings.provisioning,
+            host=host,
+            echo=self._say,
+            rows_reader=snapshot_rows_reader,
         )
         self._prov = ProvisioningState()
         self._engine_started = False
@@ -439,8 +457,10 @@ class RemoteLaneStartOrchestrator:
         why = "" if status in ("", "done") else status
         named = why or (f"engine-{engine_rc}" if engine_rc else "no-delegation-line")
         if not DELEGATION_REASON_RE.fullmatch(reason):
-            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", named).strip("-")[:60].strip("-")
-            reason = f"not-attempted:{slug or 'no-delegation-line'}"
+            # The closed list takes a lane end status only; a runner status outside it is `unknown`.
+            reason = (
+                f"not-attempted:{named if named in LANE_END_STATUSES else 'unknown'}"
+            )
         return f"delegated=0 delegation_reason={reason}"
 
     def _est_hours(self, request: ModelRemoteLaneStartRequest) -> int:
@@ -946,6 +966,7 @@ class RemoteLaneStartOrchestrator:
                     engine_rc=ended.exit_code,
                     message=final_message(log),
                     outcome=EnumRemoteLaneStartOutcome.ENDED,
+                    log=log,
                 )
             if deadline is not None and self._clock() >= deadline:
                 # The runtime limit: the engine is stopped as a stop request stops it, so the lane
@@ -993,6 +1014,7 @@ class RemoteLaneStartOrchestrator:
             engine_rc=stopped.exit_code if stopped.exit_code is not None else 143,
             message=final_message(log),
             outcome=EnumRemoteLaneStartOutcome.STOPPED,
+            log=log,
         )
 
     def _close_lane(
@@ -1005,6 +1027,7 @@ class RemoteLaneStartOrchestrator:
         engine_rc: int,
         message: str | None,
         outcome: EnumRemoteLaneStartOutcome,
+        log: list[str] | None = None,
     ) -> ModelRemoteLaneStartResult:
         # The runner's closing steps that read the host before the closing row: stop the guard, drain its spool,
         # relay the reports, read the queued rows and the lane's changes, close out the worktrees.
@@ -1020,7 +1043,11 @@ class RemoteLaneStartOrchestrator:
                 engine_exit_code=engine_rc,
                 final_message=message,
                 engine=request.engine,
+                engine_output=engine_events(log or []),
                 brief=request.brief,
+                wall_seconds=max(
+                    0.0, (self._clock() - self._started_at).total_seconds()
+                ),
             )
         )
         lane_outcome = (

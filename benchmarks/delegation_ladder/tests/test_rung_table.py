@@ -357,7 +357,8 @@ def test_the_task_set_meets_the_per_class_minimum() -> None:
     assert all(n >= 25 for n in counts.values()), counts
 
 
-def _onex_doc(*, decision: str, response: str) -> str:
+def _onex_doc(state_root: Path, *, decision: str, response: str) -> str:
+    """The stdout of one ``--json`` run, with the receipt it names written under the root."""
     attempt = {
         "backend_id": "openrouter-nemotron-super",
         "acceptance_decision": decision,
@@ -375,12 +376,34 @@ def _onex_doc(*, decision: str, response: str) -> str:
             "latency_ms": 1200,
         },
     }
-    doc = {"run_id": "r-1", "result": {"terminal_payload": {"payload": payload}}}
+    run_id = "3f6b0f64-8f3c-4c3e-9d57-0b1f3a5e7c11"
+    correlation_id = "9a1d2c4e-5b6f-4a70-8c91-2d3e4f5a6b7c"
+    receipt = state_root / "runs" / run_id / "receipt.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"run_id": run_id, "correlation_id": correlation_id}))
+    doc = {
+        "skill_name": "node_delegate_skill_orchestrator",
+        "run_id": run_id,
+        "correlation_id": correlation_id,
+        "result_model": (
+            "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary"
+        ),
+        "result": {
+            "terminal_payload": {
+                "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
+                "payload": payload,
+            }
+        },
+    }
     return "log line\n" + json.dumps(doc)
 
 
-def test_an_accepted_onex_receipt_is_read_for_response_cost_and_latency() -> None:
-    got = parse_onex_stdout(_onex_doc(decision="accept", response="ok"), Path("/s"))
+def test_an_accepted_onex_receipt_is_read_for_response_cost_and_latency(
+    tmp_path: Path,
+) -> None:
+    got = parse_onex_stdout(
+        _onex_doc(tmp_path, decision="accept", response="ok"), tmp_path
+    )
     assert got["response"] == "ok"
     assert got["cost_usd"] == pytest.approx(0.0)
     assert got["model_latency_ms"] == 1200
@@ -388,8 +411,12 @@ def test_an_accepted_onex_receipt_is_read_for_response_cost_and_latency() -> Non
     assert "failure_kind" not in got
 
 
-def test_a_gate_refused_onex_answer_keeps_its_text_but_is_not_delivered() -> None:
-    got = parse_onex_stdout(_onex_doc(decision="reject", response="right"), Path("/s"))
+def test_a_gate_refused_onex_answer_keeps_its_text_but_is_not_delivered(
+    tmp_path: Path,
+) -> None:
+    got = parse_onex_stdout(
+        _onex_doc(tmp_path, decision="reject", response="right"), tmp_path
+    )
     assert got["response"] == "right"
     assert got["failure_kind"] == "gate_reject:weak"
 

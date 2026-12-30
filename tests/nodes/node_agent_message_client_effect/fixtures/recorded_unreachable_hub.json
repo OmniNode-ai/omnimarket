@@ -1,0 +1,7 @@
+{
+  "recorded_from": "agent-message-relay-systemd on a lab host, stalled-item triage of 2026-12-15 09:30Z: 47 restarts, each exit 1",
+  "command": ["relay-agent-hub", "--hub-url", "http://127.0.0.1:18790", "--interval", "5"],
+  "hub_state": "refusing connections",
+  "recorded_exit_code": 1,
+  "recorded_error": {"type": "URLError", "errno": 111, "strerror": "Connection refused"}
+}

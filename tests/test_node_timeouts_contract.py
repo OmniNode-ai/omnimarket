@@ -33,7 +33,7 @@ from omnimarket.nodes.node_automation_run_observer_effect.sources.host_command_r
 from omnimarket.nodes.node_automation_run_observer_effect.sources.kafka_consumer_group_reader import (
     _TIMEOUT_SECONDS as OBSERVER_KAFKA_TIMEOUT,
 )
-from omnimarket.nodes.node_baseline_capture.handlers.probes.probe_system_health import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_system_health import (
     _TIMEOUT_S as SYSTEM_HEALTH_TIMEOUT,
 )
 from omnimarket.nodes.node_canonical_clone_refresh_effect.handlers.handler_canonical_clone_refresh_effect import (
@@ -64,6 +64,8 @@ DECLARED: dict[str, dict[str, float]] = {
     "node_automation_liveness_deadman_effect": {
         "ledger_command_timeout_seconds": 60,
         "sqlite_lock_timeout_seconds": 30,
+        "ledger_readback_window_seconds": 30,
+        "ledger_readback_wait_seconds": 5,
     },
     "node_automation_liveness_watchdog_compute": {
         "selftest_interval_seconds": 600,
@@ -77,7 +79,7 @@ DECLARED: dict[str, dict[str, float]] = {
         "host_command_timeout_seconds": 20.0,
         "kafka_request_timeout_seconds": 15.0,
     },
-    "node_baseline_capture": {
+    "node_baseline_probe_capture": {
         "db_connect_timeout_seconds": 5.0,
         "github_prs_timeout_seconds": 30,
         "kafka_topics_timeout_seconds": 5.0,
@@ -173,17 +175,14 @@ def test_constructor_defaults_come_from_the_contract() -> None:
     assert HandlerSegmentation()._timeout == 120.0
     assert SubprocessHostCommand()._timeout == 20.0
     assert AlertChannelAlarmSender(Path("lib"))._timeout == 30
-    assert LedgerCommandAppender(Path("ledger"), ("append",))._timeout == 60
+    assert LedgerCommandAppender(("append",))._timeout == 60
 
 
 @pytest.mark.unit
 def test_an_injected_duration_wins_over_the_contract() -> None:
     assert SubprocessHostCommand(timeout_seconds=1.5)._timeout == 1.5
     assert AlertChannelAlarmSender(Path("lib"), timeout_seconds=2)._timeout == 2
-    assert (
-        LedgerCommandAppender(Path("ledger"), ("append",), timeout_seconds=3)._timeout
-        == 3
-    )
+    assert LedgerCommandAppender(("append",), timeout_seconds=3)._timeout == 3
     assert (
         HandlerDecisionExtraction(
             extraction_timeout_seconds=4.0

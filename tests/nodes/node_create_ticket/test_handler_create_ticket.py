@@ -21,6 +21,7 @@ no resolvable secret also raises, matching the sibling convention in
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +29,7 @@ from unittest.mock import patch
 import pytest
 
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
+    EnumTicketOperation,
     HandlerCreateTicket,
     ModelCreateTicketRequest,
     ModelTicketGuardDecision,
@@ -383,3 +385,26 @@ def test_gateway_without_a_pillar_assigns_the_creator() -> None:
     assert (
         next(c for c in calls if "issueCreate" in c[0])[1]["assigneeId"] == "viewer-1"
     )
+
+
+def test_compact_result_create_echoes_no_description() -> None:
+    """A free-text create answers compactly: ids, hashes and lines added, no body."""
+    client = _SuccessLinearClient()
+    handler = HandlerCreateTicket(ticket_guard=_AdmitGuard(), linear_client=client)
+    result = handler.handle(
+        ModelCreateTicketRequest(
+            title="Add rate limiting to API",
+            description="Protect the public endpoints.",
+            team="Omninode",
+        )
+    )
+
+    sent = str(client.calls[0]["description"])
+    assert result.status == "created"
+    assert result.ticket_id == "OMN-88123"
+    assert result.operation == EnumTicketOperation.CREATE
+    assert result.ok is True
+    assert result.description_body == ""
+    assert result.description_sha256_before == hashlib.sha256(b"").hexdigest()
+    assert result.description_sha256_after == hashlib.sha256(sent.encode()).hexdigest()
+    assert result.lines_added

@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-27806"
+title: "The PR-authoring contract preflight accepts a command check that starts with onex"
+summary: >-
+  The pre-PR contract preflight resolved the first token of every command check
+  on the writer's PATH, where onex is not present, so pr-create refused every
+  contract whose command check starts with onex. onex joins the declared
+  verifier-host tools.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27806-onex-host-tool"
+    statement: >-
+      The authoring preflight accepts onex as a command first token and still
+      refuses prose.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: contract_prerequisite returns no refusal for a contract whose command check is `onex scm pr-view <ref> | grep -q OPEN` when `onex` is not on the writer's PATH, and still refuses prose as INVALID_CHECK_VALUE_NOT_A_COMMAND -- falsifier: uv run pytest tests/ci/test_contract_prerequisite_verifier_host_tools_omn20910.py -q fails on the onex case at the merge base and passes on the fix
+      - id: "AC2"
+        statement: >-
+          AC2: no contract under contracts/ is refused by the preflight for first token `onex` -- falsifier: the census test in the same file fails when `onex` is removed from VERIFIER_HOST_TOOLS
+evidence_requirements:
+  - kind: tests
+    description: >-
+      The onex preflight cases and the contract census pass.
+    command: "uv run --frozen pytest tests/ci/test_contract_prerequisite_verifier_host_tools_omn20910.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27806-onex-host-tool"
+    description: >-
+      The preflight accepts an onex command check with onex off the PATH,
+      refuses prose, and no contract under contracts/ is refused for onex.
+    source: manual
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/ci/test_contract_prerequisite_verifier_host_tools_omn20910.py -q --no-cov -k onex"
+        cwd: "."
+  - id: "dod-omn27806-integration-proof"
+    description: >-
+      Run the onex preflight cases and the contract census at the pushed head on
+      a lab host through the lab-work runner.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 OMNIBASE_PATH="${OMNI_HOME:?}"
+          PATH="${OMNI_HOME:?}/omnibase_infra/scripts:$PATH"
+          onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27806 --kind test --timeout 540 --
+          uv run --frozen pytest tests/ci/test_contract_prerequisite_verifier_host_tools_omn20910.py -q --no-cov --color=no
+        cwd: "."

@@ -18,12 +18,12 @@ import logging
 import os
 import sys
 
+from omnimarket.handlers.bus_binding import declared_broker_publisher as bus
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup import (
     NodeRetentionCleanup,
     RetentionCleanupRequest,
+    raise_alarm,
 )
-
-_log = logging.getLogger(__name__)
 
 
 def main() -> None:
@@ -33,7 +33,6 @@ def main() -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        default=False,
         help="Estimate rows to delete without executing DELETE statements",
     )
     parser.add_argument(
@@ -44,14 +43,10 @@ def main() -> None:
     parser.add_argument(
         "--files",
         action="store_true",
-        default=False,
         help="Also retire the contract's file_retention paths on this host",
     )
     parser.add_argument(
-        "--only",
-        nargs="+",
-        default=[],
-        help="With --files, run only these file entries (by name)",
+        "--only", nargs="+", default=[], help="With --files, only these named entries"
     )
     parser.add_argument(
         "--archive-root",
@@ -75,6 +70,7 @@ def main() -> None:
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")
 
     if result.status.value == "error":
+        raise_alarm(result, bus.DeclaredBrokerPublisher("node_retention_cleanup"))
         sys.exit(1)
 
 

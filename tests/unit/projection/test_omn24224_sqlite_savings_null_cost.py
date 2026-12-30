@@ -27,12 +27,33 @@ import pytest
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _call,
-    _delegation,
     _row,
     _store,
 )
+from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
+    _delegation as _shared_delegation,
+)
 
 pytestmark = pytest.mark.unit
+
+# A paid model the pricing manifest does not list: the shared fixture's
+# Qwen3.8-27B is listed at zero, so since OMN-27474 a run of it with no cost
+# and tokens recorded is priced at $0, not unmeasured.
+_UNPRICED = "vendor/unlisted-model"
+
+
+def _delegation(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    """The shared fixture's run, on a paid route unless the case names one.
+
+    The shared fixture records the ``local`` route, which the routing registry
+    declares free_local. Since OMN-27474 (operator rulings 2026-12-17, "yes free
+    = $0" and "yes local models also $0") a run there with a cost of 0 or none is
+    priced at $0, so the unmeasured run this module is about is run on the
+    metered ``cheap_cloud`` route, on a model the manifest does not list.
+    """
+    return _shared_delegation(
+        correlation_id, **{"cost_tier_name": "cheap_cloud", **fields}
+    )
 
 
 def _sessions(path: Path) -> dict[str, dict[str, Any]]:
@@ -43,7 +64,13 @@ def _three_runs(tmp_path: Path) -> Path:
     return _store(
         tmp_path,
         (
-            _delegation("unmeasured", cost_usd=None, cost_savings_usd=None),
+            _delegation(
+                "unmeasured",
+                model_name=_UNPRICED,
+                delegated_to=_UNPRICED,
+                cost_usd=None,
+                cost_savings_usd=None,
+            ),
             _delegation("free", cost_usd=0.0, cost_savings_usd=0.000486),
             _delegation(
                 "priced",

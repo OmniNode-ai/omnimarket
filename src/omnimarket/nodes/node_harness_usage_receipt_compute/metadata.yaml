@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_harness_usage_receipt_compute
+version: 1.0.0
+description: Build a harness usage receipt with input, output, cache read and cache
+  write tokens as separate fields and a total
+omnibase_core_compat: '>=0.47.28,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_harness_usage_receipt_compute: omnimarket.nodes.node_harness_usage_receipt_compute
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: pure
+dependencies:
+- pydantic>=2.11.0
+- pyyaml>=6.0
+- omnibase_core>=0.47.28
+authors:
+- OmniNode Team
+license: MIT
+tags:
+- compute
+- delegation
+- receipt
+node_role: compute
+pack: routing
+display_name: Harness Usage Receipt Compute

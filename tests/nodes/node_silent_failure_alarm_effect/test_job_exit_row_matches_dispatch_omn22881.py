@@ -57,6 +57,8 @@ def _rows(tmp_path: Path, dispatch_command: tuple[str, ...] | None) -> tuple[str
         update={
             "launchctl": str(_launchctl(tmp_path)),
             "dispatch_command": dispatch_command,
+            # A job with no map entry names no ticket and sends no lane (OMN-27751).
+            "job_tickets": {LABEL: "OMN-26609"},
             "brief_dir": tmp_path / "briefs",
             "lane_brief_root": _plugin(tmp_path / "plugin"),
             "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",

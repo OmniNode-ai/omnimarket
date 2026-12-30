@@ -325,7 +325,7 @@ def test_a_prompt_larger_than_the_peer_window_stays_on_the_rung(
         routing, "exceeds_measured_correct_ceiling", lambda *_args: False
     )
     monkeypatch.setattr(
-        routing, "input_bound_members", lambda _tier, models, _prompt: models
+        routing, "bounded_members", lambda tier, _prompt, _backends: tier.models
     )
     big = "word " * 40_000
     refs = {

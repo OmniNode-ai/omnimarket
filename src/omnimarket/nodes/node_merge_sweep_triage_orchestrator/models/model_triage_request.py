@@ -91,6 +91,10 @@ class ModelCiRerunCommand(BaseModel):
       on HEAD (GitHub dropped the workflow-dispatch event), so there is nothing
       to rerun. The effect pushes an empty commit on ``head_branch`` to re-fire
       the dropped events (OMN-13416). ``run_id_github`` is empty in this mode.
+    * ``retrigger_mode="rerun_run"`` (OMN-27739) — re-run the WHOLE workflow run.
+      Allowed only when the run is completed and failed, or completed while one
+      of its jobs still reads in_progress (a ghost check that never resolves, so
+      no failed job exists for rerun-failed-jobs). ``run_id_github`` names the run.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -101,7 +105,9 @@ class ModelCiRerunCommand(BaseModel):
     correlation_id: UUID
     run_id: UUID
     total_prs: int
-    retrigger_mode: Literal["rerun_failed", "empty_commit"] = "rerun_failed"
+    retrigger_mode: Literal["rerun_failed", "empty_commit", "rerun_run"] = (
+        "rerun_failed"
+    )
     head_branch: str = ""  # required when retrigger_mode == empty_commit
     head_sha: str = ""  # required when retrigger_mode == empty_commit
     missing_required_contexts: tuple[str, ...] = ()
@@ -109,9 +115,9 @@ class ModelCiRerunCommand(BaseModel):
     @model_validator(mode="after")
     def validate_retrigger_variant(self) -> Self:
         """Enforce the required fields for each CI re-trigger variant."""
-        if self.retrigger_mode == "rerun_failed":
+        if self.retrigger_mode in ("rerun_failed", "rerun_run"):
             if not self.run_id_github:
-                raise ValueError("rerun_failed requires run_id_github")
+                raise ValueError(f"{self.retrigger_mode} requires run_id_github")
             return self
         if self.run_id_github:
             raise ValueError("empty_commit requires empty run_id_github")

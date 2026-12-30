@@ -331,3 +331,54 @@ def test_the_tick_reaps_and_reports_in_the_census(
     census = (tmp_path / "state" / "census.json").read_text(encoding="utf-8")
     assert '"groups_reaped": 1' in census
     assert broker.deleted == [LEDGER]
+
+
+# OMN-21996: the per-call groups of the settings store's live-record read and of the floor emissions read.
+OVERLAY_LIVE = "node_overlay_setting_set_effect.live.0123456789abcdef0123456789abcdef.__t.onex.snapshot.projection.overlay-store.v1"
+FLOOR_EMISSIONS = [
+    f"node_floor_emissions_publish_effect.0123456789abcdef0123456789abcdef.__t.onex.evt.omnimarket.floor-node-{kind}.v1"
+    for kind in ("started", "succeeded", "failed")
+]
+# Named service groups of the same two nodes' families: stable names that must never be reaped.
+NAMED_SERVICE_GROUPS = [
+    "node_overlay_setting_set_effect",
+    "node_overlay_setting_set_effect.live",
+    "node_overlay_setting_set_effect.live.__t.onex.snapshot.projection.overlay-store.v1",
+    "node_floor_emissions_publish_effect",
+    "node_floor_emissions_publish_effect.__t.onex.evt.omnimarket.floor-node-started.v1",
+    "node_floor_emissions_publish_effect.consume.v1",
+    "node_overlay_setting_set_effect.live.0123456789abcdef.__t.onex.snapshot.projection.overlay-store.v1",
+    "onex-deploy-agent",
+]
+
+
+def test_the_two_per_call_read_shapes_are_reapable_and_named_service_groups_are_not() -> (
+    None
+):
+    for name in [OVERLAY_LIVE, *FLOOR_EMISSIONS]:
+        assert is_reapable(name, RULES), name
+    for name in NAMED_SERVICE_GROUPS:
+        assert not is_reapable(name, RULES), name
+
+
+def test_the_tick_reaps_only_empty_groups_of_the_two_shapes_and_never_a_named_group(
+    tmp_path: Path,
+) -> None:
+    states = {
+        OVERLAY_LIVE: "EMPTY",
+        FLOOR_EMISSIONS[0]: "EMPTY",
+        # A live (Stable) per-call group is never deleted, and neither is a named group, Empty or not.
+        FLOOR_EMISSIONS[1].replace("0123", "4567"): "STABLE",
+        NAMED_SERVICE_GROUPS[0]: "EMPTY",
+        NAMED_SERVICE_GROUPS[3]: "EMPTY",
+        NAMED_SERVICE_GROUPS[5]: "EMPTY",
+    }
+    broker, clock = Broker(states), [1000.0]
+    reaper = _reaper(broker, clock)
+    for _ in range(4):
+        reaper.reap(CONFIG, tmp_path)
+        clock[0] += 600
+    assert sorted(broker.deleted) == sorted([OVERLAY_LIVE, FLOOR_EMISSIONS[0]])
+    assert set(NAMED_SERVICE_GROUPS[:1]) <= set(broker.states)
+    assert NAMED_SERVICE_GROUPS[3] in broker.states
+    assert NAMED_SERVICE_GROUPS[5] in broker.states

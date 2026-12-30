@@ -30,6 +30,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelPickScreen,
     OnexTui,
 )
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import screen_text
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
     _Runner,
@@ -119,9 +120,9 @@ async def test_model_opens_with_one_row_per_server_and_each_its_own_test() -> No
             for e in table.entries
         }
         assert shown == {
-            ("Local Model · vLLM", _MODEL, _VLLM, "ready"),
-            ("Local Model · llama.cpp", _MODEL, _LLAMA, "untested"),
-            ("Local Model · Ollama", "saluki:latest", _OLLAMA, "untested"),
+            ("Local Provider · vLLM", _MODEL, _VLLM, "ready"),
+            ("Local Provider · llama.cpp", _MODEL, _LLAMA, "untested"),
+            ("Local Provider · Ollama", "saluki:latest", _OLLAMA, "untested"),
         }
         assert table.query_one(DataTable).row_count == 3
 
@@ -332,7 +333,9 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
     )
     runner = _Runner([], captured=answer)
     app = OnexTui(root=_root, runner=runner, load_status=_status)
-    async with app.run_test() as pilot:
+    # Amended 2026-12-24 (OMN-26620 AC219): the task's own line names the model that
+    # answered, not the bottom line.
+    async with app.run_test(size=(100, 24)) as pilot:
         await pilot.pause()
         await _type(pilot, "hello")
         await pilot.press("enter")
@@ -340,7 +343,8 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
             await pilot.pause()
         status = str(app.query_one("#status").render())
         assert "Qwen3.8-27B first" in status
-        assert "last run other-model" in status
+        assert "other-model" not in status
+        assert "✓ Done · other-model" in screen_text(app)
 
 
 # /config's providers and /model's remove (OMN-23413, operator 2026-11-13):

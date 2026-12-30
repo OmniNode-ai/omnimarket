@@ -95,7 +95,7 @@ runtime:
   ticket_scope_overlay: {overlay_id: ticket_scope, file_env: ONEX_TICKET_SCOPE_OVERLAY}
   ledger:
     # The work ledger is read only through the bus read command this route names; no ledger file is opened.
-    read_route: {route: command, command_env: ONEX_LEDGER_BUS_READ_COMMAND, timeout_seconds: 20, row_limit: 500}
+    read_route: {route: command, command_env: ONEX_LEDGER_BUS_READ_COMMAND, timeout_seconds: 90, row_limit: 500}
     lookback_hours: 72
     row_types: [CLAIM, TERMINAL, STATUS]
   # Operator asks recorded as ledger commitments (node_commitment_ledger_compute): read over their own window, because an

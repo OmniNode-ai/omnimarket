@@ -63,6 +63,10 @@ metadata:
 terminal_event: onex.evt.omnimarket.bus-model-seam-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.bus-model-seam-check-requested.v1
+  # CI and the seam pre-commit hook run this node directly; a person or a lane may run the same command.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_bus_model_seam_check_effect
+    owner: OmniNode Platform Team
 broker_acl_grants:
 - principal: "${ONEX_ACL_BUS_MODEL_SEAM_PRINCIPAL}"
   grants:

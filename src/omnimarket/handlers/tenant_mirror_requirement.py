@@ -65,7 +65,8 @@ def declared_host_tenant(environ: Mapping[str, str] | None = None) -> UUID | Non
     if not host_name:
         return None
     try:
-        table = resolve_lab_hosts_table(env)
+        # OMN-27465: this runs on every delegation, a customer's included.
+        table = resolve_lab_hosts_table(env, files=False)
     except NodeOverlayError:
         return None
     for row in table.hosts:

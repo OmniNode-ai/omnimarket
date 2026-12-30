@@ -41,6 +41,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation of HandlerUmbrellaTicket.handle with its typed request.
+  on_demand:
+    command: the caller builds HandlerUmbrellaTicket in process and calls handle with a ModelUmbrellaTicketRequest (lane-brief check, remote-lane runner pre-placement step, lab fill queue load door)
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: impure

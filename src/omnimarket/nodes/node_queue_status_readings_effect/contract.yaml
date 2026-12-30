@@ -1,0 +1,95 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Queue Status Readings Effect (OMN-26408)
+#
+# Produces the drain-map, delegation-share and liveness readings on the runtime tick and writes one JSON file per reading.
+# Shape of node_commitment_check_scheduled_effect: it subscribes to the runtime scheduler's tick, gates on its own overlay
+# (run_interval_seconds, grace_seconds) and returns its terminal event for the runtime to publish.
+name: node_queue_status_readings_effect
+contract_name: node_queue_status_readings_effect
+node_name: node_queue_status_readings_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  On each runtime tick that is due, a scheduled job node reads drain-map rows in time slices through the reader node's
+  --out file, computes the delegation share from the ledger TERMINAL rows, parses the automation-liveness projection
+  receipt, writes one JSON file per reading with produced_at and emits one typed run event. An empty or refused
+  projection is a typed UNKNOWN reading.
+
+handler:
+  module: omnimarket.nodes.node_queue_status_readings_effect.handlers.handler_queue_status_readings
+  class: HandlerQueueStatusReadings
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: queue_status_readings.scheduled_run
+      handler:
+        name: HandlerQueueStatusReadings
+        module: omnimarket.nodes.node_queue_status_readings_effect.handlers.handler_queue_status_readings
+      handler_module: omnimarket.nodes.node_queue_status_readings_effect.handlers.handler_queue_status_readings
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the overlay's run_interval_seconds, then write the three readings and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 1800000
+  side_effects:
+    - runs the work-ledger reader node with --out for each drain-map window and for the ledger TERMINAL rows
+    - runs the projection read node for the automation-liveness topic
+    - writes one JSON file per reading into the overlay's output directory
+    - emits one typed run event
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "queue_status_readings.scheduled_run"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled queue-status readings run."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+runtime:
+  schedule_overlay: {overlay_id: node_queue_status_readings_effect, model: omnimarket.nodes.node_queue_status_readings_effect.models.model_queue_status_readings_overlay.ModelQueueStatusReadingsOverlay}
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-26408
+  transport_type: kafka

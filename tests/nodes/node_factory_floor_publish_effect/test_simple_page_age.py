@@ -38,5 +38,5 @@ def test_error_the_tab_title_says_stale_when_the_record_is_past_its_bound_or_the
 def test_error_the_banner_past_the_bound_is_still_drawn_and_the_age_is_redrawn_every_ten_seconds() -> (
     None
 ):
-    assert "The floor is frozen: its record is ${ago(age)} old" in PAGE
+    assert "The floor is frozen. The last update was ${ago(age)}" in PAGE
     assert "setInterval(draw, 10000)" in PAGE

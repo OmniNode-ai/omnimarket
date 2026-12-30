@@ -461,3 +461,44 @@ def test_contract_terminal_event_is_the_dispatch_completed_topic_the_broker_acl_
         if grant["operation"] == "WRITE"
     }
     assert completed in writes
+
+
+# --- a process ruling carrying only a mechanism ticket is an item (source b) -------------------------------------
+
+TICKET_RULING = (
+    "2026-11-19T11:01:00Z | RULING | lane=orchestrator-x | principal=p | ticket=OMN-501 | question=q | "
+    'kind=process | mechanism-ticket=OMN-502 | req=abc | via=bus:h | "Make it mechanical."'
+)
+DECISION_RULING = TICKET_RULING.replace("kind=process", "kind=decision").replace(
+    " | mechanism-ticket=OMN-502", ""
+)
+
+
+def test_one_owner_per_item_for_a_process_ruling_carrying_a_mechanism_ticket() -> None:
+    items = fold_items((TICKET_RULING,), (), _stamp(T0), POLICY).items
+    assert [(i.source, i.state) for i in items] == [
+        (EnumItemSource.RULING, EnumItemState.OPEN)
+    ]
+    ledger = InMemoryLedger((TICKET_RULING,))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    first = _handler(ledger, clock, placer).handle(
+        ModelItemOwnerRequest(run_id="wf-1/run-a")
+    )
+    clock.at = T0 + timedelta(minutes=15)
+    second = _handler(ledger, clock, placer).handle(
+        ModelItemOwnerRequest(run_id="wf-2/run-b")
+    )
+    assert len(first.placed) == 1
+    assert second.placed == ()
+    assert len(_owned_rows(ledger)) == 1
+
+
+def test_a_decision_ruling_and_a_corrected_ticket_ruling_end_no_open_item() -> None:
+    assert fold_items((DECISION_RULING,), (), _stamp(T0), POLICY).items == ()
+    correction = (
+        "2026-11-19T11:31:00Z | CORRECTION | lane=orchestrator-x | corrects=2026-11-19T11:01:00Z | "
+        "mechanism=omnimarket/src/x.py | wired"
+    )
+    items = fold_items((TICKET_RULING, correction), (), _stamp(T0), POLICY).items
+    assert [i.state for i in items] == [EnumItemState.DONE]

@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The R2 scenario's onex command line inherits the overlay roots the unit carries (OMN-23172).
+"""The R2 scenario's onex command line carries no overlay roots (OMN-23172).
 
-Recorded failure: after the unit carried ``ONEX_SKILL_OVERLAY_ROOTS`` the run still ended
-``fallback rung 'local-coder' is not declared in tier 'local' (rungs: [])``, because the scenario
-runs each command in an environment of only HOME, PATH and the state directory, so the ladder the
-child loaded still had no roots.
+A customer machine names no overlay root. Since the customer-path readers read the settings store only
+(OMN-27465), a fresh home with a root named loads the packaged ladder with an empty ``local`` tier while the lab
+overlay's placed backend still names ``local-coder`` as its fallback rung, so every delegation in the child refused
+with ``fallback rung 'local-coder' is not declared in tier 'local' (rungs: [])`` (ONEX_CORE_041) and the onboarding
+add saved nothing (provider row ``set_up`` false, no models). The same adds pass with no root named.
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ def _child_environment(tmp_path: Path, source: dict[str, str]) -> set[str]:
     return set(outcome.stdout.splitlines())
 
 
-def test_the_child_inherits_the_overlay_roots(tmp_path: Path) -> None:
+def test_the_child_carries_no_overlay_roots_the_unit_names(tmp_path: Path) -> None:
     lines = _child_environment(
         tmp_path, {"PATH": "/usr/bin", ROOTS_VARIABLE: "/srv/roots/a"}
     )
-    assert f"{ROOTS_VARIABLE}=/srv/roots/a" in lines
+    assert not any(line.startswith(f"{ROOTS_VARIABLE}=") for line in lines)
 
 
 def test_failing_control_no_roots_declared_adds_no_variable(tmp_path: Path) -> None:

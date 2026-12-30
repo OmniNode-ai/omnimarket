@@ -30,8 +30,8 @@ from tests.unit.nodes.node_overlay_setting_set.support import (
 )
 from tests.unit.nodes.node_projection_overlay_store.support import (
     AUDIT_TOPIC,
-    LOADED_TOPIC,
     REPLY_TOPIC,
+    SET_TOPIC,
 )
 
 pytestmark = pytest.mark.unit
@@ -78,7 +78,7 @@ async def test_the_store_is_read_before_anything_is_written() -> None:
     await handler.handle(request())
     assert reader.log[0] == f"read:{OVERLAY_ID}"
     # The set publishes its write; the audit row is the projection's, published from the table once the write committed.
-    assert reader.log[1:] == [f"publish:{LOADED_TOPIC}", f"publish:{AUDIT_TOPIC}"]
+    assert reader.log[1:] == [f"publish:{SET_TOPIC}", f"publish:{AUDIT_TOPIC}"]
 
 
 async def test_the_record_is_keyed_by_overlay_id_carries_the_new_value_and_marks_the_path() -> (
@@ -86,7 +86,7 @@ async def test_the_record_is_keyed_by_overlay_id_carries_the_new_value_and_marks
 ):
     handler, bus, _ = build()
     result = await handler.handle(request())
-    ((key, value),) = bus.on(LOADED_TOPIC)
+    ((key, value),) = bus.on(SET_TOPIC)
     assert key == OVERLAY_ID.encode()
     payload = json.loads(value)
     assert payload["operator_paths"] == [PATH]
@@ -119,7 +119,7 @@ async def test_paths_an_operator_set_before_stay_marked() -> None:
     earlier = "lanes/lane-b/mode"
     handler, bus, _ = build(live={OVERLAY_ID: live_record(operator_paths=(earlier,))})
     await handler.handle(request())
-    payload = json.loads(bus.on(LOADED_TOPIC)[0][1])
+    payload = json.loads(bus.on(SET_TOPIC)[0][1])
     assert payload["operator_paths"] == sorted([earlier, PATH])
 
 
@@ -129,7 +129,7 @@ async def test_the_previous_value_restores_through_the_same_command() -> None:
     # Restore: the same command, the value the first call read from the store before it wrote.
     handler_two, bus_two, _ = build()
     await handler_two.handle(request(first.previous_value, actor="restore"))
-    payload = json.loads(bus_two.on(LOADED_TOPIC)[0][1])
+    payload = json.loads(bus_two.on(SET_TOPIC)[0][1])
     assert payload["document"]["lanes"]["lane-a"]["lazy_start"] == OLD_LAZY_START
     assert payload["loaded_by"] == "restore"
 
@@ -137,10 +137,10 @@ async def test_the_previous_value_restores_through_the_same_command() -> None:
 def test_the_contract_publishes_the_write_and_the_projection_publishes_the_audit_row() -> (
     None
 ):
-    assert contract()["event_bus"]["publish_topics"] == [LOADED_TOPIC]
+    assert contract()["event_bus"]["publish_topics"] == [SET_TOPIC]
     # The command reads the reply on its own consumer, so no dispatcher subscription is declared for it.
     assert contract()["event_bus"]["subscribe_topics"] == []
     assert contract()["reply_read"]["topic"] == REPLY_TOPIC
     assert contract()["externally_consumed_topics"] == [AUDIT_TOPIC]
-    assert LOADED_TOPIC == "onex.evt.omnimarket.overlay-store-loaded.v1"
+    assert SET_TOPIC == "onex.cmd.omnimarket.overlay-store-write-requested.v1"
     assert AUDIT_TOPIC == "onex.evt.omnimarket.overlay-setting-set.v1"

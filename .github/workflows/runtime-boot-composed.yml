@@ -11,6 +11,7 @@ name: Composed Runtime Boot (OMN-21279)
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
   workflow_dispatch:
 
@@ -22,6 +23,7 @@ env:
 
 jobs:
   composed-runtime-boot:
+    if: ${{ !github.event.pull_request.draft }}
     name: composed-runtime-boot (omnimarket on infra)
 
     runs-on: ubuntu-latest
@@ -178,7 +180,12 @@ jobs:
             --build-arg INFRA_RUNTIME_IMAGE=omnibase-infra-local-runtime:latest \
             --build-arg PREBUILT_ACTIVE_RUNTIME_PACKAGES="$active" \
             --build-arg OMNIMARKET_VCS_REF=${{ github.sha }} \
+            --build-arg OMNIMARKET_SOURCE_DIRTY=false \
             -t omnibase-infra-local-omnimarket-runtime:latest market
+          # OMN-28096: the built image names this commit where the runtime readers look.
+          docker run --rm --entrypoint /app/.venv/bin/python omnibase-infra-local-omnimarket-runtime:latest \
+            -c "import json, sys; record = json.load(open('/app/build-provenance.json'))['per_repo_vcs_provenance']['siblings']['omnimarket']; print(record); sys.exit(record['vcs_ref'] != sys.argv[1] or record['vcs_dirty'] is not False)" \
+            "${{ github.sha }}"
 
       - name: Render the composed laptop bundle
         working-directory: infra

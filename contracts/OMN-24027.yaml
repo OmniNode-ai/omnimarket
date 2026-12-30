@@ -70,3 +70,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24027 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_branch_deploy_orchestrator tests/nodes/node_branch_deploy_command_effect tests/nodes/node_branch_deploy_probe_effect -q --no-cov -p no:randomly
+- id: dod-omn24027-slot-route
+  description: 'AC3: the slot route seams hold at the head: the orchestrator publishes the slot request and reads the slot result on the topics the slot effect declares, an omnimarket head is routed to the slot, a merged ref keeps the dev lane, and a head that is not an open org pull request is refused.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_branch_deploy_orchestrator/test_slot_route.py tests/nodes/node_branch_deploy_slot_effect -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24027-request-entry
+  description: 'AC3: the lane-side entry that publishes the branch deploy request holds at the head: its request is filled from the runtime row, only a deployed run naming the head exits 0, an unreadable row publishes nothing, and the lane principal grant is declared on the request and terminal topics.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_branch_deploy_orchestrator/test_request_entry.py -q -p no:randomly --no-cov
+    cwd: .
+delivers: [AC3]

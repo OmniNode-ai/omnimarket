@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27932"
+title: "omnimarket's check-release-identity hook rev is off the release bound"
+summary: >-
+  The check-release-identity hook of omnimarket's pre-commit configuration moves from
+  dev-20261128144606-8aae578540c3, 14 release tags behind omnibase_core, to dev-20261213081718-8dc4baccc994,
+  the tag the other repositories already use.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27932-release-identity-rev"
+    statement: >-
+      The check-release-identity hook rev in .pre-commit-config.yaml is at or past dev-20261213081718.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every omnibase_core hook rev in omnimarket and omnimemory .pre-commit-config.yaml is at the newest omnibase_core release revision a current repository already uses -- falsifier: grep of the rev lines in each .pre-commit-config.yaml against the omnibase_infra copy"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27932-release-identity-rev"
+    description: >-
+      The focused test reads the check-release-identity block of .pre-commit-config.yaml and holds that its rev is a
+      dev-merge tag stamped 20261213081718 or later. It fails at the merge base, where the rev is stamped 20261128144606.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_release_identity_hook_rev_omn27932.py -q --no-cov -p no:randomly"
+        cwd: "."

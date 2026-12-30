@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28184
+title: "The lab cluster's image store has a size limit that the upkeep unit holds"
+summary: The six-hourly Docker upkeep reads the size of the cluster's image store and removes the unused images once it is over the declared size. A package cache cap may name the git checkout folder of the newest package manager.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28184-store
+    statement: The cluster's image store does not grow until the host is refused for work.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the scheduled Docker upkeep removes the cluster's unused images when the store is over its declared size, and never an image that a container uses -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect -k cluster_image_store fails when a store over its size is left or one under it is pruned"
+  - id: req-omn28184-git
+    statement: No folder that a package cache grows in is without a limit.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a package cache cap may name the git checkout folder of the newest package manager -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k git_v2 fails when that folder is refused"
+evidence_requirements:
+  - kind: tests
+    description: The upkeep runs against the answer the cluster's tool gave on a full host; no host and no cluster is touched.
+    command: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_hygiene_effect tests/nodes/node_host_retention_effect -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28184-store
+    description: A store over its size is pruned of unused images, and one under it, a dry run and a host with no cluster are left alone.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_hygiene_effect -k cluster_image_store -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28184-git
+    description: A cap over the newest checkout folder is accepted and removes an old checkout with its marker.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -k git_v2 -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28184-integration-proof
+    description: The image store of the host named by CLUSTER_HOST is under the size after a run of the upkeep unit. It reads that host's cluster, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: ssh "$CLUSTER_HOST" sudo -n k3s crictl imagefsinfo | jq -e '[.status.imageFilesystems[].usedBytes.value | tonumber] | add < 60e9'
+        cwd: ${OMNI_HOME}/omnimarket

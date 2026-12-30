@@ -196,7 +196,6 @@
           "type": "array"
         },
         "installer_timeout_s": {
-          "default": 1800,
           "minimum": 1,
           "title": "Installer Timeout S",
           "type": "integer"
@@ -241,7 +240,8 @@
         "name",
         "installed",
         "source",
-        "installer"
+        "installer",
+        "installer_timeout_s"
       ],
       "title": "ModelDaemonDeclaration",
       "type": "object"

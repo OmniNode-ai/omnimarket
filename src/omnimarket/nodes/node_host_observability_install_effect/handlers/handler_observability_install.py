@@ -17,7 +17,9 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -27,6 +29,20 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.models.overlay_keys.model_overlay_documents import ModelLabHostsTable
+from omnimarket.nodes.node_host_observability_install_effect.handlers.io_stall import (
+    Deliver,
+    SettingsReader,
+    load_stall_settings,
+    no_delivery,
+    run_io_stall,
+)
+from omnimarket.nodes.node_host_observability_install_effect.handlers.publish_readback import (
+    ProtocolReadbackPublisher,
+    open_publisher,
+    readback_event,
+    readback_publish_default,
+    readback_topic,
+)
 from omnimarket.nodes.node_host_observability_install_effect.handlers.render_observability import (
     PROCESS_CPU,
     PROMETHEUS_CONFIG,
@@ -88,7 +104,15 @@ class HandlerObservabilityInstall:
         hosts: HostsReader = read_hosts,
         python: str = sys.executable,
         environ: Mapping[str, str] | None = None,
+        publisher: ProtocolReadbackPublisher | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        stall_settings: SettingsReader = load_stall_settings,
+        deliver: Deliver = no_delivery,
     ) -> None:
+        self.stall_settings = stall_settings
+        self.deliver = deliver
+        self.publisher = publisher
+        self.clock = clock
         self.run = run
         self.get = get
         self.hosts = hosts
@@ -122,7 +146,11 @@ class HandlerObservabilityInstall:
             )
         uncovered = tuple(name for name in names if name not in overlay.targets)
         if request.mode == "readback":
-            return self._readback(overlay, names, uncovered, tuple(collaborator))
+            result = self._readback(
+                overlay, names, uncovered, tuple(collaborator), request.publish
+            )
+            # The scheduled readback publishes; it alone raises alarms, so a readback by hand stays read-only.
+            return self._io_stall(overlay, names, result) if request.publish else result
         units = units_for_host(overlay, request.host_name)
         if not units:
             return ModelObservabilityInstallResult(
@@ -335,6 +363,7 @@ class HandlerObservabilityInstall:
         names: list[str],
         uncovered: tuple[str, ...],
         excluded: tuple[str, ...] = (),
+        publish: bool = False,
     ) -> ModelObservabilityInstallResult:
         prom = overlay.prometheus
         base = f"http://{prom.address}:{prom.port}/api/v1/query"
@@ -344,6 +373,9 @@ class HandlerObservabilityInstall:
             age = self._series(
                 base, f"time() - last_over_time(node_time_seconds[{window}])"
             )
+            failed = self._series(
+                base, 'sum by (host)(node_systemd_unit_state{state="failed"})'
+            )
         except (OSError, ValueError, KeyError) as exc:
             return ModelObservabilityInstallResult(
                 exit_code=3,
@@ -351,29 +383,101 @@ class HandlerObservabilityInstall:
                 uncovered_hosts=uncovered,
             )
         lines: list[str] = []
+        readings: list[dict[str, Any]] = []
         good = 0
         for name in names:
             if name in uncovered:
                 lines.append(f"NO TARGET {name}")
+                readings.append(
+                    {"host": name, "state": "NO TARGET", "up": None, "age_s": None}
+                )
                 continue
             is_up, seconds = up.get(name), age.get(name)
             if is_up != 1.0 or seconds is None:
                 lines.append(f"DOWN {name} up={is_up} age={seconds}")
+                state = "DOWN"
             elif seconds > overlay.max_reading_age_seconds:
                 lines.append(f"STALE {name} age={seconds:.0f}s")
+                state = "STALE"
             else:
                 good += 1
                 lines.append(f"READ {name} up=1 age={seconds:.0f}s")
+                state = "READ"
+            readings.append(
+                {"host": name, "state": state, "up": is_up, "age_s": seconds}
+            )
         lines += [f"EXCLUDED {name} (a collaborator's machine)" for name in excluded]
         lines += self._top_processes(overlay, base, names)
         lines.append(
             f"COVERED {good} of {len(names)} lab_hosts rows "
             f"(reading at most {overlay.max_reading_age_seconds} s old)"
         )
+        exit_code = 0 if good == len(names) else 1
+        if publish:
+            try:
+                publisher = self.publisher or open_publisher(
+                    overlay.publish or readback_publish_default(), self.environ
+                )
+                publisher.publish(
+                    readback_topic(),
+                    overlay.observer_host,
+                    readback_event(
+                        observer=overlay.observer_host,
+                        max_age_s=overlay.max_reading_age_seconds,
+                        hosts=readings,
+                        failed_services={h: v for h, v in failed.items() if v > 0},
+                        now=self.clock(),
+                    ),
+                )
+            except Exception as exc:
+                return ModelObservabilityInstallResult(
+                    exit_code=3,
+                    stdout="\n".join(lines) + "\n",
+                    stderr=f"INDETERMINATE: the readback was not published ({type(exc).__name__}: {exc})\n",
+                    uncovered_hosts=uncovered,
+                )
+            lines.append(f"PUBLISHED {readback_topic()}")
         return ModelObservabilityInstallResult(
-            exit_code=0 if good == len(names) else 1,
+            exit_code=exit_code,
             stdout="\n".join(lines) + "\n",
             uncovered_hosts=uncovered,
+        )
+
+    def _io_stall(
+        self,
+        overlay: ModelObservabilityOverlay,
+        names: list[str],
+        readback: ModelObservabilityInstallResult,
+    ) -> ModelObservabilityInstallResult:
+        """Add the disk full stall alarm to a readback; a delivery that fails makes the run fail."""
+        prom = overlay.prometheus
+        # A launchd host is a Mac: its kernel reports no IO stall, so there is nothing to judge there.
+        hosts = [
+            name
+            for name in names
+            if name in overlay.targets and overlay.targets[name].exporter != "launchd"
+        ]
+        report = run_io_stall(
+            hosts,
+            query_url=f"http://{prom.address}:{prom.port}/api/v1/query",
+            job=prom.job_name,
+            scrape_interval_seconds=prom.scrape_interval_seconds,
+            max_age_seconds=overlay.max_reading_age_seconds,
+            get=self.get,
+            now=self.clock().timestamp(),
+            environ=self.environ,
+            read_settings=self.stall_settings,
+            deliver=self.deliver,
+        )
+        failed = "".join(
+            f"IO STALL delivery failed: {item}\n" for item in report.failures
+        )
+        return readback.model_copy(
+            update={
+                "exit_code": 3 if report.failures else readback.exit_code,
+                "stdout": readback.stdout + "".join(f"{x}\n" for x in report.lines),
+                "stderr": readback.stderr + failed,
+            }
         )
 
     def _top_processes(

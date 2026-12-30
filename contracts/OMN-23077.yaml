@@ -41,3 +41,13 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23077 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_reading_writer_effect/test_landing_row.py -q --no-cov'
         cwd: .
+  - id: dod-omn23077-projection-stale-reason-newest-stamp
+    description: >-
+      The projection landing source sets newest_at on its snapshot, so a stale piece 9 reason names the newest observed stamp. The new test fails at the merge base (newest_at is None) and passes on this head.
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_reading_writer_effect/test_landing_projection_source.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket

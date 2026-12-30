@@ -15,6 +15,7 @@ import os
 import types
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ import pytest
 from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
+    ModelOverlayStoreRecord,
     ModelOverlayStoreWrite,
 )
 from tests.test_overlay_store_real_postgres import (
@@ -32,11 +34,17 @@ from tests.test_overlay_store_real_postgres import (
     _dsn,
 )
 from tests.unit.nodes.node_projection_overlay_store.support import (
+    LOADED_AT,
     OVERLAY_ID,
     PATH_LANE,
     PATH_OWNER,
+    REPLY_TOPIC,
+    SNAPSHOT_TOPIC,
     default_load,
     set_write,
+)
+from tests.unit.nodes.node_projection_overlay_store.test_sets_pass_loads_omn24028 import (
+    Queue,
 )
 
 pytestmark = pytest.mark.integration
@@ -243,3 +251,52 @@ async def test_the_projection_writes_the_committed_set_to_the_settings_store(
         assert held is not None
         assert (held["revision"], held["document"]["owner"]) == (2, "owner-b")
         assert held["heartbeat_at"] == NOW.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_a_set_passes_the_loads_ahead_of_it_and_repeats_write_no_row() -> None:
+    """OMN-24028: the writer's rules over the real table: its times, its revisions and its write ids."""
+    async with _store() as (store, pool):
+        queue = Queue(default_load(), store=store)
+        await queue.step()
+        for minutes in (2, 4, 6):
+            queue.add(default_load(loaded_at=LOADED_AT + timedelta(minutes=minutes)))
+        queue.add(set_write(write_id="w-1", based_on_revision=1))
+        await queue.step()
+        (reply,) = queue.on(REPLY_TOPIC)
+        assert (reply["outcome"], reply["revision"]) == ("committed", 2)
+        published = len(queue.on(SNAPSHOT_TOPIC))
+        await queue.step()
+        await queue.step()
+        assert len(queue.on(SNAPSHOT_TOPIC)) == published
+        await queue.step()
+        assert queue.on(REPLY_TOPIC)[-1]["replayed"] is True
+        assert await _count(pool, "overlay_store_write", "write_id = 'w-1'") == 1
+        assert await _count(pool, "overlay_store") == 2
+        # The dropped repeats left the first record's time as it was: the table was not written for them.
+        first = await pool.fetchval(
+            "SELECT last_loaded_at FROM omninode_internal.overlay_store WHERE revision = 1"
+        )
+        assert first == LOADED_AT
+
+
+@pytest.mark.asyncio
+async def test_a_record_held_ahead_is_adopted_and_a_set_builds_on_its_revision() -> (
+    None
+):
+    """OMN-28013: the settings store held revision 2 before this table held anything."""
+    async with _store() as (store, pool):
+        held = ModelOverlayStoreRecord.model_validate({**default_load(), "revision": 2})
+        assert await store.adopt_version(held)
+        assert not await store.adopt_version(held)
+        current = await store.read_current(OVERLAY_ID)
+        assert current is not None
+        assert (current["revision"], current["digest"]) == (2, held.digest)
+
+        stale = await store.apply_write(_write(based_on_revision=1, write_id="w-old"))
+        reply = await store.apply_write(_write(based_on_revision=2))
+        assert stale.outcome is EnumOverlayWriteOutcome.CONFLICT
+        assert (reply.outcome, reply.revision) == (EnumOverlayWriteOutcome.COMMITTED, 3)
+        assert await _count(pool, "overlay_store_audit") == 1
+        # The table is ahead now, so the older record is not taken back.
+        assert not await store.adopt_version(held)

@@ -9,6 +9,10 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
+from omnimarket.models.lab_alarm_delivery import (
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
 
 
 class ProtocolAlarmChannel(Protocol):
@@ -42,6 +46,16 @@ class ProtocolAlarmLedgerReader(Protocol):
         ...
 
 
+class FiveWhysStartError(Exception):
+    """The five whys lane could not be started; the message names why."""
+
+
+class ProtocolFiveWhysStarter(Protocol):
+    def start(self, *, lane: str, ticket: str, brief: str) -> None:
+        """Start one lane on the brief; raises FiveWhysStartError."""
+        ...
+
+
 class ProtocolDeliveryStateStore(Protocol):
     def load(self) -> dict[str, Any]:
         """The episode state (``active``, ``ledger_last_row``, ``ledger_pending``), empty when there is none."""
@@ -50,11 +64,37 @@ class ProtocolDeliveryStateStore(Protocol):
     def save(self, state: Mapping[str, Any]) -> None: ...
 
 
+class ProtocolDeliveryProbeBus(Protocol):
+    """The delivery's command and completed topics, as a caller of the running member sees them."""
+
+    async def request(
+        self, request: ModelLabAlarmDeliveryRequest, *, timeout_s: float
+    ) -> ModelLabAlarmDeliveryResult | None:
+        """Publish the request and return its completed result, or None when none came in time."""
+        ...
+
+    async def publish(self, request: ModelLabAlarmDeliveryRequest) -> None:
+        """Publish a request without waiting for its result."""
+        ...
+
+
+class ProtocolProbePost(Protocol):
+    """The probe's own test post in the channel, addressed by the message reference."""
+
+    def exists(self, message_ts: str) -> bool | None:
+        """Whether the channel returns the message; None when it could not be read."""
+        ...
+
+
 __all__ = [
+    "FiveWhysStartError",
     "LedgerAppendError",
     "LedgerReadError",
     "ProtocolAlarmChannel",
     "ProtocolAlarmLedger",
     "ProtocolAlarmLedgerReader",
+    "ProtocolDeliveryProbeBus",
     "ProtocolDeliveryStateStore",
+    "ProtocolFiveWhysStarter",
+    "ProtocolProbePost",
 ]

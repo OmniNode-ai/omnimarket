@@ -129,3 +129,12 @@ def test_a_checkout_without_the_snapshot_entry_file_is_refused(tmp_path: Path) -
         )
     )
     assert result.status == "failure"
+
+
+def test_the_unit_is_not_clamped_to_the_background_class_the_run_limit_counts_the_imports() -> (
+    None
+):
+    # OMN-23664: under the Background clamp the module import alone took 33 to 35 s on a loaded Mac against the 50 s run limit.
+    unit = load_units()[UNIT]
+    assert unit["process_type"] == "Standard"
+    assert unit["run_timeout_s"] == 50

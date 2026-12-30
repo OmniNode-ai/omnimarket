@@ -25,21 +25,7 @@ prior = json.load(open(S / prior_name))
 rows = list(csv.reader(open(S / "candidates_meta.tsv"), delimiter="\t"))
 cands, dropped = [], Counter()
 for r in rows:
-    (
-        cid,
-        ai,
-        tenant,
-        tc,
-        outcome,
-        deleg,
-        model,
-        tok,
-        ticket,
-        created,
-        pch,
-        rch,
-        phash,
-    ) = r
+    cid, ai, tenant, tc, outcome, _, model, tok, ticket, _, _, _, _ = r
     if ticket == "OMN-20032" and cid not in gen_ids:
         dropped["ticket-tagged-not-in-generation-log"] += 1
         continue
@@ -81,8 +67,19 @@ req = ModelDelegationEvalSampleRequest.model_validate(
         imported_keys=[i["key"] for i in prior["items"]],
     )
 )
-m = HandlerDelegationEvalSample().handle(req)
-(S / out_name).write_text(m.model_dump_json(indent=1))
+
+
+def write_manifest(
+    sampler: HandlerDelegationEvalSample,
+    request: ModelDelegationEvalSampleRequest,
+    destination: Path,
+):
+    manifest = sampler.handle(request)
+    destination.write_text(manifest.model_dump_json(indent=1))
+    return manifest
+
+
+m = write_manifest(HandlerDelegationEvalSample(), req, S / out_name)
 print(
     "manifest",
     m.manifest_id,

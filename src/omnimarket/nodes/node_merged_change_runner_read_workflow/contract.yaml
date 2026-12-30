@@ -36,6 +36,10 @@ dependencies:
     dependency_type: internal
     description: "publishes the integration projection through its declared CLI."
     required: true
+  - name: omnimarket.nodes.node_floor_projection_read_effect
+    dependency_type: internal
+    description: "reads the integration projection's newest reading of each change for the backlog slice."
+    required: true
   - name: omnimarket.nodes.node_lab_alarm_deliver_effect
     dependency_type: internal
     description: "delivers ready-edge idle and recovery notices."
@@ -52,6 +56,14 @@ handler_routing:
       handler:
         name: HandlerRunnerReadReadyEdgeRoute
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge
+    - operation: derive_line
+      handler:
+        name: HandlerDerivedLine
+        module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_derived_line
+    - operation: backlog_slice
+      handler:
+        name: HandlerBacklogSlice
+        module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_backlog_slice
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -98,6 +110,18 @@ runner_read:
     host_reads_overlay_id: runtime_host_reads
     host_reads_file_env: RUNTIME_HOST_READS_OVERLAY_PATH
     alarm_state_relpath: .onex_state/merged-change-runner-read/alarm-state.json
+  # Each windowed read also takes this many of the oldest merges at or before the previous build that no reading
+  # shows running; the node timeout bounds one read, so the slice is sized to finish inside it.
+  backlog_slice: 50
+  backlog:
+    projection_id: integration
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.floor-integration.v1
+    overlay_id: node_floor_projection_read_effect
+    overlay_file_env: ONEX_FLOOR_PROJECTION_OVERLAY
+    group_prefix: node_floor_projection_read_effect.integration_backlog
+    running_state: running
+    unread_cause: no reader declared for this repository
   line_concurrency: 8
   step_timeout_seconds: 180
   step_max_attempts: 3
@@ -105,6 +129,7 @@ runner_read:
   steps:
     lines: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "lines"]
     read_line: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect"]
+    run_record: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect", "--run-record"]
     publish: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "publish"]
   runners_overlay:
     overlay_id: merged_change_runners
@@ -112,6 +137,19 @@ runner_read:
   publish_module: omnimarket.nodes.node_integration_reading_publish_effect
   publish_timeout_seconds: 120
   home_env: OMNI_HOME
+  # A change with no overlay row reads a line derived from the node contracts its merge touched in the registry clone.
+  derived_lines:
+    repo: omnimarket
+    ref: origin/dev
+    nodes_dir: src/omnimarket/nodes
+    contract_file: contract.yaml
+    tick_topic_mark: runtime-tick
+    # Result topics many scheduled nodes publish on: an event there reads a node as run only when it names that node.
+    shared_result_topics:
+      - onex.evt.omnimarket.schedule-run.v1
+    hotload_overlay_id: runtime_contract_hotload
+    hotload_file_env: RUNTIME_CONTRACT_HOTLOAD_OVERLAY_PATH
+    hotload_lane: dev
   # The run record of every full read, under the registry home: one JSON line per read.
   run_record_relpath: .onex_state/merged-change-runner-read/runs.jsonl
   origin_template: "node_merged_change_runner_read_workflow:{host}:{run_id}"
@@ -127,6 +165,7 @@ runner_read:
     # The reader's missing step (node_merged_change_reading_compute's requirements) -> the projection's state and gap.
     missing_steps:
       no_declared_runner: {state: not_running, gap_class: needs_reader}
+      needs_trigger: {state: not_running, gap_class: needs_reader}
       not_in_build: {state: not_running, gap_class: runtime_behind}
       node_not_loaded: {state: not_running, gap_class: needs_registration}
       no_trigger_subscription: {state: not_running, gap_class: needs_registration}

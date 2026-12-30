@@ -45,8 +45,8 @@ _CLEAR_HOW = "onex models only --clear removes it"
 def only_models(rule: str | None, clear: bool) -> None:
     """Limit delegation to local models only, or to free models only.
 
-    With RULE ``local``, every delegation on this machine skips a model that is
-    not one you run (a Local Model, added by URL). With ``free``, it skips a
+    With RULE local, every delegation on this machine skips a model that is
+    not one you run (a Local Model, added by URL). With free, it skips a
     model the provider catalogue does not declare free; local models count as
     free. Each skip is recorded with its reason and no attempt is made on it. When
     the rule leaves no model, the delegation is refused before any provider call.
@@ -65,9 +65,10 @@ def only_models(rule: str | None, clear: bool) -> None:
         )
     chosen = cast(Literal["local", "free"], rule.lower())
     handler.handle(ModelModelSetupRequest(operation="set_only", only=chosen))
+    cloud = " OmniNode Cloud gets no task either." if chosen == "local" else ""
     click.echo(
         f"Delegation now uses {model_scope_text(chosen)}; any other model is "
-        f"skipped. {_CLEAR_HOW}."
+        f"skipped.{cloud} {_CLEAR_HOW}."
     )
 
 

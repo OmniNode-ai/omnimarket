@@ -50,6 +50,9 @@ _ROUTED_TOPICS = [
     # OMN-19996: the delegate-skill terminals that move a key's last-used time.
     "onex.evt.omnimarket.delegate-skill-completed.v1",
     "onex.evt.omnimarket.delegate-skill-failed.v1",
+    # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
+    "onex.evt.omnibase-infra.delegation-completed.v1",
+    "onex.evt.omnibase-infra.delegation-failed.v1",
 ]
 
 _PUBLISHER = "omnimarket.projection.credential_publisher"

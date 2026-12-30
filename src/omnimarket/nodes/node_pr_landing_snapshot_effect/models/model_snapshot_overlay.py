@@ -127,9 +127,27 @@ class ModelSnapshotOverlay(BaseModel):
             "refused publish."
         ),
     )
+    pass_limit_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "How long one pass may run, counted from the start of the program (OMN-28101). A pass over it ends "
+            "cycle_deadline_exceeded. Absent, the pass arms no limit of its own. The limit of whatever "
+            "runs the program is only the outer bound for a run that never starts, so it sits above this plus the "
+            "time a late start takes."
+        ),
+    )
     read_liveness: bool = Field(
         default=False,
         description="Read open PR heads using the declared liveness-reader overlay before recording the snapshot.",
+    )
+    merged_tree_clone_root: str | None = Field(
+        default=None,
+        description=(
+            "OMN-27385: the directory holding one clone per repository (<root>/<repo>). When set, each open PR's "
+            "merged-tree fact is read from its clone (five local git calls, no network) and the policy expects it, so "
+            "a PR sharing an area with what merged since it branched is held until its merged tree passes."
+        ),
     )
     controller_facts_path: str | None = Field(
         default=None,
@@ -175,6 +193,21 @@ class ModelSnapshotOverlay(BaseModel):
         ),
     )
 
+    controller_tick_open_wait_seconds: int | None = Field(
+        default=75,
+        ge=1,
+        description=(
+            "Cutover only: how long a pass that finds the controller's tick open (its facts written, its tick-log row "
+            "not yet) reads again before it ends controller_tick_open (OMN-28101). An overlay that names none waits 75 s. Measured on "
+            "the lab host: the controller's facts file preceded the tick-log row by 33 s and by 53 s in two ticks "
+            "watched, so the default is 75 s, inside the 110 s the lab Job is allowed. Needs the poll interval."
+        ),
+    )
+    controller_tick_open_poll_seconds: int | None = Field(
+        default=5,
+        ge=1,
+        description="Cutover only: seconds between reads while waiting out an open controller tick (OMN-28101).",
+    )
     controller_sidecar_path: str | None = Field(
         default=None,
         description=(
@@ -213,6 +246,16 @@ class ModelSnapshotOverlay(BaseModel):
                 )
             if self.bus_lane and not self.workspace_root:
                 raise ValueError("bus_lane needs workspace_root")
+        return self
+
+    @model_validator(mode="after")
+    def _tick_open_wait_needs_its_poll(self) -> ModelSnapshotOverlay:
+        if bool(self.controller_tick_open_wait_seconds) != bool(
+            self.controller_tick_open_poll_seconds
+        ):
+            raise ValueError(
+                "controller_tick_open_wait_seconds and controller_tick_open_poll_seconds come together"
+            )
         return self
 
     @model_validator(mode="after")

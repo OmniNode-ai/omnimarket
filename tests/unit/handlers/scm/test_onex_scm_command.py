@@ -27,9 +27,13 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 from omnibase_infra.errors import InfraConnectionError
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, SecretStr, create_model
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.handlers.scm import scm_cli
 from omnimarket.handlers.scm.handler_scm_dispatch import (
     SCM_REFUSED_VERBS,
@@ -579,7 +583,16 @@ _WRITE_ARGS: dict[str, list[str]] = {
     "runner-list": [REPO],
     "runner-remove": [REPO, "--runner", "example-runner-1"],
     "runner-group-get": [REPO, "--group-id", "7"],
+    "runner-group-member-add": [
+        REPO,
+        "--group-id",
+        "7",
+        "--runner",
+        "example-runner-1",
+    ],
+    "runner-group-member-list": [REPO, "--group-id", "7"],
     "org-secret-set": [REPO, "--secret", "KAFKA_SASL_USERNAME"],
+    "repo-secret-set": [REPO, "--secret", "KAFKA_SASL_USERNAME"],
 }
 
 
@@ -735,6 +748,68 @@ def test_write_verb_publishes_typed_command_and_returns_terminal(
     assert answer["result"]["operation"] == spec.operation
 
 
+_PR_OPENED = f"PR-OPENED {REPO}#77 https://github.com/{REPO}/pull/77"
+
+
+def test_pr_create_pr_opened_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.strip().splitlines()[-1] == _PR_OPENED
+
+
+def test_pr_create_pr_opened_line_is_printed_for_a_replayed_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ReplayBus(FakeBus):
+        def _respond(
+            self, topic: str, payload: dict[str, Any]
+        ) -> tuple[str, dict[str, Any]]:
+            terminal_topic, answer = super()._respond(topic, payload)
+            return terminal_topic, {**answer, "replayed": True}
+
+    _install(monkeypatch, ReplayBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert _answer(result)["result"]["replayed"] is True
+    assert result.stderr.strip().splitlines()[-1] == _PR_OPENED
+
+
+def test_pr_create_pr_opened_line_is_absent_for_a_failed_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, FakeBus(fail_writes=True))
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == scm_cli.EXIT_FAILED, result.output
+    assert "PR-OPENED" not in result.output
+
+
+def test_pr_create_pr_opened_line_is_absent_for_other_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-comment", *_WRITE_ARGS["pr-comment"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert "PR-OPENED" not in result.output
+
+
+def test_pr_create_pr_opened_survives_trim(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    stdout_lines = result.stdout.strip().splitlines()
+    assert len(stdout_lines) == 1
+    assert json.loads(stdout_lines[0])["result"]["pr_number"] == 77
+    # `2>&1 | tail -5 | cut -c1-300`
+    trimmed = [line[:300] for line in result.output.splitlines()[-5:]]
+    assert trimmed[-1] == _PR_OPENED
+
+
 # The request fields the runtime deployed before check_run_create accepts
 # (node_github_repo_write_effect contract 1.2.0). Its request model forbids
 # extra inputs, so a write envelope that names any other field is refused with
@@ -797,7 +872,10 @@ def _contract_1_2_0_request() -> type[BaseModel]:
             "runner-list",
             "runner-remove",
             "runner-group-get",
+            "runner-group-member-add",
+            "runner-group-member-list",
             "org-secret-set",
+            "repo-secret-set",
         }
     ),
 )
@@ -2212,10 +2290,12 @@ def test_pr_threads_uses_the_gateway_handler_and_returns_threads(
 
     transport = _transport(_pages())
 
-    async def token() -> str:
-        return "recorded-transport-token"
+    async def token(_operation: str, _repo: str) -> GithubCredential:
+        return GithubCredential(
+            SecretStr("recorded-transport-token"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     result = CliRunner().invoke(
         scm_cli.scm_group,
@@ -2246,10 +2326,10 @@ def test_gateway_boundary_failure_is_reported_as_failed(
         handler_github_repo_gateway as gateway,
     )
 
-    async def token() -> str:
+    async def token(_operation: str, _repo: str) -> GithubCredential:
         raise RuntimeError("credential unavailable")
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     result = CliRunner().invoke(
         scm_cli.scm_group,
         [
@@ -2311,3 +2391,45 @@ def test_org_secret_set_refuses_a_missing_secret_name(
     missing = _run(["org-secret-set", REPO, "--lane", "lane-x"])
     assert missing.exit_code != 0
     assert bus.published == []
+
+
+def test_repo_secret_set_names_the_repository_and_never_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bus = FakeBus()
+    _install(monkeypatch, bus)
+    result = _run(
+        ["repo-secret-set", *_WRITE_ARGS["repo-secret-set"], "--lane", "lane-x"]
+    )
+    assert result.exit_code == 0, result.output
+    payload = bus.published[0][1]["payload"]
+    assert payload["operation"] == "repo_secret_set"
+    assert payload["repo"] == REPO
+    assert payload["secret_name"] == "KAFKA_SASL_USERNAME"
+    assert not {"value", "encrypted_value", "secret_value"} & set(payload)
+    sent = ModelRepoWriteRequest.model_validate(payload)
+    assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+
+
+@pytest.mark.parametrize(
+    ("flags", "dry_run"), [([], False), (["--dry-run"], True)], ids=["write", "dry"]
+)
+def test_repo_secret_set_dry_run_flag_reaches_the_request(
+    monkeypatch: pytest.MonkeyPatch, flags: list[str], dry_run: bool
+) -> None:
+    bus = FakeBus()
+    _install(monkeypatch, bus)
+    result = _run(
+        [
+            "repo-secret-set",
+            *_WRITE_ARGS["repo-secret-set"],
+            "--lane",
+            "lane-x",
+            *flags,
+        ]
+    )
+    assert result.exit_code == 0, result.output
+    assert len(bus.published) == 1
+    sent = ModelRepoWriteRequest.model_validate(bus.published[0][1]["payload"])
+    assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+    assert sent.dry_run is dry_run

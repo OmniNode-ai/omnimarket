@@ -62,6 +62,9 @@ class _Tracker:
     def __init__(self) -> None:
         self.writes = 0
 
+    async def get_issue(self, issue_id: str) -> SimpleNamespace:
+        return SimpleNamespace(identifier=issue_id, description="", assignee="")
+
     async def add_comment(self, issue_id: str, body: str) -> SimpleNamespace:
         self.writes += 1
         return SimpleNamespace(id="comment-1")

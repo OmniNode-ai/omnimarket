@@ -22,7 +22,7 @@ class ModelHookRefusalRowRequest(BaseModel):
         default=None,
         description="Producer-declared stable reason code, when available; never the prose reason.",
     )
-    detail: str = Field(default="", description="The refusal's first line.")
+    detail: str = Field(default="", description="The refusal text, whole.")
     lane: str = Field(
         default="", description="The resolved lane; empty when unresolved."
     )

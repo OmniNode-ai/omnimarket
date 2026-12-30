@@ -31,6 +31,8 @@ pytestmark = pytest.mark.unit
 
 _GPU = "http://198.51.100.10:8112/v1/chat/completions"
 _RUNG = "local-heavy-reasoning"
+# OMN-21344: a summarization request is served first by the fast local rung.
+_ROUTED = "local-coder"
 
 
 def _reset() -> None:
@@ -100,14 +102,14 @@ def test_a_store_change_of_local_endpoints_routes_without_a_restart(
     overlay: Path,
 ) -> None:
     before = routing.delta(_request())
-    assert before.selected_backend_ref == _RUNG
+    assert before.selected_backend_ref == _ROUTED
     assert before.selected_model == "Inkling-2-Mini"
 
     # The settings root takes the store's new value; nothing restarts and no cache is cleared by hand.
     _write(overlay, "Qwen4-35B-A3B")
 
     after = routing.delta(_request())
-    assert after.selected_backend_ref == _RUNG
+    assert after.selected_backend_ref == _ROUTED
     assert after.selected_model == "Qwen4-35B-A3B"
 
 

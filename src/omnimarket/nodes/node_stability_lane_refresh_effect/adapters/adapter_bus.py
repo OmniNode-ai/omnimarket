@@ -14,7 +14,10 @@ address, port, group or timeout: every one comes from the overlay.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +105,77 @@ class BusEventPublisher:
             )
 
 
+class BusAnswerWaiter:
+    """Waits a bounded time for the typed answers carrying one correlation id on the answer topics."""
+
+    def __init__(self, serve: ModelStabilityServeOverlay) -> None:
+        self._serve = serve
+
+    def wait(
+        self, topics: Sequence[str], correlation_id: str, timeout_seconds: float
+    ) -> list[tuple[str, dict[str, object]]]:
+        return asyncio.run(self._wait(topics, correlation_id, timeout_seconds))
+
+    async def _wait(
+        self, topics: Sequence[str], correlation_id: str, timeout_seconds: float
+    ) -> list[tuple[str, dict[str, object]]]:
+        from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
+
+        serve = self._serve
+        root = Path(os.path.expanduser(os.path.expandvars(serve.workspace_root)))
+        answers: list[tuple[str, dict[str, object]]] = []
+        terminal = asyncio.Event()
+        # The last topic of each answer chain is a terminal one; pin-accepted alone keeps waiting.
+        terminal_topics = {apply_topic_namespace(topic) for topic in topics[1:]}
+
+        def collector(topic: str) -> Any:
+            async def collect(message: Any) -> None:
+                try:
+                    body = json.loads(bytes(message.value).decode())
+                except ValueError:
+                    return
+                if not isinstance(body, dict):
+                    return
+                if body.get("correlation_id") != correlation_id:
+                    return
+                answers.append((topic, body))
+                if apply_topic_namespace(topic) in terminal_topics:
+                    terminal.set()
+
+            return collect
+
+        async with open_lane_bus(
+            bus="kafka", lane=serve.bus_lane, kafka_bootstrap=None, root=root
+        ) as bus:
+            handles = []
+            try:
+                for topic in topics:
+                    handles.append(
+                        await asyncio.wait_for(
+                            bus.subscribe(
+                                apply_topic_namespace(topic),
+                                on_message=collector(topic),
+                                group_id=f"{serve.consumer_group}-request",
+                                auto_offset_reset="earliest",
+                            ),
+                            serve.join_timeout_s,
+                        )
+                    )
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(terminal.wait(), timeout_seconds)
+            except TimeoutError:
+                raise StabilityServeJoinTimeoutError(
+                    f"the consumer group {serve.consumer_group}-request did not join "
+                    f"within {serve.join_timeout_s} s"
+                ) from None
+            finally:
+                for handle in handles:
+                    await handle.stop()
+        return answers
+
+
 __all__ = [
+    "BusAnswerWaiter",
     "BusEventPublisher",
     "BusRequestReader",
     "StabilityServeJoinTimeoutError",

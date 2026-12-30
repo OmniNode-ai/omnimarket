@@ -1,0 +1,6 @@
+2026-12-19T00:26:50Z | CLAIM | lane=q-ticksrot-2215kr | ticket=OMN-27917 | actor=script:onex-remote-lane | parent=orchestrator-31d9-swarm
+2026-12-19T01:36:04Z | TERMINAL | lane=q-ticksrot-2215kr | ticket=OMN-27917 | outcome=handed-off
+2026-12-19T03:34:55Z | CLAIM | lane=hookpin-0540 | ticket=OMN-27932 | actor=claude:sonnet:workflow-lane | parent=orchestrator-31d9-swarm
+2026-12-19T05:25:01Z | CLAIM | lane=q-gptemporalsubset-0735c | ticket=OMN-27939 | actor=script:onex-remote-lane | parent=orchestrator-31d9-swarm
+2026-12-19T05:56:35Z | TERMINAL | lane=q-gptemporalsubset-0735c | ticket=OMN-27939 | actor=claude:sonnet:remote-lane | closes-CLAIM=2026-12-19T05:25:01Z | outcome=blocked | parent=orchestrator-31d9-swarm
+2026-12-19T06:22:10Z | TERMINAL | lane=hookpin-0540 | ticket=OMN-27932 | actor=claude:sonnet:workflow-lane | closes-CLAIM=2026-12-19T03:34:55Z | outcome=done | parent=orchestrator-31d9-swarm

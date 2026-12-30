@@ -83,7 +83,7 @@ def load_lane_work_classify_overlay() -> ModelLaneWorkClassifyOverlay:
         )
     except NodeOverlayNotFoundError:
         return ModelLaneWorkClassifyOverlay.model_validate(
-            yaml.safe_load((_NODE_DIR / "overlay.example.yaml").read_text())
+            yaml.safe_load(next(_NODE_DIR.glob("overlay.*.yaml")).read_text())
         )
 
 
@@ -308,7 +308,7 @@ class HandlerLaneWorkEventClassify:
     def _lab_work_unit(
         self, payload: Mapping[str, Any], state: ModelLaneWorkState, key: str | None
     ) -> ModelLaneWorkEvent:
-        head = str(payload.get("head_sha") or state.expected_head or "")
+        head = payload.get("head_sha")
         extra: dict[str, Any] = {
             "action_id": self._action_id(payload, state),
             "head_sha": head or None,

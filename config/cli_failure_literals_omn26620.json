@@ -1,18 +1,28 @@
 {
- "src/omnimarket/cli/cli_cloud.py": [],
+ "src/omnimarket/cli/cli_cloud.py": [
+  "'--api-key-stdin is required; the key is never taken from argv.'",
+  "'no API key on stdin. Pipe it, e.g.: printf \\'%s\\' \"$ONXK\" | onex cloud login ... --api-key-stdin'",
+  "'onex cannot tell which gateway this key belongs to; pass --base-url.'",
+  "f'--max-poll-interval ({max_poll_interval:g}s) is below --poll-interval ({poll_interval:g}s). The cadence backs OFF from the first toward the second, so a ceiling under the floor describes no schedule.'",
+  "f'no API key file at {path}.'",
+  "f'submitted delegation {workflow_id}'",
+  "f'this machine holds a client-credential pair, not the dashboard API key this command presents. {_CLOUD_LOGIN_REMEDIATION}'",
+  "f'{path} is mode {mode:04o}; it must be 0600 (owner-only). Fix with: chmod 600 {path}'"
+ ],
  "src/omnimarket/cli/cli_local.py": [
   "'--overlay configures foreground serving; omit it for lifecycle commands.'",
   "'this install has never minted a tenant identity. Run `onex local init` once. No identity will be invented for it.'"
  ],
  "src/omnimarket/cli/cli_metering.py": [
   "'--day cannot be combined with --window today'",
-  "'--include-fixtures is refused: stored metering rows count real runs only, and this command reads stored rows without folding.'"
+  "'--include-fixtures is refused: stored metering rows count real runs only, and this command reads stored rows without folding.'",
+  "f\"{refusal.state.value}: {said}\\n  tenant {refusal.tenant_id}, window {refusal.window_kind} {refusal.window_start or '(all time)'}, baseline {refusal.baseline_model}\\n  {refusal.repair}\"",
+  "f'BASELINE_UNRESOLVED: {baseline_model} is not in the pricing manifest; savings_usd and counterfactual_usd are null, not 0.'"
  ],
  "src/omnimarket/cli/cli_secret.py": [
   "\"--tenant is required unless this machine is signed in to a gateway (run 'onex cloud login'); nothing was stored.\"",
   "\"--url names a local model's server; other providers take no URL\"",
   "\"the review gateway needs this machine's lab host: pass --host or set ONEX_LAB_RUN_HOSTS to the lab host table.\"",
-  "'--key is for a Local Model: onex models add local'",
   "'--tenant is required; nothing was stored.'",
   "'--tenant must not be empty; nothing was revoked.'",
   "'--tenant must not be empty; nothing was stored.'",
@@ -36,13 +46,7 @@
  ],
  "src/omnimarket/cli/market.py": [],
  "src/omnimarket/handlers/settings/settings_cli.py": [
-  "f'{param.opts[0]} cannot be used with `settings {ctx.invoked_subcommand}`'",
-  "say('settings_bootstrap_unnamed')",
-  "say('settings_intake_missing', binding=missing)",
-  "say('settings_no_value', key=key, overlay=overlay)",
-  "say('settings_overlay_file_shape', overlay=setting.overlay_id)",
-  "say('settings_unknown_key', key=key, overlay=overlay)",
-  "say('settings_value_not_mapping', key=setting.key)"
+  "f'{param.opts[0]} cannot be used with `settings {ctx.invoked_subcommand}`'"
  ],
  "src/omnimarket/nodes/node_model_setup_effect/cli_model_group.py": [],
  "src/omnimarket/nodes/node_onex_setup_effect/cli.py": [
@@ -53,11 +57,16 @@
   "'Inline --path cannot override --plan.'",
   "'One named connection addresses one server. Use a plan for multiple connections.'",
   "'Run --preflight-only separately from a setup action, component plan, or developer selection.'",
+  "'Steps before this one are complete and are kept; the retry resumes here.' if result.steps else 'No step ran and nothing was written.'",
   "'Supply both --compose-file and --topology-file.'",
+  "'The key was not kept in the command: give it again on stdin.'",
   "'The saved setup state is invalid. Preserve it and review it before retrying.'",
+  "f\"onex setup: step '{failure.step}' failed: {failure.problem}\"",
   "f'This key looks like {hint}, but {provider} was selected. Select the matching provider or enter its key. Nothing was stored.'"
  ],
- "src/omnimarket/nodes/node_onex_setup_effect/cli_configuration.py": [],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_configuration.py": [
+  "result.message or 'Configuration is unavailable.'"
+ ],
  "src/omnimarket/nodes/node_onex_setup_effect/cli_dashboard.py": [
   "'--correlation-id must not be blank'",
   "'No browser could be opened here. The local dashboard opens only on the machine it runs on.'",
@@ -69,15 +78,7 @@
  "src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py": [
   "_design_message('routing_log_unreadable')"
  ],
- "src/omnimarket/nodes/node_onex_setup_effect/cli_plugins.py": [
-  "say('plugins_builtin_uninstall', plugin=name)",
-  "say('plugins_no_capability')",
-  "say('plugins_package_name')",
-  "say('plugins_package_shared', siblings=', '.join(siblings))",
-  "say('plugins_removal_failed')",
-  "say('plugins_selection_invalid')",
-  "say('plugins_unknown', plugin=name)"
- ],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_plugins.py": [],
  "src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py": [],
  "src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py": [],
  "src/omnimarket/nodes/node_onex_setup_effect/cli_workflow.py": [
@@ -86,6 +87,7 @@
   "'A selected provider needs a credential on hidden input or stdin. Nothing was installed.'",
   "'Invalid or conflicting setup selections. Use a bounded secret-free JSON plan with supported components; inline flags cannot override --plan.'",
   "'Multiple provider keys require hidden terminal prompts or preconfigured canonical store references.'",
+  "'Provide the required key again via hidden input or stdin; it is not saved in the retry command.'",
   "'Review the setup destination, selected models and unknown/API billing costs, then repeat with --yes.'",
   "'Setup adapters are not integrated yet for: ' + ', '.join(sorted(unsupported)) + '. Nothing was installed.'",
   "f'--url is missing for --provider {provider}.'",
@@ -96,5 +98,7 @@
   "f'the chosen environment {chosen!r} is not available; onex can sign in to: {_named(environments)}. Run onex settings --environment {default}.'",
   "f'{new_environment} is not available yet; onex can sign in to: {_named(environments)}.'"
  ],
- "src/omnimarket/nodes/node_onex_update_effect/cli.py": []
+ "src/omnimarket/nodes/node_onex_update_effect/cli.py": [
+  "'Your dashboard could not be restarted. Run `onex dashboard start`.'"
+ ]
 }

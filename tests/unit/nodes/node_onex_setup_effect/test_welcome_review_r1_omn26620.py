@@ -38,7 +38,6 @@ from textual.color import Color
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import DelegationState
-from omnimarket.nodes.node_onex_setup_effect.cli_theme import _TERMINAL_TOKENS
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeysScreen,
     ModelTuiStatus,
@@ -74,7 +73,7 @@ NEXT = {
     "provider": "Next: type /model to choose which models onex tries first.",
     "models": "Next: type /delegation and turn it on, so Claude Code can use your models.",
     "ready": "You're set. Use Claude Code as usual.",
-    "signed_out": "Sign in with /login to start.",
+    "signed_out": "Type a task to run it here. Sign in with /login for cloud and your dashboard.",
 }
 
 
@@ -88,7 +87,7 @@ def saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _status(state: str) -> ModelTuiStatus:
     signed = state != "signed_out"
     delegation: DelegationState = "hook" if state == "ready" else "off"
-    models = 0 if state in ("none", "provider", "signed_out") else 2
+    models = 0 if state in ("none", "provider") else 2
     return ModelTuiStatus(
         model=QWEN if models else None,
         models=models,
@@ -148,7 +147,7 @@ def test_only_the_faster_role_is_yellow(theme: str) -> None:
 
 
 def test_an_ansi_theme_keeps_yellow_for_faster_alone() -> None:
-    for name, value in _TERMINAL_TOKENS.items():
+    for name, value in tui_design().terminal_tokens.items():
         if name == "faster":
             assert value == "ansi_yellow"
         else:
@@ -222,7 +221,9 @@ async def _cells_of(
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize(
     ("words", "size"),
-    [("no model set up", (120, 40)), ("No models set up", (80, 24))],
+    # Amended 2026-12-24 (OMN-26620 AC217): 80x24 has the big logo, so the compact
+    # header is read in a lower window.
+    [("no model set up", (120, 40)), ("No models set up", (80, 22))],
 )
 async def test_an_empty_state_line_is_the_accent_not_a_warning_yellow(
     words: str, size: tuple[int, int], theme: str
@@ -280,6 +281,10 @@ async def test_the_header_at_80x24_names_the_folder_and_no_path(
     the_app = _home("models")
     async with the_app.run_test(size=(80, 24)) as pilot:
         await start(pilot)
+        # Amended 2026-12-24 (OMN-26620 AC217): the big logo stands there until the
+        # first task.
+        the_app._finish_welcome()
+        await sup.settle(pilot, 4)
         header = sup.text_in(the_app, the_app.query_one("#header"))
         assert FOLDER in header, header
         assert "worktrees" not in header, header
@@ -347,6 +352,32 @@ async def test_the_next_step_shows_on_every_launch_not_the_first_only() -> None:
             assert NEXT["models"] in "\n".join(screen_lines(the_app))
 
 
+@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+async def test_signed_out_with_no_provider_is_told_to_add_one_first(
+    size: tuple[int, int],
+) -> None:
+    """OMN-27629: signed out with nothing set up, typing a task cannot work yet,
+    so the line names the first setup step, not the sign-in line."""
+    bare = ModelTuiStatus(
+        models=0, providers=0, delegation="off", signed_in=False, account=None
+    )
+
+    async def status() -> ModelTuiStatus:
+        return bare
+
+    async def load_usage() -> Any:
+        return sup.no_usage()
+
+    the_app = OnexTui(
+        root=_root, runner=sup.Backend(), load_status=status, load_usage=load_usage
+    )
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        shown = "\n".join(screen_lines(the_app))
+        assert NEXT["none"] in shown, shown
+        assert NEXT["signed_out"] not in shown, shown
+
+
 async def test_the_next_step_follows_a_new_status_and_leaves_with_the_welcome() -> None:
     the_app = _home("none")
     async with the_app.run_test(size=(120, 40)) as pilot:
@@ -386,6 +417,8 @@ def test_the_next_step_names_only_commands_that_exist() -> None:
         assert "/models" not in words
     assert design.words["next_none"] == NEXT["none"]
     assert design.words["next_ready"] == NEXT["ready"]
+    assert design.words["next_signed_out"] == NEXT["signed_out"]
+    assert len(NEXT["signed_out"]) <= 78  # one row, never cut at 80 columns
 
 
 # R1-12 ------------------------------------------------------------------------
@@ -399,8 +432,9 @@ def _blank_above(lines: list[str], words: str) -> int:
     return count
 
 
+# Amended 2026-12-24 (OMN-26620 AC217): at 80x24 the flow has no rule of its own.
 @pytest.mark.parametrize(
-    "size", [(120, 40), (140, 50), (120, 34), (100, 30), (90, 28), (80, 24)]
+    "size", [(120, 40), (140, 50), (120, 34), (100, 30), (90, 28), (80, 22)]
 )
 @pytest.mark.parametrize("state", ["none", "ready"])
 async def test_both_rules_have_the_same_blank_rows_above_them(
@@ -419,8 +453,16 @@ async def test_both_rules_have_the_same_blank_rows_above_them(
 # R1-21 ------------------------------------------------------------------------
 
 
-async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() -> None:
+def _moving_home() -> cli_tui.OnexTui:
+    """The start screen whose motion does not end by itself: it stops after some seconds
+    (AC200), and a busy computer needs longer than that to start."""
     the_app = _home("models")
+    the_app.welcome_motion.clock = lambda: 0.0
+    return the_app
+
+
+async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() -> None:
+    the_app = _moving_home()
     async with the_app.run_test(size=(120, 40)) as pilot:
         await start(pilot)
         motion = the_app.welcome_motion
@@ -442,7 +484,7 @@ async def test_a_dialog_over_the_welcome_with_motion_running_raises_nothing() ->
     "gone", ["#diagram-title", "#diagram", "#guide", "#guide-title", "#guide-compact"]
 )
 async def test_the_motion_stops_quietly_when_a_part_is_not_mounted(gone: str) -> None:
-    the_app = _home("models")
+    the_app = _moving_home()
     async with the_app.run_test(size=(120, 40)) as pilot:
         await start(pilot)
         motion = the_app.welcome_motion

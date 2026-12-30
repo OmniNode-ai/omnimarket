@@ -590,5 +590,9 @@ def test_event_registry_drift_miss_record_is_registered_node_owned_with_its_thre
             / "src/omnimarket/nodes/node_claude_code_hook_adapter_effect/contract.yaml"
         ).read_text()
     )
-    assert [e["topic"] for e in contract["published_events"]] == [fan_out["topic"]]
+    # The second declared event is the restore measure command (OMN-27492).
+    assert [e["topic"] for e in contract["published_events"]] == [
+        "onex.cmd.omnimarket.compaction-restore-requested.v1",
+        fan_out["topic"],
+    ]
     assert fan_out["topic"] == "onex.evt.omnimarket.additive-pack-missed.v1"

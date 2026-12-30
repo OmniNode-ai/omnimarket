@@ -121,12 +121,12 @@ def append_ledger(row: str, day: date) -> tuple[bool, str]:
     )
 
 
-def send_alert(text: str) -> str:
-    """Send once through the operator host's shared alert-channel library."""
-    lib = os.environ.get("ONEX_ALERT_CHANNEL_LIB", "").strip()
+def send_alert(text: str, overlay: ModelHostedMinutesOverlay) -> str:
+    """Send once through the operator host's shared alert-channel library the overlay (the settings store) names."""
+    lib = (overlay.alert_channel_lib or "").strip()
     if not lib:
         return "unconfigured"
-    env_file = os.environ.get("ONEX_ALERT_CHANNEL_ENV_FILE", "").strip()
+    env_file = (overlay.alert_channel_env_file or "").strip()
     try:
         done = subprocess.run(
             [
@@ -169,7 +169,7 @@ class HandlerPrivateHostedMinutesWatch:
     ) -> None:
         self._billing_reader = billing_reader or read_billing_usage
         self._ledger_appender = ledger_appender or append_ledger
-        self._alert_sender = alert_sender or send_alert
+        self._alert_sender = alert_sender
         self._clock = clock or (lambda: datetime.now(UTC))
         self._visibility_reader = visibility_reader or read_repository_visibility
         self._overlay_loader = overlay_loader or load_overlay
@@ -229,7 +229,8 @@ class HandlerPrivateHostedMinutesWatch:
         if record.get("alert") in {"sent", "already-sent"}:
             alert = "already-sent"
         elif due:
-            alert = cast(AlertOutcome, self._alert_sender(alert_text))
+            sender = self._alert_sender or (lambda text: send_alert(text, overlay))
+            alert = cast(AlertOutcome, sender(alert_text))
         row = render_private_status_row(
             stamp,
             day,

@@ -27,6 +27,9 @@ class ModelWorkflowRow(BaseModel):
     updated_at: datetime
     terminal_model_used: str | None = None
     terminal_total_tokens: int | None = None
+    # The provider's usage split, when the terminal stored it; None when not measured.
+    terminal_prompt_tokens: int | None = None
+    terminal_completion_tokens: int | None = None
     terminal_latency_ms: int | None = None
     terminal_route: str | None = None
     terminal_provider: str | None = None

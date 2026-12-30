@@ -174,10 +174,8 @@ class TestCreateTicketGoldenChain:
         )
         result = handler.handle(request)
 
-        assert (
-            result.description_body
-            == "stamped-by: lane-under-test\n\nImplement Redis caching for hot paths."
-        )
+        assert result.description_body == ""
+        assert result.description_sha256_after
 
     async def test_event_bus_wiring(self, event_bus: EventBusInmemory) -> None:
         """Handler can be wired to event bus and process command events."""

@@ -52,6 +52,11 @@ class ModelModelLocalModel(BaseModel):
     backend_id: str
     #: This server's own last pinned test of this model.
     last_test: ModelModelTestResult | None = None
+    #: OMN-26620 AC189: the settings file this model is written in. ``onex models``
+    #: shows it and never changes it. None: added in onex.
+    kept_in: str | None = None
+    #: Written there, while a run asks what is added in onex instead.
+    not_used: bool = False
 
 
 class ModelModelStatus(BaseModel):
@@ -92,7 +97,8 @@ class ModelModelLadderEntry(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: 1 is tried first.
+    #: 1 is tried first. The settings file's models share it: a run asks one of
+    #: them, by the kind of task, and none after it (OMN-26620 AC189).
     position: int
     provider: ModelProvider
     model: str

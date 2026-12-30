@@ -53,6 +53,9 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.runtime-boot-set-judge-requested.v1
   external_trigger: Direct Python invocation, or the judge-requested command, with the deployment's declared boot set,
     the contract catalog and one boot's observation.
+  on_demand:
+    command: the judge-requested command, or a Python call to HandlerRuntimeBootSet.handle with a typed ModelRuntimeBootSetRequest (the deployment's declared boot set, the contract catalog and one boot's observation); no file of this repository calls it
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

@@ -78,7 +78,7 @@ def test_onex_models_add_accepts_reflection() -> None:
     assert shown.returncode == 0, shown.stderr
     # OMN-26688: the usage says PROVIDER and the help names each provider.
     said = " ".join(shown.stdout.split())
-    providers = re.search(r"PROVIDER is ([a-z_, ]+?) or the id", said)
+    providers = re.search(r"PROVIDER is ([a-z_, -]+? or openai_compatible):", said)
     assert providers is not None, shown.stdout
     assert "reflection" in re.split(r",\s*|\s+or\s+", providers.group(1))
 
@@ -200,7 +200,7 @@ def test_registered_model_budget_follows_the_known_limit(
     assert capped is not None
     assert capped.max_tokens == 4096
     assert token_limit_field_for_endpoint(_ENDPOINT) == "max_completion_tokens"
-    assert row.timeout_ms >= 300000
+    assert row.timeout_ms is None  # follows from the output (OMN-27504)
 
 
 def test_retry_budget_uses_the_next_models_own_metadata(
@@ -405,7 +405,7 @@ def test_config_offers_reflection_before_local() -> None:
     traits = yaml.safe_load((_SETUP / "setup_provider_traits.yaml").read_text())
     order = [entry["provider"] for entry in traits["picker"]]
     assert "reflection" in order
-    assert order[-1] == "local"
+    assert order[-2:] == ["local", "openai_compatible"]
 
 
 def test_the_table_reads_reflection_from_models_dev_and_no_key_prefix() -> None:

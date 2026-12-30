@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -37,6 +38,12 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.handler_pool_snapshot import (
     HandlerPoolSnapshot,
+)
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_budget import (
+    run_bounded,
+)
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
+    OPEN_CLAIMS_UNREAD_PROVENANCE,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_sources import (
     resolve_path,
@@ -65,6 +72,52 @@ OBSERVE_FLAG = "--observe"
 EVIDENCE_FILE = "last-run.json"
 
 
+def process_elapsed_seconds(pid: int | None = None) -> float:
+    """Seconds since this process started, read from ``ps`` (whole seconds); 0.0 when it cannot be read.
+
+    The unit's run limit counts from the process start, so the tick budget does too: the interpreter and the imports ate 7 to 15 s of
+    the 50 s limit on a loaded host (measured 2026-12-13) before the first read began.
+    """
+    try:
+        found = subprocess.run(
+            ["ps", "-o", "etime=", "-p", str(os.getpid() if pid is None else pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    return parse_etime(found.stdout) if found.returncode == 0 else 0.0
+
+
+def parse_etime(text: str) -> float:
+    """``ps`` elapsed time ``[[dd-]hh:]mm:ss`` in seconds; 0.0 for text that is not one."""
+    text = text.strip()
+    days = 0
+    if "-" in text:
+        day_part, _, text = text.partition("-")
+        if not day_part.isdigit():
+            return 0.0
+        days = int(day_part)
+    fields = text.split(":")
+    if not 2 <= len(fields) <= 3 or not all(f.isdigit() for f in fields):
+        return 0.0
+    seconds = 0
+    for field in fields:
+        seconds = seconds * 60 + int(field)
+    return float(days * 86400 + seconds)
+
+
+# How long one emission of the chain is waited on: its mirror publishes on the bus and can stall for the whole run limit.
+EMISSION_WAIT_SECONDS = 2.0
+
+
+def _emit(emission: Callable[[], object]) -> None:
+    """One chain emission, abandoned when its mirror does not answer in time: the pass's line and heartbeat follow it."""
+    run_bounded("emission", emission, wait_seconds=EMISSION_WAIT_SECONDS)
+
+
 def run_once(
     overlay: ModelPoolSnapshotOverlay,
     *,
@@ -72,6 +125,7 @@ def run_once(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     write: bool = True,
     publisher: ProtocolPoolSnapshotPublisher | None = None,
+    elapsed_before_seconds: float = 0.0,
 ) -> tuple[int, dict[str, object]]:
     """One pass: the exit code and the line it prints."""
     if ports is None:
@@ -99,12 +153,13 @@ def run_once(
         store=ports.store,
         publisher=ports.publisher,
         clock=now,
+        elapsed_before_seconds=elapsed_before_seconds,
     )
     result = handler.handle(request)
     # The snapshot and its record are written by now; the chain's emissions publish on the bus (the emission mirror), which can stall
     # for the whole run limit. They follow the write, so a stalled mirror cannot hold the snapshot back past the fill's age bound.
     if chain is not None:
-        chain.start()
+        _emit(chain.start)
     line: dict[str, object] = {
         "status": result.status.value,
         "correlation_id": str(request.correlation_id),
@@ -114,13 +169,21 @@ def run_once(
     }
     if result.record and result.record.unread_hosts:
         line["unread_hosts"] = list(result.record.unread_hosts)
+    if result.record and OPEN_CLAIMS_UNREAD_PROVENANCE in result.record.provenance:
+        line["open_claims"] = "unread"
+        if result.record.open_claims_read_at is not None:
+            line["open_claims_read_at"] = result.record.open_claims_read_at.isoformat()
+    elif result.record and "last-good-open-claims" in result.record.provenance:
+        line["open_claims"] = "last-good"
     if result.status is EnumPoolSnapshotStatus.WRITTEN:
         if chain is not None:
-            chain.success(
-                {
-                    "hosts": int(str(line["hosts"])),
-                    "free_slots_total": int(str(line["free_slots_total"])),
-                }
+            _emit(
+                lambda: chain.success(
+                    {
+                        "hosts": int(str(line["hosts"])),
+                        "free_slots_total": int(str(line["free_slots_total"])),
+                    }
+                )
             )
         return 0, line
     if result.status is EnumPoolSnapshotStatus.OBSERVED:
@@ -132,7 +195,7 @@ def run_once(
         return 0, line
     reason = result.failure_reason.value if result.failure_reason else "failed"
     if chain is not None:
-        chain.failure(reason, result.failure_detail)
+        _emit(lambda: chain.failure(reason, result.failure_detail))
     line.update(failure_reason=reason, detail=result.failure_detail)
     return 1, line
 
@@ -190,7 +253,11 @@ def main(argv: list[str] | None = None) -> int:
         overlay = load_structured_overlay(
             OVERLAY_ID, ModelPoolSnapshotOverlay, file_env=OVERLAY_FILE_ENV
         )
-        code, line = run_once(overlay, write=not args.observe)
+        code, line = run_once(
+            overlay,
+            write=not args.observe,
+            elapsed_before_seconds=process_elapsed_seconds(),
+        )
     except (NodeOverlayError, ValueError) as exc:
         code, line = 3, {"status": "overlay_refused", "detail": str(exc)}
     sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")

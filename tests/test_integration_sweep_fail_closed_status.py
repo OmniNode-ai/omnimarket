@@ -245,7 +245,9 @@ class TestHandlerEndToEndFailClosed:
         assert result.details["census_dimensions_configured"] != "0"
         assert int(result.details["surface_probe_failures"]) > 0
 
-    def test_green_fully_healthy_populated_scope_records(self, tmp_path: Path) -> None:
+    def test_green_fully_healthy_populated_scope_records(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """GREEN control (end-to-end): a genuinely-healthy populated scope.
 
         Every probe (RUNTIME_HEALTH, CONTAINER_HEALTH, GITHUB_CI, KAFKA, DB,
@@ -253,6 +255,13 @@ class TestHandlerEndToEndFailClosed:
         dimension is declared. The fix must not turn a genuinely healthy
         sweep permanently red.
         """
+
+        for name, value in (
+            ("POSTGRES_HOST", "192.0.2.10"),
+            ("POSTGRES_PORT", "5436"),
+            ("POSTGRES_USER", "postgres"),
+        ):
+            monkeypatch.setenv(name, value)
 
         def _healthy_run(argv: list[str], **_kwargs: object) -> MagicMock:
             joined = " ".join(argv)

@@ -80,16 +80,25 @@ class _RecordingAdapter:
         self.statements.append(" ".join(query.split())[:40])
         self.params.append(params)
         if "RETURNING event_id, projection_cursor" in query:
-            return [{"event_id": params[0], "projection_cursor": 1}]
+            # The batch statement: one jsonb document holding every event.
+            return [
+                {
+                    "event_id": event["event_id"],
+                    "projection_cursor": 1,
+                    "event_inserted": True,
+                }
+                for event in json.loads(params[0])
+            ]
         if "RETURNING session_id, agent_id" in query:
             return [
                 {
-                    "session_id": params[0],
-                    "agent_id": params[1],
-                    "parent_resolution": params[5],
+                    "session_id": span["session_id"],
+                    "agent_id": span["agent_id"],
+                    "parent_resolution": span["parent_resolution"],
                     "tool_call_count": 0,
                     "projection_cursor": 1,
                 }
+                for span in json.loads(params[0])
             ]
         return []
 
@@ -221,8 +230,9 @@ def test_the_emit_seams_transport_stamps_are_accepted() -> None:
     # The event's own lineage wins over the daemon's environment fallback.
     assert result["session_id"] == _event("Stop")["lineage"]["session_id"]
     # The event's lineage is authoritative over the appender's top-level stamp.
-    assert adapter.params[0][13] == "turn-fixed-1"
-    assert adapter.params[0][13] == message["lineage"]["turn_id"]
+    (stored,) = json.loads(adapter.params[0][0])
+    assert stored["turn_id"] == "turn-fixed-1"
+    assert stored["turn_id"] == message["lineage"]["turn_id"]
 
 
 def test_two_consecutive_messages_do_not_share_a_loop_bound_pool() -> None:

@@ -31,6 +31,7 @@ from omnimarket.events.topics import (
 from omnimarket.models.pr_handoff import (
     EnumPrHandoffLabProofSource,
     ModelPrHandoffLabProof,
+    ModelPrHandoffLandingScopeOverlay,
     ModelPrHandoffLandingScopeReading,
     ModelPrHandoffLedgerAppendCommand,
     ModelPrHandoffLedgerAppended,
@@ -45,9 +46,15 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_pr_handoff_ledger_effect.handlers.handler_pr_handoff_ledger_effect import (
     HandlerPrHandoffLedgerEffect,
 )
-from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import publish_topic_for
+from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import (
+    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
+    publish_topic_for,
+)
 from omnimarket.nodes.node_pr_handoff_orchestrator.handlers.handler_pr_handoff_orchestrator import (
     HandlerPrHandoffOrchestrator,
+)
+from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact_answer_ingress import (
+    ModelPrHandoffImpactAnswerIngress,
 )
 from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_observation_ingress import (
     ModelPrHandoffObservationIngress,
@@ -67,7 +74,19 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
 from tests.chains.chain_assert import ChainEvent, ChainRecorder
 
 REPO = "omnimarket"
-_DEFAULT_LANDING_SCOPE = ModelPrHandoffLandingScopeReading(repos=(REPO,))
+
+
+def landing_scope(*out_of_scope: str) -> ModelPrHandoffLandingScopeOverlay:
+    """A scope record that excludes ``out_of_scope`` and admits none of them."""
+    return ModelPrHandoffLandingScopeOverlay(
+        out_of_scope=dict.fromkeys(out_of_scope, "invented ruling"),
+        goal_admitted={},
+        goal_admitted_bot_branches={},
+        scope_file_sha256="0" * 64,
+    )
+
+
+_DEFAULT_LANDING_SCOPE = ModelPrHandoffLandingScopeReading(scope=landing_scope())
 PR = 4242
 KEY = f"{REPO}#{PR}"
 TICKET = "OMN-20636"
@@ -82,6 +101,7 @@ _INGRESS_TOPICS: dict[type[BaseModel], str] = {
     ModelPrHandoffRequested: PR_HANDOFF_REQUESTED_TOPIC_V1,
     ModelPrHandoffObservationIngress: PR_STATE_OBSERVED_TOPIC_V1,
     ModelPrHandoffLedgerAppended: PR_HANDOFF_LEDGER_APPENDED_TOPIC_V1,
+    ModelPrHandoffImpactAnswerIngress: CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
 }
 
 
@@ -89,6 +109,7 @@ _INGRESS = (
     ModelPrHandoffRequested,
     ModelPrHandoffObservationIngress,
     ModelPrHandoffLedgerAppended,
+    ModelPrHandoffImpactAnswerIngress,
 )
 
 

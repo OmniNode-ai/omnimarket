@@ -28,6 +28,20 @@ class ModelAgentMessage(BaseModel):
     platform: EnumAgentMessagePlatform
     text: str = Field(min_length=1)
     sent_at: datetime
+    target_message_id: str | None = Field(
+        default=None,
+        description="retract and upvote: the id of the message acted on.",
+    )
+    stable_id: str | None = Field(
+        default=None,
+        exclude=True,
+        description="A send's own id, kept by every retry, so the node gives a resend the same event id.",
+    )
+    sender_verified: bool = Field(
+        default=False,
+        exclude=True,
+        description="A read: the sender's registered key signed this message.",
+    )
 
 
 class ModelAgentMessageQuery(BaseModel):

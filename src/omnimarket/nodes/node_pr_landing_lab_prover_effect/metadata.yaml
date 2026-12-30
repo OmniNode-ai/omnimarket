@@ -1,0 +1,25 @@
+name: node_pr_landing_lab_prover_effect
+version: "0.1.0"
+description: "the landing pass's per-repository lab prover: start, probe and reap, recorded through the lab proof nodes"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_pr_landing_lab_prover_effect: "omnimarket.nodes.node_pr_landing_lab_prover_effect"
+capabilities:
+  standalone: true
+  # false until a caller publishes the command: the live controller still runs its own lab step.
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external_write
+dependencies:
+  - node_lab_proof_record_compute
+  - node_lab_proof_judge_compute
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "pr-landing", "landing-controller", "lab-prover"]
+pack: "pr_lifecycle"
+display_name: "PR Landing Lab Prover"
+node_role: "effect"

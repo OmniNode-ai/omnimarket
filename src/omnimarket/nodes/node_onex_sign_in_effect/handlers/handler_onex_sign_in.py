@@ -49,6 +49,9 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr
 
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    sign_in_command,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
 )
@@ -63,7 +66,12 @@ _CALLBACK_PATH: Final[str] = "/callback"
 _DEVICE_GRANT: Final[str] = "urn:ietf:params:oauth:grant-type:device_code"
 # A token this close to expiry is refreshed before use rather than sent.
 _EXPIRY_SKEW: Final[timedelta] = timedelta(seconds=30)
-_SIGN_IN_AGAIN: Final[str] = "Run onex login to sign in again."
+
+
+def _sign_in_again(environment: str) -> str:
+    return f"Run {sign_in_command(environment)} to sign in again."
+
+
 _PAGE_REFUSED: Final[bytes] = (
     b"<!doctype html><title>onex</title><p>This sign-in was not completed. "
     b"Return to your terminal.</p>"
@@ -383,13 +391,14 @@ class HandlerOnexSignIn:
 
     # -- code sign-in ------------------------------------------------------
 
-    def start_device_sign_in(self) -> DeviceSignIn:
+    def start_device_sign_in(self, *, extra_scope: str | None = None) -> DeviceSignIn:
+        """Start a code sign-in; ``extra_scope`` (the contract's long-lived token scope, OMN-26044) is added."""
         verifier = secrets.token_urlsafe(64)
         response = self._post(
             "device_authorization_endpoint",
             {
                 "client_id": self._environment.client_id,
-                "scope": _SCOPE,
+                "scope": f"{_SCOPE} {extra_scope}" if extra_scope else _SCOPE,
                 "code_challenge": _b64url(
                     hashlib.sha256(verifier.encode("ascii")).digest()
                 ),
@@ -486,7 +495,7 @@ class HandlerOnexSignIn:
             raise _fail(
                 f"the stored sign-in was issued by {session.issuer}, not by "
                 f"{self._environment.display_name}'s {self._environment.issuer}. "
-                f"{_SIGN_IN_AGAIN}",
+                f"{_sign_in_again(self._environment.name)}",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
         if self._clock() + _EXPIRY_SKEW < session.access_expires_at:
@@ -514,7 +523,7 @@ class HandlerOnexSignIn:
         if response.status_code != 200:
             raise _fail(
                 f"your sign-in to {self._environment.display_name} has expired or was "
-                f"revoked. {_SIGN_IN_AGAIN}",
+                f"revoked. {_sign_in_again(self._environment.name)}",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
         return self._session_from(response, nonce=None, previous=session)
@@ -576,6 +585,10 @@ class HandlerOnexSignIn:
         body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
+        # The realm marks an offline (long-lived) refresh token with a lifetime of 0 (OMN-26044).
+        long_lived = body.get("refresh_expires_in") == 0 or (
+            previous is not None and previous.long_lived
+        )
         if not refresh and previous is not None:
             # A refresh can leave the existing refresh token in force.
             refresh = previous.refresh_token.get_secret_value()
@@ -604,7 +617,7 @@ class HandlerOnexSignIn:
         if previous is not None and named - {previous.subject}:
             raise _fail(
                 "the sign-in server answered for another account; refused, "
-                f"nothing was stored. {_SIGN_IN_AGAIN}",
+                f"nothing was stored. {_sign_in_again(self._environment.name)}",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
         email = _one_line(claims.get("email") or claims.get("preferred_username"))
@@ -621,6 +634,7 @@ class HandlerOnexSignIn:
             refresh_token=SecretStr(refresh),
             access_expires_at=self._clock()
             + timedelta(seconds=_lasts(body.get("expires_in"))),
+            long_lived=long_lived,
         )
 
     def _require_issuer(self, token: str, *, what: str) -> object:

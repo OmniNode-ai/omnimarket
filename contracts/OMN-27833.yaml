@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+ticket_id: OMN-27833
+title: The red-main alarm names why a default branch could not be read
+summary: The red-main alarm carries a bounded cause class (timeout, gateway-refused, payload-invalid, transport, other), chosen from the exception type and never its text, on the failure and the unreadable alarm, and writes it as a cause cell on the main-unreadable STATUS row and in the owner message. AC5 is delivered by the install on the dev runtime.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27833-unreadable-cause
+  statement: A main-unreadable alarm row names the cause class of the failed read and never the exception text.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a TimeoutError from ports.check_runs raises a main-unreadable STATUS row carrying cause=timeout -- falsifier: uv run pytest tests/nodes/node_red_main_alarm_effect -q -k unreadable_cause_timeout, failing at the merge base'
+  - id: AC2
+    statement: 'AC2: the SCM gateway-refused RuntimeError from ports.inventory raises a main-unreadable STATUS row carrying cause=gateway-refused -- falsifier: uv run pytest tests/nodes/node_red_main_alarm_effect -q -k unreadable_cause_gateway_refused, failing at the merge base'
+  - id: AC3
+    statement: 'AC3: a ValueError from payload validation raises a main-unreadable STATUS row carrying cause=payload-invalid -- falsifier: uv run pytest tests/nodes/node_red_main_alarm_effect -q -k unreadable_cause_payload_invalid, failing at the merge base'
+  - id: AC4
+    statement: 'AC4: no row carries the exception text, so a detail holding a secret-looking string and an address appears nowhere in the STATUS or MSG row -- falsifier: uv run pytest tests/nodes/node_red_main_alarm_effect -q -k unreadable_row_carries_no_exception_text, failing at the merge base'
+evidence_requirements:
+- kind: tests
+  description: The red-main alarm's tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_red_main_alarm_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27833-omnimarket
+  description: The red-main alarm tests pass at the pushed head; the cause tests were written red first and all five fail at the merge base (the -k selection finds no test there).
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_red_main_alarm_effect -q --no-cov -p no:randomly -k 'unreadable_cause or unreadable_row_carries_no_exception_text'
+    cwd: .
+- id: dod-omn27833-integration-proof
+  description: The pushed head, run on a lab host, passes the red-main alarm tests, including the cause cell on the main-unreadable STATUS row. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27833 --kind test -- uv run --frozen pytest tests/nodes/node_red_main_alarm_effect -q --no-cov
+    cwd: .
+- id: dod-omn27833-deploy-probe
+  description: 'Deploy probe: the pushed head carries the cause classifier that the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_red_main_alarm_effect/models.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def classify_cause" > /dev/null'
+    cwd: .

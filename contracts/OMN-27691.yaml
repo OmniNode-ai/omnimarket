@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27691"
+title: "The landing pass keeps the write-ahead state, the sidecar memories the next tick reads, the decision log and the tick receipt in the store, not in files on one host"
+summary: >-
+  The landing bus tick node gains a tick-state handler that records the sidecar memories, the strict-slot record, the
+  decisions and outcomes log and the tick receipt as records on five declared topics, and reads them back as folds. The
+  landing workflow contract names the node as the tick_state step with its own command topic, and the act inventory row
+  for tick_state reads ported.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27691-tick-state"
+    statement: >-
+      The tick state of the landing pass lives in the store, and the workflow and the inventory name the node that keeps it.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test built from the recorded controller ticks (no outcome row; the red-first rows are the sidecar and ticks.jsonl lines of ticks 16464 to 16763 (the tick receipts recorded_ticks.json was built from)) fails at the merge base and passes once the node performs the tick state -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k tick run at the merge base fails and at the branch head passes"
+      - id: "AC2"
+        statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+      - id: "AC3"
+        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly -k tick_state_row"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27691-tick-state-tests"
+    description: >-
+      The tick state tests record the sidecar, strict slot, decisions and receipt rows of the recorded ticks and read them
+      back through a second host's handler. At the merge base the handler module does not exist and the file fails to import.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect/test_tick_state.py -q --no-cov -p no:randomly -k tick"
+        cwd: "."
+  - id: "dod-omn27691-workflow-step"
+    description: >-
+      The workflow inventory test fails when the tick_state step, its node or its command topic is absent from the landing workflow contract.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly -k tick_state_step"
+        cwd: "."
+  - id: "dod-omn27691-inventory-row"
+    description: >-
+      The act inventory test reads the tick_state row as ported and checks its node exists.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly -k tick_state_row"
+        cwd: "."
+  - id: "dod-omn27691-integration-proof-lab"
+    description: >-
+      On a lab host, at the pushed sha, the tick state tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27691 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect/test_tick_state.py -q --no-cov -p no:randomly"
+        cwd: "."

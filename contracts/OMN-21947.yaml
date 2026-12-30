@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21947
 title: Adjudicate the work ledger verb disagreement between file and database and import the history with legacy_ordinal and the line-citation table
 summary: Each hold and claim the file and the database answer differently falls in one class (file-window truncation, database fold difference, before the database's first row), with the settled stale-hold rule applied first. The database replay now folds scoped releases and reads in the ordering contract (rows without a sequence by legacy_ordinal, then by ledger_seq). A tested, idempotent command (parity backfill) imports the archive splits and the live file once as source=archive-import with a legacy_ordinal, never touching an assigned ledger_seq, and fills ledger_line_citation with generation-aware keys.
-delivers: [AC3]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: 'AC4: ledger_line_citation is built with generation-aware keys and every ledger:line citation in ACK and amends cells of the last 14 days resolves to the row_id the file guard resolves -- falsifier: uv run pytest tests -k citation_resolution -q over a recorded 14 days'
+  - id: req-omn21947-old-history
+    statement: The database holds the old history from the first row of the oldest archive split.
+    acceptance:
+      - id: AC5
+        statement: 'AC5: the database holds the old history: its earliest row stamp is no later than the first stamp of the oldest archive split -- falsifier: uv run onex-ledger query --source db over the first day of the oldest split returns its first row'
 evidence_requirements:
   - kind: tests
     description: The focused suites run on a lab host at the pushed head, and the Postgres proof runs against a loopback database.
@@ -135,4 +140,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_slice_parity.py tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_import_plan.py -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21947-ac5-split-head-rows
+    description: AC5 imports the pre-grammar rows at the head of each archive split, renumbering no stored row, and on a PostgreSQL database the earliest row stamp becomes the oldest split's first stamp. The query over the live database runs after the import is applied there, which no hosted runner can reach.
+    source: manual
+    binds_ac:
+      - AC5
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_split_head.py tests/test_work_ledger_history_import_postgres.py -q --no-cov --tb=line
         cwd: .

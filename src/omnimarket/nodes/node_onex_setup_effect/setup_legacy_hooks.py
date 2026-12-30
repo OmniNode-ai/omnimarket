@@ -119,6 +119,66 @@ def remove_legacy_hook_rows(claude_home: Path) -> bool:
     return changed
 
 
+def restore_legacy_hook_rows(claude_home: Path, earlier: dict[str, Any]) -> bool:
+    """Put back the old installer's rows ``earlier`` held and the settings now
+    lack, keeping everything else the settings hold now: a migration that failed
+    after removing them (OMN-23413). Only a row missing from every group of its
+    event and matcher goes back, at its place in the group that still holds the
+    rest of its own group, else in a group of its own; what the person added
+    meanwhile stays (fifth review)."""
+    from .setup_shell_profiles import _atomic
+
+    root = _root()
+    settings = read_claude_settings(claude_home)
+    current = hook_rows(settings)
+    changed = False
+    for event, groups in hook_rows(earlier).items():
+        now = [dict(group) for group in current.get(event, [])]
+        for group in groups:
+            hooks = group.get("hooks") or []
+            owned = [
+                hook
+                for hook in hooks
+                if hook.get("type") == "command"
+                and _legacy_command(event, hook.get("command"), root)
+            ]
+            same = [g for g in now if g.get("matcher") == group.get("matcher")]
+            missing = [
+                hook
+                for hook in owned
+                if not any(hook in (g.get("hooks") or []) for g in same)
+            ]
+            if not missing:
+                continue
+            rest = [hook for hook in hooks if hook not in owned]
+            home = next(
+                (
+                    g
+                    for g in same
+                    if rest and all(hook in (g.get("hooks") or []) for hook in rest)
+                ),
+                None,
+            )
+            if home is None:
+                now.append({**group, "hooks": missing})
+            else:
+                kept = list(home.get("hooks") or [])
+                for hook in missing:
+                    kept.insert(min(hooks.index(hook), len(kept)), hook)
+                home["hooks"] = kept
+            changed = True
+        if now != current.get(event, []):
+            if not isinstance(settings.get("hooks"), dict):
+                settings["hooks"] = {}
+            settings["hooks"][event] = now
+    if changed:
+        path = (claude_home / "settings.json").resolve()
+        content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+        _atomic(path, content.encode("utf-8"), mode)
+    return changed
+
+
 # Event and script names from the classic hook manifests, including the flat install.
 _CLASSIC_SCRIPTS = {
     "UserPromptSubmit": (
@@ -176,7 +236,10 @@ def _legacy_command(event: str, command: object, root: Path) -> bool:
     return False
 
 
-def _files(root: Path) -> dict[Path, Path]:
+def _files(root: Path, *, source_checkout: bool = False) -> dict[Path, Path]:
+    """The files a plugin tree holds. ``source_checkout`` is for the bundle the
+    installer copies from, never for an installed or cached tree: those are read
+    literally, so a missing installed module is reported, not stood in for."""
     files = {
         path.relative_to(root): path
         for tree in (root / "hooks", root / "lib")
@@ -187,11 +250,16 @@ def _files(root: Path) -> dict[Path, Path]:
         and path.suffix != ".pyc"
     }
     # Wheels contain the vendor .js artifact in the customer closure. A source
-    # checkout keeps its JavaScript-compatible TypeScript in the handler tree.
+    # checkout keeps its JavaScript-compatible TypeScript at src/index.ts; it
+    # counts only when it really lies inside that checkout.
     module = Path("hooks/lib/native_delegation_mod.js")
-    source_module = root.parents[1] / "src/handlers/native_delegation.ts"
-    if module not in files and source_module.is_file():
-        files[module] = source_module
+    if source_checkout and module not in files:
+        checkout = root.parents[1]
+        source_module = checkout / "src/index.ts"
+        if source_module.is_file() and source_module.resolve().is_relative_to(
+            checkout.resolve()
+        ):
+            files[module] = source_module
     return files
 
 
@@ -338,7 +406,10 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
             "action_required",
             "Resolve duplicate ONEX delegation plugin registrations before retrying.",
         )
-    expected = {name: path.read_bytes() for name, path in _files(source).items()}
+    expected = {
+        name: path.read_bytes()
+        for name, path in _files(source, source_checkout=True).items()
+    }
     expected[Path("hooks/hooks.json")] = (
         json.dumps({"modules": ["./lib/native_delegation_mod.js"]}, indent=2).encode()
         + b"\n"
@@ -359,6 +430,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
             evidence["installed"] = "older"
             return result(
                 "unavailable",
+                "An older delegation bundle is installed. "
                 "Run onex delegation on to upgrade the recorded delegation bundle to native output.",
             )
         if not target.exists() and not rows:
@@ -445,7 +517,9 @@ def observe_legacy_hooks(
     source = installer.parent.parent / "plugins" / "onex"
     root = _root()
     config = root / "hooks-delegation.json"
-    native = Path("hooks/lib/native_delegation_mod.js") in _files(source)
+    native = Path("hooks/lib/native_delegation_mod.js") in _files(
+        source, source_checkout=True
+    )
     # Removal of a pre-native installation still uses its classic ownership
     # contract; a newer source bundle must not prevent switching an old one off.
     installed_native = (
@@ -493,7 +567,7 @@ def observe_legacy_hooks(
             evidence={"bundle_missing": ", ".join(absent), **presence},
             fix=f"This onex's omninode-claude bundle has no {' or '.join(absent)} delegation hook, so Claude Code delegation cannot be switched on. Install an omninode-claude that carries the prompt hook, then run onex delegation on.",
         )
-    expected_files = _files(source)
+    expected_files = _files(source, source_checkout=True)
     actual_files = _files(target)
     missing = set(expected_files) - set(actual_files)
     changed = set(actual_files) - set(expected_files)

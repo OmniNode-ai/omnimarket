@@ -17,7 +17,8 @@ description: >-
   changed inside the retention window (the newest of the modification and change times, against the long window,
   or the short one once the filesystem is past the pressure mark), and it holds no socket, pipe or other
   filesystem and no locked file (an entry whose own name matches a declared lock pattern, or that holds anywhere
-  inside it a file with such a name or a file the kernel lists as locked, is kept). The pressure mark reads the
+  inside it a file the kernel lists as locked, is kept; a lock-named file inside an entry is not a lock, OMN-26097).
+  The pressure mark reads the
   larger of the used bytes and the used file slots. A directory is removed whole, a symlink is removed itself and
   never its target. A package store is emptied, oldest version directory first, only past the pressure mark, over
   its ceiling and with no live process of its tool running. Every host, path, window and ceiling is a row of the
@@ -38,7 +39,7 @@ execution:
   deterministic: false
   side_effects: true
 # The overlay this node reads (schema ModelTempRetentionOverlay): one row per host with its scheduler, interpreter,
-# age windows, temp directories (with the entry names never removed and the lock names never removed under) and
+# age windows, temp directories (with the entry names never removed and the lock names a direct entry is kept by) and
 # package store ceilings. `overlay.yaml` beside this contract declares the pool hosts; `overlay.example.yaml` is a
 # synthetic copy.
 overlay:

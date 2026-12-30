@@ -106,7 +106,8 @@ async def test_a_running_task_shows_a_live_line_with_how_to_cancel() -> None:
         design = tui_design().activity
         assert _activity(app).display
         assert any(frame in line for frame in design.frames)
-        assert any(verb in line for verb in design.verbs)
+        # Amended 2026-12-23 (OMN-26620 AC197): the real step, no made-up word.
+        assert design.steps.starting in line
         # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
         assert "esc cancel" in line
         assert "0s" in line or "1s" in line

@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-24487
 title: 'Code edit route starts: the shared settings file is accepted by the loop reader'
 summary: The overlay of node_delegated_code_edit_orchestrator (overlays#507) holds the event_bus the bus overlay reader needs, and the loop's own reader (ModelCodeEditLoopOverlay, extra=forbid) refused that file on the key, so onex code-edit run ended on "overlay is invalid" on h051 and h053 before any turn ran, and the code step fell through to the lab agent and GLM. The loop overlay model gains the optional event_bus key, which the loop never reads, the way the other overlay models that share a file with the bus reader carry it. The overlays side (the three limits in the file and the pin to this model) is a separate pull request of the same ticket. Not in this change - the lab agent (crush) absent on h053, the GLM time limit and the DELEGATION line closeout, which the lane report names with their readings.
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +35,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/handlers/test_code_edit_loop_overlay_shared_file_omn24487.py -q -n 0 --no-cov -p no:cacheprovider -k 'shared_file_loads or event_bus_only or invalid_event_bus'
+    cwd: .
+- id: dod-omn24487-ac1-named-file
+  description: 'AC1: the file the criterion names holds and passes the shared-file and missing-limit cases. At the merge base these cases do not exist, so the selection is empty and the run exits non-zero; the reader fix itself merged earlier (omnimarket 6237).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/handlers/test_code_edit_loop_overlay.py -q -n 0 --no-cov -p no:cacheprovider -k 'shared_file_with_event_bus or missing_required_limit'
     cwd: .
 - id: dod-omn24487-ac2
   description: 'AC2 seam: the three limits the overlays file carries equal the request model defaults the loop used with no file; the overlays repository holds the file and its own test (tests/test_code_edit_loop_overlay.py there).'

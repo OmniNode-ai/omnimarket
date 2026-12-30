@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_stale_code_copy_effect
+version: "1.0.0"
+description: Names code copies behind their origin branch for more than one hour and refuses an unpack into a canonical clone
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_stale_code_copy_effect: omnimarket.nodes.node_stale_code_copy_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  side_effect_class: read_only
+dependencies:
+  - pydantic>=2.11.0
+  - pyyaml
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, clones, host-hygiene]
+node_role: effect
+pack: "routing"
+display_name: "Stale Code Copy Check"

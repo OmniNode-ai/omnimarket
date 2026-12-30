@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         f"issues={result.issue_count} with_description={result.with_description}"
         + (f" mode={result.mode}" if result.mode else "")
         + (f" age_s={result.age_s}" if result.age_s is not None else "")
+        + (f" pages_read={result.pages_read}" if result.status == "partial" else "")
     )
     sys.stdout.write(
         line + (f" reason: {result.reason}" if result.reason else "") + "\n"

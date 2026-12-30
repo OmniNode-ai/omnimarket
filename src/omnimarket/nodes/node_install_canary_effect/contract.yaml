@@ -18,6 +18,17 @@
           "module": "omnimarket.nodes.node_install_canary_effect.handlers.handler_install_canary"
         },
         "topic": "onex.cmd.omnimarket.install-canary-requested.v1"
+      },
+      {
+        "operation": "install_canary.scheduled_tick",
+        "topic": "onex.intent.platform.runtime-tick.v1",
+        "handler": {
+          "name": "HandlerInstallCanaryScheduled",
+          "module": "omnimarket.nodes.node_install_canary_effect.handlers.handler_install_canary"
+        },
+        "event_model": "omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick",
+        "event_type": "platform.runtime-tick",
+        "output_model": "omnimarket.models.schedule_trigger.model_schedule_trigger.ModelScheduleRunEvent"
       }
     ]
   },
@@ -39,7 +50,8 @@
   },
   "event_bus": {
     "subscribe_topics": [
-      "onex.cmd.omnimarket.install-canary-requested.v1"
+      "onex.cmd.omnimarket.install-canary-requested.v1",
+      "onex.intent.platform.runtime-tick.v1"
     ],
     "publish_topics": [
       "onex.evt.omnimarket.install-canary-completed.v1"
@@ -108,12 +120,64 @@
   },
   "terminal_event": "onex.evt.omnimarket.install-canary-completed.v1",
   "metadata": {
-    "transport_type": "inmemory"
+    "transport_type": "kafka"
   },
   "externally_consumed_topics": [
     "onex.evt.omnimarket.install-canary-completed.v1"
   ],
   "runtime_profiles": [
     "effects"
+  ],
+  "config": {
+    "install_canary": {
+      "schedule": {
+        "workflow": "install-canary-daily",
+        "interval_seconds": 86400,
+        "offset_seconds": 0
+      },
+      "probe": {
+        "ref": "origin/main",
+        "prefix": "plugins/omni/skills",
+        "max_ref_age_seconds": 3600,
+        "detail_max_chars": 300
+      }
+    }
+  },
+  "input_subscriptions": [
+    {
+      "topic": "onex.intent.platform.runtime-tick.v1",
+      "operation": "install_canary.scheduled_tick"
+    }
+  ],
+  "broker_acl_grants": [
+    {
+      "principal": "${ONEX_ACL_RUNTIME_PRINCIPAL}",
+      "grants": [
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.intent.platform.runtime-tick.v1",
+          "operation": "READ"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.intent.platform.runtime-tick.v1",
+          "operation": "DESCRIBE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.install-canary-completed.v1",
+          "operation": "WRITE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.install-canary-completed.v1",
+          "operation": "DESCRIBE"
+        }
+      ]
+    }
   ]
 }

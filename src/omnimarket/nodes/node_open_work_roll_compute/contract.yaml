@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_open_work_roll_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  OMN-25981. The orchestrator's open-work tracker is a markdown table with an owner and a next-check time per
+  row, and only a hand edit moved a row's time. This pure node reads the table text, the ledger rows, the lane
+  sightings, the pull request states and a clock. A due row whose every named owner reads healthy (a lane with a
+  CLAIM, no TERMINAL and a row or running sighting inside the liveness window, the landing controller with every
+  named pull request open, an operator park whose date has not passed) has its next-check cell rewritten and its one
+  trailing checked stamp replaced. An owner that cannot be read is never rolled and reads UNREAD. A row whose lane
+  ended or is silent, whose owner is NONE or whose named pull request is merged or closed is one unowned item, and a
+  row with no parseable date or a closed marker left in Open reads NO-DATE. The node reads and writes nothing else.
+
+input_model: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll.ModelOpenWorkRollRequest
+output_model: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll.ModelOpenWorkRollResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: roll_open_work
+      handler:
+        name: HandlerOpenWorkRoll
+        module: omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll
+      event_model:
+        name: ModelOpenWorkRollRequest
+        module: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll
+
+handler:
+  module: omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll
+  class: HandlerOpenWorkRoll
+  input_model: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll.ModelOpenWorkRollRequest
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: [main]
+
+terminal_event: onex.evt.omnimarket.open-work-roll-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.open-work-roll-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.open-work-roll-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.open-work-roll-requested.v1
+
+# The node starts nothing and writes nothing: its caller reads the answer from this topic.
+externally_consumed_topics:
+  - onex.evt.omnimarket.open-work-roll-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.open-work-roll-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.open-work-roll-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.open-work-roll-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.open-work-roll-completed.v1, operation: DESCRIBE}
+
+dod_evidence:
+  - test: tests/unit/nodes/node_item_owner_dispatch_effect/test_open_work_roll.py
+    description: "A fixture table with a due live-lane row rolls with its stamp replaced, a due ended-lane row and a due merged-pull-request row become unowned items, an unread owner is left unchanged and printed UNREAD, and a dateless row and a closed-marker row print NO-DATE"
+
+metadata:
+  ticket: OMN-25981
+  transport_type: kafka
+  description: "Pure compute node: due open-work rows with a healthy owner roll, the rest print as unowned items"
+  author: "OmniNode Platform Team"
+  created: "2026-12-16"
+  tags: ["compute", "open-work", "deterministic"]

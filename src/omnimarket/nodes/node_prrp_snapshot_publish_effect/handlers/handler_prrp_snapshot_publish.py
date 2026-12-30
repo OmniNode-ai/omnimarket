@@ -28,19 +28,24 @@ workflow commit a lane made there (hook-preflight exit 3).
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
+from omnimarket.models.overlay_documents.model_prrp_variables_snapshot_overlay import (
+    trim_scope,
+)
 from omnimarket.models.overlay_keys.model_overlay_documents import (
     ModelLabHostRow,
     ModelLabHostsTable,
@@ -279,13 +284,32 @@ def merge_hosts(
     return (*declared, *extra)
 
 
+def store_document(merged: dict[str, Any]) -> dict[str, Any]:
+    """The merged snapshot trimmed for the settings store: runner label variables only, no other variable."""
+    return {
+        "schema": merged["schema"],
+        "captured_at": merged["captured_at"],
+        "visibility": merged["visibility"],
+        "scopes": {
+            scope: trim_scope(variables)
+            for scope, variables in merged["scopes"].items()
+        },
+    }
+
+
 class HandlerPrrpSnapshotPublish:
-    """Publish the merged snapshot; ``read_lab_table`` None publishes to the request's hosts only."""
+    """Publish the merged snapshot; ``read_lab_table`` None publishes to the request's hosts only.
+
+    ``write_store`` takes the trimmed document and returns the problem text, empty when the settings store holds it.
+    """
 
     def __init__(
-        self, read_lab_table: Callable[[], ModelLabHostsTable] | None = None
+        self,
+        read_lab_table: Callable[[], ModelLabHostsTable] | None = None,
+        write_store: Callable[[dict[str, Any]], str] | None = None,
     ) -> None:
         self._read_lab_table = read_lab_table
+        self._write_store = write_store
 
     def _hosts(
         self, request: ModelPrrpSnapshotPublishRequest
@@ -308,6 +332,7 @@ class HandlerPrrpSnapshotPublish:
         outcomes: list[ModelPrrpSnapshotHostOutcome] = []
         captured_at: str | None = None
         repos = 0
+        store: Literal["written", "failed", "not-configured"] = "not-configured"
         try:
             slugs = _registry_slugs(request.repos_file)
         except (OSError, ValueError, yaml.YAMLError) as error:
@@ -324,6 +349,11 @@ class HandlerPrrpSnapshotPublish:
                 merged = merge_snapshots(pieces)
                 captured_at, repos = merged["captured_at"], len(slugs)
                 data = (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode()
+                if self._write_store is not None:
+                    problem = self._write_store(store_document(merged))
+                    store = "failed" if problem else "written"
+                    if problem:
+                        failures.append(f"settings store: {problem}")
                 for host in hosts:
                     if not host.available:
                         outcomes.append(
@@ -386,4 +416,43 @@ class HandlerPrrpSnapshotPublish:
             repos=repos,
             hosts=tuple(outcomes),
             failures=tuple(failures),
+            store=store,
         )
+
+
+def publish_main(argv: Sequence[str], handler: HandlerPrrpSnapshotPublish) -> int:
+    """The timer's command: publish once, print one summary line, an ALARM on failure."""
+    parser = argparse.ArgumentParser(prog="onex-prrp-snapshot-publish")
+    parser.add_argument("--gate-script", type=Path, required=True)
+    parser.add_argument("--repos-file", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--home", type=Path, required=True)
+    parser.add_argument("--destination", required=True)
+    parser.add_argument("--ssh-program", default="ssh")
+    args = parser.parse_args(argv)
+    result = handler.handle(
+        ModelPrrpSnapshotPublishRequest(
+            gate_script=args.gate_script,
+            repos_file=args.repos_file,
+            hosts=(),
+            state_dir=args.state_dir,
+            home=args.home,
+            destination=args.destination,
+            python=Path(sys.executable),
+            ssh_program=args.ssh_program,
+        )
+    )
+    statuses = " ".join(f"{outcome.host}={outcome.status}" for outcome in result.hosts)
+    if result.exit_code == 0:
+        sys.stdout.write(
+            f"prrp_variables_snapshot: OK captured_at={result.captured_at} "
+            f"repos={result.repos} store={result.store} {statuses}\n"
+        )
+        return 0
+    sys.stderr.write(
+        f"ALARM prrp_variables_snapshot: FAILED, lab hosts keep their previous snapshot and the "
+        f"gate refuses it after 24h: {statuses or 'no host reached'}\n"
+    )
+    for failure in result.failures:
+        sys.stderr.write(f"ALARM prrp_variables_snapshot: {failure}\n")
+    return result.exit_code

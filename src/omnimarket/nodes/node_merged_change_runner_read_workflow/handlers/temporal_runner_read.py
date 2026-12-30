@@ -114,6 +114,8 @@ class MergedChangeReadingWorkflow:
             )
 
         async def read_one(line: ModelRunnerSelectedLine) -> ModelRunnerLineOutcome:
+            if line.derived_outcome is not None:
+                return line.derived_outcome
             cause = line.unread_cause
             if not cause:
                 try:
@@ -164,6 +166,7 @@ class MergedChangeReadingWorkflow:
             outcomes=tuple(outcomes),
             publish=plan.publish,
             windowed=plan.previous_build_at is not None,
+            window_from=plan.previous_build_at,
             merge_facts={line.key: line.merge for line in selected}
             if plan.previous_build_at is not None
             else {},

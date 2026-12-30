@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import yaml
 
@@ -73,19 +73,20 @@ NODE = "node_delegation_check_probe_effect"
 EVENT_TYPE = "delegation_check.probe.completed"
 
 
-def contract_topics() -> tuple[str, ...]:
-    contract = yaml.safe_load(
+def _node_contract() -> dict[str, Any]:
+    document: dict[str, Any] = yaml.safe_load(
         (Path(__file__).parent.parent / "contract.yaml").read_text(encoding="utf-8")
     )
-    return tuple(str(t) for t in contract["event_bus"]["publish_topics"])
+    return document
+
+
+def contract_topics() -> tuple[str, ...]:
+    return tuple(str(t) for t in _node_contract()["event_bus"]["publish_topics"])
 
 
 def contract_fall_through() -> ModelFallThroughSettings | None:
     """The fall-through setting the node's contract declares (OMN-26043); None when the contract declares none."""
-    contract = yaml.safe_load(
-        (Path(__file__).parent.parent / "contract.yaml").read_text(encoding="utf-8")
-    )
-    declared = contract.get("fall_through")
+    declared = _node_contract().get("fall_through")
     return (
         None if declared is None else ModelFallThroughSettings.model_validate(declared)
     )
@@ -98,6 +99,10 @@ def _new_run_id(check_id: str, now: datetime) -> str:
 #: Checks that run a delegation through the responder chain: the serving tier must be the chain's pick (OMN-26043).
 CHAIN_ROUTED_CHECKS: Final[frozenset[str]] = frozenset(
     {"C13", "C14", "C15", "C16", "C28", "C30"}
+)
+#: Checks that carry the local ladder liveness clauses, as the node's contract declares them (OMN-18925).
+LADDER_LIVENESS_CHECKS: Final[frozenset[str]] = frozenset(
+    _node_contract()["ladder_liveness"]["checks"]
 )
 #: Checks that run under the tenant's own key: only the provider the tenant chose may answer.
 OWN_KEY_CHECKS: Final[frozenset[str]] = frozenset({"C29"})
@@ -116,6 +121,7 @@ class HandlerDelegationCheckProbe:
         run_id_factory: Callable[[str, datetime], str] = _new_run_id,
         gateway: ProtocolGatewayClient | None = None,
         chain_gateway: ProtocolGatewayClient | None = None,
+        gateway_refusal: ModelCheckPrecondition | None = None,
         gateway_settings: GatewayRunSettings | None = None,
         chain_source: ModelChainSource | None = None,
         fall_through_checks: Collection[CheckId] = (),
@@ -132,6 +138,8 @@ class HandlerDelegationCheckProbe:
         self._gateway = gateway
         # The keyless tenant's client: the chain-routed checks act through it, so the gateway walks the chain for them.
         self._chain_gateway = chain_gateway
+        # A precondition the tick found absent before any check ran (the gateway refuses the declared tenant key, OMN-27898).
+        self._gateway_refusal = gateway_refusal
         self._gateway_settings = gateway_settings or GatewayRunSettings()
         self._chain_source = chain_source
         # The checks the overlay's declared fall_through setting turns the leg on for; none by default.
@@ -153,6 +161,8 @@ class HandlerDelegationCheckProbe:
         self, request: ModelDelegationCheckRequest
     ) -> ModelDelegationCheckReading:
         """A check a cloud workflow used to grade: graded by requests to the settings store's gateway, and only to it."""
+        if self._gateway_refusal is not None:
+            return ModelDelegationCheckReading(preconditions=(self._gateway_refusal,))
         if self._gateway is None:
             return ModelDelegationCheckReading(
                 preconditions=(
@@ -175,7 +185,8 @@ class HandlerDelegationCheckProbe:
                 )
             resolution = resolve_chain(self._responders, self._reader.read)
             chain_tier = resolution.tier
-            ladder = grade_ladder_backends(resolution.attempts)
+            if request.check_id in LADDER_LIVENESS_CHECKS:
+                ladder = grade_ladder_backends(resolution.attempts)
             if self._chain_gateway is not None:
                 client = self._chain_gateway
         elif request.check_id in OWN_KEY_CHECKS:
@@ -504,6 +515,8 @@ class HandlerDelegationCheckProbe:
             gateway_url=reading.endpoint,
             tenant_slug=reading.tenant_slug,
             served_by=reading.served_by,
+            build_sha=reading.build_sha,
+            graded_runs=reading.graded_runs,
             chain_source=self._chain_source,
             error=error
             or (

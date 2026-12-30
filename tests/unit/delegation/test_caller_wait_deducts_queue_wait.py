@@ -239,3 +239,34 @@ async def test_the_wait_spy_records_only_the_handlers_own_wait(
         "wait may be recorded; foreign calls leak in from other tasks"
     )
     assert timeouts[0] == pytest.approx(CEILING + MARGIN, abs=2)
+
+
+@pytest.mark.asyncio
+async def test_recorded_refusal_row_tells_the_caller_not_to_resend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-20879: the refusal recorded from the lab names the wait and forbids a resend.
+
+    The 2026-12-16 16Z delegation_events row (landing lane, summarization,
+    queue_wait_ms 121299763 against a 100 s execution window) ended with text
+    that said to send the request again. A lane model followed it and the new
+    request joined the same backlog, so the message now says not to.
+    """
+    port = _RecordingPort()
+    handler, _ = _handler(monkeypatch, port)
+    request = _request(
+        queue_wait_seconds=121299.763, requested_timeout_seconds=100
+    ).model_copy(update={"task_type": "summarization"})
+
+    terminal = await handler.handle(request)
+
+    assert isinstance(terminal, ModelDelegateSkillFailed)
+    message = terminal.error_message or ""
+    assert message.startswith("queue_budget_exhausted: queue_wait_ms=1212997")
+    assert "execution_timeout_seconds=100" in message
+    assert "task_type=summarization" in message
+    assert "send it again;" not in message
+    assert "do not resend it" in message
+    assert terminal.terminal_failure_cause is not None
+    assert terminal.terminal_failure_cause.value == "refused_before_dispatch"
+    assert port.calls == 0

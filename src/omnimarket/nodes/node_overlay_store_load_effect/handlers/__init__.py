@@ -5,6 +5,7 @@
 from omnimarket.nodes.node_overlay_store_load_effect.handlers.handler_overlay_store_load import (
     HandlerOverlayStoreLoad,
     OverlayHomeSource,
+    OverlayLoadInterruptedError,
     OverlayLoadRefusedError,
     ProtocolOverlayLive,
     ProtocolOverlaySource,
@@ -13,6 +14,7 @@ from omnimarket.nodes.node_overlay_store_load_effect.handlers.handler_overlay_st
 __all__ = [
     "HandlerOverlayStoreLoad",
     "OverlayHomeSource",
+    "OverlayLoadInterruptedError",
     "OverlayLoadRefusedError",
     "ProtocolOverlayLive",
     "ProtocolOverlaySource",

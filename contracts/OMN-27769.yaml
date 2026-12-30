@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27769
+title: A scheduled node sends an unanswered collaborator instruction to the collaborator directly
+summary: A scheduled effect node reads ledger MSG rows of the overlay-declared collaborator-instruction kind, sends the ones with no operator answer past the overlay window to the collaborator through the overlay channel, and writes one ledger row per send. AC4 is the lab read-back and stays unbound here.
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27769-ac1:
+    - label: AC1
+      criterion_hash: 6d2711d2d0893682bac57189eb143bd00406bab5134a09d90827025b7a3ac1dd
+      proposed_by: lane=q-tracker-omn-27769
+    dod-omn27769-ac2:
+    - label: AC2
+      criterion_hash: 91111d456a4d7936f6a044d2589a2bf3ac478521aaea3b843f80736aae1c9bb7
+      proposed_by: lane=q-tracker-omn-27769
+    dod-omn27769-ac3:
+    - label: AC3
+      criterion_hash: 2c001df5a00b9371ccb8df0bd69da4914a50479a0360f5f40cdfe8893b8f7704
+      proposed_by: lane=q-tracker-omn-27769
+requirements:
+- id: req-omn27769-collaborator-forward
+  statement: An unanswered collaborator instruction goes to the collaborator directly, once, from a scheduled node whose settings are all overlay keys.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a node reads ledger MSG rows of a declared collaborator-instruction kind that have no operator answer after a declared window, sends the instruction to the collaborator directly through its declared channel, and writes one ledger row naming the send -- falsifier: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k unanswered_row_sent -q on a fixture built from one recorded unanswered MSG row asserts one send and one ledger row, and fails at the merge base (no such node)'
+  - id: AC2
+    statement: 'AC2: a second run over the same row sends nothing, and a row the operator answered inside the window is never sent -- falsifier: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k second_run_and_answered_row -q asserts zero sends on both fixtures and fails at the merge base'
+  - id: AC3
+    statement: 'AC3: the node is scheduled by its contract, and its window, collaborator and channel come from an overlay file, and it refuses to run without them -- falsifier: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k overlay_required -q fails when a default is added in code'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27769-ac1
+  description: AC1 proven by its named test, which fails at the merge base where the node does not exist.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k unanswered_row_sent -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27769-ac2
+  description: AC2 proven by its named test, which fails at the merge base where the node does not exist.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k second_run_and_answered_row -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27769-ac3
+  description: AC3 proven by its named test, which fails at the merge base where the node does not exist.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k overlay_required -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27769-integration-proof
+  description: Run the node's focused tests on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27769 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_collaborator_instruction_forward_effect -q --no-cov

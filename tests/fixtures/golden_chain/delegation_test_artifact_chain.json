@@ -5,11 +5,11 @@
     "endpoint_ref": "local-coder",
     "fixture_version": "golden_chain_fixture.v1",
     "model_id": "Qwen3.8-27B",
-    "prompt_hash": "sha256:bc7c03dd552a351e84443e8bc2c178de219b2a1b0f03a9ec879f315964620e18",
+    "prompt_hash": "sha256:b3c8e4fb4bfb17f31f4b5ed9d8aa2a865f31b21d8dd2518544f04b4ad9bdd28b",
     "provider": "vllm",
-    "recorded_at": "2026-09-06T05:11:46.418993+00:00",
-    "request_hash": "sha256:2e66c4483a43f26a0cf93e9ab475874f002b3ac6877963cd96bb3a25deb5c502",
-    "routing_contract_hash": "sha256:e994843c5b34b00c25aa1c1de03bb7985f1da710605715dc5b274b8b99fe9ac3",
+    "recorded_at": "2026-12-28T12:26:16.083541+00:00",
+    "request_hash": "sha256:6c959420961a902b060b32f1e81a386907d93a697851ea2ced3798fa73350f0c",
+    "routing_contract_hash": "sha256:08a099f65718d8f9e6444fa3599052e13b5bf7bf90c53778354125ccecbc4236",
     "routing_overlay_hash": "none"
   },
   "raw_response": {

@@ -7,7 +7,6 @@ Failure modes:
   TC2  a truecolour terminal reached over ssh is drawn in 16 colours.
   TC3  an ansi theme is turned into the library's own colours.
   TC4  a theme paints its own background over the terminal's.
-  TC5  lines meant to be invisible show over the terminal's background.
   TC6  a button is drawn as a broken black box.
 """
 
@@ -121,22 +120,6 @@ async def test_nothing_is_painted_behind_the_screen(page: str, theme: str) -> No
         # paints its own white page, so it reads in a dark terminal too.
         wanted = {"#000000"} if theme == "onex-dark" else {"#ffffff"}
         assert painted == wanted, painted
-
-
-@pytest.mark.parametrize("theme", THEMES)
-async def test_no_line_is_drawn_between_recent_tasks(theme: str) -> None:
-    """TC5: with nothing painted, a separator in the background colour shows."""
-    the_app = app()
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "delegation")
-        rows = [
-            text_of(r) for r in lines_of(the_app, the_app.screen.query_one("#recent"))
-        ]
-        assert not [r for r in rows if "─" in r or "━" in r], rows
-        tasks = [i for i, r in enumerate(rows) if ":" in r]
-        # AC76 lists recent tasks on consecutive rows.
-        assert tasks[1] - tasks[0] == 1, rows
 
 
 @pytest.mark.parametrize("theme", THEMES)

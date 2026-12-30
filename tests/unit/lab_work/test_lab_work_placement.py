@@ -11,7 +11,6 @@ import pytest
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolPlace
 from omnimarket.nodes.node_lab_placement_compute.models import (
-    DEFAULT_MAX_LOAD_PER_CORE,
     EnumPlacementDecision,
     EnumRefusalReason,
     ModelLabPoolPlaceRequest,
@@ -21,10 +20,12 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 9, 29, 18, 0, 0, tzinfo=UTC)
 GB = 1024**3
+#: A load bar the caller states itself; the shared admission limits are tested beside this file (OMN-28225).
+STATED_BAR = 0.75
 
 
 def _ad(
@@ -57,9 +58,10 @@ def _place(
     ads: list[ModelHostCapacityAdvertisement],
     *,
     evaluated_at: datetime,
-    max_load_per_core: float = DEFAULT_MAX_LOAD_PER_CORE,
+    max_load_per_core: float = STATED_BAR,
     need_tools: tuple[str, ...] = (),
     only_host: str | None = None,
+    strict_host: bool = False,
 ) -> ModelPlacement:
     """Placement with a host table that lets every advertising host take the unit; the host
     table's own rules are tested in test_lab_work_host_table.py."""
@@ -77,6 +79,7 @@ def _place(
             max_load_per_core=max_load_per_core,
             need_tools=need_tools,
             only_host=only_host,
+            strict_host=strict_host,
         )
     )
 
@@ -152,12 +155,31 @@ def test_placement_uses_the_newest_advertisement_per_host_and_is_deterministic()
     assert first.model_dump_json() == second.model_dump_json()
 
 
+def test_capacity_refusal_with_free_slots_falls_back_until_cleared() -> None:
+    fallback = _ad("worker-b", 7, 10)
+    refused = _ad("worker-a", 5, 10, age=2, max_units=2).model_copy(
+        update={"capacity_refusal": "CPU pressure 65.0% > 60%"}
+    )
+    older = _ad("worker-a", 5, 10, age=3)
+    result = _place([refused, fallback, older], evaluated_at=NOW)
+    assert result.host_name == "worker-b"
+    verdict = next(v for v in result.verdicts if v.host_name == "worker-a")
+    assert not verdict.eligible
+    assert verdict.reason == "capacity: CPU pressure 65.0% > 60%"
+
+    clear = _ad("worker-a", 5, 10, age=1)
+    assert _place([clear, fallback, refused], evaluated_at=NOW).host_name == "worker-a"
+
+
 def test_placement_threshold_override_and_only_host() -> None:
     ads = [_ad("h200", 30.0, 24), _ad("h105", 2.0, 10)]
+    wanted, other = (ad.host_name for ad in ads)
     assert (
-        _place(ads, evaluated_at=NOW, only_host="h200").refusal
+        _place(ads, evaluated_at=NOW, only_host=wanted, strict_host=True).refusal
         is EnumRefusalReason.OVER_CAPACITY
     )
+    moved = _place(ads, evaluated_at=NOW, only_host=wanted)
+    assert (moved.host_name, moved.replaced_from) == (other, wanted)
     loose = _place(ads, evaluated_at=NOW, only_host="h200", max_load_per_core=2.0)
     assert loose.host_name == "h200"
 
@@ -199,9 +221,9 @@ def test_placement_capacity_ttl_boundary(age: float) -> None:
 
 
 def test_placement_breaks_equal_load_ties_by_more_free_memory() -> None:
-    ads = [_ad("h105", 1, 10, free_gb=8), _ad("h202", 3.2, 32, free_gb=32)]
+    ads = [_ad("worker-a", 1, 10, free_gb=12), _ad("worker-b", 3.2, 32, free_gb=32)]
     result = _place(ads, evaluated_at=NOW)
-    assert result.host_name == "h202"
+    assert result.host_name == "worker-b"
     assert all(verdict.eligible for verdict in result.verdicts)
     assert _place(ads[::-1], evaluated_at=NOW) == result
 
@@ -234,3 +256,30 @@ def test_placement_cannot_check_a_requested_host_that_did_not_advertise() -> Non
     result = _place([_ad("h202", 0, 32)], evaluated_at=NOW, only_host="h105")
     assert result.refusal is EnumRefusalReason.COULD_NOT_CHECK
     assert result.verdicts[0].reason == "not the requested host"
+
+
+def test_capacity_refusal_newest_reading_wins_in_either_order_of_arrival() -> None:
+    refusal = "CPU pressure 65.0% > 60%"
+    fallback = _ad("worker-b", 7, 10)
+    for older, newer, expected_host in [
+        (
+            _ad("worker-a", 5, 10, age=2),
+            _ad("worker-a", 5, 10, age=1).model_copy(
+                update={"capacity_refusal": refusal}
+            ),
+            "worker-b",
+        ),
+        (
+            _ad("worker-a", 5, 10, age=2).model_copy(
+                update={"capacity_refusal": refusal}
+            ),
+            _ad("worker-a", 5, 10, age=1),
+            "worker-a",
+        ),
+    ]:
+        for worker_a_readings in ([older, newer], [newer, older]):
+            result = _place([*worker_a_readings, fallback], evaluated_at=NOW)
+            assert result.host_name == expected_host
+            if expected_host == "worker-b":
+                verdict = next(v for v in result.verdicts if v.host_name == "worker-a")
+                assert verdict.reason == f"capacity: {refusal}"

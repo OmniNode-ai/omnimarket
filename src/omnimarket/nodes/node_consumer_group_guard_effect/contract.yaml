@@ -43,6 +43,11 @@ consumer_group_guard:
       - '^gateway-canary-probe-[a-z]+-[0-9a-f]{32}$'
       - '^local\.[a-z_]+\.host_drift_fleet\.h[0-9]+\.[0-9a-f]{12}(\..*)?$'
       - '^onex\.gateway-session\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      # The settings store's live-record read and the floor emissions read join `<node>.<hex32>` per call
+      # (OMN-21996; 4,146 and 585 Empty groups on the dev bus at 2026-12-14). The reads delete their own group
+      # now; these two shapes clear what is already on the broker.
+      - '^node_overlay_setting_set_effect[.]live[.][0-9a-f]{32}[.]__t[.]onex[.]snapshot[.]projection[.]overlay-store[.]v1$'
+      - '^node_floor_emissions_publish_effect[.][0-9a-f]{32}[.]__t[.]onex[.]evt[.]omnimarket[.]floor-node-[a-z]+[.]v1$'
     protected_patterns:
       - 'host_drift_fleet\.h[0-9]+(\.__t\..*)?$'
       - '^local\.[a-z_]+\.host_drift_fleet\.h[0-9]+\.[0-9a-f]{12}(\.__t\..*)?$'

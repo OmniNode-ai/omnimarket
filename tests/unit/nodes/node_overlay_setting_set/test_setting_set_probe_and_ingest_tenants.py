@@ -25,6 +25,7 @@ DECLARED = {
     (INGEST, "tenants"),
     ("node_c15_check_trigger_effect", "probe_url"),
     ("node_c15_check_trigger_effect", "tenant"),
+    ("node_c15_check_trigger_effect", "terminal_bootstrap_servers"),
     ("node_c28_check_trigger_effect", "compose_project"),
     ("node_c28_check_trigger_effect", "base_url"),
 }
@@ -50,6 +51,11 @@ def test_the_contract_declares_every_row() -> None:
             "http://probe.example.invalid/probe",
         ),
         ("node_c15_check_trigger_effect", "tenant", "dev-tenant"),
+        (
+            "node_c15_check_trigger_effect",
+            "terminal_bootstrap_servers",
+            "broker.example.invalid:9092,second.example.invalid:9092",
+        ),
         ("node_c28_check_trigger_effect", "compose_project", "example-project"),
         ("node_c28_check_trigger_effect", "base_url", "http://runtime.example.invalid"),
     ],
@@ -69,6 +75,8 @@ async def test_a_probe_value_is_set_and_lands_in_the_record(
         ("node_c15_check_trigger_effect", "probe_url", "not a url"),
         ("node_c15_check_trigger_effect", "tenant", ""),
         ("node_c15_check_trigger_effect", "tenant", 7),
+        ("node_c15_check_trigger_effect", "terminal_bootstrap_servers", "two words"),
+        ("node_c15_check_trigger_effect", "terminal_bootstrap_servers", ""),
         ("node_c28_check_trigger_effect", "compose_project", "Bad Project"),
         ("node_c28_check_trigger_effect", "base_url", "ftp://x"),
     ],

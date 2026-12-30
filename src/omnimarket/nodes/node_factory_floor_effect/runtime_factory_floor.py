@@ -21,14 +21,15 @@ from omnimarket.nodes.node_factory_floor_effect.handlers.handler_factory_floor_e
 from omnimarket.nodes.node_factory_floor_effect.handlers.ledger_window_from_projection import (
     ProjectionRead,
 )
+from omnimarket.nodes.node_factory_floor_effect.handlers.running_snapshot import (
+    ProtocolRunningSnapshotReader,
+    RunningSnapshotReader,
+)
 from omnimarket.nodes.node_factory_floor_effect.models.model_factory_floor_run import (
     ModelFactoryFloorRunRequest,
 )
 from omnimarket.nodes.node_factory_floor_effect.source_loader import (
     SourceRefusedError,
-)
-from omnimarket.nodes.node_merged_running_count_effect.runtime_merged_running_count import (
-    MergedRunningCountReader,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.cached_source_reader_factory import (
     build_cached_source_reader,
@@ -43,14 +44,11 @@ from omnimarket.nodes.node_work_ledger_reader_effect.overlay import load_overlay
 from omnimarket.nodes.node_work_ledger_reader_effect.runtime_work_ledger_reader import (
     build_sink,
 )
-from omnimarket.protocols.protocol_merged_running_count_reader import (
-    ProtocolMergedRunningCountReader,
-)
 
 
-def bind_merged_running_reader() -> ProtocolMergedRunningCountReader:
-    """The composition point: the command line is the one place the floor meets the count's local-file reader."""
-    return MergedRunningCountReader()
+def bind_merged_running_reader() -> ProtocolRunningSnapshotReader:
+    """Bind a separate, bounded process for this optional projection."""
+    return RunningSnapshotReader()
 
 
 def bind_ledger_projection_read() -> ProjectionRead:

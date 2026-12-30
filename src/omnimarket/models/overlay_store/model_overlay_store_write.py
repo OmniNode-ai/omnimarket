@@ -19,6 +19,9 @@ from omnimarket.models.overlay_store.model_overlay_store import (
     OverlayId,
 )
 
+_LAB_HOSTS_OVERLAY_ID = "lab_hosts"
+_LAB_HOST_REQUIRED_FIELDS = ("name", "target")
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -28,6 +31,8 @@ class EnumOverlayValueSource(StrEnum):
     """Where the value at a path came from. A path with no entry holds the default of the record's ``source_ref``."""
 
     OPERATOR = "operator"
+    # An operator removed the value: the path holds the default of the next load again (OMN-26495).
+    REMOVED = "removed"
 
 
 class EnumOverlayWriteOutcome(StrEnum):
@@ -48,6 +53,8 @@ class ModelOverlaySettingAudit(_Frozen):
     new_value: JsonValue
     document_digest: str
     set_at: datetime
+    # True: the set deleted the value. Left out of the row when false, so a set reads as it did before (OMN-26495).
+    removed: bool = Field(default=False, exclude_if=lambda removed: not removed)
 
 
 class ModelOverlayStoreWrite(ModelOverlayStoreRecord):
@@ -56,6 +63,50 @@ class ModelOverlayStoreWrite(ModelOverlayStoreRecord):
     write_id: str | None = Field(default=None, min_length=1)
     based_on_revision: int | None = Field(default=None, ge=0)
     audit: ModelOverlaySettingAudit | None = None
+    # The paths a removal deletes: the store drops their operator marks. Left out of the write when there are none, and
+    # a store that does not know the field refuses a removal instead of keeping the mark (OMN-26495).
+    removed_paths: tuple[str, ...] = Field(
+        default=(), exclude_if=lambda paths: not paths
+    )
+
+    @model_validator(mode="after")
+    def _a_removal_is_a_set(self) -> ModelOverlayStoreWrite:
+        removed = self.audit is not None and self.audit.removed
+        if bool(self.removed_paths) is not removed:
+            raise ValueError(
+                f"overlay {self.overlay_id}: removed paths and a removal audit row go together"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_lab_host_table_has_whole_rows(self) -> ModelOverlayStoreWrite:
+        """The lab host table is refused, before the store holds it, when a row has no name or no target (OMN-27078).
+
+        The 00:52Z projection of 2026-12-11 stored two retired hosts as rows of a name and a cap and every reader failed on
+        the missing target. A removed host is dropped from the table, never written as a half row.
+        """
+        if self.overlay_id != _LAB_HOSTS_OVERLAY_ID:
+            return self
+        hosts = self.document.get("hosts")
+        if hosts is None:
+            return self
+        if not isinstance(hosts, list):
+            raise ValueError(f"overlay {self.overlay_id}: hosts is not a list")
+        for position, row in enumerate(hosts):
+            if not isinstance(row, dict):
+                raise ValueError(
+                    f"overlay {self.overlay_id}: hosts[{position}] is not a mapping"
+                )
+            name = row.get("name")
+            label = name if isinstance(name, str) and name else f"[{position}]"
+            for field in _LAB_HOST_REQUIRED_FIELDS:
+                value = row.get(field)
+                if not isinstance(value, str) or not value:
+                    raise ValueError(
+                        f"overlay {self.overlay_id}: host {label} has no {field}; "
+                        "a removed host is dropped from the table, never written as a stub"
+                    )
+        return self
 
     @model_validator(mode="after")
     def _a_set_is_whole(self) -> ModelOverlayStoreWrite:

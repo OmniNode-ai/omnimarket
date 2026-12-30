@@ -49,8 +49,12 @@ from omnimarket.models.model_delegation_scenario import (
     ModelScenarioResult,
     floor_to_slot,
 )
+from omnimarket.models.model_scenario_command_outcome import ModelCommandOutcome
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
+)
+from omnimarket.protocols.protocol_scenario_command_runner import (
+    ProtocolScenarioCommandRunner,
 )
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -106,25 +110,6 @@ class ModelScenarioR2Runtime(BaseModel):
     delegate_args: tuple[str, ...] = ()
 
 
-class ModelCommandOutcome(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    returncode: int
-    stdout: str = ""
-    stderr: str = ""
-
-
-class ProtocolScenarioCommandRunner(Protocol):
-    def run(
-        self,
-        argv: Sequence[str],
-        *,
-        stdin: str | None,
-        home: Path,
-        timeout_seconds: int,
-    ) -> ModelCommandOutcome: ...
-
-
 CLI_MODULE = "omnibase_core.cli.cli_commands"
 DISPATCH_VENV_ENV = "ONEX_DISPATCH_VENV"
 DISPATCH_VENV_DIRNAME = ".onex-dispatch-venv"
@@ -157,7 +142,9 @@ class HandlerSubprocessCommand:
     transport, which the scenario's fresh home (no lane identity) is refused before dispatch; since OMN-26620 a failed
     test saves nothing, so every add of the run was lost. The command therefore runs as the dispatch interpreter's CLI
     module, and the child's search path holds no ``onex`` launcher, so the add's inner delegation resolves the module
-    launcher as well.
+    launcher as well. The child names no overlay root either: the customer-path readers read the settings store only
+    (OMN-27465), so a root named in a fresh home leaves the ``local`` tier empty while the lab overlay's placed backend
+    still names ``local-coder`` as its fallback rung, and every delegation of the child is refused (ONEX_CORE_041).
     """
 
     def __init__(self, environment: Mapping[str, str] | None = None) -> None:
@@ -177,8 +164,6 @@ class HandlerSubprocessCommand:
         if self._launcher:
             entries = [entry for entry in entries if not _holds_onex_launcher(entry)]
         self._path = ":".join(entries)
-        # The ladder the child loads is read from these roots; with none, its local tier has no rungs (OMN-23172).
-        self._overlay_roots = source.get("ONEX_SKILL_OVERLAY_ROOTS", "")
 
     def run(
         self,
@@ -201,16 +186,15 @@ class HandlerSubprocessCommand:
                 text=True,
                 timeout=timeout_seconds,
                 check=False,
+                # The child runs in the scenario's fresh home: the unit's working directory is the registry root, and
+                # the delegate's read-only file tools read it, which pushed the pinned local-url request past the
+                # served model's context slot (OMN-23172).
+                cwd=home,
                 env={
                     "HOME": str(home),
                     "PATH": self._path,
                     # Receipts of the scenario's own delegations stay in its fresh home.
                     "ONEX_STATE_DIR": str(home / ".onex_state"),
-                    **(
-                        {"ONEX_SKILL_OVERLAY_ROOTS": self._overlay_roots}
-                        if self._overlay_roots
-                        else {}
-                    ),
                 },
             )
         except FileNotFoundError as exc:
@@ -339,6 +323,8 @@ def _origin(url: str) -> str:
 
 #: The model ids the server at a base URL lists, or ``None`` when it does not answer a model list.
 ModelLister = Callable[[str], Sequence[str] | None]
+#: The waiting-request count of each server origin it is asked about, or ``None`` for a server whose queue could not be read.
+LoadReader = Callable[[Sequence[str]], Mapping[str, int | None]]
 
 
 class HandlerScenarioR2:
@@ -358,9 +344,11 @@ class HandlerScenarioR2:
         clock: Clock = lambda: datetime.now(UTC),
         pool: ProtocolLocalServerPool | None = None,
         lister: ModelLister | None = None,
+        load: LoadReader | None = None,
     ) -> None:
         self._pool = pool
         self._lister = lister
+        self._load = load
         self._runtime = runtime
         self._home = home
         self._environment = environment
@@ -473,7 +461,32 @@ class HandlerScenarioR2:
     def _served_pins(
         self, pinned: tuple[tuple[str, str], tuple[str, str]]
     ) -> tuple[tuple[str, str], tuple[str, str]]:
-        return self._served(pinned[0]), self._served(pinned[1])
+        return self._least_busy_first(
+            (self._served(pinned[0]), self._served(pinned[1]))
+        )
+
+    def _least_busy_first(
+        self, pair: tuple[tuple[str, str], tuple[str, str]]
+    ) -> tuple[tuple[str, str], tuple[str, str]]:
+        """``pair`` with the server that has fewer waiting requests first, so the pinned delegation goes to it.
+
+        The scenario's ``onex delegate --backend-id local-url`` goes to the first local server added. The pinned pair
+        names the lab's two shared model servers, and a busy one holds the delegation past the command timeout (recorded
+        2026-12-16: exit 124 with no accepted attempt). A server whose queue cannot be read goes after one that can; a
+        tie, or no reader, keeps the declared order.
+        """
+        if self._load is None:
+            return pair
+        waiting = self._load([_origin(url) for url, _ in pair])
+        ordered = sorted(
+            enumerate(pair),
+            key=lambda item: (
+                (reading := waiting.get(_origin(item[1][0]))) is None,
+                reading or 0,
+                item[0],
+            ),
+        )
+        return ordered[0][1], ordered[1][1]
 
     def _scenario(self, assertions: list[str]) -> str:
         runtime = self._runtime
@@ -636,6 +649,14 @@ def _lab_lister() -> ModelLister:
     return list_models
 
 
+def _lab_load() -> LoadReader:
+    from omnimarket.nodes.node_delegation_scenario_r2_effect.lab_local_pool import (
+        read_waiting,
+    )
+
+    return read_waiting
+
+
 def build_runner(
     env: Mapping[str, str] | None = None,
     *,
@@ -671,4 +692,5 @@ def build_runner(
         trigger=trigger,
         pool=_lab_pool(),
         lister=_lab_lister(),
+        load=_lab_load(),
     )

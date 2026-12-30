@@ -68,6 +68,12 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.baseline-cluster-report-completed.v1
   external_trigger: The cluster report command on the command topic, sent by onex run-node from the dev-baseline publisher workflow, one command per failing cluster of its run.
+  on_demand:
+    command: uv run onex node node_baseline_cluster_ticket_effect --input <request.json>
+    owner: OmniNode Platform Team
+caller_owed:
+  ticket: OMN-25451
+  criterion: AC2
 externally_consumed_topics:
 - onex.evt.omnimarket.baseline-cluster-report-completed.v1
 # The bus handler reads the overlay's baseline_cluster section when it handles a command and carries its values on the request.
@@ -99,7 +105,8 @@ dependencies:
 descriptor:
   node_archetype: effect
   purity: side_effect
-  idempotent: true
+  # A second run of the same report adds a second comment to the ticket.
+  idempotent: false
   side_effects:
   - linear_ticket_create
   - linear_ticket_comment
@@ -133,3 +140,9 @@ metadata:
   transport_type:
   - kafka
 lifecycle: experimental
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run adds another comment to every open ticket that carries the signature: the comment has no key."

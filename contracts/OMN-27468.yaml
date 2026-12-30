@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27468
+title: "The job-log read clamps a byte size above the gateway cap instead of refusing the read"
+summary: "onex scm job-log holds tail_bytes and length_bytes to the gateway's MAX_LOG_TAIL_BYTES, so a caller that stores the whole log (1 MiB) reads the job log. It is the cause behind the job-log read failures met while diagnosing the three m3 chains; it proves AC4 for that one cause only."
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27468-job-log-size-clamp
+    statement: A job-log request whose tail_bytes or length_bytes is above the gateway cap is sent at the cap, and a request with no size option or tail_bytes 4096 builds a valid gateway request.
+    acceptance:
+      - id: AC4
+        statement: "AC4: each failing cause is fixed by a test that fails before the fix and passes after it -- falsifier: uv run pytest on the named test at the pre-fix commit fails and at the fix head passes"
+evidence_requirements:
+  - kind: tests
+    description: The job-log request tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_job_log_record.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27468-job-log-size-clamp
+    description: 'A job-log request with no options, with --tail-bytes 4096, with --tail-bytes 1048576 and with --length-bytes 1048576 each builds a valid gateway request, the last two at the cap of 65536. At the merge base the 1048576 case is refused with a validation error; with the change it passes. It covers the job-log size cause only, not the three chain failures.'
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_job_log_record.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27468-integration-proof
+    description: On a lab host, at the pushed sha, the job-log request tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27468 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_job_log_record.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

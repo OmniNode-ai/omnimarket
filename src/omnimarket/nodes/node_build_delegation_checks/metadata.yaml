@@ -20,6 +20,7 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "pyyaml>=6.0"
+  - "omnibase-spi"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "delegation", "regression", "build"]

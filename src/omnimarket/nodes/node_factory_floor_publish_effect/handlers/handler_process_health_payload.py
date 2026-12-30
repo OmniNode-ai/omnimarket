@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections.abc import Mapping
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 
@@ -31,6 +33,16 @@ def load_payload_policy() -> ModelProcessHealthPayloadPolicy:
     return ModelProcessHealthPayloadPolicy.model_validate(
         document["runtime"]["process_health_payload"]
     )
+
+
+def process_health_path(home: Path, env: Mapping[str, str]) -> Path:
+    """Follow the writer's configured destination even if a registry copy still exists."""
+    policy = load_payload_policy()
+    if output := env.get(policy.output_env):
+        return Path(output)
+    if state := env.get(policy.state_dir_env):
+        return Path(state) / policy.state_relpath
+    return home / policy.registry_relpath
 
 
 class HandlerProcessHealthPayload:
@@ -66,8 +78,18 @@ class HandlerProcessHealthPayload:
             or not isinstance(record.get("summary"), dict)
         ):
             return ModelProcessHealthPayloadResult(reason="not a process-health series")
+        try:
+            generated_at = datetime.fromisoformat(record["generated_at"])
+            if generated_at.tzinfo is None:
+                raise ValueError("missing time zone")
+        except ValueError:
+            return ModelProcessHealthPayloadResult(
+                reason="invalid process-health generated_at"
+            )
         if len(raw) <= policy.max_summary_bytes:
-            return ModelProcessHealthPayloadResult(summary=raw)
+            return ModelProcessHealthPayloadResult(
+                summary=raw, generated_at=generated_at
+            )
         if not isinstance(record.get("range_overlay"), dict):
             return ModelProcessHealthPayloadResult(
                 reason="large process-health series has no range overlay"
@@ -85,5 +107,8 @@ class HandlerProcessHealthPayload:
             json.dumps(record, separators=(",", ":")).encode(), compresslevel=6, mtime=0
         )
         return ModelProcessHealthPayloadResult(
-            summary=summary_bytes, detail=detail, detail_file=policy.detail_file
+            summary=summary_bytes,
+            generated_at=generated_at,
+            detail=detail,
+            detail_file=policy.detail_file,
         )

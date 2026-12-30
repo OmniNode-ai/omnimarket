@@ -8,6 +8,9 @@
 to the door; a record leaves it only on the door's confirmation. ``offsets.json`` is the next broker offset
 of each partition, written after the records it covers are on disk, so a forwarder killed between the two
 reads them again and loses nothing. ``state.json`` keeps when the forwarder last read the route ``via-lab``.
+
+``ClaimingSpool`` is one sender lane's view of the outbox: a record it hands out is claimed until the lane
+releases it, so lanes posting side by side never post the same record twice (OMN-28013).
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
@@ -27,22 +33,53 @@ OFFSETS_FILENAME = "offsets.json"
 STATE_FILENAME = "state.json"
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    tmp.replace(path)
-
-
-def _fsync_dir(directory: Path) -> None:
-    with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
+def _fsync(path: Path) -> None:
+    """``fsync`` a file or folder. One moved or removed since is passed over: the folder's flush records that."""
+    with contextlib.suppress(FileNotFoundError):
+        fd = os.open(path, os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(data)
+    _fsync(tmp)
+    tmp.replace(path)
+
+
+class OutboxClaims:
+    """The record names the sender lanes of one tick hold."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.names: set[str] = set()
+
+
+class ClaimingSpool(CloudSpool):
+    """One lane's view of a spool: it hands out only records no other lane holds."""
+
+    def __init__(self, directory: Path, claims: OutboxClaims) -> None:
+        super().__init__(directory)
+        self._claims = claims
+        self._mine: set[str] = set()
+
+    def pending(self, limit: int) -> list[Path]:
+        listed = super().pending(limit=10**9)
+        with self._claims.lock:
+            free = [p for p in listed if p.name not in self._claims.names][:limit]
+            names = {p.name for p in free}
+            self._claims.names |= names
+            self._mine |= names
+        return free
+
+    def release(self) -> None:
+        """Give back every record this lane holds; those still on disk can be handed out again."""
+        with self._claims.lock:
+            self._claims.names -= self._mine
+            self._mine = set()
 
 
 class ForwardSpool:
@@ -52,6 +89,7 @@ class ForwardSpool:
         self.directory = directory
         self.held_dir = directory / HELD_DIRNAME
         self.outbox = CloudSpool(directory / OUTBOX_DIRNAME)
+        self._written: list[Path] = []
 
     def ensure(self) -> None:
         self.held_dir.mkdir(parents=True, exist_ok=True)
@@ -59,33 +97,64 @@ class ForwardSpool:
 
     def hold(self, partition: int, offset: int, value: bytes) -> Path:
         path = self.held_dir / f"{partition:04d}-{offset:020d}.json"
-        _write_atomic(path, value)
+        # No flush here: one between every two writes cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes
+        # them together, and the caller saves the offsets only after it.
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(value)
+        self._written.append(tmp.replace(path))
         return path
 
     def held(self) -> list[Path]:
-        try:
-            names = sorted(
-                entry.name
-                for entry in os.scandir(self.held_dir)
-                if entry.is_file()
-                and entry.name.endswith(".json")
-                and not entry.name.startswith(".")
-            )
-        except FileNotFoundError:
-            return []
-        return [self.held_dir / name for name in names]
+        return sorted(
+            path
+            for path in self.held_dir.glob("*.json")
+            if path.is_file() and not path.name.startswith(".")
+        )
 
     def release(self, record: Path) -> None:
         """Move a held record into the outbox, under the same name."""
-        record.replace(self.outbox.directory / record.name)
+        self._written.append(record.replace(self.outbox.directory / record.name))
 
     def prune(self, record: Path) -> None:
         with contextlib.suppress(FileNotFoundError):
             record.unlink()
 
+    def requeue_parked(self, fits: Callable[[bytes], bool]) -> int:
+        """Move records parked as too large back to the outbox, unchanged, once ``fits`` says they can be sent."""
+        moved = 0
+        for reason_path in sorted(self.outbox.parked_dir.glob("*.reason.json")):
+            record = reason_path.with_name(
+                reason_path.name.removesuffix(".reason.json")
+            )
+            try:
+                reason = json.loads(reason_path.read_text(encoding="utf-8"))["reason"]
+                raw = record.read_bytes()
+            except (OSError, ValueError, KeyError):
+                continue
+            if not str(reason).startswith("too large") or not fits(raw):
+                continue
+            record.replace(self.outbox.directory / record.name)
+            reason_path.unlink()
+            moved += 1
+        return moved
+
     def sync(self) -> None:
-        _fsync_dir(self.held_dir)
-        _fsync_dir(self.outbox.directory)
+        """Put the records written or moved since the last call on disk, with the folders that name them.
+
+        Each is flushed by its own ``fsync``, never the whole file system (OMN-28013). The files go first,
+        several at a time so the file system can commit them together. A failed flush is raised, so a caller
+        never records progress over a write that did not reach the disk.
+        """
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(_fsync, self._written))
+        for folder in (
+            self.outbox.directory,
+            self.held_dir,
+            self.directory,
+            self.directory.parent,
+        ):
+            _fsync(folder)
+        self._written.clear()
 
     def read_offsets(self, topic: str) -> dict[int, int] | None:
         path = self.directory / OFFSETS_FILENAME
@@ -124,4 +193,4 @@ class ForwardSpool:
         )
 
 
-__all__ = ["ForwardSpool"]
+__all__ = ["ClaimingSpool", "ForwardSpool", "OutboxClaims"]

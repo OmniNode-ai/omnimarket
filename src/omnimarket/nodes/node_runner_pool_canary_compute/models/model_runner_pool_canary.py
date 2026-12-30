@@ -36,6 +36,29 @@ class ModelRunnerPoolObservation(BaseModel):
     exit_code: int | None = Field(default=None, description="None when unread.")
 
 
+class ModelRunnerListingRow(BaseModel):
+    """One runner of the organization listing, with what is known about why it is not online."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(..., min_length=1)
+    pool: str = Field(..., min_length=1)
+    online: bool
+    evidence: str = Field(
+        default="", description="Log or status text read for this runner."
+    )
+
+
+class ModelOfflineRunner(BaseModel):
+    """An offline runner and its cause; a runner with no readable cause says so."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    pool: str
+    cause: str = Field(..., min_length=1)
+
+
 class ModelRunnerPoolCanaryRequest(BaseModel):
     """Canary job results and the per-pool organization listing counts."""
 
@@ -45,6 +68,7 @@ class ModelRunnerPoolCanaryRequest(BaseModel):
     observations: tuple[ModelRunnerPoolObservation, ...] = Field(default=())
     online_by_pool: dict[str, int] = Field(default_factory=dict)
     registered_by_pool: dict[str, int] = Field(default_factory=dict)
+    runners: tuple[ModelRunnerListingRow, ...] = Field(default=())
 
     @field_validator("correlation_id")
     @classmethod
@@ -62,6 +86,7 @@ class ModelRunnerPoolVerdict(BaseModel):
     pool: str
     state: EnumRunnerPoolCanaryState
     reason: str
+    offline_runners: tuple[ModelOfflineRunner, ...] = Field(default=())
 
 
 class ModelRunnerPoolCanaryVerdict(BaseModel):
@@ -76,6 +101,8 @@ class ModelRunnerPoolCanaryVerdict(BaseModel):
 
 __all__ = [
     "EnumRunnerPoolCanaryState",
+    "ModelOfflineRunner",
+    "ModelRunnerListingRow",
     "ModelRunnerPoolCanaryRequest",
     "ModelRunnerPoolCanaryVerdict",
     "ModelRunnerPoolObservation",

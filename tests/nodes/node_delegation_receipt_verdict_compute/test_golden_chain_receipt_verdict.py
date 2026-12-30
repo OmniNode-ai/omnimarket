@@ -82,14 +82,35 @@ def request(receipts=(), **changes):
     }
 
 
-@pytest.fixture(params=["handler", "typed-runtime", "inmemory"])
-def binding(request, tmp_path, monkeypatch):
-    overlay = tmp_path / "overlays" / NODE.name
-    overlay.mkdir(parents=True)
-    (overlay / "overlay.yaml").write_text(
-        yaml.safe_dump({"allowlisted_task_types": ["research"]})
+class _SettingsStore:
+    """The process's declared settings store (OMN-27465): the node reads its document here, never from a root."""
+
+    def __init__(self, document):
+        self.document = document
+
+    async def write_version(self, record):
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id):
+        assert overlay_id == NODE.name
+        return None if self.document is None else {"document": self.document}
+
+
+def _serve_settings(monkeypatch, document):
+    from omnimarket.handlers.overlay_store import customer_path_settings
+
+    store = _SettingsStore(document)
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda _overlay_id, _environ: store,
     )
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(overlay.parent))
+    return store
+
+
+@pytest.fixture(params=["handler", "typed-runtime", "inmemory"])
+def binding(request, monkeypatch):
+    _serve_settings(monkeypatch, {"allowlisted_task_types": ["research"]})
     return request.param
 
 
@@ -339,14 +360,14 @@ async def test_receipt_decisions(binding, tmp_path, receipts, changes, action, o
 
 @pytest.mark.asyncio
 async def test_missing_overlay_refuses(binding, tmp_path, monkeypatch):
-    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS")
+    _serve_settings(monkeypatch, None)
     result = await run(
         binding,
         tmp_path,
         request([receipt(ADMISSION, admission()), receipt(COMPLETED, terminal())]),
     )
     assert result.client_verdict.action.value == "refuse"
-    assert "not configured" in result.hook_output["deny"]
+    assert "no contract default" in result.hook_output["deny"]
 
 
 def test_configuration_and_table_dependencies_are_injected():
@@ -398,12 +419,10 @@ def test_configuration_and_table_dependencies_are_injected():
 async def test_malformed_overlay_refuses_without_exposing_values(
     binding, tmp_path, monkeypatch
 ):
-    directory = tmp_path / "broken" / NODE.name
-    directory.mkdir(parents=True)
-    (directory / "overlay.yaml").write_text(
-        "allowlisted_task_types: 7\nprivate_fixture: never-echo-this\n"
+    _serve_settings(
+        monkeypatch,
+        {"allowlisted_task_types": 7, "private_fixture": "never-echo-this"},
     )
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(directory.parent))
     result = await run(
         binding,
         tmp_path,
@@ -436,13 +455,9 @@ def test_registered_contract_models_and_entry_point():
 
 
 def test_composition_keeps_one_validated_configuration_snapshot(tmp_path, monkeypatch):
-    directory = tmp_path / NODE.name
-    directory.mkdir()
-    path = directory / "overlay.yaml"
-    path.write_text("allowlisted_task_types: [research]\n")
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    served = _serve_settings(monkeypatch, {"allowlisted_task_types": ["research"]})
     handler = NodeDelegationReceiptVerdictCompute()
-    path.write_text("allowlisted_task_types: []\n")
+    served.document = {"allowlisted_task_types": []}
     payload = ModelReceiptVerdictRequest.model_validate(
         request(
             [receipt(ADMISSION, admission(admitted=False, effective_mode="required"))],

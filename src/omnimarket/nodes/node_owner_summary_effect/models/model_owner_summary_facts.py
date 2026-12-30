@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -57,6 +57,8 @@ class ModelOwnerSummaryFacts(BaseModel):
     friction_reason: str = ""
     friction_top_dropped: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    # The people-decided P0 list with each item's live state (OMN-27788); empty in a facts file written before it existed.
+    p0: dict[str, Any] = {}
     coverage: ModelDraftCoverage = ModelDraftCoverage()
     open_by_class_plain: dict[str, str] = {}
     plain_words: dict[str, str] = {}

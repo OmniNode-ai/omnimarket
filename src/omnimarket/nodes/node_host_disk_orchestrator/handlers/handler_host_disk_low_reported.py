@@ -14,8 +14,10 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayNotFoundError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
 )
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_host_disk_decision import ModelHostDiskPolicy
@@ -65,7 +67,7 @@ class HandlerHostDiskLowReported:
                 NODE_NAME, ModelHostDiskOrchestratorOverlay, self._environ
             )
             policy = self._policy_loader()
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             events: tuple[ModelEventEnvelope[object], ...] = ()
         else:

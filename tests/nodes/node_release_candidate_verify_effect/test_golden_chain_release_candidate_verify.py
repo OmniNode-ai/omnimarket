@@ -101,7 +101,7 @@ def test_request_without_its_operation_inputs_is_refused(
         ModelReleaseCandidateVerifyRequest(operation="verify_plugin", manifest=manifest)
 
 
-def test_overlay_carries_the_four_admitted_launcher_templates() -> None:
+def test_overlay_carries_the_admitted_launcher_templates() -> None:
     overlay = load_default_overlay()
     assert [t.name for t in overlay.launcher_templates] == [
         "uv",
@@ -110,5 +110,7 @@ def test_overlay_carries_the_four_admitted_launcher_templates() -> None:
         "pip-long-path",
         "pip-26",
         "pip-26-long-path",
+        "pipx-pip",
+        "pipx-uv",
     ]
     assert all(t.installer_version for t in overlay.launcher_templates)

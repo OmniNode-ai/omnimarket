@@ -1,0 +1,70 @@
+Error: Invariant NotWatchdogUsed is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hostTok = 0
+/\ tok = 0
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 2: <Acquire(p1) line 62, col 3 to line 66, col 72 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = p1
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 1 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "locked" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 3: <Start(p1) line 69, col 3 to line 71, col 90 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = p1
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 1 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "started" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 4: <WriteRecord(p1) line 74, col 3 to line 78, col 68 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = p1
+/\ writers = {"A"}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 1 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "wrote" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+State 5: <Watchdog line 126, col 3 to line 130, col 63 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = p1
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = TRUE
+/\ myTok = (p1 :> 1 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "wrote" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+35 states generated, 25 distinct states found, 9 states left on queue.
+The depth of the complete state graph search is 6.
+exit=12

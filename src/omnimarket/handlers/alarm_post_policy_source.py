@@ -25,6 +25,7 @@ from omnimarket.handlers.overlay_store.reader_store import StoreOverlayReader
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 from omnimarket.models.alarm_post_policy import (
     EnumPostAction,
@@ -41,7 +42,7 @@ def _env_store() -> ProtocolOverlayStore | None:
     """The store the process's bootstrap inputs name; None when they name no kind (a host with no store yet)."""
     if not os.environ.get(KIND_INPUT):
         return None
-    return build_overlay_store(os.environ)
+    return build_overlay_store(os.environ, fetch_secrets=environ_secrets(os.environ))
 
 
 def _read_sync(store: ProtocolOverlayStore) -> ModelAlarmPostPolicy:

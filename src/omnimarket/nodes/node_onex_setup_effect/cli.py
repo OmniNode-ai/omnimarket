@@ -38,6 +38,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_choices import (
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
     KEYLESS_PROVIDERS,
     discard_key,
+    of_the_ten,
     park_key,
     recorded_state,
 )
@@ -168,6 +169,22 @@ def _report(result: ModelOnexSetupResult) -> None:
         )
 
 
+def offer_long_lived_token_after_setup(*, interactive: bool, json_output: bool) -> None:
+    """After a finished setup, offer the long-lived sign-in token: yes or no, default no (OMN-26044).
+
+    The sign-in node decides whether to ask (never without a terminal, never when the contract turns the offer
+    off). A failure here never fails setup, and nothing is printed under ``--json``.
+    """
+    if json_output:
+        return
+    from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in
+
+    try:
+        sign_in.offer_long_lived_token(interactive=interactive)
+    except Exception:  # setup is done; the token is an extra
+        click.echo("Run onex login --create-token to make a long-lived sign-in.")
+
+
 def _read_key(provider: str | None, interactive: bool) -> SecretStr | None:
     """The key: hidden at a terminal, else the first line piped on stdin. Never echoed.
 
@@ -176,6 +193,9 @@ def _read_key(provider: str | None, interactive: bool) -> SecretStr | None:
     """
     if provider is None or provider.lower() in KEYLESS_PROVIDERS:
         return None
+    # Every path of setup reads its key here (OMN-26688 AC7). A name a person gave was
+    # checked before, so one refused here is from a setup that an older build saved.
+    of_the_ten([provider], "setup_saved_outside")
     if sys.stdin.isatty():
         if not interactive:
             return None
@@ -299,8 +319,10 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--provider",
     default=None,
-    help="Choose a registered provider, or local: a Local Model, any model server "
-    "you run, by its endpoint --url.",
+    help="One of the providers /config offers: gemini, openai, openrouter, "
+    "reflection, anthropic, glm, opencode, opencode-go, local (a server you run, "
+    "by --url, no key) or openai_compatible (a hosted address, by --url, with a "
+    "key on stdin).",
 )
 @click.option("--model", default=None, help="The model the key, or the server, runs.")
 @click.option(
@@ -327,13 +349,13 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--url",
     default=None,
-    help="Base URL of an already running server; required for Local Model and OpenAI-compatible.",
+    help="Base URL of an already running server; required for a Local Provider.",
 )
 @click.option(
     "--endpoint-auth",
     type=click.Choice(["none", "api-key"]),
     default=None,
-    help="A Local Model server's authentication (default: none); keys use hidden input or stdin.",
+    help="A Local Provider's authentication (default: none); keys use hidden input or stdin.",
 )
 @click.option(
     "--preflight-only",
@@ -429,6 +451,10 @@ def setup_command(
         )
     if native_messages is not None and not connection_id:
         raise click.ClickException("--native-messages requires a named --connection.")
+    if provider:
+        # OMN-27629 (YES PROVIDERS-10-A): setup offers the ten /config offers, on
+        # every path, and refuses any other name before a key is read.
+        provider = ",".join(of_the_ten(provider.split(",")))
     if not json_output:
         click.echo(
             ModelSetupBanner.build(
@@ -566,6 +592,18 @@ def setup_command(
                     # Only the added provider changes: every saved choice stays,
                     # the workspace too unless --workspace names another.
                     added_to = saved
+                    # Before anything is asked: a saved provider that would need its key.
+                    of_the_ten(
+                        (
+                            one.provider
+                            for one in (saved.providers if saved else ())
+                            if not one.connection_id
+                            and not stored_key_for_unchanged_provider(
+                                saved, one.provider, one.url
+                            )
+                        ),
+                        "setup_saved_outside",
+                    )
                     if (
                         saved is not None
                         and ctx.get_parameter_source("workspace")
@@ -599,6 +637,8 @@ def setup_command(
     ):
         # OMN-24455: the unattended delegation setup is the node's command on the
         # local runtime, which records it; HandlerOnexSetup runs this same workflow.
+        # It takes one provider, so a list of them is refused here by its own name.
+        of_the_ten([provider or ""])
         _setup_through_runtime(
             ctx,
             ModelOnexSetupRequest(
@@ -612,32 +652,42 @@ def setup_command(
                 unattended=True,
             ),
         )
+        offer_long_lived_token_after_setup(
+            interactive=interactive, json_output=json_output
+        )
         return
-    _workflow_cli(
-        ctx,
-        workflow_factory=HandlerSetupWorkflow,
-        workspace=workspace,
-        action=action,
-        components=components,
-        plan_file=plan_file,
-        provider=provider,
-        model=model,
-        url=url,
-        json_output=json_output,
-        yes=yes,
-        interactive=interactive,
-        developer=developer,
-        saved=saved,
-        endpoint_auth=endpoint_auth,
-        prepared_credentials=prepared_credentials,
-        added_to=added_to,
-        connection_id=connection_id,
-        native_messages=native_messages,
-        compose_file=compose_file,
-        topology_file=topology_file,
-        completion_name=completion_name,
-        set_aside=set_aside,
-    )
+    try:
+        _workflow_cli(
+            ctx,
+            workflow_factory=HandlerSetupWorkflow,
+            workspace=workspace,
+            action=action,
+            components=components,
+            plan_file=plan_file,
+            provider=provider,
+            model=model,
+            url=url,
+            json_output=json_output,
+            yes=yes,
+            interactive=interactive,
+            developer=developer,
+            saved=saved,
+            endpoint_auth=endpoint_auth,
+            prepared_credentials=prepared_credentials,
+            added_to=added_to,
+            connection_id=connection_id,
+            native_messages=native_messages,
+            compose_file=compose_file,
+            topology_file=topology_file,
+            completion_name=completion_name,
+            set_aside=set_aside,
+        )
+    except click.exceptions.Exit as done:
+        if done.exit_code == 0:
+            offer_long_lived_token_after_setup(
+                interactive=interactive, json_output=json_output
+            )
+        raise
 
 
-__all__ = ["setup_command"]
+__all__ = ["offer_long_lived_token_after_setup", "setup_command"]

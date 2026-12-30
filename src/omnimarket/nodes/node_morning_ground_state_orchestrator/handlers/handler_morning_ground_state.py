@@ -192,6 +192,20 @@ class HandlerMorningGroundState:
     ) -> ModelMorningGroundStateResult:
         # Refuse a run without its overlay before any phase, reconcile or agent runs.
         _ = self.overlay
+        # OMN-18954: and a run whose bus cannot carry the lab work units, by name.
+        refuse = getattr(self.gateway, "refuse_unusable_bus", None)
+        if callable(refuse):
+            refuse(request)
+        try:
+            return await self._run_phases(request)
+        finally:
+            close = getattr(self.gateway, "aclose", None)
+            if callable(close):
+                await close()
+
+    async def _run_phases(
+        self, request: ModelMorningGroundStateRequest
+    ) -> ModelMorningGroundStateResult:
         values = self._values(request)
         pr_inventory: dict[str, JsonValue] | None = None
         outcomes: dict[str, dict[str, JsonValue] | None] = {}

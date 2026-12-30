@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The starter: one workflow start per NOT RUNNING line of the integration pass, oldest merge first, with no cap.
+"""The starter: one workflow start per NOT RUNNING line of the integration pass, oldest merge first.
 
 The lines arrive as the integration pass's own typed batch (``ModelIntegrationReadingBatch``, the shape the pass hands
 the floor publish effect), so nothing here parses the integration ledger's text. The merge sha of each line comes from
@@ -12,6 +12,8 @@ answers with its own result row; nothing is dropped, so ``lines_read == len(chan
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
@@ -33,6 +35,10 @@ class ProtocolMergeShaResolver(Protocol):
     def merge_sha(self, repository: str, number: int) -> str | None: ...
 
 
+#: Why a line the read budget left unasked is unresolved; the pass summary row counts it.
+BUDGET_SPENT_REASON = "merge sha unread: read budget spent"
+
+
 def _target(text: str) -> str:
     return re.sub(r"\s+", "-", text.strip())
 
@@ -42,24 +48,43 @@ class HandlerProveRunningStarter:
 
     ``workers`` bounds how many merge shas are read at once: one read takes seconds, and a projection holds hundreds
     of lines, so a sequential read would outlast the step's timeout. The result order never depends on it.
+
+    ``budget_seconds`` bounds the whole read: a line not yet asked when the budget is spent is not asked, it is an
+    unresolved line with ``BUDGET_SPENT_REASON``, so the step ends inside its timeout and the batch answers that line
+    with its own row. The reads already made are kept by the resolver's cache, so the next pass starts further along.
     """
 
     def __init__(
-        self, resolver: ProtocolMergeShaResolver | None = None, *, workers: int = 1
+        self,
+        resolver: ProtocolMergeShaResolver | None = None,
+        *,
+        workers: int = 1,
+        budget_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         # Optional so the routed handler boots without a resolver; a start without one fails loudly in handle().
         self._resolver = resolver
         self._workers = max(1, workers)
+        self._budget_seconds = budget_seconds
+        self._clock = clock
 
-    def _resolve(self, lines: list[ModelIntegrationReading]) -> list[str | None]:
+    def _resolve(
+        self, lines: list[ModelIntegrationReading]
+    ) -> list[tuple[str | None, bool]]:
         resolver = self._resolver
         assert resolver is not None
+        started = self._clock()
+        budget = self._budget_seconds
+
+        def read(r: ModelIntegrationReading) -> tuple[str | None, bool]:
+            if budget is not None and self._clock() - started >= budget:
+                return None, False
+            return resolver.merge_sha(r.repository, r.number), True
+
         if self._workers == 1 or len(lines) < 2:
-            return [resolver.merge_sha(r.repository, r.number) for r in lines]
+            return [read(r) for r in lines]
         with ThreadPoolExecutor(max_workers=self._workers) as pool:
-            return list(
-                pool.map(lambda r: resolver.merge_sha(r.repository, r.number), lines)
-            )
+            return list(pool.map(read, lines))
 
     def handle(
         self, request: ModelProveRunningStartRequest
@@ -82,9 +107,10 @@ class HandlerProveRunningStarter:
         changes: list[ModelProveRunningChange] = []
         skipped: list[str] = []
         unresolved: list[ModelProveRunningUnresolvedLine] = []
-        for line, sha in zip(lines, self._resolve(lines), strict=True):
+        for line, (sha, asked) in zip(lines, self._resolve(lines), strict=True):
             if not sha:
-                skipped.append(f"{line.key}: merge sha unread")
+                reason = "merge sha unread" if asked else BUDGET_SPENT_REASON
+                skipped.append(f"{line.key}: {reason}")
                 unresolved.append(
                     ModelProveRunningUnresolvedLine(
                         repository=line.repository,
@@ -92,7 +118,7 @@ class HandlerProveRunningStarter:
                         target=_target(line.target),
                         owner=line.owner,
                         next_step=line.step,
-                        reason="merge sha unread",
+                        reason=reason,
                     )
                 )
                 continue

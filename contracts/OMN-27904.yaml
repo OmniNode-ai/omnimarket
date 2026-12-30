@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27904"
+title: "A lab host's Claude lanes end host-limited on a weekly-limited account: move its login to its own pool label"
+summary: >-
+  The rotation tick did not read which label each other host's login is, so a swap off a limited login could put a host
+  on a label another host was already on. It now reads the login board: a swap or spread takes a free label first, and
+  under the spread rule the host later in the overlay's list moves off a shared usable login. Delivers AC1; AC2 and AC3
+  are live readings on the host and stay unbound.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27904-own-label"
+    statement: "A host's login is a pool label that no other host's login uses."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the lab host's login is a pool label that no other host's login uses -- falsifier: `python -m omnimarket.nodes.node_claude_token_pool_effect status --labels` lists that host under two labels or under a limited label"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27904-own-label"
+    description: >-
+      The later of two hosts on one label moves to a free label and the earlier keeps it; a swap off a limited or revoked
+      login takes a free label first and still swaps when none is free; a stale record, an operator's assign and a
+      disabled spread rule move nothing; the production tick reads the login board.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_claude_token_pool_effect/test_claude_token_exclusive_login.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27904-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the pool node's tests run on a lab
+      host at the pushed sha. The live label reading on the host is on the ticket.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane omn-27904-proof -- uv run --frozen pytest tests/nodes/node_claude_token_pool_effect -q --no-cov
+        cwd: "."

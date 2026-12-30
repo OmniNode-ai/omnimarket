@@ -26,7 +26,7 @@ Review every draft against facts; dispose receipt with used/edited/discarded/ign
 RETURN FORMAT:
 delegation: {delegated: nonnegative integer, runs: nonempty string ids, reason: string}
 - Positive count: needs ids and empty reason
-- Zero count: requires route-refused:<status> or route-unavailable:<token>. A route-unavailable reason is route-unavailable:<token> with no spaces: the token is the run id, or one hyphenated word such as delegation-step-failed when no run exists. Prose after the colon fails the check, so put the explanation in your report and never in the reason.
+- Zero count: requires route-refused:<status>, route-unavailable:<uuid> or not-attempted:<lane end status>. A route-unavailable reason carries the uuid of the failed delegate run and nothing else; when no delegate run exists, write not-attempted:<lane end status> (blocked, partial, handed-off, done, skipped-owned or unknown), never an invented word. Prose after the colon fails the check, so put the explanation in your report and never in the reason.
 - Read-only on Linear still drafts prose and cannot claim read-only-lane
 
 RECEIPT DISPOSAL:

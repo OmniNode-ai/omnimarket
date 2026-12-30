@@ -228,6 +228,19 @@ def test_a_projection_nothing_has_written_to_reads_stale_and_not_working(
     assert piece.reasons[0].startswith("snapshot-stale:")
 
 
+def test_a_stale_reason_carries_the_newest_observed_stamp(tmp_path: Path) -> None:
+    projection = _Projection([_row(1, observed_minutes_ago=7 * 24 * 60)])
+    source = _source(projection, _environ(tmp_path))
+    read = source.read(REQUIREMENTS, RUN_AT)
+    assert read.snapshot is not None
+    assert read.snapshot.newest_at is not None
+    stamp = read.snapshot.newest_at.strftime("%Y%m%dT%H%M%SZ")
+    result = _writer(InMemoryLedger([]), source).handle(_window())
+    assert result.pieces[0].reasons == (
+        f"snapshot-stale:newest-{stamp}-over-{REQUIREMENTS.snapshot_max_age_seconds}s",
+    )
+
+
 def test_without_the_overlay_address_the_read_is_an_error_and_the_piece_reads_unknown(
     tmp_path: Path,
 ) -> None:

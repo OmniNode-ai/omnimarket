@@ -4,14 +4,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
 
 from omnimarket.models.work_ledger_append import ModelBusAppend
 
 
+class LedgerStoreUnavailableError(RuntimeError):
+    """The ledger of record did not answer; nothing is known to be wrong with the rows, so the writer retries.
+
+    A request whose commit was cut off is looked up by its request id on the retry, so it lands once."""
+
+
+class LedgerStoreConnectionLostError(LedgerStoreUnavailableError):
+    """The connection that held the ledger dropped mid-step, taking the lock and anything uncommitted with it.
+
+    Whether a commit that was under way landed is not known, so the step is run again from its lookup."""
+
+
 class ProtocolBusLedgerStore(Protocol):
     """What the serve appends to once it has stopped appending to the file."""
+
+    def exclusive(self) -> AbstractContextManager[None]:
+        """Hold the ledger for one check-then-append step, against every other serve of it.
+
+        The next :meth:`append` commits and lets the ledger go; leaving the block without one changes nothing.
+        A holder that dies lets it go too, and can land nothing afterwards."""
+        ...
 
     def lookup(self, request_id: UUID) -> ModelBusAppend | None:
         """The rows this request already landed, or None."""
@@ -25,6 +46,22 @@ class ProtocolBusLedgerStore(Protocol):
 
     def text(self) -> str:
         """Every row the store holds, in sequence order, as ledger text."""
+        ...
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090)."""
+        ...
+
+    def holds_cell(self, cell: str) -> bool:
+        """True when a row the store holds carries ``cell`` as a whole pipe cell."""
+        ...
+
+    def committed_head(self) -> int:
+        """The highest committed ledger_seq (0 for an empty ledger): the handover's fence_seq."""
+        ...
+
+    def row_id_at(self, seq: int) -> str | None:
+        """The row id (sha256 of the trimmed row) held at ``seq``, or None when no row is held there."""
         ...
 
 
@@ -43,6 +80,8 @@ class ProtocolBusAcceptedSink(Protocol):
 
 
 __all__: list[str] = [
+    "LedgerStoreConnectionLostError",
+    "LedgerStoreUnavailableError",
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",
     "ProtocolBusLedgerStore",

@@ -81,6 +81,11 @@ class ModelTerminalGuard(_Frozen):
 
     loader: ModelLedgerLoader
     terminal_keep_days: float = Field(gt=0)
+    # A longer window for an entry whose name ends in a listed suffix (a run folder's context folder holds its logs).
+    terminal_keep_days_by_suffix: dict[NonEmptyStr, float] = Field(default_factory=dict)
+    # True: an entry whose lane is finished by the ledger or its receipts goes without the age class's keep_days check, so a run folder
+    # may go within hours of its TERMINAL. Not with archive (the archive name carries the entry's newest change time).
+    finished_ignores_age: bool = False
     lane_pattern: NonEmptyStr
     receipt: ModelReceiptEvidence
 
@@ -104,6 +109,40 @@ class ModelTerminalGuard(_Frozen):
         return self
 
 
+class ModelTrimRule(_Frozen):
+    """What a finished lane run loses, its folders staying (OMN-26044, RULING 2026-12-16T17:13:06Z point 5).
+
+    A run is ``<run>`` (its git copy) and ``<run><context_suffix>`` (its output, exit code and prompt). The context folder is
+    finished when it holds ``prompt_file`` and one of ``finished_markers``. Only ``context_drop_names`` leave the context folder;
+    the git copy loses everything but ``copy_keep_names``. ``loader`` reads the ledger rows, so a lane with a CLAIM newer than
+    its TERMINAL is kept. At most ``max_runs_per_pass`` runs are trimmed by one pass.
+    """
+
+    consent: NonEmptyStr
+    context_suffix: NonEmptyStr
+    prompt_file: NonEmptyStr
+    finished_markers: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    context_drop_names: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    copy_keep_names: tuple[NonEmptyStr, ...] = ()
+    max_runs_per_pass: int = Field(ge=1)
+    lane_pattern: NonEmptyStr
+    loader: ModelLedgerLoader
+
+    @model_validator(mode="after")
+    def lane_pattern_names_lane(self) -> Self:
+        try:
+            pattern = re.compile(self.lane_pattern)
+        except re.error as exc:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} is not a valid regex: {exc}"
+            ) from exc
+        if "lane" not in pattern.groupindex:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} must have a group named 'lane'"
+            )
+        return self
+
+
 class ModelAgeClass(_Frozen):
     """One directory whose direct entries age out after ``keep_days``.
 
@@ -123,6 +162,24 @@ class ModelAgeClass(_Frozen):
     plain_delete_consent: NonEmptyStr | None = (
         None  # the operator consent row that names this root's run folders removable
     )
+    # Files of a run folder (globs relative to it) copied under the archive root before a plain delete removes it, each read back
+    # by checksum, at most evidence_max_bytes in all; a secret-named file and a symlink are never copied (OMN-27964).
+    evidence_globs: tuple[NonEmptyStr, ...] = ()
+    evidence_max_bytes: int = Field(default=5_000_000, gt=0)
+    # Trim finished lane runs in place instead of removing the entry (OMN-26044).
+    trim: ModelTrimRule | None = None
+
+    @model_validator(mode="after")
+    def trim_stands_alone(self) -> Self:
+        if self.trim is None:
+            return self
+        if self.kind != "lane_results":
+            raise ValueError("trim is only for lane_results")
+        if self.archive or self.plain_delete_consent or self.terminal is not None:
+            raise ValueError(
+                "trim is exclusive with archive, plain_delete_consent and terminal: it never removes an entry"
+            )
+        return self
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -150,6 +207,21 @@ class ModelAgeClass(_Frozen):
             raise ValueError("terminal is only for lane_results")
         if self.archive and self.kind != "lane_results":
             raise ValueError("archive is only for lane_results")
+        if (
+            self.archive
+            and self.terminal is not None
+            and self.terminal.finished_ignores_age
+        ):
+            raise ValueError("finished_ignores_age is not for an archive class")
+        if self.evidence_globs and self.plain_delete_consent is None:
+            raise ValueError(
+                "evidence_globs need plain_delete_consent: an archive class already holds the whole entry"
+            )
+        for glob in self.evidence_globs:
+            if glob.startswith("/") or ".." in glob.split("/"):
+                raise ValueError(
+                    f"evidence_globs entry {glob!r} must be relative to the run folder and hold no '..'"
+                )
         if self.plain_delete_consent is not None:
             if self.kind != "lane_results":
                 raise ValueError("plain_delete_consent is only for lane_results")
@@ -357,6 +429,28 @@ class ModelColdStore(_Frozen):
         return self
 
 
+class ModelSupersededCache(_Frozen):
+    """A folder a cache layout no longer uses, which the pass lists and, once nothing mounts or holds it, removes.
+
+    ``path`` names one folder; with ``ids`` it holds ``{id}`` and names one folder per id (one per runner). ``remove`` false
+    (the default) only lists, so a new row is read before anything goes. A folder another user owns is emptied only by a
+    container of ``remover_image`` running as that owner; without it the folder is listed as not removable.
+    """
+
+    name: NonEmptyStr
+    path: HostPath
+    ids: tuple[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")], ...] = ()
+    remove: bool = False
+    remover_image: NonEmptyStr | None = None
+    remove_timeout_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def ids_match_template(self) -> Self:
+        if ("{id}" in self.path) != bool(self.ids):
+            raise ValueError("declare ids exactly when the path holds {id}")
+        return self
+
+
 class ModelHostRetention(_Frozen):
     """All deployment facts the node needs on one host."""
 
@@ -376,6 +470,7 @@ class ModelHostRetention(_Frozen):
         True  # keep any entry a running container bind-mounts (or holds a mount inside)
     )
     cold_store: ModelColdStore | None = None
+    superseded_caches: tuple[ModelSupersededCache, ...] = ()
 
     def consent_refusals(
         self, consent_roots: Mapping[str, str], classes: Collection[str] = ()
@@ -399,6 +494,8 @@ class ModelHostRetention(_Frozen):
                 and label is not None
                 and not age.archive
                 and age.plain_delete_consent is None
+                # A trim class removes no entry (the model keeps it exclusive with every rule that does).
+                and age.trim is None
             ):
                 refusals.append(
                     f"{age.name}: root {age.root} is archived under node_retention_cleanup's "
@@ -413,9 +510,10 @@ class ModelHostRetention(_Frozen):
             and not self.runner_groups
             and not self.uv_caches
             and self.cold_store is None
+            and not self.superseded_caches
         ):
             raise ValueError(
-                "at least one of age_classes, runner_groups, uv_caches, cold_store must be non-empty"
+                "at least one of age_classes, runner_groups, uv_caches, cold_store, superseded_caches must be non-empty"
             )
         return self
 
@@ -467,6 +565,13 @@ class ModelRetentionBounds(_Frozen):
     """What an overlay may not exceed, owned by the contract."""
 
     min_keep_days: float = Field(gt=0)
+    # The youngest a terminal guard may declare its window: an ended lane's run folder may go within hours of its TERMINAL,
+    # while the age classes keep min_keep_days. Unset: the terminal window is bound by min_keep_days too.
+    min_terminal_keep_days: float | None = Field(default=None, gt=0)
+    # A trim rule's youngest run and the only names it may drop from a context folder. Unset: no overlay may declare a trim.
+    min_trim_keep_days: float | None = Field(default=None, gt=0)
+    trim_context_drop_names: tuple[NonEmptyStr, ...] = ()
+    trim_git_timeout_seconds: float = Field(gt=0)
     root_leaf_names: Annotated[
         dict[
             Literal[
@@ -475,6 +580,7 @@ class ModelRetentionBounds(_Frozen):
                 "runner_mount",
                 "uv_cache",
                 "pre_commit_store",
+                "superseded_cache",
             ],
             tuple[NonEmptyStr, ...],
         ],
@@ -488,6 +594,17 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    # How long a pass waits for busy runners to end a job, and how often it looks. Zero: it does not wait.
+    runner_gap_wait_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
+    # A job this young is still in the runner's own set-up and touches none of the folders. Zero: only no job at all counts.
+    runner_job_setup_seconds: int = Field(default=0, ge=0)
+    # The most the sizing of one entry of a busy runner's folder may take; one not sized by then counts as over the limit.
+    runner_entry_measure_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+    # The most one removal of set-aside entries may take; no job waits for it. Unset: the row's docker timeout.
+    runner_aside_remove_seconds: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
     cold_store: ModelColdStoreBound | None = None
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict
@@ -499,7 +616,7 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    nothing. ``classes`` restricts which classes run; empty runs all. ``age_class_names`` keeps only the age classes of those names (empty: every age class). ``lane_run_roots_only`` keeps, among the
     lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
     folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
     spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
@@ -517,10 +634,12 @@ class ModelHostRetentionRequest(_Frozen):
             "uv_cache",
             "pre_commit_store",
             "cold_store",
+            "superseded_cache",
         ],
         ...,
     ] = ()
     lane_run_roots_only: bool = False
+    age_class_names: tuple[NonEmptyStr, ...] = ()
     class_budget_seconds: float = Field(default=0, ge=0)
 
 
@@ -534,9 +653,9 @@ class ModelRetentionItem(_Frozen):
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
-    action: Literal["remove", "evict", "uv_prune", "archive_move"]
+    action: Literal["remove", "evict", "uv_prune", "archive_move", "list", "trim"]
     reason: str = ""
-    finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
+    finished_by: Literal["", "ledger", "receipt_final", "receipt_dead", "marker"] = ""
     archived_to: str = ""
 
 
@@ -568,10 +687,26 @@ class ModelRetentionKept(_Frozen):
         "receipt_not_final",
         "not_archivable",
         "archive_unavailable",
+        "scan_budget",
         "pending_sync",
         "excluded",
         "verify_failed",
         "changed_during_copy",
+        "already_gone",
+        "class_held_elsewhere",
+        "still_removing",
+        "not_removable",
+        "scan_budget_spent",
+        "changed_under_pass",
+        "not_finished",
+        "not_a_lane_run",
+        "uncommitted_changes",
+        "unpushed_commit",
+        "nested_git",
+        "linked_worktrees",
+        "git_unreadable",
+        "not_a_git_copy",
+        "batch_limit",
     ]
 
 
@@ -594,6 +729,7 @@ class ModelClassTotals(_Frozen):
     removed_count: int = 0
     freed_bytes: int = 0
     kept_count: int = 0
+    kept_by_reason: dict[str, int] = Field(default_factory=dict)
     unknown_count: int = 0
     archived_count: int = 0
 
@@ -626,6 +762,8 @@ class ModelHostRetentionResult(_Frozen):
     disk_before: tuple[ModelDiskReading, ...] = ()
     disk_after: tuple[ModelDiskReading, ...] = ()
     errors: tuple[str, ...] = ()
+    #: Declared folders that do not exist on the host; they fail nothing.
+    absent: tuple[str, ...] = ()
     error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
 

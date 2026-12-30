@@ -10,11 +10,14 @@ beside this one. Nothing here has a default: an absent key refuses the load and 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
@@ -23,9 +26,6 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
     ModelDelegationEventsSource,
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelLedgerAppendRoute
-
-if TYPE_CHECKING:
-    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 NODE_NAME = "node_delegation_events_defect_scan_effect"
 COMPUTE_NODE_NAME = "node_delegation_events_defect_scan_compute"
@@ -40,6 +40,8 @@ class ModelDefectEventsSource(ModelDelegationEventsSource):
     """
 
     ssh_host: str | None = Field(default=None, min_length=1)
+    #: When set, the rows are read through the projection reader (the newest this many rows) and ssh is not used.
+    projection_row_limit: int | None = Field(default=None, ge=1)
 
 
 class ModelDefectScanPublish(BaseModel):
@@ -67,7 +69,7 @@ class ModelDefectScanEffectOverlay(BaseModel):
 def load_overlay(
     environ: Mapping[str, str] | None = None,
     *,
-    store: ProtocolOverlayStore | None = None,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ModelDefectScanEffectOverlay:
     return load_structured_overlay(
         NODE_NAME, ModelDefectScanEffectOverlay, environ, store=store

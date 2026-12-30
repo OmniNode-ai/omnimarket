@@ -34,8 +34,11 @@ concurrency note; the reducer/state_io lane owns durable state).
 
 Flow (event-driven, no in-process loop):
 
-  1. ``ModelCodegenSpec`` (hybrid-codegen-start) -> emit ``ModelLlmGenerateCommand``.
-  2. ``ModelLlmGenerateResult`` -> emit ``ModelValidatorRequestSeam``.
+  1. ``ModelCodegenSpec`` (hybrid-codegen-start): the program writes the models, the
+     handler class and the decision signature -> emit ``ModelLlmGenerateCommand``; a
+     declared type it does not know -> ``ModelCodegenCompleted`` (REJECTED_SPEC).
+  2. ``ModelLlmGenerateResult`` -> emit ``ModelValidatorRequestSeam``; a refused
+     answer -> ``ModelCodegenCompleted`` (REJECTED_GENERATION).
   3. ``ModelCodegenValidationOutcome``: valid -> ``ModelMypyRequestSeam``;
      invalid -> terminal ``ModelCodegenCompleted`` (REJECTED_VALIDATION).
   4. ``ModelCodegenTypecheckOutcome``: clean -> ``ModelContractAssemblyRequestSeam``;
@@ -47,14 +50,19 @@ Flow (event-driven, no in-process loop):
      real handler and failed its stubbed mutant, OMN-21153) -> emit
      ``ModelFileWriteCommand``; not accepted -> terminal
      ``ModelCodegenCompleted`` (REJECTED_HANDLER_TEST).
-  7. ``ModelFileWriteResult`` -> terminal ``ModelCodegenCompleted`` (COMPLETED).
+  7. ``ModelFileWriteResult`` -> terminal ``ModelCodegenCompleted``: COMPLETED
+     when the answer's roots, paths and digests equal the files its own state
+     describes, else REJECTED_VALIDATION (``write_receipt_mismatch``)
+     (OMN-28669). No second write is asked. The check does not tell whether the
+     answer belongs to the run that is waiting for it.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from collections import Counter
+from pathlib import Path, PurePath
 from typing import assert_never
 
 import yaml
@@ -66,12 +74,10 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelContractAssemblyRequestSeam,
     ModelFileWriteCommand,
-    ModelFileWriteResult,
     ModelGeneratedFile,
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
@@ -80,8 +86,22 @@ from omnimarket.codegen.models import (
     ModelValidatorExpectedSeam,
     ModelValidatorRequestSeam,
 )
+from omnimarket.models.codegen_file_write.model_file_write_result import (
+    ModelFileWriteResult,
+)
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
+from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
+    UnknownFieldTypeError,
+    UnusableFieldNameError,
+    package_stem,
+    render_decision_frame,
+    single_module,
+)
 
 HANDLER_ID = "hybrid-codegen-orchestrator"
+
+# The issue a terminal carries when the write answer does not match its state.
+WRITE_RECEIPT_MISMATCH = "write_receipt_mismatch"
 
 # RSD emission-side provenance stamp (OMN-15011). Every generated node ships a
 # ``.rsd_provenance.json`` sidecar co-located with the generated node package's
@@ -133,23 +153,6 @@ CodegenOrchestratorOutput = (
 # Retained for parity with the module's historical layout; topic strings now live
 # in the contract's published_events, not here.
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
-
-
-def _package_stem(node_name: str) -> str:
-    """Snake-case stem naming the generated node, without the ``node_`` prefix.
-
-    ``NodeGreeterCompute`` -> ``greeter_compute``; ``UpperCaseText`` ->
-    ``upper_case_text``. The package directory is ``node_<stem>`` and the
-    handler module ``handler_<stem>``, matching the canonical hand-authored
-    node layout (``node_x/handlers/handler_x.py``).
-    """
-    chars: list[str] = []
-    for index, char in enumerate(node_name):
-        if char.isupper() and index > 0:
-            chars.append("_")
-        chars.append(char.lower())
-    stem = "".join(chars)
-    return stem[len("node_") :] if stem.startswith("node_") else stem
 
 
 def _render_metadata_yaml(spec: ModelCodegenSpec, package_dir: str) -> str:
@@ -255,7 +258,7 @@ def _generated_files(
 ) -> tuple[ModelGeneratedFile, ...]:
     """Assemble the canonical node package file set from the pipeline state."""
     spec = state.spec
-    stem = _package_stem(spec.node_name)
+    stem = package_stem(spec.node_name)
     package_dir = f"node_{stem}"
     dotted_module = f"omnimarket.nodes.{package_dir}.handlers.handler_{stem}"
     base = "/".join((*GENERATED_PACKAGE_ROOT, package_dir))
@@ -269,6 +272,8 @@ def _generated_files(
         "metadata.yaml": metadata_yaml,
         "handlers/__init__.py": handlers_init,
         f"handlers/handler_{stem}.py": state.source_text,
+        "models/__init__.py": "",
+        f"models/model_{stem}.py": state.models_source,
         # OMN-21153: one test per generated handler ships in the package; the
         # acceptance control ran it against the handler and its stubbed mutant
         # before anything was written.
@@ -297,6 +302,48 @@ def _generated_files(
     )
 
 
+def _write_receipt_difference(
+    result: ModelFileWriteResult,
+) -> tuple[str, ...] | None:
+    """Compare a write answer with the files its own state describes (pure).
+
+    ``None`` means they match. Otherwise the result names the first differing
+    relative path, and is empty when no single file is at fault (run identity,
+    root, or a ``written_paths`` list that contradicts the entries). Paths are
+    compared as text; this never touches the file system.
+    """
+    state = result.state
+    spec = state.spec
+    root = result.resolved_root
+    if not state.correlation_id or spec.correlation_id != state.correlation_id:
+        return ()
+    if not spec.target_root or result.asked_spec_root != spec.target_root:
+        return ()
+    if root != result.resolved_spec_root:
+        return ()
+    if not PurePath(root).is_absolute() or ".." in PurePath(root).parts:
+        return ()
+    try:
+        asked = [
+            (
+                file.relative_path,
+                str(PurePath(root) / file.relative_path),
+                _sha256_text(file.content),
+            )
+            for file in _generated_files(state)
+        ]
+    except (ValueError, yaml.YAMLError):
+        return ()
+    read = [(e.relative_path, e.absolute_path, e.sha256) for e in result.entries]
+    # Counted, not set, comparison: a file reported twice is a difference.
+    differing = (Counter(asked) - Counter(read)) + (Counter(read) - Counter(asked))
+    if differing:
+        return (min(differing)[0],)
+    if sorted(result.written_paths) != sorted(path for _, path, _ in asked):
+        return ()
+    return None
+
+
 class HandlerHybridCodegenOrchestrator:
     """Sequence the codegen factory by emitting commands over the bus (def-B)."""
 
@@ -322,14 +369,28 @@ class HandlerHybridCodegenOrchestrator:
 
     def _on_start(self, spec: ModelCodegenSpec) -> CodegenOrchestratorOutput:
         state = ModelCodegenPipelineState(spec=spec, correlation_id=spec.correlation_id)
-        return ModelLlmGenerateCommand(state=state)
+        try:
+            frame = render_decision_frame(spec)
+        except (UnknownFieldTypeError, UnusableFieldNameError) as refusal:
+            return self._completed(
+                state, EnumCodegenStatus.REJECTED_SPEC, issues=(str(refusal),)
+            )
+        return ModelLlmGenerateCommand(state=state, frame=frame)
 
     def _on_llm_generated(
         self, result: ModelLlmGenerateResult
     ) -> CodegenOrchestratorOutput:
         spec = result.state.spec
+        if result.refusals:
+            return self._completed(
+                result.state,
+                EnumCodegenStatus.REJECTED_GENERATION,
+                issues=result.refusals,
+            )
         return ModelValidatorRequestSeam(
-            source_text=result.state.source_text,
+            source_text=single_module(
+                result.state.models_source, result.state.source_text
+            ),
             expected=ModelValidatorExpectedSeam(
                 class_name=spec.node_name,
                 base_class=spec.base_class,
@@ -348,7 +409,9 @@ class HandlerHybridCodegenOrchestrator:
                 issues=outcome.issues,
             )
         return ModelMypyRequestSeam(
-            source_text=outcome.state.source_text,
+            source_text=single_module(
+                outcome.state.models_source, outcome.state.source_text
+            ),
             correlation_id=outcome.state.correlation_id,
         )
 
@@ -403,6 +466,13 @@ class HandlerHybridCodegenOrchestrator:
     def _on_files_written(
         self, result: ModelFileWriteResult
     ) -> CodegenOrchestratorOutput:
+        difference = _write_receipt_difference(result)
+        if difference is not None:
+            return self._completed(
+                result.state,
+                EnumCodegenStatus.REJECTED_VALIDATION,
+                issues=(WRITE_RECEIPT_MISMATCH, *difference),
+            )
         return ModelCodegenCompleted(
             node_name=result.state.spec.node_name,
             status=EnumCodegenStatus.COMPLETED,

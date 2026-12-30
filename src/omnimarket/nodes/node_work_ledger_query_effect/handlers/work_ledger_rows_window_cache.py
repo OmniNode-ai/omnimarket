@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -29,6 +28,12 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerParity,
     ModelWorkLedgerRowRecord,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_caller_share import (
+    eviction_key,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     NODE_NAME,
@@ -59,8 +64,7 @@ class ModelRowsWindowCacheOverlay(BaseModel):
 
 def _contract_rows_window_cache(contract_path: Path) -> ModelRowsWindowCacheSettings:
     """The contract's ``work_ledger_query.rows_window_cache`` (positive ints)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     cache = section.get("rows_window_cache")
     if not isinstance(cache, dict):
@@ -128,6 +132,8 @@ class RowsWindowCache:
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[tuple[object, ...], tuple[WindowSnapshot, float]] = {}
+        # the caller that first put each entry, for its share of the capacity (OMN-24239)
+        self._owners: dict[tuple[object, ...], str] = {}
         self.hits = 0
         self.misses = 0
 
@@ -150,16 +156,23 @@ class RowsWindowCache:
             snapshot, stamp = entry
             if now - stamp > self._settings.ttl_seconds:
                 del self._entries[key]
+                self._owners.pop(key, None)
                 self.misses += 1
                 return None
             self.hits += 1
             return snapshot
 
-    def put(self, key: tuple[object, ...], snapshot: WindowSnapshot) -> None:
-        """Hold ``snapshot`` for ``key``, dropping the oldest entry when full."""
+    def put(
+        self, key: tuple[object, ...], snapshot: WindowSnapshot, caller: str
+    ) -> None:
+        """Hold ``snapshot`` for ``key``; when full, the caller holding most drops its oldest."""
         now = self._clock()
         with self._lock:
             self._entries[key] = (snapshot, now)
+            self._owners.setdefault(key, caller)
             while len(self._entries) > self._settings.max_windows:
-                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                oldest = eviction_key(
+                    self._owners, {k: v[1] for k, v in self._entries.items()}
+                )
                 del self._entries[oldest]
+                del self._owners[oldest]

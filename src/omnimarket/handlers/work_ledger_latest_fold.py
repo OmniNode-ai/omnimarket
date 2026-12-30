@@ -17,6 +17,7 @@ paging every row of a window.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from omnimarket.handlers.ledger_row_grammar import parse_row
@@ -29,6 +30,10 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
     ModelWorkLedgerLatestPage,
     ModelWorkLedgerLatestQuery,
 )
+
+#: A ``pr=`` cell that names one pull request (``<repo>#<n>`` or ``<owner>/<repo>#<n>``); any other value
+#: (``none``, a list, prose) names no PR subject.
+PR_SUBJECT = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?#\d+$")
 
 
 def _first(fields: dict[str, list[str]], key: str) -> str | None:
@@ -73,6 +78,9 @@ def latest_entries_for_row(
         entries.append(entry(EnumWorkLedgerLatestSubject.LANE, row.row_lane))
     for t in row.tickets:
         entries.append(entry(EnumWorkLedgerLatestSubject.TICKET, t))
+    if pr is not None and PR_SUBJECT.match(pr):
+        # OMN-27462: a handoff or the freeze gate asks for one PR's newest rows by its key.
+        entries.append(entry(EnumWorkLedgerLatestSubject.PR, pr))
     return tuple(entries)
 
 

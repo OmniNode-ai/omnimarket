@@ -177,6 +177,7 @@ class ModelFactoryFloorRuntime(BaseModel):
     ledger_window_days: int = Field(gt=0)
     ledger_cut_chars: int = Field(gt=0)
     ledger_timeout_seconds: int = Field(gt=0)
+    running_snapshot_seconds: int = Field(gt=0, strict=True)
     # What the window read uses for the archive block's two tuning values when the deployment overlay names none: how many split archives
     # it reads at once, and how long a cached archive's rows are kept.
     ledger_archive_read_workers: int = Field(ge=1)

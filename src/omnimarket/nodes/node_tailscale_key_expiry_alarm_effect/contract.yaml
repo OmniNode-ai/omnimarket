@@ -11,9 +11,12 @@ runtime_profiles: [effects]
 
 description: >
   On a host timer, read Tailscale key expiries for lab hosts and the watching host.
-  Within 14 days, record one ALARM per host and expiry, and send it through the
-  direct alert-channel Slack push. A recent local reading can trigger an alarm
-  when Tailscale is unavailable. Each tick reports hosts without an expiry reading.
+  Within 14 days, record one ALARM per host and expiry, and hand it to
+  node_lab_alarm_deliver_effect, which owns the Slack push and its credentials. A
+  recent local reading can trigger an alarm when Tailscale is unavailable. The
+  owner role, alert-channel path and host aliases are settings in the settings
+  store. Each tick reports one reading per matched host (an expiry, expired, or
+  no-expiry) and lists as unread only a host that no peer matches.
 
 handler:
   module: omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.handlers.handler_key_expiry_alarm
@@ -32,13 +35,19 @@ descriptor:
   node_archetype: effect
   purity: impure
   idempotent: true
-  side_effects: [tailscale-status-read, state-file-write, alert-channel-post]
+  side_effects: [tailscale-status-read, state-file-write, alarm-delivery-request]
   timeout_ms: 360000
   runtime_profiles: [effects]
 
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+runtime_dispatch:
+  # Every six hours a host timer tick runs the node's tick module (the units are declared in the host installer's contract).
+  external_trigger: One host timer tick reads the tailnet status and hands any alarm to the alarm delivery node.
+  host_unit:
+    unit: tailscale-key-expiry-alarm
 
 overlay:
   node: node_tailscale_key_expiry_alarm_effect

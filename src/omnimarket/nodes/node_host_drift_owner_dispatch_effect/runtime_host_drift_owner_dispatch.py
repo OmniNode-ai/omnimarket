@@ -11,14 +11,19 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.fleet_record import (
+    FileSilentHosts,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryBriefPreparer,
     InMemoryDispatchRecord,
     InMemoryDriftOpenItems,
     InMemoryLanePlacer,
     InMemoryLiveLanes,
+    NullSilentHosts,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
+    CommandParkNotice,
     FileDispatchRecord,
     FileDriftOpenItems,
     LaneBriefPreparer,
@@ -68,6 +73,7 @@ def _build_inmemory(
         overlay=overlay,
         items=InMemoryDriftOpenItems(host="inmemory"),
         live=InMemoryLiveLanes(),
+        silent=NullSilentHosts(),
         record=InMemoryDispatchRecord(),
         briefs=briefs,
         runner=InMemoryLanePlacer(briefs),
@@ -103,8 +109,14 @@ def _build_runtime(
     brief_environ = StoreEnvironmentFiller(
         overlay.brief_environment, store or _default_store(overlay, environ)
     ).fill(environ)
+    silent = overlay.silent_hosts
     return HandlerHostDriftOwnerDispatch(
         overlay=overlay,
+        silent=NullSilentHosts()
+        if silent is None
+        else FileSilentHosts(
+            root / silent.fleet_path, root / silent.manifest_path, silent.drift_units
+        ),
         items=FileDriftOpenItems(root / overlay.state_path),
         live=LedgerQueryLiveLanes(
             tuple(
@@ -115,6 +127,7 @@ def _build_runtime(
             overlay.live_lanes.row_limit,
             overlay.live_lanes.timeout_seconds,
             clock,
+            read_budget_seconds=overlay.pass_budget_seconds / 2,
         ),
         record=FileDispatchRecord(root / overlay.dispatch_record_path),
         briefs=LaneBriefPreparer(
@@ -129,6 +142,9 @@ def _build_runtime(
         runner_path=runner_path,
         claude_dir=claude_dir,
         clock=clock,
+        notices=CommandParkNotice(
+            overlay.park_notice_command, overlay.live_lanes.timeout_seconds, clock
+        ),
     )
 
 
@@ -186,8 +202,12 @@ def main(argv: list[str] | None = None) -> int:
         f"rows={result.rows_rendered} lanes={len(result.lanes)} started={started} "
         f"dry_run={str(args.dry_run).lower()}\n"
     )
+    if result.silent_unread:
+        sys.stdout.write(f"SILENT-HOSTS unread {result.silent_unread}\n")
     for lane in result.lanes:
-        if not lane.brief_checked:
+        if lane.deferred:
+            state = "deferred"
+        elif not lane.brief_checked:
             state = "brief-refused"
         else:
             state = (
@@ -204,7 +224,8 @@ def main(argv: list[str] | None = None) -> int:
     failed = [
         lane
         for lane in result.lanes
-        if not lane.brief_checked or (not lane.dry_run and not lane.started)
+        if not lane.deferred
+        and (not lane.brief_checked or (not lane.dry_run and not lane.started))
     ]
     return EXIT_PLACEMENT_FAILED if failed else 0
 

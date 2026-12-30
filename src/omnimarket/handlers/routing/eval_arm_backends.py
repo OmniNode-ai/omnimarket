@@ -59,7 +59,11 @@ def append_eval_arm_backends(
 
     merged = bind_local_endpoint_backends(backends, provider_rules=provider_rules)
     overlay = load_delegation_routing_overlay()
-    rows = overlay.eval_backend_rows() + overlay.paid_rung_backend_rows()
+    rows = (
+        overlay.eval_backend_rows()
+        + overlay.paid_rung_backend_rows()
+        + overlay.claude_api_backend_rows()
+    )
     if not rows:
         return merged
     existing = {str(b.get("backend_id")) for b in merged}

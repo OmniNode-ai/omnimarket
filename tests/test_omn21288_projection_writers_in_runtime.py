@@ -50,6 +50,8 @@ EXPECTED_SUBSCRIPTIONS = {
         "onex.evt.omnibase-infra.routing-decision.v1",
         "onex.evt.omnibase-infra.inference-response.v1",
         "onex.evt.omnibase-infra.quality-gate-result.v1",
+        # OMN-18925: the gate record has its own topic, apart from the bus result.
+        "onex.evt.omnimarket.quality-gate-record.v1",
         "onex.evt.omnibase-infra.delegation-completed.v1",
         "onex.evt.omnibase-infra.delegation-failed.v1",
         "onex.cmd.omnimarket.node-generation-requested.v1",
@@ -73,6 +75,9 @@ EXPECTED_SUBSCRIPTIONS = {
         # so the key's row records when it was last used in a run.
         "onex.evt.omnimarket.delegate-skill-completed.v1",
         "onex.evt.omnimarket.delegate-skill-failed.v1",
+        # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
+        "onex.evt.omnibase-infra.delegation-completed.v1",
+        "onex.evt.omnibase-infra.delegation-failed.v1",
     ),
     "tenant_registry": ("onex.tenant.events",),
 }

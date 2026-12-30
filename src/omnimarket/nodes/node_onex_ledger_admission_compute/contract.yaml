@@ -66,6 +66,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.onex-ledger-admission-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.onex-ledger-admission-requested.v1
+  external_trigger: "The onex-ledger wrapper sends the admission request before every ledger append; the relay admission module reads this node's resources."
+  callers:
+    - path: src/omnimarket/handlers/relay_admission.py
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.onex-ledger-admission-requested.v1

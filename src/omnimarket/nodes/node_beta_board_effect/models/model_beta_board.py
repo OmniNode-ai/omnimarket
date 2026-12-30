@@ -221,6 +221,8 @@ class ModelSourceRead(BaseModel):
     read_at: datetime
     reason: str = ""
     points: tuple[ModelReadingPoint, ...] = ()
+    # True when the slot's run is not finished and this is the previous read kept until the source is re-checked; ``read_at`` is its read time.
+    pending: bool = False
 
     @field_validator("points")
     @classmethod

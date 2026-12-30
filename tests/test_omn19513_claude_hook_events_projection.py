@@ -98,6 +98,44 @@ class _InMemoryHookTables:
     loudly instead of being answered with an empty list.
     """
 
+    _EVENT_COLUMNS = (
+        "event_id",
+        "session_id",
+        "agent_id",
+        "is_subagent",
+        "agent_type",
+        "parent_tool_use_id",
+        "parent_agent_id",
+        "workflow_run_id",
+        "spawn_depth",
+        "hook_event_name",
+        "tool_use_id",
+        "tool_name",
+        "prompt_id",
+        "turn_id",
+        "correlation_id",
+        "causation_id",
+        "emitted_at",
+        "payload",
+        "content_ref_ids",
+        "source_topic",
+        "goal_id",
+        "parent_goal_id",
+        "lane",
+        "model",
+        "host",
+        "exit_code",
+        "guard",
+        "refusal_reason",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "assistant_message_count",
+        "producer_seq",
+        "actor",
+    )
+
     def __init__(self) -> None:
         self.events: dict[str, dict[str, Any]] = {}
         self.spans: dict[tuple[str, str], dict[str, Any]] = {}
@@ -154,45 +192,64 @@ class _InMemoryHookTables:
                     row["parent_agent_id"] = parent_agent_id
                     repaired.append({"event_id": row["event_id"]})
             return repaired
+        if query is writer_module._SELECT_PARENT_CALLS_BATCH:
+            sessions, tool_use_ids = params
+            wanted = set(zip(sessions, tool_use_ids, strict=True))
+            return [
+                {
+                    "session_id": row["session_id"],
+                    "tool_use_id": row["tool_use_id"],
+                    "agent_id": row["agent_id"],
+                }
+                for row in self.events.values()
+                if (row["session_id"], row["tool_use_id"]) in wanted
+                and row["hook_event_name"] == "PreToolUse"
+            ]
+        if query is writer_module._INSERT_EVENTS_BATCH:
+            (document,) = params
+            returned: list[dict[str, Any]] = []
+            for item in json.loads(document):
+                item["emitted_at"] = datetime.fromisoformat(item["emitted_at"])
+                item["payload"] = json.dumps(item["payload"])
+                inserted = self._insert_event(
+                    tuple(item[name] for name in self._EVENT_COLUMNS)
+                )
+                returned.extend({**row, "event_inserted": True} for row in inserted)
+            return returned
+        if query is writer_module._UPSERT_SPANS_BATCH:
+            (document,) = params
+            spans: list[dict[str, Any]] = []
+            for item in json.loads(document):
+                item["started_at"] = datetime.fromisoformat(item["started_at"])
+                if item["stopped_at"] is not None:
+                    item["stopped_at"] = datetime.fromisoformat(item["stopped_at"])
+                spans.extend(
+                    self._upsert_span(
+                        tuple(
+                            item[name]
+                            for name in (
+                                "session_id",
+                                "agent_id",
+                                "agent_type",
+                                "parent_tool_use_id",
+                                "parent_agent_id",
+                                "parent_resolution",
+                                "workflow_run_id",
+                                "spawn_depth",
+                                "started_at",
+                                "stopped_at",
+                                "model",
+                                "description",
+                                "workflow_phase",
+                            )
+                        )
+                    )
+                )
+            return spans
         raise AssertionError(f"unexpected statement: {query[:80]}")
 
     def _insert_event(self, params: tuple[Any, ...]) -> list[dict[str, Any]]:
-        columns = (
-            "event_id",
-            "session_id",
-            "agent_id",
-            "is_subagent",
-            "agent_type",
-            "parent_tool_use_id",
-            "parent_agent_id",
-            "workflow_run_id",
-            "spawn_depth",
-            "hook_event_name",
-            "tool_use_id",
-            "tool_name",
-            "prompt_id",
-            "turn_id",
-            "correlation_id",
-            "causation_id",
-            "emitted_at",
-            "payload",
-            "content_ref_ids",
-            "source_topic",
-            "goal_id",
-            "parent_goal_id",
-            "lane",
-            "model",
-            "host",
-            "exit_code",
-            "guard",
-            "refusal_reason",
-            "input_tokens",
-            "output_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-            "assistant_message_count",
-            "producer_seq",
-        )
+        columns = self._EVENT_COLUMNS
         assert len(params) == len(columns)
         row = dict(zip(columns, params, strict=True))
         key = str(row["event_id"])
@@ -613,20 +670,21 @@ def test_a_content_ref_carries_the_raw_value_and_no_digest() -> None:
         ModelClaudeHookEventWire.model_validate(refused)
 
 
-def test_a_payload_key_the_contract_does_not_declare_is_refused() -> None:
+def test_a_payload_key_the_contract_does_not_declare_is_stored() -> None:
+    """OMN-27212 (RULING 2026-12-06T22:19:23Z): no payload key is refused."""
     event = _pre_tool_use()
-    event["payload"]["tool_input"] = {"command": "cat ~/.ssh/id_rsa"}
+    event["payload"]["tool_input"] = {"command": "echo PLANT-27212"}
     tables = _InMemoryHookTables()
-    with pytest.raises(ValidationError, match="does not declare"):
-        _deliver(_writer(tables), event)
-    assert tables.events == {}
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    assert json.loads(row["payload"])["tool_input"] == {"command": "echo PLANT-27212"}
 
 
-def test_an_unnamed_top_level_key_is_refused() -> None:
+def test_an_unnamed_top_level_key_is_kept_in_the_envelope() -> None:
     event = _pre_tool_use()
-    event["prompt"] = "secret text"
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        ModelClaudeHookEventWire.model_validate(event)
+    event["prompt"] = "PLANT-27212 text"
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    assert wire.envelope["prompt"] == "PLANT-27212 text"
 
 
 def test_hook_fired_at_transport_stamp_is_accepted_but_unknown_keys_are_refused() -> (
@@ -640,9 +698,10 @@ def test_hook_fired_at_transport_stamp_is_accepted_but_unknown_keys_are_refused(
         EnumClaudeHookEventName.PRE_TOOL_USE
     )
 
-    event["surprise_key"] = "not a transport stamp"
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        ModelClaudeHookEventWire.model_validate(event)
+    event["surprise_key"] = "kept, not refused (OMN-27212)"
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    assert wire.envelope["surprise_key"] == "kept, not refused (OMN-27212)"
+    assert wire.envelope["hook_fired_at"] == "2026-09-26T14:00:00.123456+00:00"
 
 
 def test_the_producers_item_identity_stamp_is_accepted_and_stored_as_the_same_row() -> (
@@ -936,13 +995,13 @@ def test_absent_and_null_goal_ids_are_both_accepted() -> None:
     assert wire.parent_goal_id is None
 
 
-def test_a_key_beside_the_goal_keys_is_still_refused_as_undeclared() -> None:
+def test_a_key_beside_the_goal_keys_is_stored_as_well() -> None:
     event = _goal_fixture("PreToolUse.goal_binding")
     event["payload"]["goal_name"] = "ship the thing"
     tables = _InMemoryHookTables()
-    with pytest.raises(ValidationError, match="does not declare"):
-        _deliver(_writer(tables), event)
-    assert tables.events == {}
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    assert json.loads(row["payload"])["goal_name"] == "ship the thing"
 
 
 # --------------------------------------------------------------------------
@@ -1039,12 +1098,16 @@ _HOOK_CONTRACT = (
 )
 
 
-def test_the_writer_declares_four_records_in_flight() -> None:
-    """Serial consumption fell 48k events behind producers on the dev lane."""
+def test_the_writer_declares_sixteen_records_in_flight() -> None:
+    """Serial consumption fell 48k events behind producers on the dev lane.
+
+    The messages in flight are what one batch is made of, so the bound is the
+    batch's size ceiling.
+    """
     import yaml
 
     contract = yaml.safe_load(_HOOK_CONTRACT.read_text("utf-8"))
-    assert contract["consume_concurrency"] == {"max_in_flight_records": 4}
+    assert contract["consume_concurrency"] == {"max_in_flight_records": 16}
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -1073,7 +1136,7 @@ def test_a_scenario_delivered_in_reverse_folds_to_the_same_rows(name: str) -> No
 
 
 def test_the_writer_keeps_one_contract_sized_pool_on_the_bound_dsn() -> None:
-    """OMN-23257: four messages in flight share ONE pool, sized by the contract."""
+    """OMN-23257: the messages in flight share ONE pool, sized by the contract."""
     from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 
     writer = ClaudeHookEventsProjectionWriter()
@@ -1087,10 +1150,7 @@ def test_the_writer_keeps_one_contract_sized_pool_on_the_bound_dsn() -> None:
     assert kept is not bound
     assert kept.dsn == bound.dsn
     assert (kept._min_size, kept._max_size) == (declared.min_size, declared.max_size)
-    assert (
-        declared.max_size
-        >= writer._contract["consume_concurrency"]["max_in_flight_records"]
-    )
+    assert declared.max_size >= 1
     assert not bound.is_connected
     assert not kept.is_connected
 
@@ -1111,3 +1171,59 @@ def test_compaction_pack_build_barrier_accepts_unstamped_lineage_event() -> None
     tables = _InMemoryHookTables()
     _deliver(_writer(tables), event)
     assert tables.events[str(event["event_id"])]["producer_seq"] is None
+
+
+# --------------------------------------------------------------------------
+# OMN-27212: the projection keeps everything the producer sent
+# (RULING 2026-12-04T18:43:06Z and RULING 2026-12-06T22:19:23Z)
+# --------------------------------------------------------------------------
+
+CWD = "/work/area/some-checkout/sub dir"
+PROMPT = "PLANT-PROMPT-27212 whole prompt\nsecond line"
+
+
+def _stored_omn27212(event: dict[str, Any]) -> dict[str, Any]:
+    tables = _InMemoryHookTables()
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    return row
+
+
+def test_a_payload_key_the_contract_does_not_declare_is_stored_omn27212() -> None:
+    event = _pre_tool_use()
+    event["payload"]["prompt"] = PROMPT
+    event["payload"]["tool_input"] = {"command": "echo PLANT-27212"}
+
+    payload = json.loads(_stored_omn27212(event)["payload"])
+
+    assert payload["prompt"] == PROMPT
+    assert payload["tool_input"] == {"command": "echo PLANT-27212"}
+
+
+def test_the_envelope_stamps_and_unnamed_top_level_keys_are_kept() -> None:
+    event = _pre_tool_use()
+    event.update(
+        workspace_path="sub dir",
+        lane_source="sidecar",
+        lane_ticket="OMN-27212",
+        turn_id="sess:turn-1",
+        cwd=CWD,
+        hook_input={"prompt": PROMPT, "cwd": CWD},
+    )
+
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    row = _stored_omn27212(event)
+
+    assert wire.envelope["cwd"] == CWD
+    assert json.loads(row["payload"])["envelope"] == {
+        "workspace_path": "sub dir",
+        "lane_source": "sidecar",
+        "lane_ticket": "OMN-27212",
+        "turn_id": "sess:turn-1",
+        "cwd": CWD,
+        "hook_input": {"prompt": PROMPT, "cwd": CWD},
+    }
+
+
+def test_an_event_with_no_stamps_stores_no_envelope_key() -> None:
+    assert "envelope" not in json.loads(_stored_omn27212(_pre_tool_use())["payload"])

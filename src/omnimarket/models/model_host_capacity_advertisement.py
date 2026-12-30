@@ -35,6 +35,9 @@ class ModelHostCapacityAdvertisement(BaseModel):
     mem_total_bytes: int | None = Field(default=None, ge=1)
     swap_in_kb_s: float | None = Field(default=None, ge=0.0)
     swap_out_kb_s: float | None = Field(default=None, ge=0.0)
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None when the host did not read them.
+    cpu_psi_avg60: float | None = Field(default=None, ge=0.0)
+    io_psi_avg60: float | None = Field(default=None, ge=0.0)
     slot_cap_record: str = ""
     capacity_refusal: str = ""
 
@@ -42,3 +45,12 @@ class ModelHostCapacityAdvertisement(BaseModel):
     def load_per_core(self) -> float:
         """Load per core, counting the units this host already runs."""
         return (self.load1 + self.running_units) / self.cores
+
+    def describe(self) -> str:
+        """One line for `onex lab-work hosts`."""
+        return (
+            f"{self.host_name}: load/core={self.load_per_core:.2f} (load1={self.load1:.1f}"
+            f"+{self.running_units} running on {self.cores} cores) "
+            f"free={self.mem_available_bytes / 1024**3:.1f}GB tools={','.join(self.tools)} "
+            f"at {self.advertised_at:%H:%M:%SZ}"
+        )

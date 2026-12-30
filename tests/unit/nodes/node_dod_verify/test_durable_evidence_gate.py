@@ -14,10 +14,32 @@ parsers the gate module still carries are covered at the end of the file.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.enums.enum_dod_verify_execution_audience import (
+    EnumDodVerifyExecutionAudience,
+)
+from omnimarket.enums.enum_dod_verify_unresolved_cause import (
+    EnumDodVerifyUnresolvedCause,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
+    HandlerDurableEvidenceGateEffect,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
+    HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
+    ModelDodVerifyStartCommand,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
+    EnumDodVerifyStatus,
+    EnumEvidenceCheckStatus,
+    EnumEvidenceUnverifiableCause,
+    ModelDodVerifyState,
+)
 from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import (
     EnumDefectLabel,
     EnumDoneClassLabel,
@@ -38,6 +60,10 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     extract_receipt_merge_commits,
     parse_pr_url,
 )
+from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
+    EvidenceCollector,
+)
+from tests.unit.nodes.node_dod_verify.omn_20886_repo_world import World, contract
 
 _TICKET = "OMN-9855"
 _REPO = "OmniNode-ai/omnibase_core"
@@ -592,3 +618,168 @@ class TestReceiptRepoFromGithubApiPath:
         assert [(c.repo, c.pr_number) for c in cites] == [
             ("OmniNode-ai/omnibase_core", 949)
         ]
+
+
+# --------------------------------------------------------------------------- #
+# OMN-28325: a ticket the checker could not read is unread, not without
+# requirements.
+# --------------------------------------------------------------------------- #
+
+_REAL_RUN_GATE = EvidenceCollector.run_durable_gate
+_READ_FAILURE = "ticket node did not answer within its limit"
+_NO_CRITERION = "no acceptance criterion"
+_GATE_ID = "durable_gate::contract_on_occ_main"
+
+
+def _verify_ticket(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    description: str,
+    read_failure: str = "",
+    bound: str = "AC1",
+    check_conclusion: str = "success",
+) -> ModelDodVerifyState:
+    """One run over a merged ticket, the gate's ticket read answering as given."""
+    ticket = "OMN-90325"
+    world = World(tmp_path)
+    pr = world.merge(
+        "omnimarket",
+        325,
+        f"feat({ticket}): merged",
+        {f"contracts/{ticket}.yaml": contract(ticket, "dod-bound", [bound])},
+    )
+    world.check_runs[("OmniNode-ai/omnimarket", pr["head_sha"])] = [
+        {
+            "id": 2000,
+            "name": REPO_EVIDENCE_CHECK_NAME,
+            "app_slug": REPO_EVIDENCE_APP_SLUG,
+            "status": "completed",
+            "conclusion": check_conclusion,
+        }
+    ]
+    world.install(monkeypatch)
+    monkeypatch.setattr(EvidenceCollector, "run_durable_gate", _REAL_RUN_GATE)
+    monkeypatch.setattr(
+        HandlerDurableEvidenceGateEffect,
+        "read_ticket",
+        staticmethod(lambda _ticket: (description, frozenset(), read_failure)),
+    )
+    collector = EvidenceCollector()
+    monkeypatch.setattr(
+        HandlerDodVerify, "_make_collector", staticmethod(lambda: collector)
+    )
+    state = HandlerDodVerify().handle(
+        ModelDodVerifyStartCommand(
+            ticket_id=ticket,
+            execution_audience=EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE,
+        )
+    )
+    assert isinstance(state, ModelDodVerifyState)
+    return state
+
+
+def _messages(state: ModelDodVerifyState) -> str:
+    return "\n".join(
+        [c.message or "" for c in state.checks] + [state.error_message or ""]
+    )
+
+
+@pytest.mark.unit
+def test_unread_ticket_is_a_typed_read_fault_naming_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _verify_ticket(
+        tmp_path, monkeypatch, description="", read_failure=_READ_FAILURE
+    )
+
+    assert _NO_CRITERION not in _messages(state)
+    gate = next(c for c in state.checks if c.evidence_id == _GATE_ID)
+    assert (gate.message or "").startswith("TICKET_UNAVAILABLE:")
+    assert (gate.message or "").count(_READ_FAILURE) == 1
+    assert _READ_FAILURE in (state.error_message or "")
+
+
+@pytest.mark.unit
+def test_unread_ticket_skips_the_check_and_leaves_the_run_unresolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _verify_ticket(
+        tmp_path, monkeypatch, description="", read_failure=_READ_FAILURE
+    )
+
+    gate = next(c for c in state.checks if c.evidence_id == _GATE_ID)
+    assert gate.status is EnumEvidenceCheckStatus.SKIPPED
+    assert gate.unverifiable_cause is EnumEvidenceUnverifiableCause.TICKET_UNAVAILABLE
+    assert state.status is EnumDodVerifyStatus.UNRESOLVED
+    assert state.unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
+    assert state.failed_count == 0
+
+
+@pytest.mark.unit
+def test_unread_ticket_gate_result_does_not_allow_closing() -> None:
+    result = _make_gate(contract_in_repo=_ticket_contract()).evaluate(
+        ticket_id=_TICKET,
+        contract=_ticket_contract(),
+        merged_prs=(_merged_pr(),),
+        ticket_read_detail=_READ_FAILURE,
+    )
+
+    assert result.status is EnumDurableEvidenceStatus.FAIL
+    check = _check(result, EnumDurableEvidenceCheck.CONTRACT_ON_OCC_MAIN)
+    assert not check.passed
+    assert check.unresolved_cause is EnumDodVerifyUnresolvedCause.TICKET_UNAVAILABLE
+
+
+@pytest.mark.unit
+def test_unread_ticket_is_not_a_ticket_read_without_requirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _verify_ticket(tmp_path, monkeypatch, description="One paragraph.")
+
+    gate = next(c for c in state.checks if c.evidence_id == _GATE_ID)
+    assert gate.status is EnumEvidenceCheckStatus.FAILED
+    assert "no acceptance criterion could be read" in (gate.message or "")
+    assert state.status is EnumDodVerifyStatus.FAILED
+    assert state.unresolved_cause is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("bound", "status"),
+    [
+        ("AC1", EnumEvidenceCheckStatus.VERIFIED),
+        ("AC2", EnumEvidenceCheckStatus.FAILED),
+    ],
+)
+def test_unread_ticket_change_leaves_a_read_ticket_as_it_was(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bound: str,
+    status: EnumEvidenceCheckStatus,
+) -> None:
+    state = _verify_ticket(tmp_path, monkeypatch, description=_DESCRIPTION, bound=bound)
+
+    gate = next(c for c in state.checks if c.evidence_id == _GATE_ID)
+    assert gate.status is status
+    assert gate.unverifiable_cause is None
+    assert state.unresolved_cause is None
+
+
+@pytest.mark.unit
+def test_unread_ticket_does_not_hide_a_check_that_really_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _verify_ticket(
+        tmp_path,
+        monkeypatch,
+        description="",
+        read_failure=_READ_FAILURE,
+        check_conclusion="failure",
+    )
+
+    gate = next(c for c in state.checks if c.evidence_id == _GATE_ID)
+    assert gate.status is EnumEvidenceCheckStatus.FAILED
+    assert "conclusion=failure" in (gate.message or "")
+    assert _NO_CRITERION not in _messages(state)
+    assert state.status is EnumDodVerifyStatus.FAILED

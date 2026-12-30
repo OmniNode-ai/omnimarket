@@ -19,6 +19,7 @@ dependencies:
   - "omnibase_core>=0.39.0"
   - "omnibase-infra>=0.1.0"
   - "pyyaml>=6.0"
+  - "omnibase-spi>=0.20.0"
 authors: ["OmniNode Team"]
 license: "MIT"
 tags: ["delegation", "orchestrator", "adapter", "claude-code", "codex", "OMN-10889", "OMN-10903"]

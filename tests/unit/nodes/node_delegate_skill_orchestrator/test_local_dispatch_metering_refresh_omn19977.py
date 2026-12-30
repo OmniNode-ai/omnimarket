@@ -408,20 +408,22 @@ def test_a_failed_run_counts_in_runs_and_in_no_sum(
     rows = _rows(home, _tenant(home))
     all_row = rows[("all", "", _baseline())]
     assert all_row["runs_total"] == 1
-    assert all_row["runs_measured"] == 0
-    assert all_row["runs_unknown_tokens"] == 1
+    # OMN-26690: a ladder no rung passed is stored returned_to_caller, and a
+    # returned run is always measured (it books zero savings, OMN-21264).
+    assert all_row["runs_measured"] == 1
+    assert all_row["runs_unknown_tokens"] == 0
     assert all_row["tokens_in"] == 0
     assert all_row["tokens_out"] == 0
-    assert all_row["spend_usd"] is None
-    assert all_row["counterfactual_usd"] is None
-    assert all_row["savings_usd"] is None
+    assert all_row["spend_usd"] == "0"
+    assert all_row["counterfactual_usd"] == "0"
+    assert all_row["savings_usd"] == "0"
 
     # A successful run the same day is summed alone.
     _at(monkeypatch, LAST_SECOND - timedelta(hours=1))
     _delegate()
     all_row = _rows(home, _tenant(home))[("all", "", _baseline())]
     assert all_row["runs_total"] == 2
-    assert all_row["runs_measured"] == 1
+    assert all_row["runs_measured"] == 2
     assert all_row["tokens_in"] == _TOKENS_IN
 
 
