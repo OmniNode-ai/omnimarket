@@ -63,6 +63,13 @@ check_ceiling:
     module: omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling
     class: HandlerCheckCeiling
 
+# OMN-25856: a command check whose tree the verifier cannot write to runs in a throwaway
+# clone of that tree at its HEAD; a tree off its default branch is refused, not judged.
+check_tree:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay
+    class: HandlerCheckTree
+
 # OMN-28460: a command check that needs one of these programs on a host that has
 # none is recorded as not run (cause tool_not_available), not failed. The names are
 # the external programs seen as the first word of a command check in the

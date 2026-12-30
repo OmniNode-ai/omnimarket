@@ -31,6 +31,7 @@ an outcome.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +56,10 @@ from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import 
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_check_tree import (
+    ModelCheckTree,
+    ModelCheckTreeRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_evidence_github_lookup import (
     EnumDodEvidenceGithubOperation,
@@ -93,6 +99,7 @@ from omnimarket.nodes.node_dod_verify.services.occ_verdict_difference import (
 logger = logging.getLogger(__name__)
 
 _GIT_TIMEOUT_S: Final[int] = 300
+OFF_DEFAULT_BRANCH_MARKER: Final[str] = "PRODUCT_TREE_OFF_DEFAULT_BRANCH:"
 _SQUASH_SUBJECT: Final[re.Pattern[str]] = re.compile(r"^(?P<title>.*) \(#(?P<n>\d+)\)$")
 
 
@@ -131,6 +138,180 @@ def _default_branch(clone: Path) -> str:
     rc, out = _git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     ref = out.strip()
     return ref[len("origin/") :] if rc == 0 and ref.startswith("origin/") else "main"
+
+
+def _discard_tree(tree: Path) -> None:
+    shutil.rmtree(tree, ignore_errors=True)
+
+
+def materialise_checkout(source: Path, target: Path, sha: str) -> bool:
+    """Check out ``sha`` at ``target`` in a clone sharing ``source``'s objects; no fetch."""
+    rc, _ = _git(
+        source,
+        "clone",
+        "--quiet",
+        "--shared",
+        "--no-checkout",
+        str(source),
+        str(target),
+    )
+    if rc != 0:
+        return False
+    return _git(target, "checkout", "--quiet", "--detach", sha)[0] == 0
+
+
+# OMN-25856: where a command check runs when the verifier cannot write to its tree. The
+# deployed runtime mounts its product clones read-only, so a check that writes into its
+# repository failed there although it passes on any checkout. Such a tree is checked out, at
+# its HEAD, into a throwaway clone that is removed after the check. A read-only tree is a
+# mounted input, and one that is not on its default branch is refused by name: its pin is its
+# own HEAD, so the freshness read calls it current however old the branch is. The project
+# root finders below answer the same question one level down.
+class HandlerCheckTree:
+    """The directory a check runs in, or why it does not run."""
+
+    def handle(self, request: ModelCheckTreeRequest) -> ModelCheckTree:
+        cwd = Path(request.cwd).resolve()
+        rc, out = _git(cwd, "rev-parse", "--show-toplevel")
+        if rc != 0:
+            return ModelCheckTree()
+        root = Path(out.strip())
+        if os.access(root, os.W_OK):
+            return ModelCheckTree()
+        rc, out = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        if rc != 0:
+            return self._refuse(
+                root,
+                "has a default branch that cannot be read "
+                "(refs/remotes/origin/HEAD is unset)",
+            )
+        default_ref = out.strip()
+        default_branch = default_ref.removeprefix("origin/")
+        rc, out = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+        branch = out.strip()
+        if rc == 0 and branch != default_branch:
+            return self._refuse(
+                root, f"is on branch {branch}, not the default branch {default_branch}"
+            )
+        if _git(root, "merge-base", "--is-ancestor", "HEAD", default_ref)[0] != 0:
+            return self._refuse(
+                root, f"has a HEAD that is not a commit of {default_ref}"
+            )
+        return self._clone(cwd, root, default_ref, self._scratch(request.run_token))
+
+    def discard(self, run_token: str) -> None:
+        """Remove the clone made for the last check of this run, if one was made."""
+        _discard_tree(self._scratch(run_token))
+
+    @staticmethod
+    def _scratch(run_token: str) -> Path:
+        return Path(tempfile.gettempdir()) / f"dod-verify-tree-{run_token}"
+
+    @staticmethod
+    def _refuse(root: Path, why: str) -> ModelCheckTree:
+        return ModelCheckTree(
+            refusal=f"{OFF_DEFAULT_BRANCH_MARKER} {root} {why}. The command was not run."
+        )
+
+    def _clone(
+        self, cwd: Path, root: Path, default_ref: str, scratch: Path
+    ) -> ModelCheckTree:
+        # One path per source tree and run, so a project environment built for the
+        # first clone serves the next one.
+        target = (
+            scratch / hashlib.sha256(str(root).encode()).hexdigest()[:8] / root.name
+        )
+        rc, out = _git(root, "rev-parse", "HEAD")
+        # The clone's origin/* must be the mounted tree's remote-tracking refs, not
+        # its local branches, or a check comparing with origin reads another commit.
+        made = (
+            rc == 0
+            and materialise_checkout(root, target, out.strip())
+            and _git(
+                target,
+                "fetch",
+                "--quiet",
+                str(root),
+                "+refs/remotes/origin/*:refs/remotes/origin/*",
+            )[0]
+            == 0
+            and _git(
+                target,
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                f"refs/remotes/{default_ref}",
+            )[0]
+            == 0
+        )
+        if not made:
+            return ModelCheckTree(problem=f"could not clone {root} into {target}")
+        rc, out = _git(root, "config", "--get", "remote.origin.url")
+        if rc == 0:
+            _git(target, "remote", "set-url", "origin", out.strip())
+        clone_cwd = target / cwd.relative_to(root)
+        if not clone_cwd.is_dir():
+            return ModelCheckTree(problem=f"{cwd} is not a directory at HEAD of {root}")
+        return ModelCheckTree(cwd=str(clone_cwd))
+
+
+def _uv_project_root(start: Path) -> Path | None:
+    """Nearest ancestor of ``start`` (inclusive) that is a locked uv project.
+
+    Both files are required. ``pyproject.toml`` alone is not enough: without a
+    ``uv.lock`` there is no declared set to sync exactly, so there is no such
+    thing as a lock-exact environment for that directory and the routing must
+    not claim one.
+    """
+    try:
+        candidate = start.resolve()
+    except OSError:
+        return None
+    for directory in (candidate, *candidate.parents):
+        if (directory / "uv.lock").is_file() and (
+            directory / "pyproject.toml"
+        ).is_file():
+            return directory
+    return None
+
+
+def _pnpm_project_root(start: Path) -> Path | None:
+    """Nearest ancestor of ``start`` (inclusive) that is a locked pnpm project.
+
+    Both files are required, for the reason ``_uv_project_root`` requires both
+    of its own: without a lockfile there is no declared set to install exactly,
+    so there is no lock-exact tree for that directory and the routing must not
+    claim one.
+    """
+    try:
+        candidate = start.resolve()
+    except OSError:
+        return None
+    for directory in (candidate, *candidate.parents):
+        if (directory / "pnpm-lock.yaml").is_file() and (
+            directory / "package.json"
+        ).is_file():
+            return directory
+    return None
+
+
+def _npm_project_root(start: Path) -> Path | None:
+    """Nearest ancestor of ``start`` (inclusive) that is a locked npm project.
+
+    ``package-lock.json`` + ``package.json`` and no ``pnpm-lock.yaml``: a pnpm
+    project is staged by ``_pnpm_project_root`` under its own pin, never here.
+    """
+    try:
+        candidate = start.resolve()
+    except OSError:
+        return None
+    for directory in (candidate, *candidate.parents):
+        if (
+            (directory / "package-lock.json").is_file()
+            and (directory / "package.json").is_file()
+            and not (directory / "pnpm-lock.yaml").is_file()
+        ):
+            return directory
+    return None
 
 
 class HandlerOccReplay:
@@ -388,7 +569,7 @@ class HandlerOccReplay:
                 self._restore_sibling_permissions(trees / side, mirror.name)
                 if tree.exists():
                     _git(mirror, "worktree", "remove", "--force", str(tree))
-            shutil.rmtree(trees, ignore_errors=True)
+            _discard_tree(trees)
             _git(mirror, "worktree", "prune")
 
     def _verify(
@@ -622,16 +803,7 @@ class HandlerOccReplay:
             target = home / sibling
             if target.exists():
                 raise RuntimeError(f"sibling destination already exists: {target}")
-            rc, _ = _git(
-                home,
-                "clone",
-                "--quiet",
-                "--shared",
-                "--no-checkout",
-                str(clone),
-                str(target),
-            )
-            if rc or _git(target, "checkout", "--quiet", "--detach", sha)[0]:
+            if not materialise_checkout(clone, target, sha):
                 raise RuntimeError(f"cannot materialise sibling {sibling} at {sha}")
             for root, directories, files in os.walk(target):
                 directories[:] = [name for name in directories if name != ".git"]

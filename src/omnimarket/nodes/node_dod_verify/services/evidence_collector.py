@@ -115,8 +115,18 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
 from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
     missing_declared_tool,
 )
+from omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay import (
+    OFF_DEFAULT_BRANCH_MARKER,
+    HandlerCheckTree,
+    _npm_project_root,
+    _pnpm_project_root,
+    _uv_project_root,
+)
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_check_tree import (
+    ModelCheckTreeRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_contract_subject import (
     ModelDodContractSubject,
@@ -390,6 +400,7 @@ def _git_op_timeout_s() -> float:
 
 
 _CHECK_CEILING = HandlerCheckCeiling()
+_CHECK_TREE = HandlerCheckTree()
 
 
 def _seconds_or_default(raw: str, env_name: str, default: int) -> float:
@@ -691,26 +702,6 @@ def _hermetic_sync_timeout_s() -> float:
     )
 
 
-def _uv_project_root(start: Path) -> Path | None:
-    """Nearest ancestor of ``start`` (inclusive) that is a locked uv project.
-
-    Both files are required. ``pyproject.toml`` alone is not enough: without a
-    ``uv.lock`` there is no declared set to sync exactly, so there is no such
-    thing as a lock-exact environment for that directory and the routing must
-    not claim one.
-    """
-    try:
-        candidate = start.resolve()
-    except OSError:
-        return None
-    for directory in (candidate, *candidate.parents):
-        if (directory / "uv.lock").is_file() and (
-            directory / "pyproject.toml"
-        ).is_file():
-            return directory
-    return None
-
-
 def _hermetic_venv_root() -> Path:
     """Directory the per-project ephemeral environments are built under."""
     raw = os.environ.get(_HERMETIC_VENV_ROOT_ENV, "").strip()
@@ -922,6 +913,10 @@ _NOT_RUN_MARKERS = (
     (
         _DATABASE_NOT_AVAILABLE_MARKER,
         EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+    (
+        OFF_DEFAULT_BRANCH_MARKER,
+        EnumEvidenceUnverifiableCause.PRODUCT_CLONE_OFF_DEFAULT_BRANCH,
     ),
 )
 
@@ -1190,46 +1185,6 @@ def _resolve_pinned_pnpm(
         f"Provision Node + corepack on this host (the sweep does this with "
         f"actions/setup-node). Tried: " + "; ".join(tried)
     )
-
-
-def _pnpm_project_root(start: Path) -> Path | None:
-    """Nearest ancestor of ``start`` (inclusive) that is a locked pnpm project.
-
-    Both files are required, for the reason ``_uv_project_root`` requires both
-    of its own: without a lockfile there is no declared set to install exactly,
-    so there is no lock-exact tree for that directory and the routing must not
-    claim one.
-    """
-    try:
-        candidate = start.resolve()
-    except OSError:
-        return None
-    for directory in (candidate, *candidate.parents):
-        if (directory / "pnpm-lock.yaml").is_file() and (
-            directory / "package.json"
-        ).is_file():
-            return directory
-    return None
-
-
-def _npm_project_root(start: Path) -> Path | None:
-    """Nearest ancestor of ``start`` (inclusive) that is a locked npm project.
-
-    ``package-lock.json`` + ``package.json`` and no ``pnpm-lock.yaml``: a pnpm
-    project is staged by ``_pnpm_project_root`` under its own pin, never here.
-    """
-    try:
-        candidate = start.resolve()
-    except OSError:
-        return None
-    for directory in (candidate, *candidate.parents):
-        if (
-            (directory / "package-lock.json").is_file()
-            and (directory / "package.json").is_file()
-            and not (directory / "pnpm-lock.yaml").is_file()
-        ):
-            return directory
-    return None
 
 
 def _hermetic_node_root() -> Path:
@@ -5115,12 +5070,15 @@ class EvidenceCollector:
                 # and against the hosted gate by the same-named module in
                 # onex_change_control. Do not give this branch a meaning the
                 # table does not state.
-                ok, msg = self._run_command_check(
-                    check,
-                    ticket_id,
-                    contract_path,
-                    relax_merged_state=relax_merged_state,
-                )
+                try:
+                    ok, msg = self._run_command_check(
+                        check,
+                        ticket_id,
+                        contract_path,
+                        relax_merged_state=relax_merged_state,
+                    )
+                finally:
+                    _CHECK_TREE.discard(self._hermetic_run_token)
                 if not ok:
                     # OMN-17795: this process killed the command at its own
                     # per-check ceiling. The command was cut off mid-flight, so
@@ -7337,6 +7295,18 @@ class EvidenceCollector:
         if cwd_err is not None:
             return False, cwd_err
 
+        # OMN-25856: on a tree this process cannot write to, the check runs in a clone.
+        source_cwd = run_cwd
+        if run_cwd is not None:
+            tree = _CHECK_TREE.handle(
+                ModelCheckTreeRequest(cwd=run_cwd, run_token=self._hermetic_run_token)
+            )
+            if tree.refusal or tree.problem:
+                return False, tree.refusal or (
+                    f"{_HERMETIC_ENV_FAILURE_MARKER} {tree.problem}"
+                )
+            run_cwd = tree.cwd or run_cwd
+
         # OMN-17863, the JS sibling of the uv block below. Same argument, same
         # typed failure, two structural differences.
         #
@@ -7530,7 +7500,7 @@ class EvidenceCollector:
             # does an --omnibase-path flag in the command (the flag beats the environment).
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
                 workspace_root = _workspace_root_for(
-                    run_cwd or os.getcwd(), lab_work=lab_work
+                    source_cwd or os.getcwd(), lab_work=lab_work
                 )
                 if workspace_root is not None:
                     run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = workspace_root

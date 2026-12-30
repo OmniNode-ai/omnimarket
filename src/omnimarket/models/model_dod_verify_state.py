@@ -215,6 +215,8 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # Set only after this process looks the tool up itself, never from the
     # command's output. Still blocks Done. The message names the tool.
     TOOL_NOT_AVAILABLE = "tool_not_available"
+    # OMN-25856. A read-only product tree is off its default branch, so it is refused, not judged.
+    PRODUCT_CLONE_OFF_DEFAULT_BRANCH = "product_clone_off_default_branch"
 
     # OMN-21217: a database check, and no throwaway database could be started on
     # this host, so the command was never run.
