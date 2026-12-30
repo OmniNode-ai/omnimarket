@@ -1059,3 +1059,78 @@ def test_delivers_differs_a_malformed_list_is_not_judged(
     assert any(n.startswith("delivers not judged: ") for n in result.notes), (
         result.notes
     )
+
+
+# --- a ticket with many rows (OMN-28559) -------------------------------------------------------
+
+
+def _peer_rows(count: int, *, to: str = "job-beta") -> list[str]:
+    """``count`` long MSG rows on the ticket, together well over one answer's byte bound."""
+    text = "word " * 800
+    return [
+        f"{T_LATER} | MSG | from=job-gamma | to={to} | ticket=OMN-1 | req=m-{n} | {text}"
+        for n in range(count)
+    ]
+
+
+def test_handover_uncompleted_read_of_approvals_on_a_ticket_with_many_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored([_claim("AC1", stored=True), *_peer_rows(400)])
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _ready(result)
+    [asked] = stored.asked
+    assert (asked.ticket, asked.term) == ("OMN-1", LANE)
+
+
+def test_handover_uncompleted_read_of_approvals_names_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Rows that name the job itself cannot be left out, so this answer is still too large.
+    stored = _Stored([_claim("AC1", stored=True), *_peer_rows(400, to=LANE)])
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _unread(result, "approvals not read (answer_too_large)")
+
+
+def test_handover_uncompleted_read_of_approvals_keeps_a_spaced_list_of_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored(
+        [
+            _claim("AC2", stored=True),
+            _approval("AC1", to=f"job-beta, {LANE}"),
+            *_peer_rows(400),
+        ]
+    )
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _ready(result, "delivers list taken from the parent lane's last approval")
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_is_said_beside_an_extra_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _NoSecondAnswer(_Stored):
+        def __call__(
+            self, request: ModelWorkLedgerQueryRequest, **kwargs: Any
+        ) -> tuple[ModelWorkLedgerQueryResult, str]:
+            if request.term is None:
+                raise TimeoutError("no answer")
+            return super().__call__(request, **kwargs)
+
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _NoSecondAnswer([_claim("AC1", stored=True)]),
+        contract=_contract(delivers='["AC1", "AC7"]'),
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; the CLAIMs of other jobs were not read"
+    ], result.notes

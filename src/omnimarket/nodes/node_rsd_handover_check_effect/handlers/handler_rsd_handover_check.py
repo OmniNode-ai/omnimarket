@@ -1457,13 +1457,18 @@ class HandlerRsdHandoverCheck:
         that did not complete is also named in ``uncompleted``.
         """
         try:
-            given, rows, claim_pr = _given_list(request, notes)
+            given, claim_pr = _given_list(request, notes)
             document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             delivered = _delivered_labels(request, document)
             lane = request.job_record.lane if request.job_record else ""
             extra = tuple(label for label in delivered if label not in given)
             if extra:
-                peers = _peer_holders(rows, extra, lane, request.ticket)
+                rows = _ticket_claims(request)
+                peers = (
+                    ("the CLAIMs of other jobs were not read",)
+                    if rows is None
+                    else _peer_holders(rows, extra, lane, request.ticket)
+                )
                 notes.append(
                     f"also delivers {', '.join(extra)}, not given to this job"
                     + (f"; {', '.join(peers)}" if peers else "")
@@ -1786,13 +1791,35 @@ def _peer_holders(
     )
 
 
+def _ticket_claims(
+    request: ModelRsdHandoverCheckRequest,
+) -> tuple[ModelWorkLedgerRowRecord, ...] | None:
+    """Every CLAIM of the ticket, to name who holds an extra label; None when not read."""
+    query = ModelWorkLedgerQueryRequest(
+        correlation_id=uuid4(),
+        query=EnumWorkLedgerQueryKind.ROWS,
+        ticket=request.ticket,
+        kinds=("CLAIM",),
+    )
+    try:
+        result, _ = read_job_rows(
+            query,
+            bus_lane=request.ticket_bus_lane,
+            timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
+        )
+    except Exception:  # the holder's name is all this read adds
+        return None
+    return result.rows if result.status == "ok" and not result.error else None
+
+
 def _given_list(
     request: ModelRsdHandoverCheckRequest, notes: list[str]
-) -> tuple[tuple[str, ...], tuple[ModelWorkLedgerRowRecord, ...], str]:
+) -> tuple[tuple[str, ...], str]:
     """The list the job was given (the stored CLAIM's, or the parent's last approval of it),
-    with the rows of the one answer it was read from and the CLAIM's ``pr=`` cell.
+    with the CLAIM's ``pr=`` cell.
 
-    A cut-off answer that holds the job's CLAIM still gives the list.
+    The read asks only for the rows that name the job's lane: a ticket's whole set outgrows one
+    answer. A cut-off answer that holds the job's CLAIM still gives the list.
     """
     record = request.job_record
     if record is None or not record.lane:
@@ -1803,6 +1830,7 @@ def _given_list(
         query=EnumWorkLedgerQueryKind.ROWS,
         ticket=ticket,
         kinds=("CLAIM", "MSG"),
+        term=lane,
     )
     try:
         result, login = read_job_rows(
@@ -1810,12 +1838,13 @@ def _given_list(
             bus_lane=request.ticket_bus_lane,
             timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
         )
-        if result.error or result.status != "ok":
-            raise ValueError("the answer was refused")
     except Exception as exc:
         raise _ReadNotDoneError(
             f"authorised list not read: approvals not read ({type(exc).__name__})"
         ) from exc
+    if result.error or result.status != "ok":
+        why = result.refusal.code if result.refusal else "the answer was refused"
+        raise _ReadNotDoneError(f"authorised list not read: approvals not read ({why})")
     claims = [row for row in result.rows if _is_claim_of(row.raw_row, lane, ticket)]
     if not claims and result.truncated:
         raise _ReadNotDoneError(
@@ -1829,7 +1858,7 @@ def _given_list(
         )
     approval = _last_approval(claim, result.rows, lane, ticket)
     if approval is None:
-        return _labels_of(cell), result.rows, _cell(claim.raw_row, "pr") or ""
+        return _labels_of(cell), _cell(claim.raw_row, "pr") or ""
     writer = _cell(approval.raw_row, "principal")
     on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
     if writer and on_claim_host and not login:
@@ -1845,7 +1874,6 @@ def _given_list(
     notes.append("delivers list taken from the parent lane's last approval")
     return (
         _labels_of(_cell(approval.raw_row, "delivers") or ""),
-        result.rows,
         _cell(claim.raw_row, "pr") or "",
     )
 

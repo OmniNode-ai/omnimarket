@@ -221,6 +221,30 @@ handover_check:
         - "--no-cov"
         - "-m"
         - not kafka
+    # A repository whose name is not public takes its entry from the settings store record of this
+    # overlay_id. The entries below name what was measured on lab hosts on 2026-12-30 to pass on an unchanged
+    # tree and to end inside the time limit. The change's own tests run beside them.
+    omnibase_core:
+      hook_stage: manual
+      hooks:
+        - canonical-file-shape
+        - check-shape-gate-independence
+        - no-noncanonical-lifecycle-classes
+      tests:
+        - tests/ci/test_contract_validation_in_tree_omn20074.py
+      not_run:
+        - "tests: every file that is neither named here nor picked for the change"
+    omnibase_spi:
+      hook_stage: manual
+      hooks:
+        - canonical-file-shape
+        - check-shape-gate-independence
+        - no-noncanonical-lifecycle-classes
+      # The whole folder: 279 tests in 122 s.
+      tests:
+        - tests/ci
+      not_run:
+        - "tests: every folder other than tests/ci, unless picked for the change"
 # The first look at a complete contract (OMN-28620): where its records lie under the DoD evidence
 # home, and the two node commands it asks.
 first_look:
