@@ -53,6 +53,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialError,
     LocalByokCredentialStore,
     register_local_byok_credential,
+    registered_local_byok_providers,
     resolve_local_byok_credential_ref,
     revoke_local_byok_credential,
     set_local_byok_credential_models,
@@ -269,9 +270,12 @@ class HandlerLocalSecretStore:
         provider = offered_provider(ref)
         base_url = request.base_url or endpoints.registering_base_url()
         _require_base_url_fits(provider, base_url)
+        untested = provider or self._gets_another_key(ref, value, store)
         asyncio.run(store.set_secret(ref, value))
         if provider is None:
-            return ModelLocalSecretResult(operation="set", secret_ref=ref)
+            return ModelLocalSecretResult(
+                operation="set", secret_ref=ref, untested=untested
+            )
 
         replaced = resolve_local_byok_credential_ref(provider, db_path=store.db_path)
         route_ref = register_local_byok_credential(
@@ -313,8 +317,22 @@ class HandlerLocalSecretStore:
             secret_ref=ref,
             provider=provider,
             route_ref=route_ref,
+            untested=untested,
             events=tuple(events),
         )
+
+    @staticmethod
+    def _gets_another_key(
+        ref: str, value: str, store: LocalByokCredentialStore
+    ) -> str | None:
+        """The provider whose route key ``ref`` is, when ``value`` is not the one it has now
+        (OMN-28737). The same value again leaves the key, and so its test, as it was."""
+        path = store.db_path
+        for provider in registered_local_byok_providers(db_path=path):
+            if ref == resolve_local_byok_credential_ref(provider, db_path=path):
+                same = asyncio.run(store.get_secret(ref)) == value
+                return None if same else provider
+        return None
 
     def _delete(self, request: ModelLocalSecretRequest) -> ModelLocalSecretResult:
         ref = request.secret_ref

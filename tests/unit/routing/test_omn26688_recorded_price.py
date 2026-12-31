@@ -29,6 +29,18 @@ Failure modes, listed before the tests. "New" fails on the code before the chang
   P16 a store without the new columns or with older views can no longer be read, also one
       that this process cannot write, or one so old that a table is renamed on its update
   P17 new: the rule and the views from before cannot read a store of the new version
+  P18 a run whose first model is refused, and that the next model of the customer's list
+      answers, shows the refused model's price or source, or shows none
+  P19 new: the provider answers with another model than the one asked and states no charge,
+      and the cost at the asked model's price is shown as measured
+  P20 the asked model under another spelling loses its price: a dated name, a name with or
+      without the vendor in front, other letter case
+  P21 new: a name that only looks like the asked model keeps the price: the same name from
+      another vendor, a longer name, a number that need not be a date, another date
+  P22 a charge that the provider states is lost because the name differs
+  P23 new: in a run with several calls the cost is shown although another model answered one
+  P24 new: a store that already has the views of the first price change (omnimarket#9725)
+      keeps them, does not open, or shows a run it recorded in another way
   And new: an error while the source is worked out loses the record of a run whose provider
       has already answered
 
@@ -49,6 +61,7 @@ from typing import Any, NamedTuple
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from click.testing import CliRunner
 
@@ -502,6 +515,179 @@ def test_ac3_a_run_with_an_unpriced_call_stays_unknown(
         assert _json(state)["spend_usd"] is None
 
 
+_THIRD = "fixture-model-3"
+
+
+@pytest.mark.parametrize(
+    ("models", "says", "priced", "cost", "source"),
+    [
+        # The refused model has a price that onex ships; the one that answered has not.
+        ((_SHIPPED, _MODEL), (404, 200), {_MODEL: 0.4}, "0.0000132", "models.dev"),
+        # The other way round, with a far higher price for the refused one.
+        (
+            (_MODEL, _SHIPPED),
+            (404, 200),
+            {_MODEL: 9.0},
+            "0.00001265",
+            "byok_provider_backends",
+        ),
+        # Nobody prices the refused model, and it used nothing.
+        ((_THIRD, _MODEL), (404, 200), {_MODEL: 0.4}, "0.0000132", "models.dev"),
+        # Only the refused model has a price: it is not lent to the one that answered.
+        ((_SHIPPED, _MODEL), (404, 200), {}, None, None),
+        # Refused, then a paid answer without a text, then the one that is used.
+        (
+            (_THIRD, _SHIPPED, _MODEL),
+            (404, 0, 200),
+            {_THIRD: 9.0, _MODEL: 0.4},
+            "0.00002585",
+            "byok_provider_backends + models.dev",
+        ),
+    ],
+    ids=["listed", "shipped", "refused unpriced", "answer unpriced", "two paid"],
+)
+def test_ac3_the_price_is_that_of_the_model_that_answered(
+    models: tuple[str, ...],
+    says: tuple[int, ...],
+    priced: dict[str, float],
+    cost: str | None,
+    source: str | None,
+    lists: _Lists,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P18: the key's first model is not offered to it (HTTP 404), so the run asks the next
+    model of the customer's list on the same key (OMN-28736)."""
+    lists.models = list(models)
+    _models_dev(monkeypatch, {("glm", model): usd for model, usd in priced.items()})
+    _add("glm", *models)
+    asked: list[str] = []
+
+    def text(*_: Any) -> tuple[str, Mapping[str, object]]:
+        return (_ANSWER if says[len(asked) - 1] else _NO_ANSWER), {}
+
+    port = _port(state, monkeypatch, text)
+    answer = transport.post_chat_completion
+
+    def refuse_or_answer(**call: Any) -> Any:
+        asked.append(call["payload"]["model"])
+        if says[len(asked) - 1] != 404:
+            return answer(**call)
+        body = {"error": {"code": 404, "message": "The model does not exist"}}
+        request = httpx.Request("POST", call["endpoint_url"])
+        return httpx.Response(404, request=request, json=body).raise_for_status()
+
+    monkeypatch.setattr(transport, "post_chat_completion", refuse_or_answer)
+    run = _ask(port)
+
+    assert tuple(asked) == models
+    assert _tried(run) == ["byok-glm-general"] * len(models)
+    assert run.row["model_name"] == models[-1]
+    assert _source(run)[0] == source
+    assert bool(_source(run)[1]) is ("models.dev" in (source or ""))
+    if cost is None:
+        assert run.row["cost_usd"] is None
+    else:
+        assert _shown(state, run.id) == _everywhere(cost)
+
+
+#: What the store says when nothing prices the model that answered.
+_OTHER = ("other_model_answered", None)
+
+
+def _answers_as(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """The provider names these models in its answers, call by call, whatever was asked."""
+    answer = transport.post_chat_completion
+    left = list(names)
+
+    def renamed(**call: Any) -> Any:
+        response = answer(**call)
+        response.json_body["model"] = left.pop(0)
+        return response
+
+    monkeypatch.setattr(transport, "post_chat_completion", renamed)
+
+
+@pytest.mark.parametrize(
+    ("asked", "answered", "same"),
+    [
+        # P19
+        (_MODEL, "other-vendor/fallback-model", False),
+        (f"vendor/{_MODEL}", "other-vendor/fallback-model", False),
+        (_MODEL, DEFAULT_BASELINE_MODEL, False),  # on the built-in price list
+        # P20
+        (_MODEL, f"{_MODEL}-20251001", True),
+        (_MODEL, f"{_MODEL}-2025-10-01", True),
+        (_MODEL, f"{_MODEL}@20251001", True),
+        (f"vendor/{_MODEL}", _MODEL, True),
+        (_MODEL, f"vendor/{_MODEL}", True),
+        (f"vendor/{_MODEL}", f"{_MODEL}-20251001", True),
+        (_MODEL, _MODEL.upper(), True),
+        # P21
+        (f"vendor/{_MODEL}", f"other-vendor/{_MODEL}", False),
+        (_MODEL, f"{_MODEL}-mini", False),
+        (_MODEL, f"{_MODEL}1", False),
+        (_MODEL, f"{_MODEL}-0905", False),
+        (_MODEL, f"{_MODEL}-20251399", False),
+        (_MODEL, f"{_MODEL}-mini-20251001", False),
+        (f"{_MODEL}-20250101", f"{_MODEL}-20251001", False),
+        (f"{_MODEL}-20251001", _MODEL, False),
+    ],
+)
+def test_ac3_the_price_of_the_asked_model_counts_only_for_that_model(
+    asked: str,
+    answered: str,
+    same: bool,
+    lists: _Lists,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P19 to P21: the cost is worked out at the asked model's price, so it is shown only
+    when the answer names that model. When the names leave a doubt, it is unknown."""
+    lists.models = [asked]
+    _models_dev(monkeypatch, {("openrouter", asked): 0.4})
+    _add("openrouter", asked)
+    port = _port(state, monkeypatch, _good)
+    _answers_as(monkeypatch, answered)
+    run = _ask(port, backend_id=_route("openrouter").backend_id)
+    assert run.row["model_name"] == answered
+    assert run.row["cost_usd"] == 1.32e-05
+    assert _source(run) == (("models.dev", _READ_AT) if same else _OTHER)
+    assert _shown(state, run.id) == (_everywhere("0.0000132") if same else _UNKNOWN)
+
+
+def test_ac3_a_stated_charge_counts_whatever_model_answered(
+    lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P22: the charge is the provider's own figure for the model that answered."""
+    _models_dev(monkeypatch, {("openrouter", _MODEL): 0.4})
+    _add("openrouter", _MODEL)
+    port = _port(state, monkeypatch, lambda *_: (_ANSWER, {"cost": 0.5}))
+    _answers_as(monkeypatch, "other-vendor/fallback-model")
+    run = _ask(port, backend_id=_route("openrouter").backend_id)
+    assert _source(run) == ("provider_reported", None)
+    assert _shown(state, run.id) == _everywhere("0.5")
+
+
+@pytest.mark.parametrize("swapped", [0, 1])
+def test_ac3_one_call_answered_by_another_model_leaves_the_run_unknown(
+    swapped: int, lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P23: two paid calls; the provider changed the model in the first or in the second."""
+    _models_dev(monkeypatch, {(p, _MODEL): 0.4 for p in ("openrouter", "gemini")})
+    _add("openrouter", _MODEL)
+    _add("gemini", _MODEL)
+    names = [_MODEL, _MODEL]
+    names[swapped] = "other-vendor/fallback-model"
+    port = _port(state, monkeypatch, _first_refused)
+    _answers_as(monkeypatch, *names)
+    run = _ask(port)
+    assert _tried(run) == ["byok-openrouter", "byok-gemini"]
+    assert run.row["cost_usd"] == 2.64e-05
+    assert _source(run) == _OTHER
+    assert _shown(state, run.id) == _UNKNOWN
+
+
 def test_ac3_a_run_with_no_price_anywhere_stays_unknown(
     lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -771,6 +957,40 @@ def test_ac3_a_store_from_before_is_still_read(
         store.chmod(0o644)
 
 
+def test_ac3_a_store_of_the_first_price_change_gets_the_new_views(
+    lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P24: such a store has the columns and the two steps of omnimarket#9725."""
+    lists.models = [_MODEL]
+    _models_dev(monkeypatch, {("openrouter", _MODEL): 0.4})
+    _add("openrouter", _MODEL)
+    old = _run(state, monkeypatch, "openrouter")
+    with _records(state) as conn:
+        for name, node, sql in (
+            (*_VIEWS_BEFORE[0][:2], "delegation_savings_view_recorded_price.sql"),
+            (*_VIEWS_BEFORE[1][:2], "delegation_model_routing_view_v9.sql"),
+        ):
+            conn.execute(f"DROP VIEW {name}")
+            conn.execute(_view_sql(node, sql))
+        gone = conn.execute(
+            "DELETE FROM omnimarket_sqlite_store_steps "
+            "WHERE step LIKE 'omn26688%other_model_answered'"
+        )
+        assert gone.rowcount == 2
+    before = _shown(state, old.id)
+    assert before == _everywhere("0.0000132")
+
+    SqliteDatabaseAdapter(state / "records.sqlite").query("delegation_events", {})
+    assert _shown(state, old.id) == before
+    with _records(state) as conn:
+        conn.execute(
+            "UPDATE delegation_events SET price_source = ?, model_name = ?",
+            (_OTHER[0], DEFAULT_BASELINE_MODEL),
+        )
+    shown = _shown(state, old.id)
+    assert (shown.metering, shown.savings, shown.routing) == (None,) * 3
+
+
 def test_ac3_a_store_with_the_oldest_claims_table_still_opens(
     lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,7 +1024,9 @@ def test_ac3_a_store_with_the_oldest_claims_table_still_opens(
 # ------------------------------------------------------------------------- written again
 
 
-def _write_again(state: Path, run: _Run, cost: float | None) -> dict[str, Any]:
+def _write_again(
+    state: Path, run: _Run, cost: float | None, **metrics: float
+) -> dict[str, Any]:
     """The run's own terminal once more, by a writer that knows no source."""
     terminal = ModelDelegateSkillTerminalProjection.from_payload(
         {
@@ -821,6 +1043,7 @@ def _write_again(state: Path, run: _Run, cost: float | None) -> dict[str, Any]:
                 "total_tokens": 33,
                 "latency_ms": 1,
                 "cost_usd": cost or 0.0,
+                **metrics,
             },
         }
     )

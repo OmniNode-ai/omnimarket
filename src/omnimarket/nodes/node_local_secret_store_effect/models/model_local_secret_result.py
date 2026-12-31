@@ -27,6 +27,8 @@ class ModelLocalSecretResult(BaseModel):
     secret_ref: str
     provider: str | None = None
     route_ref: str | None = None
+    #: The provider that has another key now, so its recorded test no longer counts.
+    untested: str | None = None
     route_withdrawn: bool = False
     models: tuple[str, ...] = ()
     events: tuple[

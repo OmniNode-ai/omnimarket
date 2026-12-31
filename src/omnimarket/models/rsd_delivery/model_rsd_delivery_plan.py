@@ -30,9 +30,20 @@ class ModelWorkPolicy(BaseModel):
     priority: list[int]
 
 
+class ModelRepairPolicy(BaseModel):
+    """What the caller's repair limit means and which step waits at it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    limit_field: Literal["repair_limit"]
+    limit_source: str
+    limit_unit: str
+    at_limit: ModelDeliveryAction
+
+
 class ModelRsdDeliveryPlan(BaseModel):
-    """One action per open state, and the work policy."""
+    """One action per open state, the work policy and the repair policy."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     next_actions: dict[str, ModelDeliveryAction]
     work_policy: ModelWorkPolicy
+    repair_policy: ModelRepairPolicy

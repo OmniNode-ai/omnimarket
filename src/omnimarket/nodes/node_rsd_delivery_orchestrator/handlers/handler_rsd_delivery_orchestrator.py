@@ -58,6 +58,7 @@ def load_delivery_plan() -> ModelRsdDeliveryPlan:
         {
             "next_actions": document["next_actions"],
             "work_policy": document["work_policy"],
+            "repair_policy": document["repair_policy"],
         }
     )
 
@@ -76,6 +77,9 @@ def check_plan(plan: ModelRsdDeliveryPlan) -> None:
         raise ValueError("missing or unknown resume condition")
     if not policy.priority or len(set(policy.priority)) != len(policy.priority):
         raise ValueError("invalid priority order")
+    owners = {action.owner for action in plan.next_actions.values()}
+    if plan.repair_policy.at_limit.owner not in owners:
+        raise ValueError("the repair policy needs a known owner at the limit")
 
 
 def choose_work(
@@ -175,7 +179,7 @@ def pick_assignment(
     """The one independent assignment this actor may take, or None."""
     eligible = []
     for assignment in window.assignments:
-        if assignment.owner != window.actor:
+        if assignment.owner.casefold() != window.actor.casefold():
             continue
         if assignment.message_id == window.last_completed:
             continue
@@ -186,6 +190,12 @@ def pick_assignment(
         if window.lab_hold and assignment.needs_lab:
             continue
         if assignment.rank not in priority:
+            if assignment.state == "active":
+                raise ValueError(
+                    f"active assignment {assignment.message_id} for "
+                    f"{assignment.ticket} names rank {assignment.rank} "
+                    "outside the priority list"
+                )
             continue
         eligible.append(assignment)
     if not eligible:
@@ -219,6 +229,11 @@ class HandlerRsdDeliveryOrchestrator:
         key = None
         if not result.terminal:
             template = plan.next_actions[result.state]
+            if (
+                result.state == "repair_needed"
+                and result.repairs >= request.delivery.repair_limit
+            ):
+                template = plan.repair_policy.at_limit
             action = template.model_copy(update={"owner": owners[template.owner]})
             key = action_key(result, action, request.delivery.command_prefix)
         return ModelRsdDeliveryOrchestratorResult(

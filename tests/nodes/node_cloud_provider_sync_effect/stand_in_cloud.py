@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """One environment's cloud on this computer: a real HTTP server with onex-api's provider key routes.
 
-Written from the code of onex-api's inference credentials router as it was on 2026-12-29 and, for
+Written from the code of onex-api's inference credentials router as it was on 2026-12-30 and, for
 the old server, on 8 December; not from the node. The bodies and answers of a save are the request
 and response models that router imports. A path it does not serve answers 404 here too.
 """
@@ -29,6 +29,10 @@ from omnimarket.models.model_inference_credential_response import (
 
 #: The router's prefix: GET lists, POST saves, PATCH {ref}/models changes.
 KEYS_PATH = "/v1/tenants/me/inference-credentials"
+#: Whose cloud key a request carries: its account's id and name.
+WHOAMI_PATH = "/v1/whoami"
+TEAM_A = ("5f0d7a52-0c1e-4b5e-9a53-0d8a4c1b2e01", "team-a")
+TEAM_B = ("9c2b6e14-7d3f-4c08-8e61-3b7f5a9d0c02", "team-b")
 _START = datetime(2026, 12, 1, tzinfo=UTC)
 
 
@@ -47,6 +51,14 @@ class StandInCloud:
     """What this environment holds, how it answers, and every request it heard."""
 
     cloud_key: str
+    #: The account of ``cloud_key``.
+    account: tuple[str, str] = TEAM_A
+    #: More cloud keys that this server takes, each with its account.
+    other_keys: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: Answer this status and text to who the cloud key is; a server without the route: 404.
+    whoami_answer: tuple[int, str] | None = None
+    #: Close the connection when asked who the cloud key is.
+    whoami_silent: bool = False
     #: The server of 8 December: no models or version in the list, no change route.
     old: bool = False
     #: Do the write, then close the connection without an answer.
@@ -70,8 +82,8 @@ class StandInCloud:
     rows: list[dict[str, Any]] = field(default_factory=list)
     heard: list[Heard] = field(default_factory=list)
     _pending: list[dict[str, Any]] = field(default_factory=list)
-    #: The key the server of dev recorded last for each provider.
-    _recorded: dict[str, str] = field(default_factory=dict)
+    #: The keys the server of dev recorded for each provider.
+    _recorded: dict[str, set[str]] = field(default_factory=dict)
     _saves: dict[str, tuple[dict[str, Any], tuple[int, dict[str, Any]]]] = field(
         default_factory=dict
     )
@@ -143,14 +155,19 @@ class StandInCloud:
         ]
 
     def _retire_before(self, row: dict[str, Any]) -> None:
-        """A save retires what the list shows at that moment, and nothing later on: a key that
-        is not listed yet stays active. The server of 8 December retires every earlier key,
-        that of dev only the one it recorded last, or every one when it has no record."""
-        last = None if self.old else self._recorded.get(row["provider"])
-        for earlier in self.active(row["provider"]):
-            if last in (None, earlier["api_key_ref"]):
-                earlier["revoked_at"] = row["created_at"]
-        self._recorded[row["provider"]] = row["api_key_ref"]
+        """The server of 8 December retires every earlier key that the list shows at that
+        moment: one that is not listed yet stays active. That of dev retires each key it has a
+        record of, listed or not, and goes by the list only when it has no record."""
+        recorded = self._recorded.setdefault(row["provider"], set())
+        if self.old or not recorded:
+            earlier = self.active(row["provider"])
+        else:
+            earlier = [
+                r for r in self.rows + self._pending if r["api_key_ref"] in recorded
+            ]
+        for one in earlier:
+            one["revoked_at"] = one["revoked_at"] or row["created_at"]
+        recorded.add(row["api_key_ref"])
 
     def save(
         self, body: dict[str, Any], save_id: str | None = None
@@ -223,6 +240,18 @@ class StandInCloud:
         row["version"] += 1
         return 200, {"models": row["models"], "version": row["version"]}
 
+    def who(self, cloud_key: str | None) -> tuple[str, str] | None:
+        """The account of a cloud key; None for one that this server does not take."""
+        if cloud_key == self.cloud_key:
+            return self.account
+        return self.other_keys.get(cloud_key or "")
+
+    def _whoami(self, account: tuple[str, str]) -> tuple[int, str] | None:
+        if self.whoami_silent:
+            return None
+        said = {"tenant_id": account[0], "tenant_slug": account[1]}
+        return self.whoami_answer or (200, json.dumps(said))
+
     def answer(
         self, method: str, path: str, body: str, save_id: str | None
     ) -> tuple[int, str] | None:
@@ -263,11 +292,14 @@ class StandInCloud:
                 cloud.heard.append(
                     Heard(self.command, self.path, str(self.headers), body)
                 )
-                if self.headers.get("x-api-key") != cloud.cloud_key:
+                account = cloud.who(self.headers.get("x-api-key"))
+                if account is None:
                     reply: tuple[int, str] | None = (
                         401,
                         json.dumps({"detail": "Unauthorized"}),
                     )
+                elif (self.command, self.path) == ("GET", WHOAMI_PATH):
+                    reply = cloud._whoami(account)
                 else:
                     save_id = self.headers.get("Idempotency-Key")
                     reply = cloud.answer(self.command, self.path, body, save_id)

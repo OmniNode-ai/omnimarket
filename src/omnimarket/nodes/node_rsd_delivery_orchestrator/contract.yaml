@@ -76,6 +76,10 @@ next_actions:
     owner: merge_owner
     command: observe_landing
     description: Observe the existing landing controller and record the merge revision.
+  awaiting_reader:
+    owner: independent_reader
+    command: place_independent_reading
+    description: Place the independent reading of this head and record its outcome.
   awaiting_adoption:
     owner: rollout_owner
     command: confirm_adoption
@@ -93,6 +97,16 @@ work_policy:
     awaiting_checks: Required checks settle or the revision changes.
     repair_needed: The owner supplies a new revision or fresh check results.
     awaiting_merge: A merge revision arrives or the checks change.
+    awaiting_reader: The independent reading of this head arrives or the revision changes.
     awaiting_adoption: The target worker reports its loaded revision.
     awaiting_handoff: The first qualifying job arrives on the adopted worker.
   priority: [1, 2, 3, 4]
+
+repair_policy:
+  limit_field: repair_limit
+  limit_source: the caller reads the settings store
+  limit_unit: repairs
+  at_limit:
+    owner: repair_owner
+    command: diagnose_cause
+    description: Diagnose the repeated failure before another repair attempt.
