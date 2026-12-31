@@ -308,6 +308,60 @@ def test_work_drive_state_from_rows_bad_head_cell_is_no_head(head: str) -> None:
     assert steps.counts == {"no_head": 1}
 
 
+def test_work_drive_next_step_refused_reading_goes_to_the_writer() -> None:
+    refused = line(
+        "20:30:00",
+        "TERMINAL",
+        "read-one",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD}",
+        "verdict=refused",
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7"), refused]), page(change_row(7))))[1]
+    assert [(s.reason, s.owner, s.due) for s in steps.changes] == [
+        ("refused", "writer", False)
+    ]
+
+
+def test_work_drive_state_from_rows_claim_of_an_ended_lane_does_not_count() -> None:
+    claim = line("20:30:00", "CLAIM", "read-one", "ticket=OMN-1")
+    closing = line(
+        "20:40:00", "TERMINAL", "read-one", "ticket=OMN-1", "outcome=blocked"
+    )
+    steps = run(
+        node(InMemoryLedger([end("alpha#7"), claim, closing]), page(change_row(7)))
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+def test_work_drive_state_from_rows_claim_of_a_running_lane_counts() -> None:
+    claim = line("20:30:00", "CLAIM", "read-one", "ticket=OMN-1")
+    steps = run(node(InMemoryLedger([end("alpha#7"), claim]), page(change_row(7))))[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
+
+
+def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head() -> (
+    None
+):
+    accepted = line(
+        "20:30:00",
+        "TERMINAL",
+        "read-one",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD}",
+        "verdict=accepted",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), accepted]),
+            page(change_row(7, head_sha="f" * 40)),
+        )
+    )[1]
+    assert [(s.reason, s.owner) for s in steps.changes] == [("head_moved", "reader")]
+
+
 def test_work_drive_state_from_rows_claim_of_the_ticket_counts() -> None:
     claim = line("20:30:00", "CLAIM", "read-one", "ticket=OMN-1")
     steps = run(node(InMemoryLedger([end("alpha#7"), claim]), page(change_row(7))))[1]

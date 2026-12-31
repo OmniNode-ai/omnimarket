@@ -123,7 +123,7 @@ def _changes_named(cell: str | None, repositories: Sequence[str]) -> list[Change
     return named
 
 
-def _work_row(row: ModelLedgerEvidenceRow) -> ModelWorkRow:
+def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> ModelWorkRow:
     """One row by its typed cells only; no word of its sentence is read."""
     head = row.cells.get("head", "").lower()
     return ModelWorkRow(
@@ -134,6 +134,7 @@ def _work_row(row: ModelLedgerEvidenceRow) -> ModelWorkRow:
         outcome=row.cells.get("outcome"),
         head=head if _HEAD_CELL.fullmatch(head) else None,
         verdict=row.cells.get("verdict"),
+        lane_ended=lane_ended,
     )
 
 
@@ -141,20 +142,33 @@ def _rows_by_change(
     rows: Sequence[ModelLedgerEvidenceRow], repositories: Sequence[str]
 ) -> dict[Change, list[ModelWorkRow]]:
     """Each change the pr cells name, with its rows and the claims that name only its ticket."""
+    terminal_stamp: dict[str, datetime] = {}
+    for row in rows:
+        if row.row_type == "TERMINAL" and row.lane:
+            current = terminal_stamp.get(row.lane)
+            if current is None or row.stamp > current:
+                terminal_stamp[row.lane] = row.stamp
+
+    def ended(row: ModelLedgerEvidenceRow) -> bool:
+        if row.row_type != "CLAIM" or not row.lane:
+            return False
+        latest = terminal_stamp.get(row.lane)
+        return latest is not None and row.stamp <= latest
+
     changes: dict[Change, list[ModelWorkRow]] = {}
     tickets: dict[str, set[Change]] = {}
     unnamed: list[ModelLedgerEvidenceRow] = []
     for row in rows:
         named = _changes_named(row.cells.get("pr"), repositories)
         for change in named:
-            changes.setdefault(change, []).append(_work_row(row))
+            changes.setdefault(change, []).append(_work_row(row, lane_ended=ended(row)))
             if ticket := row.cells.get("ticket"):
                 tickets.setdefault(ticket, set()).add(change)
         if row.row_type == "CLAIM" and not row.cells.get("pr"):
             unnamed.append(row)
     for row in unnamed:
         for change in tickets.get(row.cells.get("ticket", ""), ()):
-            changes[change].append(_work_row(row))
+            changes[change].append(_work_row(row, lane_ended=ended(row)))
     return changes
 
 

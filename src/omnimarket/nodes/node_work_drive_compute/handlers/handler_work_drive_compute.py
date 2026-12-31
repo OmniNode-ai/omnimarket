@@ -21,9 +21,9 @@ from omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute im
 
 def step_owner(reason: str) -> str:
     """Name who acts next for one reason word of the step."""
-    if reason in ("reader_due", "claimed", "reading_unclear"):
+    if reason in ("reader_due", "claimed", "reading_unclear", "head_moved"):
         return "reader"
-    if reason in ("no_head", "writer_unseen", "writer_not_finished", "head_moved"):
+    if reason in ("no_head", "writer_unseen", "writer_not_finished", "refused"):
         return "writer"
     if reason == "held":
         return "holder"
@@ -124,16 +124,37 @@ def reader_needed(
     writer_head: str | None = writer_row.head
 
     others = [row for row in head_ends if row.lane != writer]
-    if any(row.verdict is not None for row in others):
-        return ModelReaderNeeded(
-            needed=False,
-            reason="read",
-            head=writer_head,
-            writer=writer,
-            since=since,
-            row_id=row_id,
-        )
-    if others:
+    verdict_rows = [row for row in others if row.verdict is not None]
+    if verdict_rows:
+        verdict = verdict_rows[-1].verdict
+        if verdict == "accepted":
+            return ModelReaderNeeded(
+                needed=False,
+                reason="read",
+                head=writer_head,
+                writer=writer,
+                since=since,
+                row_id=row_id,
+            )
+        if verdict == "refused":
+            return ModelReaderNeeded(
+                needed=False,
+                reason="refused",
+                head=writer_head,
+                writer=writer,
+                since=since,
+                row_id=row_id,
+            )
+        if verdict != "incomplete":
+            return ModelReaderNeeded(
+                needed=False,
+                reason="reading_unclear",
+                head=writer_head,
+                writer=writer,
+                since=since,
+                row_id=row_id,
+            )
+    elif others:
         return ModelReaderNeeded(
             needed=False,
             reason="reading_unclear",
@@ -154,7 +175,10 @@ def reader_needed(
         )
 
     if any(
-        row.kind == "CLAIM" and row.lane != writer and row.stamp > since
+        row.kind == "CLAIM"
+        and row.lane != writer
+        and row.stamp > since
+        and not row.lane_ended
         for row in ordered
     ):
         return ModelReaderNeeded(
@@ -178,7 +202,7 @@ def reader_needed(
 
 def step_due(reader_needed: ModelReaderNeeded, now: ModelChangeNow) -> ModelStepDue:
     """Say whether the waiting reader is still due for the change as it stands now."""
-    if not reader_needed.needed:
+    if reader_needed.reason == "no_head":
         return ModelStepDue(due=False, reason=reader_needed.reason)
     if now.state is None or now.head is None or now.holds is None or not now.fresh:
         return ModelStepDue(due=False, reason="change_unread")
@@ -189,6 +213,8 @@ def step_due(reader_needed: ModelReaderNeeded, now: ModelChangeNow) -> ModelStep
         and not reader_needed.head.startswith(now.head)
     ):
         return ModelStepDue(due=False, reason="head_moved")
+    if not reader_needed.needed:
+        return ModelStepDue(due=False, reason=reader_needed.reason)
     if now.holds:
         return ModelStepDue(due=False, reason="held")
     return ModelStepDue(due=True, reason="reader_due")

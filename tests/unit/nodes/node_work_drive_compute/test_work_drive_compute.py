@@ -175,8 +175,9 @@ def test_work_drive_state_from_rows_writer_ending_twice_is_the_first_end() -> No
 
 
 def test_work_drive_state_from_rows_short_head_is_the_same_revision() -> None:
+    # A refused verdict is not a read: the newest verdict decides.
     short = row("21:00:00", "r03", lane="read-one", head=HEAD[:7], verdict="refused")
-    assert ask((WRITTEN, short)).reader.reason == "read"
+    assert ask((WRITTEN, short)).reader.reason == "refused"
 
 
 def test_work_drive_state_from_rows_reading_before_the_writer_end_counts() -> None:
@@ -245,7 +246,8 @@ def test_work_drive_next_step_id_needs_a_read_head() -> None:
         ("no_head", "writer"),
         ("writer_unseen", "writer"),
         ("writer_not_finished", "writer"),
-        ("head_moved", "writer"),
+        ("head_moved", "reader"),
+        ("refused", "writer"),
         ("held", "holder"),
         ("change_unread", "observer"),
         ("read", "nobody"),
@@ -264,7 +266,8 @@ def test_work_drive_next_step_owner_refuses_another_word(word: str) -> None:
 
 def test_work_drive_next_step_answer_names_its_owner() -> None:
     assert ask((WRITTEN,)).owner == "reader"
-    assert ask((WRITTEN,), now(head=NEXT_HEAD)).owner == "writer"
+    # A moved head belongs to the reader, not the writer.
+    assert ask((WRITTEN,), now(head=NEXT_HEAD)).owner == "reader"
     assert ask((WRITTEN,), now(holds=("wait",))).owner == "holder"
     assert ask((START,)).owner == "writer"
 
@@ -287,6 +290,86 @@ def test_work_drive_next_step_not_open_is_closed(state: EnumChangeState) -> None
 
 def test_work_drive_next_step_other_head_has_moved() -> None:
     assert ask((WRITTEN,), now(head=NEXT_HEAD)).step.reason == "head_moved"
+
+
+def test_work_drive_next_step_accepted_at_old_head_with_new_head_now_is_head_moved() -> (
+    None
+):
+    answer = ask((WRITTEN, READ), now(head=NEXT_HEAD))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        False,
+        "head_moved",
+        "reader",
+    )
+
+
+def test_work_drive_state_from_rows_refused_verdict_is_refused() -> None:
+    refused = row("21:00:00", "r03", lane="read-one", verdict="refused")
+    answer = ask((WRITTEN, refused))
+    assert answer.reader.reason == "refused"
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        False,
+        "refused",
+        "writer",
+    )
+
+
+def test_work_drive_state_from_rows_incomplete_verdict_is_reader_needed() -> None:
+    incomplete = row("21:00:00", "r03", lane="read-one", verdict="incomplete")
+    answer = ask((WRITTEN, incomplete))
+    assert answer.reader.reason == "reader_needed"
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "reader_due",
+        "reader",
+    )
+
+
+def test_work_drive_state_from_rows_incomplete_with_later_claim_is_claimed() -> None:
+    incomplete = row("21:00:00", "r03", lane="read-one", verdict="incomplete")
+    claim = row(
+        "22:00:00", "r04", kind="CLAIM", lane="read-two", outcome=None, head=None
+    )
+    assert ask((WRITTEN, incomplete, claim)).reader.reason == "claimed"
+
+
+def test_work_drive_state_from_rows_refused_then_accepted_by_third_lane_is_read() -> (
+    None
+):
+    refused = row("21:00:00", "r03", lane="read-one", verdict="refused")
+    accepted = row("22:00:00", "r04", lane="read-two", verdict="accepted")
+    assert ask((WRITTEN, refused, accepted)).reader.reason == "read"
+
+
+def test_work_drive_state_from_rows_accepted_then_refused_is_refused() -> None:
+    accepted = row("21:00:00", "r03", lane="read-one", verdict="accepted")
+    refused = row("22:00:00", "r04", lane="read-two", verdict="refused")
+    assert ask((WRITTEN, accepted, refused)).reader.reason == "refused"
+
+
+def test_work_drive_state_from_rows_unknown_verdict_is_reading_unclear() -> None:
+    unknown = row("21:00:00", "r03", lane="read-one", verdict="maybe")
+    assert ask((WRITTEN, unknown)).reader.reason == "reading_unclear"
+
+
+def test_work_drive_state_from_rows_claim_of_ended_lane_gives_reader_due() -> None:
+    ended = ModelWorkRow.model_validate({**PICKED.model_dump(), "lane_ended": True})
+    answer = ask((WRITTEN, ended))
+    assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+
+
+def test_work_drive_state_from_rows_claim_of_running_lane_gives_claimed() -> None:
+    assert ask((WRITTEN, PICKED)).step.reason == "claimed"
+
+
+def test_work_drive_next_step_accepted_change_merged_now_is_closed() -> None:
+    answer = ask((WRITTEN, READ), now(state=EnumChangeState.MERGED))
+    assert (answer.step.due, answer.step.reason) == (False, "closed")
+
+
+def test_work_drive_next_step_accepted_change_unread_now_is_change_unread() -> None:
+    answer = ask((WRITTEN, READ), now(fresh=False))
+    assert (answer.step.due, answer.step.reason) == (False, "change_unread")
 
 
 def test_work_drive_next_step_short_head_has_not_moved() -> None:

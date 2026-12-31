@@ -30,6 +30,7 @@ class ModelWorkRow(BaseModel):
     outcome: str | None
     head: Annotated[str, Field(min_length=7)] | None
     verdict: str | None
+    lane_ended: bool = False
 
 
 class ModelReaderNeeded(BaseModel):
