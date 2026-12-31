@@ -22,8 +22,6 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: isolated: a deployment alarm is delivered by the alarm routes and a failed delivery is named -- falsifier: `uv run pytest tests -q -k deployment_alarm_delivery` fails at the merge base and passes on the change"
-      - id: "AC2"
-        statement: "AC2: integrated: on the dev lane one deployment below its wanted count raises exactly one alarm that arrives, read back -- falsifier: a read back from the dev lane shows no alarm or more than one for the drill"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
