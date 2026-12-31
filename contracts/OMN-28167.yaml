@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC176: an unreadable environment file of zero bytes names no path for the unit snapshot, and a
-  snapshot that fails names the failing file in the probe error of every tree.
-delivers: ["AC176"]
+  This change delivers AC172: the disk decision acts by how full the drive is, and a pass over the fail mark that frees
+  nothing is a failed pass with an alarm.
+delivers: ["AC172"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -195,6 +195,11 @@ requirements:
     acceptance:
       - id: "AC176"
         statement: "AC176: isolated: an environment file the run user cannot open and that holds zero bytes names no path for the unit snapshot, and a snapshot that fails carries the failing file in the probe error of every tree -- falsifier: uv run pytest tests/ -q -k worktree_reconcile_empty_env_file fails when one such file keeps every tree"
+  - id: "req-omn28167-one-cleaner-by-fill"
+    statement: "The disk cleaner acts by how full the drive is."
+    acceptance:
+      - id: "AC172"
+        statement: "AC172: isolated: one cleaner acts by how full the drive is: the owner of a folder is known by its job name or run id, an ended job loses its folders wherever they lie, nothing in use, nothing with uncommitted or unpushed own work and nothing on a keep list is touched, over 70 percent it takes the oldest first until under, and a pass over 75 percent that frees nothing is a failed pass with an alarm -- falsifier: uv run pytest tests -q -k temp_retention_by_fill fails when a full drive pass that frees nothing ends as success"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -546,4 +551,18 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/adapter_units.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'if S_ISREG(info.st_mode) and not info.st_size:' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-cleaner-acts-by-fill"
+    description: >-
+      The disk orchestrator's own handlers with the real decision: ended jobs by name and run id, folders in use, with
+      own work, unchecked or kept, the oldest first above the start mark, and a full pass that frees nothing, which reads
+      failed with an alarm. Synthetic readings; no host is read and nothing is removed. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC172"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_disk_orchestrator/test_temp_retention_by_fill_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_temp_retention_by_fill_jobs_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
