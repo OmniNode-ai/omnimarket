@@ -16,8 +16,13 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     ModelRsdHandoverCheckResult,
 )
-from tests.nodes.node_rsd_handover_check_effect.test_handover_check import _check
+from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
+    _check,
+    _checks,
+    _policy,
+)
 from tests.nodes.node_rsd_handover_check_effect.test_handover_owed import (
+    DURATIONS,
     PASSES,
     _build,
     _owed,
@@ -232,6 +237,232 @@ def test_selector_owed_changed_paths_are_in_the_file_when_it_runs(
         == set()
     )
     assert seen == ["value.txt\nsrc/x.py\n"]
+    assert uncompleted == []
+
+
+def _selector_for(*paths: str) -> str:
+    return (
+        "import json\n\n\n"
+        f"SELECTED = {list(paths)!r}\n\n\n"
+        "def main() -> int:\n"
+        '    print(json.dumps({"selected_paths": SELECTED, "is_full_suite": False}))\n'
+        "    return 0\n\n\n"
+        'if __name__ == "__main__":\n'
+        "    raise SystemExit(main())\n"
+    )
+
+
+def _selector_base(*paths: str) -> dict[str, str]:
+    return {
+        "scripts/__init__.py": "",
+        "scripts/ci/__init__.py": "",
+        "scripts/ci/detect_test_paths.py": _selector_for(*paths),
+        "tests/selector_only/test_only.py": PASSES,
+    }
+
+
+def test_selector_owed_declared_whole_file_under_tests_is_not_owed(
+    tmp_path: Path,
+) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/declared/test_declared.py", "tests/selector_only/test_only.py"
+            ),
+            "tests/declared/test_declared.py": PASSES,
+        },
+    )
+    result = _check(
+        root, policy=_policy(_checks(tests=["tests/declared/test_declared.py"]))
+    )
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_declared_whole_file_under_tests_on_change_is_not_owed(
+    tmp_path: Path,
+) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/triggered/test_triggered.py", "tests/selector_only/test_only.py"
+            ),
+            "tests/triggered/test_triggered.py": PASSES,
+        },
+    )
+    policy = _policy(
+        _checks(
+            tests_on_change=[
+                {
+                    "changed_globs": ["value.txt"],
+                    "tests": ["tests/triggered/test_triggered.py"],
+                }
+            ]
+        )
+    )
+    result = _check(root, policy=policy)
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_file_inside_declared_folder_is_not_owed(
+    tmp_path: Path,
+) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/declared_folder/test_inside.py",
+                "tests/selector_only/test_only.py",
+            ),
+            "tests/declared_folder/test_inside.py": PASSES,
+        },
+    )
+    result = _check(root, policy=_policy(_checks(tests=["tests/declared_folder"])))
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_changed_test_file_is_not_owed(tmp_path: Path) -> None:
+    root = _build(
+        tmp_path,
+        base_files=_selector_base(
+            "tests/changed/test_changed.py", "tests/selector_only/test_only.py"
+        ),
+        change_files={"tests/changed/test_changed.py": PASSES},
+    )
+    result = _check(root)
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_file_naming_changed_module_is_not_owed(
+    tmp_path: Path,
+) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/deep/test_naming.py", "tests/selector_only/test_only.py"
+            ),
+            "tests/deep/test_naming.py": 'NAMES = "value.txt"\n\n\ndef test_it():\n    assert True\n',
+        },
+    )
+    result = _check(root)
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_always_run_file_is_not_owed(tmp_path: Path) -> None:
+    root = _build(
+        tmp_path,
+        base_files=_selector_base(
+            "tests/gates/test_gate.py", "tests/selector_only/test_only.py"
+        ),
+    )
+    result = _check(root)
+    assert _owed(result) == [("tests/selector_only/test_only.py", None)], result
+
+
+def test_selector_owed_single_declared_test_leaves_its_file_owed(
+    tmp_path: Path,
+) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base("tests/x/test_x.py", "tests/selector_only/test_only.py"),
+            "tests/x/test_x.py": "def test_one():\n    assert True\n\n\ndef test_two():\n    assert True\n",
+        },
+    )
+    result = _check(
+        root, policy=_policy(_checks(tests=["tests/x/test_x.py::test_one"]))
+    )
+    assert _owed(result) == [
+        ("tests/selector_only/test_only.py", None),
+        ("tests/x/test_x.py", None),
+    ], result
+
+
+def test_selector_owed_already_owed_file_appears_once(tmp_path: Path) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/deep/test_slow_named.py", "tests/selector_only/test_only.py"
+            ),
+            "tests/deep/test_slow_named.py": 'NAMES = "value.txt"\n\n\ndef test_it():\n    assert True\n',
+        },
+    )
+    result = _check(root, policy=_policy(direct_test_seconds=5))
+    owed = _owed(result)
+    assert owed.count(("tests/deep/test_slow_named.py", None)) == 1, result
+    assert owed.count(("tests/selector_only/test_only.py", None)) == 1, result
+    notes = _owed_notes(result)
+    assert sum(1 for note in notes if "tests/deep/test_slow_named.py" in note) == 1, (
+        result
+    )
+    assert (
+        sum(1 for note in notes if "tests/selector_only/test_only.py" in note) == 1
+    ), result
+
+
+def test_selector_owed_mapped_heavy_file_appears_once(tmp_path: Path) -> None:
+    root = _build(
+        tmp_path,
+        base_files={
+            **_selector_base(
+                "tests/gates/test_slow.py", "tests/selector_only/test_only.py"
+            ),
+            "tests/gates/test_slow.py": PASSES,
+            DURATIONS: json.dumps({"tests/gates/test_slow.py": 90.0}),
+        },
+    )
+    result = _check(root, policy=_policy(heavy_test_seconds=30))
+    owed = _owed(result)
+    assert owed.count(("tests/gates/test_slow.py", 90.0)) == 1, result
+    assert owed.count(("tests/selector_only/test_only.py", None)) == 1, result
+    notes = _owed_notes(result)
+    assert sum(1 for note in notes if "tests/gates/test_slow.py" in note) == 1, result
+
+
+def test_selector_owed_cannot_check_error_gives_one_uncompleted(tmp_path: Path) -> None:
+    (tmp_path / "scripts/ci").mkdir(parents=True)
+    (tmp_path / "scripts/ci/detect_test_paths.py").write_text("", encoding="utf-8")
+    uncompleted: list[str] = []
+
+    def answer(_argv: Sequence[str]) -> tuple[int, str]:
+        raise handler_module.CannotCheckError("selector exploded")
+
+    runner = _Runner(tmp_path, answer)
+    assert (
+        handler_module.selected_by_the_repository(runner, ["value.txt"], uncompleted)
+        == set()
+    )
+    assert len(uncompleted) == 1
+    assert "selector exploded" in uncompleted[0]
+
+
+def test_selector_owed_broken_json_line_gives_one_uncompleted(tmp_path: Path) -> None:
+    (tmp_path / "scripts/ci").mkdir(parents=True)
+    (tmp_path / "scripts/ci/detect_test_paths.py").write_text("", encoding="utf-8")
+    uncompleted: list[str] = []
+    runner = _Runner(tmp_path, lambda _argv: (0, '{"selected_paths": '))
+    assert (
+        handler_module.selected_by_the_repository(runner, ["value.txt"], uncompleted)
+        == set()
+    )
+    assert len(uncompleted) == 1
+    assert "no JSON" in uncompleted[0]
+
+
+def test_selector_owed_time_limit_error_propagates(tmp_path: Path) -> None:
+    (tmp_path / "scripts/ci").mkdir(parents=True)
+    (tmp_path / "scripts/ci/detect_test_paths.py").write_text("", encoding="utf-8")
+    uncompleted: list[str] = []
+
+    def answer(_argv: Sequence[str]) -> tuple[int, str]:
+        raise handler_module.TimeLimitError("too slow")
+
+    runner = _Runner(tmp_path, answer)
+    with pytest.raises(handler_module.TimeLimitError):
+        handler_module.selected_by_the_repository(runner, ["value.txt"], uncompleted)
     assert uncompleted == []
 
 

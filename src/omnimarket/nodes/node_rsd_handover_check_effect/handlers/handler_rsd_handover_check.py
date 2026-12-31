@@ -1468,6 +1468,7 @@ class HandlerRsdHandoverCheck:
             *plan.changed,
             *plan.direct,
             *(path for files in plan.folders.values() for path in files),
+            *(entry for entry in plan.cases if "::" not in entry),
         }
         seconds = recorded_seconds(runner.root, uncompleted)
         owed = (
