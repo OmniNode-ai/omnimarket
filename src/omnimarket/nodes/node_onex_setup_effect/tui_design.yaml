@@ -398,7 +398,7 @@ model_table:
     "yes": "Yes"
     "no": "No"
   # After a row's provider once its kept list (24 hours) has expired: the row's
-  # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
+  # facts still come from that list, and its date follows these words (OMN-26688 AC20).
   listing_expired: "provider list expired"
   # A model written in the settings file, not added in onex (OMN-26620 AC189).
   kept: "settings file"
