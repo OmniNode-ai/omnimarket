@@ -153,6 +153,34 @@ def test_with_no_stored_unit_nothing_is_passed_over(
     assert str(raised.value) == f"environment file {ENV_FILE}: PermissionError"
 
 
+@pytest.mark.parametrize(
+    ("failure", "words"),
+    [
+        (OSError(5, "Input/output error"), f"environment file {ENV_FILE}: OSError"),
+        (
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            f"environment file {ENV_FILE}: UnicodeDecodeError",
+        ),
+        (
+            FileNotFoundError(2, "No such file or directory"),
+            f"environment file {ENV_FILE} is missing",
+        ),
+    ],
+)
+def test_a_listed_unit_is_passed_over_only_for_a_permission_refusal(
+    failure: Exception, words: str
+) -> None:
+    def fail(_path: str) -> str:
+        raise failure
+
+    # No leading "-": the file is required, so a missing one refuses too.
+    text = f"[Service]\nEnvironmentFile={ENV_FILE}\n"
+    reader = _reader(_Listed(LISTED), read_file=fail, system={LISTED: text})
+    with pytest.raises(UnitSnapshotError) as raised:
+        reader.read()
+    assert str(raised.value) == words
+
+
 def test_a_list_that_cannot_be_read_passes_over_nothing_and_says_so() -> None:
     unit_list = _Listed(error=RuntimeError(CONTENT_SENTINEL))
     with pytest.raises(UnitSnapshotError) as raised:
