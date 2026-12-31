@@ -20,7 +20,6 @@ import sys
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from importlib import resources
-from pathlib import Path
 from uuid import uuid4
 
 import click
@@ -30,8 +29,10 @@ from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.lab_work.cli import _with_bus_options
+from omnimarket.models.model_operating_limits import ModelScmRerunRequestLimits
 from omnimarket.models.pr_landing_rerun_request.model_landing_rerun_request import (
     ModelLandingRerunRequest,
 )
@@ -69,43 +70,38 @@ def rerun_request_command(
     """
 
     def command(
-        omnibase_path: Path | None,
-        bus: str,
-        bus_lane: str | None,
-        kafka_bootstrap: str | None,
         target: str,
         job: str,
         reason: str,
         head_sha: str | None,
         watcher_state: str | None,
         lane: str,
-        timeout_s: float,
+        timeout_s: float | None,
+        **bus_opts: object,
     ) -> None:
         match = _TARGET.fullmatch(target)
         if match is None:
             raise click.UsageError(f"target {target!r} is not OWNER/REPO#NUMBER")
-        repo = match.group("repo")
-        number = int(match.group("number"))
         correlation_id = uuid4()
         try:
             request = ModelLandingRerunRequest(
                 correlation_id=correlation_id,
-                pr=f"{repo}#{number}",
+                pr=target,
                 head_sha=head_sha
                 if head_sha is not None
-                else watcher_head(repo, number, watcher_state),
+                else watcher_head(match["repo"], int(match["number"]), watcher_state),
                 job=job,
                 reason=reason,
                 requester=lane,
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
-        bus_opts: dict[str, object] = {
-            "omnibase_path": omnibase_path,
-            "bus": bus,
-            "bus_lane": bus_lane,
-            "kafka_bootstrap": kafka_bootstrap,
-        }
+        try:
+            limits = read_limits(
+                "scm_rerun_request_limits", ModelScmRerunRequestLimits, own_reader=True
+            )
+        except LimitsUnreadError as exc:
+            raise click.ClickException(str(exc)) from exc
 
         async def call() -> ModelScmTerminal:
             async with open_bus(bus_opts) as opened:
@@ -113,7 +109,7 @@ def rerun_request_command(
                     topics=load_rerun_request_topics(),
                     request=request,
                     correlation_id=correlation_id,
-                    timeout_s=timeout_s,
+                    timeout_s=limits.timeout_s if timeout_s is None else timeout_s,
                 )
 
         try:
@@ -156,7 +152,11 @@ def rerun_request_command(
         click.option(
             "--lane", required=True, envvar="ONEX_LANE", help="The asking lane."
         ),
-        click.option("--timeout-s", default=60.0, type=click.FloatRange(min=0.1)),
+        click.option(
+            "--timeout-s",
+            type=click.FloatRange(min=0.1),
+            help="Override the wait in seconds from scm_rerun_request_limits.timeout_s.",
+        ),
     ):
         decorated = option(decorated)
     return click.command(

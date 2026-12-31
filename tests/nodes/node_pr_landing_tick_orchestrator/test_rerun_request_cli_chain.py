@@ -14,23 +14,30 @@ Control: with a raised limit the same second request is answered rerun, so the r
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
+from omnimarket.handlers import operating_limits
 from omnimarket.handlers.scm import scm_cli
+from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_rerun_request import (
     load_rerun_request_topics,
     rerun_request_command,
 )
 from omnimarket.models.pr_landing_rerun_request.model_landing_rerun_request import (
     ModelLandingRerunRequest,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.handler_pr_landing_tick_orchestrator import (
     HandlerPrLandingTickOrchestrator,
@@ -44,6 +51,8 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_orches
     ModelTickRequest,
     ModelTickSnapshot,
 )
+from tests.helpers.operating_limits import LimitsStore
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -58,6 +67,12 @@ SNAP = ModelTickSnapshot.model_validate_json(SNAPSHOT.read_text(encoding="utf-8"
 PR_FACTS = next(p for p in SNAP.facts.prs if p.pr == TARGET)
 HEAD = PR_FACTS.head_sha
 JOBS = PR_FACTS.red_checks
+RECORD = "scm_rerun_request_limits"
+
+
+@pytest.fixture(autouse=True)
+def _rerun_limits_record(operating_limits_store: LimitsStore) -> None:
+    operating_limits_store.records[RECORD] = {"timeout_s": 723.5}
 
 
 @dataclass
@@ -117,7 +132,13 @@ class TickBus:
                 await callback(Message(event.model_dump_json().encode()))
 
 
-def _invoke(monkeypatch: pytest.MonkeyPatch, bus: TickBus, job: str, head: str = HEAD):
+def _invoke(
+    monkeypatch: pytest.MonkeyPatch,
+    bus: TickBus,
+    job: str,
+    *options: str,
+    head: str = HEAD,
+):
     @contextlib.asynccontextmanager
     async def opened(_opts):
         yield bus
@@ -137,6 +158,7 @@ def _invoke(monkeypatch: pytest.MonkeyPatch, bus: TickBus, job: str, head: str =
             head,
             "--bus",
             "inmemory",
+            *options,
         ],
     )
 
@@ -209,3 +231,78 @@ def test_error_chain_a_stray_stderr_line_does_not_change_the_answer(
     result = _invoke(monkeypatch, bus, JOBS[1])
     assert result.exit_code == 1, result.output
     assert json.loads(result.stdout)["payload"]["verdict"] == "limit_reached"
+
+
+def test_rerun_wait_from_store_forwards_the_stored_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setter, _, store = build({})
+    with (
+        patch.object(operating_limits, "_process_store", return_value=store) as reader,
+        patch.object(
+            ScmBusCaller,
+            "call_topics",
+            autospec=True,
+            side_effect=ScmBusCaller.call_topics,
+        ) as call,
+    ):
+        for seconds in (694, 798.25):
+            request = ModelOverlaySettingSetRequest(
+                overlay_id=RECORD,
+                key="document",
+                value={"timeout_s": seconds},
+                actor=ACTOR,
+            )
+            asyncio.run(setter.handle(request))
+            result = _invoke(monkeypatch, TickBus(limit=2), JOBS[0])
+            assert result.exit_code == 0, result.output
+            reader.assert_called_with(own_reader=True)
+            assert call.await_args.kwargs["timeout_s"] == seconds
+
+
+def test_rerun_wait_from_store_explicit_timeout_still_requires_a_record(
+    monkeypatch: pytest.MonkeyPatch, operating_limits_store: LimitsStore
+) -> None:
+    with patch.object(
+        ScmBusCaller, "call_topics", autospec=True, side_effect=ScmBusCaller.call_topics
+    ) as call:
+        result = _invoke(monkeypatch, TickBus(limit=2), JOBS[0], "--timeout-s", "12.5")
+        assert result.exit_code == 0, result.output
+        assert call.await_args.kwargs["timeout_s"] == 12.5
+
+        operating_limits_store.records.pop(RECORD)
+        result = _invoke(monkeypatch, TickBus(limit=2), JOBS[0], "--timeout-s", "12.5")
+        assert result.exit_code != 0
+        assert "LIMITS_UNREAD" in result.output
+        assert call.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(None, id="absent"),
+        pytest.param({}, id="empty"),
+        pytest.param({"timeout_s": 0}, id="nonpositive"),
+        pytest.param({"timeout_s": True}, id="boolean"),
+        pytest.param({"timeout_s": float("inf")}, id="infinite"),
+        pytest.param({"timeout_s": "not-a-number"}, id="invalid"),
+        pytest.param(RuntimeError("store down"), id="exception"),
+    ],
+)
+def test_rerun_wait_from_store_unread_limits_exit_nonzero(
+    monkeypatch: pytest.MonkeyPatch,
+    operating_limits_store: LimitsStore,
+    record: object,
+) -> None:
+    if record is None:
+        operating_limits_store.records.pop(RECORD)
+    else:
+        operating_limits_store.records[RECORD] = record
+
+    bus = TickBus(limit=2)
+    result = _invoke(monkeypatch, bus, JOBS[0])
+    assert result.exit_code != 0
+    assert "LIMITS_UNREAD" in result.output
+    assert RECORD in result.output
+    assert "timeout_s" in result.output
+    assert not bus.commands
