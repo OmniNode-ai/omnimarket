@@ -338,7 +338,8 @@ def test_joined_frames_give_one_node_with_a_protocol_class_left_bare() -> None:
         for node in tree.body
         if isinstance(node, ast.ClassDef)
     }
-    assert docstrings.pop("ProtocolBedAdmitter") is None
+    bare = docstrings.pop("ProtocolBedAdmitter")
+    assert bare is None
     assert set(docstrings.values()) == {"One method: the handler's ``handle``."}
     text = _files(request)[PROTOCOLS]
     assert "class ProtocolBedAdmitter(Protocol):\n    def handle(" in text
