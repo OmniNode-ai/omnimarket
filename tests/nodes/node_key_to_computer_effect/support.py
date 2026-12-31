@@ -172,9 +172,13 @@ class Host:
     #: References that the key list shows as disconnected.
     disconnected: set[str] = field(default_factory=set)
     while_listing: Callable[[], object] | None = None
+    #: What every new use of the database raises.
+    broken: Exception | None = None
 
     def database(self) -> Database:
         self.database_uses += 1
+        if self.broken is not None:
+            raise self.broken
         return Database(self.dsn)
 
     def lock_number(self, namespace: str, name: str) -> int:

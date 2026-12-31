@@ -13,7 +13,7 @@ import yaml
 from omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_lock import (
     HandlerKeyLock,
 )
-from tests.nodes.node_key_to_computer_effect.composition import served
+from tests.nodes.node_key_to_computer_effect.composition import served, switched
 from tests.nodes.node_key_to_computer_effect.support import (
     PLANTED,
     PROVIDER,
@@ -38,7 +38,9 @@ async def test_a_key_goes_from_the_start_in_onex_to_the_computer_once(
     account, computer = host.account_with_key(), Computer()
     route = CONTRACT["endpoints"]
     cloud_key, person = {"x-api-key": "k"}, {"authorization": "Bearer t"}
-    async with served(host, account, tmp_path) as http:
+    api, state = switched(host, tmp_path)
+    assert (state.environment, state.open) == ("dev", True)
+    async with served(api, account) as http:
         started = await http.post(
             route["start_request"]["path"],
             headers=cloud_key,

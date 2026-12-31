@@ -34,7 +34,7 @@ class ModelKeyToComputerLimits(_Frozen):
 
     overlay_file: str = Field(pattern=r"^/")
     time_to_collect_s: int = Field(gt=0, strict=True)
-    ask_every_s: int = Field(gt=0, strict=True)
+    ask_every_s: int = Field(gt=0, le=60, strict=True)
     starts_per_hour: int = Field(gt=0, strict=True)
     #: The table counts to 5; a try that cannot be counted would be free.
     wrong_codes: int = Field(gt=0, le=5, strict=True)
@@ -95,10 +95,10 @@ class ModelKeyToComputerStart(_Frozen):
 class ModelKeyToComputerStarted(_Frozen):
     request_id: RequestId
     account_id: str
-    environment: str
+    environment: Environment
     collect_secret: str
     expires_at: datetime
-    ask_every_seconds: int
+    ask_every_seconds: int = Field(gt=0, le=60)
 
 
 class ModelKeyToComputerAnswer(_Frozen):

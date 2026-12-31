@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -36,6 +37,7 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from starlette.exceptions import HTTPException as AnyHTTPException
 
 from omnimarket.nodes.node_key_to_computer_effect.enums.enum_key_send_refusal import (
+    KEY_SEND_SENTENCES,
     EnumKeySendRefusal,
 )
 from omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer import (
@@ -82,37 +84,25 @@ REQUESTS_TABLE = "tenant_key_to_computer_requests"
 SAVED_BY_COLUMN = "saved_by_sub"
 CLOUD_KEY_HEADER = "x-api-key"
 
-_Code = EnumKeySendRefusal
-#: Every refusal, with the sentence that the person reads.
-_REFUSALS: dict[EnumKeySendRefusal, tuple[int, str]] = {
-    _Code.NEEDS_SIGN_IN: (403, "Sign in on the web page to answer."),
-    _Code.NEEDS_CLOUD_KEY: (403, "Start this in onex."),
-    _Code.SIGN_IN_AGAIN: (403, "Sign in again, then answer."),
-    _Code.NOT_FOUND: (404, "This request does not exist."),
-    _Code.NOT_YOUR_KEY: (
-        403,
-        "Only the person who saved this key can send it to a computer.",
-    ),
-    _Code.NO_PERSON: (
-        409,
-        "We do not know who saved this key. Save it again on the web page,"
-        " then try again.",
-    ),
-    _Code.WRONG_CODE: (422, "This is not the code that onex shows."),
-    _Code.CLOSED: (409, "Too many wrong codes. Start again in onex."),
-    _Code.DENIED: (409, "The answer was no. Nothing was sent."),
-    _Code.EXPIRED: (410, "The 5 minutes are over. Nothing was sent."),
-    _Code.ANSWERED: (409, "This request already has an answer."),
-    _Code.USED: (409, "This request is used up. Start again in onex."),
-    _Code.KEY_CHANGED: (
-        409,
-        "This key was replaced or disconnected. Nothing was sent.",
-    ),
-    _Code.NO_KEY: (404, "There is no saved key for this provider."),
-    _Code.NOT_ALLOWED: (422, "This key cannot be used in a second place."),
-    _Code.WRONG_FORM: (422, "This request does not have the right form."),
-    _Code.TOO_MANY: (429, "Too many requests this hour. Try again later."),
-    _Code.UNAVAILABLE: (503, "This did not work just now. Try again."),
+_STATUS: dict[EnumKeySendRefusal, int] = {
+    EnumKeySendRefusal.NEEDS_SIGN_IN: 403,
+    EnumKeySendRefusal.NEEDS_CLOUD_KEY: 403,
+    EnumKeySendRefusal.SIGN_IN_AGAIN: 403,
+    EnumKeySendRefusal.NOT_FOUND: 404,
+    EnumKeySendRefusal.NOT_YOUR_KEY: 403,
+    EnumKeySendRefusal.NO_PERSON: 409,
+    EnumKeySendRefusal.WRONG_CODE: 422,
+    EnumKeySendRefusal.CLOSED: 409,
+    EnumKeySendRefusal.DENIED: 409,
+    EnumKeySendRefusal.EXPIRED: 410,
+    EnumKeySendRefusal.ANSWERED: 409,
+    EnumKeySendRefusal.USED: 409,
+    EnumKeySendRefusal.KEY_CHANGED: 409,
+    EnumKeySendRefusal.NO_KEY: 404,
+    EnumKeySendRefusal.NOT_ALLOWED: 422,
+    EnumKeySendRefusal.WRONG_FORM: 422,
+    EnumKeySendRefusal.TOO_MANY: 429,
+    EnumKeySendRefusal.UNAVAILABLE: 503,
 }
 
 
@@ -253,15 +243,29 @@ class HandlerKeyToComputerApi:
 
     @staticmethod
     def _refusal(refused: KeySendRefusedError) -> HTTPException:
-        status_code, message = _REFUSALS[refused.code]
         headers = {"Cache-Control": "no-store"}
         if refused.retry_after_s is not None:
             headers["Retry-After"] = str(refused.retry_after_s)
         return HTTPException(
-            status_code,
-            detail={"code": refused.code.value, "message": message},
+            _STATUS[refused.code],
+            detail={
+                "code": refused.code.value,
+                "message": KEY_SEND_SENTENCES[refused.code],
+            },
             headers=headers,
         )
+
+    @staticmethod
+    @contextmanager
+    def _without_words() -> Iterator[None]:
+        """An HTTP error from inside, such as the key store's, is no check of the API.
+
+        ``_guarded`` lets a check out as it is, and this one's text can hold the key.
+        """
+        try:
+            yield
+        except AnyHTTPException as exc:
+            raise RuntimeError(type(exc).__name__) from None
 
     async def _guarded(
         self,
@@ -280,8 +284,10 @@ class HandlerKeyToComputerApi:
             # The stock answer repeats what was sent.
             refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
         except AnyHTTPException as exc:
-            # FastAPI's own for a body that it cannot read, or a check of the API.
-            if not isinstance(exc.__cause__, (UnicodeDecodeError, RecursionError)):
+            # FastAPI's own 400 for a body that it cannot read, or a check of the API.
+            if exc.status_code != status.HTTP_400_BAD_REQUEST or not isinstance(
+                exc.__cause__, (ValueError, RecursionError)
+            ):
                 exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
                 raise
             refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
@@ -334,28 +340,30 @@ class HandlerKeyToComputerApi:
             body: ModelKeyToComputerStart, request: Request
         ) -> ModelKeyToComputerStarted:
             """onex asks for a key. The code is not in the answer: onex works it out itself."""
-            return self._start.handle(
-                ModelStartCall(
-                    environment=self._environment(),
-                    account=self._account_of_cloud_key(request),
-                    body=body,
+            with self._without_words():
+                return self._start.handle(
+                    ModelStartCall(
+                        environment=self._environment(),
+                        account=self._account_of_cloud_key(request),
+                        body=body,
+                    )
                 )
-            )
 
         @router.post("/{request_id}/answer", dependencies=list(person))
         def answer_request(
             request_id: RequestId, body: ModelKeyToComputerAnswer, request: Request
         ) -> ModelKeyToComputerAnswered:
             """The person who saved the key says yes, with the code from onex, or no."""
-            return self._answer.handle(
-                ModelAnswerCall(
-                    environment=self._environment(),
-                    account=self._account(request),
-                    claims=self._claims(request),
-                    request_id=request_id,
-                    body=body,
+            with self._without_words():
+                return self._answer.handle(
+                    ModelAnswerCall(
+                        environment=self._environment(),
+                        account=self._account(request),
+                        claims=self._claims(request),
+                        request_id=request_id,
+                        body=body,
+                    )
                 )
-            )
 
         @router.post(
             "/{request_id}/collect",
@@ -372,24 +380,22 @@ class HandlerKeyToComputerApi:
                 request_id=request_id,
                 body=body,
             )
-            try:
+            with self._without_words():
                 return await self._collect.handle(call)
-            except AnyHTTPException as exc:
-                # The key store's, not a check of the API: its text can hold the key.
-                raise RuntimeError(type(exc).__name__) from None
 
         @router.get("/{request_id}", dependencies=list(person))
         def show_request(
             request_id: RequestId, request: Request
         ) -> ModelKeyToComputerShown:
             """What the page shows. Never the code, the public key or the key's reference."""
-            return self._show.handle(
-                ModelShowCall(
-                    environment=self._environment(),
-                    account=self._account(request),
-                    claims=self._claims(request),
-                    request_id=request_id,
+            with self._without_words():
+                return self._show.handle(
+                    ModelShowCall(
+                        environment=self._environment(),
+                        account=self._account(request),
+                        claims=self._claims(request),
+                        request_id=request_id,
+                    )
                 )
-            )
 
         return router

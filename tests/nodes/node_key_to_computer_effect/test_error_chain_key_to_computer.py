@@ -18,6 +18,12 @@ Failure modes, written before the tests:
 * The key list is slow, and the time ends between the check and the write of a yes.
 * The key store's own error holds the key.
 * A body cannot be read at all, and the person is told to try again.
+* A start is taken without an end to the number, for a key that nobody may send,
+  or with a public key that locks nothing.
+* The database gives every new transaction the older view of the tables.
+* The switch file is missing or wrong, or the migration has not run, and the
+  routes work all the same.
+* The API's own part fails with an HTTP error, and its words go out.
 """
 
 from __future__ import annotations
@@ -48,6 +54,10 @@ from omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_comput
     HandlerKeyToComputerShow,
     HandlerKeyToComputerStart,
 )
+from omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer_api import (
+    HandlerKeyToComputerApi,
+    MigrationMissingError,
+)
 from omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer import (
     ModelAnswerCall,
     ModelCollectCall,
@@ -66,6 +76,7 @@ from omnimarket.nodes.node_key_to_computer_effect.protocols.protocol_key_to_comp
 from tests.nodes.node_key_to_computer_effect.composition import (
     build_container,
     served,
+    switched,
 )
 from tests.nodes.node_key_to_computer_effect.support import (
     LIMITS,
@@ -236,6 +247,23 @@ def _start_answer(**changes: object) -> ModelKeyToComputerStarted:
     )
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ask_every_seconds", 0),
+        ("ask_every_seconds", -1),
+        ("ask_every_seconds", 61),
+        ("environment", "dev\x1b[2J"),
+    ],
+)
+def test_the_start_answer_takes_no_other_pace_or_environment(
+    name: str, value: object
+) -> None:
+    assert [_start_answer(ask_every_seconds=n).ask_every_seconds for n in (1, 60)]
+    with pytest.raises(ValidationError, match=name):
+        _start_answer(**{name: value})
+
+
 @pytest.mark.parametrize("bent", _BENT_IDS)
 def test_there_is_no_code_for_a_bent_request_id(bent: str) -> None:
     """With a free tail the code could be searched until it fits a swapped public key."""
@@ -257,7 +285,7 @@ async def test_the_page_finds_a_request_by_its_exact_id_only(
     account, computer = host.account_with_key(), Computer()
     request_id, _ = _started(host, account, computer)
     page, person = "/v1/tenants/me/key-to-computer/", {"authorization": "Bearer t"}
-    async with served(host, account, tmp_path) as http:
+    async with served(switched(host, tmp_path)[0], account) as http:
         assert (await http.get(page + request_id, headers=person)).status_code == 200
         for bent in (
             f"{request_id}%231",
@@ -415,9 +443,13 @@ async def test_the_time_can_end_while_a_yes_waits_for_the_key_list(host: Host) -
 
     def slow() -> None:
         looks.append(None)
-        time.sleep(1.7)
+        while not host.sql(
+            "SELECT 1 FROM tenant_key_to_computer_requests"
+            " WHERE expires_at <= clock_timestamp()"
+        ):
+            time.sleep(0.05)
 
-    host.end_in(1.5)
+    host.end_in(6)  # room for a busy machine to come to the look
     host.while_listing = slow
     yes = _yes(account, request_id, code_of(request_id, computer.public), sign_in())
     assert _answer(host, yes) is EnumKeySendRefusal.EXPIRED
@@ -524,7 +556,16 @@ async def test_a_yes_that_waited_for_the_row_sees_the_no_before_it(host: Host) -
     assert host.states() == ["denied"]
 
 
-async def test_a_mark_that_waited_for_the_row_sees_the_new_key(host: Host) -> None:
+@pytest.mark.parametrize("default", ["read committed", "repeatable read"])
+async def test_a_mark_that_waited_for_the_row_sees_the_new_key(
+    host: Host, default: str
+) -> None:
+    host.sql(
+        "DO $$ BEGIN EXECUTE format("
+        "'ALTER DATABASE %%I SET default_transaction_isolation = %%L',"
+        " current_database(), '" + default + "'); END $$"
+    )
+    assert host.sql("SHOW transaction_isolation") == [(default,)]
     account, request_id, secret = _approved(host)
     async with _row_held(host):
         waiting = asyncio.create_task(_collect(host, account, request_id, secret))
@@ -532,6 +573,187 @@ async def test_a_mark_that_waited_for_the_row_sees_the_new_key(host: Host) -> No
         host.replace_key()
     assert await waiting is EnumKeySendRefusal.KEY_CHANGED
     assert len(host.key_reads) == 1  # it had passed the first look
+
+
+async def test_a_mark_that_waited_for_the_row_uses_the_time_of_now(host: Host) -> None:
+    """The time ends while the mark waits: later than the start of its transaction."""
+    account, request_id, secret = _approved(host)
+    async with _row_held(host) as other:
+        waiting = asyncio.create_task(_collect(host, account, request_id, secret))
+        await _until_somebody_waits(host)
+        other.execute(
+            "UPDATE tenant_key_to_computer_requests SET expires_at = clock_timestamp()"
+        )
+    assert await waiting is EnumKeySendRefusal.EXPIRED
+    assert len(host.key_reads) == 1  # it had passed the first look
+
+
+# --- the start -----------------------------------------------------------------------
+
+
+def _refused_start(host: Host, account: str, public: bytes) -> KeySendRefusedError:
+    with pytest.raises(KeySendRefusedError) as refused:
+        HandlerKeyToComputerStart(build_container(host, LIMITS)).handle(
+            ModelStartCall(
+                environment="dev",
+                account=account,
+                body=ModelKeyToComputerStart(
+                    provider=PROVIDER, public_key=b64(public), computer_name="desk"
+                ),
+            )
+        )
+    return refused.value
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        pytest.param(
+            "UPDATE tenant_inference_credential_operations SET saved_by_sub = NULL",
+            EnumKeySendRefusal.NO_PERSON,
+            id="nobody-recorded",
+        ),
+        pytest.param(
+            "UPDATE tenant_inference_credential_operations SET response ="
+            ' response || \'{"base_url": "https://own.example"}\'',
+            EnumKeySendRefusal.NOT_ALLOWED,
+            id="for-the-customers-own-server",
+        ),
+        pytest.param(
+            "DELETE FROM tenant_inference_credential_winners",
+            EnumKeySendRefusal.NO_KEY,
+            id="no-key",
+        ),
+    ],
+)
+async def test_a_key_that_may_not_go_starts_nothing(
+    host: Host, change: str, why: EnumKeySendRefusal
+) -> None:
+    account, computer = host.account_with_key(), Computer()
+    host.sql(change)
+    assert _refused_start(host, account, computer.public).code is why
+    assert host.states() == ["refused"]
+
+
+async def test_a_disconnected_key_or_a_weak_public_key_starts_nothing(
+    host: Host,
+) -> None:
+    account = host.account_with_key()
+    weak = _refused_start(host, account, bytes(32))
+    _disconnect(host)
+    gone = _refused_start(host, account, Computer().public)
+    assert [weak.code, gone.code] == [
+        EnumKeySendRefusal.WRONG_FORM,
+        EnumKeySendRefusal.NO_KEY,
+    ]
+    assert host.states() == ["refused"] * 2
+
+
+async def test_an_account_has_ten_starts_an_hour(host: Host) -> None:
+    account, other = host.account_with_key(), host.account_with_key()
+    _refused_start(host, account, bytes(32))  # a refused one counts too
+    for _ in range(9):
+        _started(host, account, Computer())
+    eleventh = _refused_start(host, account, Computer().public)
+    assert eleventh.code is EnumKeySendRefusal.TOO_MANY
+    assert eleventh.retry_after_s in range(1, 3601)
+    assert len(host.states()) == 10
+    assert _started(host, other, Computer())
+    host.sql(
+        "UPDATE tenant_key_to_computer_requests"
+        " SET created_at = created_at - interval '61 minutes'"
+    )
+    assert _started(host, account, Computer())
+
+
+# --- the switch ----------------------------------------------------------------------
+
+
+def _calls(request_id: str, secret: str) -> list[tuple[str, str, dict[str, Any]]]:
+    """One good call to each of the four routes: method, path, and the rest."""
+    page = f"/v1/tenants/me/key-to-computer/{request_id}"
+    onex = {"headers": {"x-api-key": "k"}}
+    person = {"headers": {"authorization": "Bearer t"}}
+    start = {
+        "provider": PROVIDER,
+        "public_key": b64(Computer().public),
+        "computer_name": "desk",
+    }
+    return [
+        ("POST", "/v1/tenants/me/key-to-computer", {**onex, "json": start}),
+        ("POST", f"{page}/answer", {**person, "json": {"answer": "no"}}),
+        ("GET", page, person),
+        ("POST", f"{page}/collect", {**onex, "json": {"collect_secret": secret}}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(None, id="no-file"),
+        pytest.param("", id="empty"),
+        pytest.param("environment: production\n", id="unknown-name"),
+        pytest.param("environment: dev\nmore: 1\n", id="a-second-field"),
+        pytest.param("- dev\n", id="a-list"),
+        pytest.param("environment: [\n", id="broken"),
+    ],
+)
+async def test_without_a_right_switch_file_there_are_no_routes(
+    host: Host, tmp_path: Path, caplog: pytest.LogCaptureFixture, text: str | None
+) -> None:
+    account, request_id, secret = _approved(host)
+    api, state = switched(host, tmp_path, text)
+    assert (state.environment, state.open) == (None, False)
+    assert ("switch.yaml" in caplog.text) is (text is not None)
+    before = host.database_uses
+    async with served(api, account) as http:
+        for method, path, rest in _calls(request_id, secret):
+            gone = await http.request(method, path, **rest)
+            assert (gone.status_code, gone.json()) == (404, {"detail": "Not Found"})
+    assert (host.database_uses, host.key_reads) == (before, [])
+
+
+_MISSING = [
+    pytest.param("DROP TABLE tenant_key_to_computer_requests", id="table"),
+    pytest.param(
+        "ALTER TABLE tenant_inference_credential_operations DROP COLUMN saved_by_sub",
+        id="column",
+    ),
+]
+
+
+@pytest.mark.parametrize("missing", _MISSING)
+async def test_the_api_does_not_start_without_the_migration(
+    host: Host, tmp_path: Path, missing: str
+) -> None:
+    host.sql(missing)
+    with pytest.raises(MigrationMissingError):
+        switched(host, tmp_path)
+
+
+async def test_after_an_outage_at_the_start_the_routes_look_again(
+    host: Host, tmp_path: Path
+) -> None:
+    account, request_id, secret = _approved(host)
+
+    def after_an_outage() -> HandlerKeyToComputerApi:
+        host.broken = OSError("no database")
+        api, state = switched(host, tmp_path)
+        assert (state.environment, state.open) == ("dev", False)
+        host.broken = None
+        return api
+
+    collect = _calls(request_id, secret)[-1]
+    async with served(after_an_outage(), account) as http:
+        works = await http.request(collect[0], collect[1], **collect[2])
+        assert works.json()["status"] == "sent"
+    host.key_reads.clear()
+    host.sql("ALTER TABLE tenant_inference_credential_operations DROP saved_by_sub")
+    async with served(after_an_outage(), account) as http:
+        for method, path, rest in _calls(request_id, secret):
+            shut = await http.request(method, path, **rest)
+            assert shut.json()["detail"]["code"] == "KEY_SEND_UNAVAILABLE"
+    assert (host.states(), host.key_reads) == (["sent"], [])
 
 
 # --- the routes --------------------------------------------------------------------
@@ -554,18 +776,35 @@ async def test_an_error_that_holds_the_key_is_in_no_answer_and_no_log(
         raise error
 
     host.while_reading = fail
-    async with served(host, account, tmp_path) as http:
+    async with served(switched(host, tmp_path)[0], account) as http:
         refused = await http.post(
             f"/v1/tenants/me/key-to-computer/{request_id}/collect",
             headers={"x-api-key": "k"},
             json={"collect_secret": secret},
         )
     assert len(host.key_reads) == 1
-    assert refused.json()["detail"]["code"] == "KEY_SEND_UNAVAILABLE"
-    assert PLANTED not in refused.text
+    assert refused.json()["detail"] == {
+        "code": "KEY_SEND_UNAVAILABLE",
+        "message": "This did not work just now. Nothing was sent. Try again."
+        " If it goes on, check on the web page that the key is still connected.",
+    }
     assert "Key to computer failed" in caplog.text
     assert PLANTED not in caplog.text
     assert host.states() == ["approved"]
+
+
+async def test_the_words_of_an_http_error_inside_go_out_on_no_route(
+    host: Host, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    account, request_id, secret = _approved(host)
+    async with served(switched(host, tmp_path)[0], account) as http:
+        host.broken = HTTPException(500, detail="inner words of the database")
+        for method, path, rest in _calls(request_id, secret):
+            refused = await http.request(method, path, **rest)
+            assert refused.status_code == 503, path
+            assert refused.json()["detail"]["code"] == "KEY_SEND_UNAVAILABLE"
+            assert "inner words" not in refused.text
+    assert "inner words" not in caplog.text
 
 
 async def test_a_token_cannot_start_or_collect(host: Host, tmp_path: Path) -> None:
@@ -576,7 +815,7 @@ async def test_a_token_cannot_start_or_collect(host: Host, tmp_path: Path) -> No
         "public_key": b64(Computer().public),
         "computer_name": "desk",
     }
-    async with served(host, account, tmp_path) as http:
+    async with served(switched(host, tmp_path)[0], account) as http:
         for headers in ({"authorization": "Bearer t"}, both):
             for path, body in (
                 ("", start),
@@ -594,6 +833,7 @@ async def test_a_token_cannot_start_or_collect(host: Host, tmp_path: Path) -> No
     [
         pytest.param(b'{"collect_secret": "\xff"}', id="not-utf-8"),
         pytest.param(b"[" * 200_000, id="too-deep"),
+        pytest.param(b'{"collect_secret": ' + b"1" * 5000 + b"}", id="long-number"),
         pytest.param(b"{", id="broken"),
     ],
 )
@@ -601,7 +841,7 @@ async def test_a_body_that_cannot_be_read_has_the_wrong_form(
     host: Host, tmp_path: Path, caplog: pytest.LogCaptureFixture, body: bytes
 ) -> None:
     account, request_id, _ = _approved(host)
-    async with served(host, account, tmp_path) as http:
+    async with served(switched(host, tmp_path)[0], account) as http:
         refused = await http.post(
             f"/v1/tenants/me/key-to-computer/{request_id}/collect",
             headers={"x-api-key": "k", "content-type": "application/json"},
@@ -619,10 +859,12 @@ async def test_a_refusal_of_the_api_itself_goes_out_as_it_is(
     """What the API hands in as its check of a cloud key may refuse by itself."""
 
     def refuse() -> None:
-        raise HTTPException(401, detail="Who are you?", headers={"x-why": "key"})
+        raise HTTPException(
+            401, detail="Who are you?", headers={"x-why": "key"}
+        ) from ValueError("no such key")
 
     account = host.account_with_key()
-    async with served(host, account, tmp_path, cloud_key=[Depends(refuse)]) as http:
+    async with served(switched(host, tmp_path)[0], account, [Depends(refuse)]) as http:
         refused = await http.post(
             f"/v1/tenants/me/key-to-computer/{uuid4()}/collect",
             headers={"x-api-key": "k"},
@@ -639,7 +881,7 @@ async def test_a_second_ask_does_not_say_that_a_key_was_sent(
     """The mark can be written and its answer lost. Then no key has left."""
     account, request_id, secret = _approved(host)
     assert await _collect(host, account, request_id, secret) == "sent"
-    async with served(host, account, tmp_path) as http:
+    async with served(switched(host, tmp_path)[0], account) as http:
         again = await http.post(
             f"/v1/tenants/me/key-to-computer/{request_id}/collect",
             headers={"x-api-key": "k"},

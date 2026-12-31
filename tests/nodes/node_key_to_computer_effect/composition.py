@@ -27,6 +27,7 @@ from omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_comput
 )
 from omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer import (
     ModelKeyToComputerLimits,
+    ModelKeyToComputerState,
     ModelKeyToComputerSwitch,
 )
 from omnimarket.nodes.node_key_to_computer_effect.protocols.protocol_key_to_computer_handlers import (
@@ -65,15 +66,24 @@ def build_container(
     return container
 
 
+SWITCHED_ON = "environment: dev\n"
+
+
+def switched(
+    host: Host, folder: Path, text: str | None = SWITCHED_ON
+) -> tuple[HandlerKeyToComputerApi, ModelKeyToComputerState]:
+    """The API after its start with this text in the switch file; ``None``: no file."""
+    switch = folder / "switch.yaml"
+    if text is not None:
+        switch.write_text(text, encoding="utf-8")
+    api = HandlerKeyToComputerApi(build_container(host, LIMITS))
+    return api, api.handle(ModelKeyToComputerSwitch(overlay_file=str(switch)))
+
+
 def served(
-    host: Host, account: str, folder: Path, cloud_key: Sequence[Any] = ()
+    api: HandlerKeyToComputerApi, account: str, cloud_key: Sequence[Any] = ()
 ) -> httpx.AsyncClient:
     """The router in an app whose middleware stands for onex-api's checked sign-in."""
-    switch = folder / "switch.yaml"
-    switch.write_text("environment: dev\n", encoding="utf-8")
-    api = HandlerKeyToComputerApi(build_container(host, LIMITS))
-    state = api.handle(ModelKeyToComputerSwitch(overlay_file=str(switch)))
-    assert (state.environment, state.open) == ("dev", True)
     app = FastAPI()
 
     @app.middleware("http")
