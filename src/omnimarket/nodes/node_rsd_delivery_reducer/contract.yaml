@@ -1,0 +1,391 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_delivery_reducer
+lifecycle: experimental
+node_type: REDUCER_GENERIC
+contract_version: {major: 2, minor: 0, patch: 0}
+node_version: {major: 2, minor: 0, patch: 0}
+description: Fold a repair history against the exact head and adopted revision.
+input_model:
+  name: ModelRsdDeliveryReducerRequest
+  module: omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_request
+output_model:
+  name: ModelRsdDeliveryReducerResult
+  module: omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_result
+handler:
+  module: omnimarket.nodes.node_rsd_delivery_reducer.handlers.handler_rsd_delivery_reducer
+  class: HandlerRsdDeliveryReducer
+  input_model: omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_request.ModelRsdDeliveryReducerRequest
+  output_model: omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_result.ModelRsdDeliveryReducerResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_rsd_delivery_reducer.handlers.handler_rsd_delivery_reducer:HandlerRsdDeliveryReducer
+  handlers:
+    - operation: reduce_rsd_delivery
+      handler:
+        name: HandlerRsdDeliveryReducer
+        module: omnimarket.nodes.node_rsd_delivery_reducer.handlers.handler_rsd_delivery_reducer
+descriptor:
+  node_archetype: reducer
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+runtime_dispatch:
+  external_trigger: Direct Python invocation of the reducer with one request; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_rsd_delivery_reducer --input <request.json>
+    owner: OmniNode Platform Team
+replay:
+  deterministic: true
+
+evidence_rules:
+  reading: >-
+    reading_accepted and reading_refused both need the named independent reader,
+    compared without letter case; another reader is refused by name before any
+    step is proposed. reading_missing needs no reader: it observes that there is
+    no reading. The cause of a refused reading stays until an accepted reading of
+    the present head or a new head takes its place; reading_missing does not.
+  writer: >-
+    The request names exactly one writer of its starting head, and each
+    head_replaced names the writer of the next one in actor. The writer is never
+    the independent reader and is never taken from the repair owner.
+  names: >-
+    A writer or reader field holds the person behind the row, never the relay
+    that carried it.
+  handoff: >-
+    A handoff whose control did not fail is handoff_inconclusive, whatever its
+    verdict.
+  repair_history: >-
+    A request that says nothing about its history has repair_history unknown and
+    gets no repair count in the answer. from_start is accepted only with a
+    history_source that says where the history came from.
+
+state_machine:
+  version: {major: 2, minor: 0, patch: 0}
+  state_machine_name: rsd_delivery
+  state_machine_version: {major: 2, minor: 0, patch: 0}
+  description: Delivery through the first independently verified use.
+  initial_state: awaiting_checks
+  terminal_states: [verified, stopped, closed]
+  error_states: [stopped]
+  persistence_enabled: false
+  states:
+    - state_name: awaiting_checks
+      state_type: operational
+      description: Required checks
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: repair_needed
+      state_type: operational
+      description: Fix the failing check or the refused reading
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: awaiting_merge
+      state_type: operational
+      description: Ready for landing
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: awaiting_reader
+      state_type: operational
+      description: No accepted reading at this head
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: awaiting_adoption
+      state_type: operational
+      description: Merged
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: awaiting_handoff
+      state_type: operational
+      description: Worker updated
+      version: {major: 1, minor: 0, patch: 0}
+    - state_name: verified
+      state_type: terminal
+      description: Real handoff verified
+      version: {major: 1, minor: 0, patch: 0}
+      is_terminal: true
+      is_recoverable: false
+    - state_name: stopped
+      state_type: terminal
+      description: Stopped for intervention
+      version: {major: 1, minor: 0, patch: 0}
+      is_terminal: true
+      is_recoverable: false
+    - state_name: closed
+      state_type: terminal
+      description: Closed without a merge
+      version: {major: 1, minor: 0, patch: 0}
+      is_terminal: true
+      is_recoverable: false
+  transitions:
+    - transition_name: awaiting_checks_on_check_pending
+      from_state: awaiting_checks
+      trigger: check_pending
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_check_red
+      from_state: awaiting_checks
+      trigger: check_red
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_check_green
+      from_state: awaiting_checks
+      trigger: check_green
+      to_state: awaiting_merge
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_check_green_unread
+      from_state: awaiting_checks
+      trigger: check_green_unread
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_check_green_refused
+      from_state: awaiting_checks
+      trigger: check_green_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_head_replaced
+      from_state: awaiting_checks
+      trigger: head_replaced
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_reading_missing
+      from_state: awaiting_checks
+      trigger: reading_missing
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_reading_refused
+      from_state: awaiting_checks
+      trigger: reading_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_reading_accepted
+      from_state: awaiting_checks
+      trigger: reading_accepted
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_merged
+      from_state: awaiting_checks
+      trigger: merged
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_checks_on_closed
+      from_state: awaiting_checks
+      trigger: closed
+      to_state: closed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_check_red
+      from_state: repair_needed
+      trigger: check_red
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_check_pending
+      from_state: repair_needed
+      trigger: check_pending
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_check_green
+      from_state: repair_needed
+      trigger: check_green
+      to_state: awaiting_merge
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_check_green_unread
+      from_state: repair_needed
+      trigger: check_green_unread
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_check_green_refused
+      from_state: repair_needed
+      trigger: check_green_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_head_replaced
+      from_state: repair_needed
+      trigger: head_replaced
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_reading_missing
+      from_state: repair_needed
+      trigger: reading_missing
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_reading_refused
+      from_state: repair_needed
+      trigger: reading_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_reading_accepted
+      from_state: repair_needed
+      trigger: reading_accepted
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_merged
+      from_state: repair_needed
+      trigger: merged
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: repair_needed_on_closed
+      from_state: repair_needed
+      trigger: closed
+      to_state: closed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_check_green
+      from_state: awaiting_merge
+      trigger: check_green
+      to_state: awaiting_merge
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_check_red
+      from_state: awaiting_merge
+      trigger: check_red
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_check_pending
+      from_state: awaiting_merge
+      trigger: check_pending
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_check_green_unread
+      from_state: awaiting_merge
+      trigger: check_green_unread
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_check_green_refused
+      from_state: awaiting_merge
+      trigger: check_green_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_head_replaced
+      from_state: awaiting_merge
+      trigger: head_replaced
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_reading_missing
+      from_state: awaiting_merge
+      trigger: reading_missing
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_reading_refused
+      from_state: awaiting_merge
+      trigger: reading_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_reading_accepted
+      from_state: awaiting_merge
+      trigger: reading_accepted
+      to_state: awaiting_merge
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_merged
+      from_state: awaiting_merge
+      trigger: merged
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_merge_on_closed
+      from_state: awaiting_merge
+      trigger: closed
+      to_state: closed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_check_green
+      from_state: awaiting_reader
+      trigger: check_green
+      to_state: awaiting_merge
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_check_red
+      from_state: awaiting_reader
+      trigger: check_red
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_check_pending
+      from_state: awaiting_reader
+      trigger: check_pending
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_check_green_unread
+      from_state: awaiting_reader
+      trigger: check_green_unread
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_check_green_refused
+      from_state: awaiting_reader
+      trigger: check_green_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_head_replaced
+      from_state: awaiting_reader
+      trigger: head_replaced
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_reading_missing
+      from_state: awaiting_reader
+      trigger: reading_missing
+      to_state: awaiting_reader
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_reading_refused
+      from_state: awaiting_reader
+      trigger: reading_refused
+      to_state: repair_needed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_reading_accepted
+      from_state: awaiting_reader
+      trigger: reading_accepted
+      to_state: awaiting_checks
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_merged
+      from_state: awaiting_reader
+      trigger: merged
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_reader_on_closed
+      from_state: awaiting_reader
+      trigger: closed
+      to_state: closed
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_adoption_on_adopted
+      from_state: awaiting_adoption
+      trigger: adopted
+      to_state: awaiting_handoff
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_adoption_on_merged
+      from_state: awaiting_adoption
+      trigger: merged
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_adoption_on_rollout_failed
+      from_state: awaiting_adoption
+      trigger: rollout_failed
+      to_state: stopped
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_adopted
+      from_state: awaiting_handoff
+      trigger: adopted
+      to_state: awaiting_handoff
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_adoption_lost
+      from_state: awaiting_handoff
+      trigger: adoption_lost
+      to_state: awaiting_adoption
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_handoff_verified
+      from_state: awaiting_handoff
+      trigger: handoff_verified
+      to_state: verified
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_handoff_failed
+      from_state: awaiting_handoff
+      trigger: handoff_failed
+      to_state: stopped
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_handoff_inconclusive
+      from_state: awaiting_handoff
+      trigger: handoff_inconclusive
+      to_state: awaiting_handoff
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_merged
+      from_state: awaiting_handoff
+      trigger: merged
+      to_state: awaiting_handoff
+      version: {major: 1, minor: 0, patch: 0}
+    - transition_name: awaiting_handoff_on_rollout_failed
+      from_state: awaiting_handoff
+      trigger: rollout_failed
+      to_state: stopped
+      version: {major: 1, minor: 0, patch: 0}

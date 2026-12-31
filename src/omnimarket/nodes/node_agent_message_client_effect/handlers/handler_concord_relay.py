@@ -54,6 +54,8 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
 _KEY_PREFIX = "concord-relay:"
 #: The agent message's text bound; a Concord message over it with its header cannot go to the bus.
 _BUS_TEXT_CHARS = 8000
+#: Not a message id: the entry of ``handled_bus`` that keeps the old position while it is brought back.
+_OLD_POSITION = "position-before-it-was-brought-back"
 _RATE_WINDOW = timedelta(hours=CONCORD_RATE_WINDOW_HOURS)
 _RECIPIENT = re.compile(r"^\s*@(\S+)")
 _PEER_MARKER = re.compile(r"\[(?=\s*concord\s+from\b)", re.IGNORECASE)
@@ -157,10 +159,20 @@ class HandlerConcordRelay:
                 refused_total=state.refused_total,
                 state=state,
             )
+        now = clock()
         if state.started_at is None:
-            now = clock()
             state = state.model_copy(update={"started_at": now, "bus_since": now})
             # Kept before any call, so a first pass that fails does not move the start forward.
+            checkpoint(state)
+        elif state.bus_since is not None and state.bus_since > now:
+            # A position ahead of this clock comes back to it, kept before any call for the same reason.
+            old = max(state.bus_since, state.handled_bus.get(_OLD_POSITION, now))
+            state = state.model_copy(
+                update={
+                    "bus_since": now,
+                    "handled_bus": {**state.handled_bus, _OLD_POSITION: old},
+                }
+            )
             checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
@@ -175,7 +187,7 @@ class HandlerConcordRelay:
             config, state, refused, inbox, runtime, checkpoint, now
         )
         return self._bus_to_concord(
-            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now
+            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now, clock
         )
 
     def _concord_to_bus(
@@ -252,6 +264,7 @@ class HandlerConcordRelay:
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
         now: datetime,
+        clock: Callable[[], datetime],
     ) -> ModelConcordRelayReport:
         since = state.bus_since
         if since is None:
@@ -265,13 +278,23 @@ class HandlerConcordRelay:
             )
         )
         handled = dict(state.handled_bus)
+        old = handled.pop(_OLD_POSITION, None)
+        if old is not None:
+            # The ids below the old position were pruned, and the position that came back returns those
+            # messages again: they are recorded as handled, not carried twice. One dated at or before
+            # the clock may be new, so it is carried. The clock is read after the topic, so that holds
+            # for one sent during the read too.
+            read_at = clock()
+            for message in result.messages:
+                if read_at < message.sent_at < old:
+                    handled.setdefault(message.message_id, message.sent_at)
+            state = state.model_copy(update={"handled_bus": dict(handled)})
+            checkpoint(state)
         total = state.refused_total
-        newest = since
         posted: list[str] = []
         waiting: dict[str, datetime] = {}
         skipped = 0
         for message in result.messages:
-            newest = max(newest, message.sent_at)
             if message.message_id in handled:
                 continue
             if message.sender != config.bus_recipient:
@@ -311,12 +334,15 @@ class HandlerConcordRelay:
                 update={"handled_bus": dict(handled), "refused_total": total}
             )
             checkpoint(state)
-        # The next read starts at the oldest message still waiting, else the lookback before the
-        # newest one seen; it never moves back, so a pruned id can never be read again.
-        next_since = (
-            min(waiting.values())
-            if waiting
-            else max(since, newest - timedelta(seconds=config.lookback_seconds))
+        # The next read starts at the lookback before the newest message seen, or at the oldest one
+        # still waiting if that is earlier. A message dated ahead of this relay's clock is left out,
+        # or it would hide every later one until its date (OMN-28236); it is read again until then.
+        newest = max([since, *(m.sent_at for m in result.messages if m.sent_at <= now)])
+        next_since = min(
+            [
+                max(since, newest - timedelta(seconds=config.lookback_seconds)),
+                *waiting.values(),
+            ]
         )
         state = state.model_copy(
             update={
