@@ -484,6 +484,19 @@ def test_history_of_another_head_locates_no_job(
     assert not result.read_whole
 
 
+def test_a_whole_history_of_another_head_locates_no_job(evidence_ports: Mock) -> None:
+    other = "b" * 40
+    history = _history(
+        head=other,
+        checks=_timed(_checks_page(_check(), head_sha=other)),
+        runs=_timed(_runs(_run(head_sha=other))),
+    )
+    assert history.locate("CI") == (_run(head_sha=other), _job())
+    result = _record(_reads(evidence_ports, history=history))
+    assert (result.failing[0].run, result.failing[0].attempt) == (None, None)
+    assert not result.read_whole
+
+
 @pytest.mark.parametrize(
     "change",
     [

@@ -464,3 +464,20 @@ def test_an_unusable_policy_is_refused(policy: object, guards: object) -> None:
     assert _policy_of(_POLICY, ("Refuse a draft",)) == (_POLICY, ("Refuse a draft",))
     with pytest.raises(ValueError, match=r"^policy_unread$"):
         _policy_of(policy, guards)
+
+
+def test_an_empty_later_page_that_still_reports_matches_is_refused() -> None:
+    port = _rows_port(
+        {"matched": 1, "next_cursor": "x"},
+        {"matched": 1, "rows": ()},
+    )
+    with pytest.raises(ValueError, match=r"^ledger_page_missing$"):
+        _read(port)
+
+
+def test_the_earlier_selector_error_survives_a_later_read(
+    evidence_ports: Mock,
+) -> None:
+    later = ModelTimedRead[Rows](at=_NOW + timedelta(seconds=1), value=(), error=None)
+    reads = _reads(evidence_ports, by_pr=_timed(None, "left_error"), by_ticket=later)
+    assert readings(reads).source.error == "left_error"
