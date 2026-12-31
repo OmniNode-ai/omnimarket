@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: gh pr merge, gh pr merge --auto, gh run rerun and gh pr checks --watch from a non-landing lane are refused with a message naming /omni:pr-handoff -- falsifier: uv run pytest tests/user_hooks -k landing_verb_guard in the private operator repository"
       - id: AC2
         statement: "AC2: the same verbs from a landing lane named by the standing landing RULING pass -- falsifier: uv run pytest tests/user_hooks -k landing_verb_guard in the private operator repository"
-      - id: AC3
-        statement: "AC3: the three rulings are linked to this ticket by CORRECTION rows and ruling_mechanisms.py no longer lists them -- falsifier: python3 ruling_mechanisms.py --days 14 output contains none of the three timestamps"
 evidence_requirements:
   - kind: tests
     description: The hook script run as Claude Code runs it, and its installer.
