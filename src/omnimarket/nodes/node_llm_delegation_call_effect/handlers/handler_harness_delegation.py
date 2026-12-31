@@ -64,7 +64,6 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backe
     ModelHarnessBackendCallResult,
 )
 from omnimarket.projection.protocol_database import DatabaseAdapter
-from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.protocols.protocol_claude_api_backend_call import (
     ProtocolClaudeApiBackendCall,
 )
@@ -159,26 +158,38 @@ class HandlerHarnessDelegation:
         cls,
         snapshot: Callable[[], provider_quota_state.ModelProviderQuotaSnapshot],
         sink: ProtocolProviderQuotaObservationSink,
+        evidence_store: DatabaseAdapter,
     ) -> HandlerHarnessDelegation:
-        """Share the local dispatcher's existing reader and observation sink."""
-        return cls(in_process=True, quota_snapshot=snapshot, quota_sink=lambda: sink)
+        """Share the local dispatcher's existing reader, sink and evidence store."""
+        record = packaged_factory(PACKAGE, _CONTRACT_BLOCK, "local_record_factory")
+        recorded = record(inner=sink, store=lambda: evidence_store)
+        return cls(
+            in_process=True, quota_snapshot=snapshot, quota_sink=lambda: recorded
+        )
 
     @classmethod
     def for_local_store(
         cls, evidence_store: Callable[[], DatabaseAdapter]
     ) -> HandlerHarnessDelegation:
-        """A broker client running a pin itself reads its local evidence profile."""
+        """A broker client running a pin itself records and reads its local evidence profile."""
 
         def snapshot() -> provider_quota_state.ModelProviderQuotaSnapshot:
-            store = evidence_store()
-            reader = provider_quota_state.resolve_provider_quota_reader_for_local_store(
-                store.db_path if isinstance(store, SqliteDatabaseAdapter) else None
+            record: Any = packaged_factory(
+                PACKAGE, _CONTRACT_BLOCK, "local_record_factory"
             )
+            reader = record.reader_for(evidence_store())
             return provider_quota_state.read_provider_quota_snapshot(
                 reader, tenant_id=None
             )
 
-        return cls(in_process=True, quota_snapshot=snapshot)
+        def sink() -> ProtocolProviderQuotaObservationSink:
+            record = packaged_factory(PACKAGE, _CONTRACT_BLOCK, "local_record_factory")
+            recording: ProtocolProviderQuotaObservationSink = record(
+                inner=EmitEffectQuotaObservationSink(), store=evidence_store
+            )
+            return recording
+
+        return cls(in_process=True, quota_snapshot=snapshot, quota_sink=sink)
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:

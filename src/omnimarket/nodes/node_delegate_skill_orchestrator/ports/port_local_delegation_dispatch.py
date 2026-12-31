@@ -248,7 +248,6 @@ from omnimarket.handlers.routing.spread_load_snapshot import (
 )
 from omnimarket.handlers.routing.vllm_input_token_meter import VllmTokenizeMeter
 from omnimarket.handlers.tenant_mirror_requirement import require_tenant_mirrored
-from omnimarket.inference import provider_quota_state
 from omnimarket.inference.protocol_config import (
     apply_inference_protocol,
     resolve_inference_protocol_default_temperature,
@@ -527,6 +526,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots im
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
     HandlerHarnessDelegation,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record import (
+    HandlerLocalQuotaRecord,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -2140,13 +2142,7 @@ class LocalDelegationDispatchPort:
     ) -> ModelProviderQuotaSnapshot:
         """The lane tenant's quota state plus this dispatch's own refusals."""
         if self._quota_reader is None:
-            self._quota_reader = (
-                provider_quota_state.resolve_provider_quota_reader_for_local_store(
-                    self._evidence_db.db_path
-                    if isinstance(self._evidence_db, SqliteDatabaseAdapter)
-                    else None
-                )
-            )
+            self._quota_reader = HandlerLocalQuotaRecord.reader_for(self._evidence_db)
         snapshot = read_provider_quota_snapshot(self._quota_reader, tenant_id=None)
         for observation in observed:
             snapshot = snapshot.with_observation(observation)
@@ -2238,7 +2234,7 @@ class LocalDelegationDispatchPort:
         if not declares_harness(overlay, backend_id):
             return None
         handler = self._harness_handler or HandlerHarnessDelegation.for_local_dispatch(
-            self._quota_snapshot, self._quota_observation_sink
+            self._quota_snapshot, self._quota_observation_sink, self._evidence_db
         )
         result = await handler.handle(
             harness_call_request(

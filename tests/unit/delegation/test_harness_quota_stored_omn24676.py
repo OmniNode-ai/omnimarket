@@ -12,10 +12,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -23,10 +24,12 @@ import yaml
 from pydantic import SecretStr
 
 from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
+from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.inference import provider_quota_state
 from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
     SqliteProviderQuotaReader,
@@ -36,8 +39,23 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
 from omnimarket.models.model_harness_backend_call import ModelHarnessBackendCallResult
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    evidence_db_resolution,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
+    LocalDelegationDispatchPort,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
+    RuntimeDelegationDispatchPort,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection import (
+    select_delegation_dispatch_port,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_backend_call import (
     HandlerHarnessBackendCall,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+    HandlerHarnessDelegation,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_process_runner import (
     HandlerHarnessProcessRunner,
@@ -51,6 +69,7 @@ from omnimarket.nodes.node_projection_provider_quota.handlers import (
 from omnimarket.nodes.node_projection_provider_quota.models import (
     ModelProviderQuotaProjectionRequest,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.delegation.harness_support_omn26219 import (
     GLM_ORIGIN,
     OVERLAY_FIXTURE,
@@ -60,6 +79,10 @@ from tests.unit.delegation.harness_support_omn26219 import (
     call_request,
     load_overlay,
     tier_row,
+)
+from tests.unit.delegation.test_harness_execute_producer_omn26220 import (
+    LoopbackBus,
+    accepted,
 )
 
 pytestmark = pytest.mark.unit
@@ -315,3 +338,247 @@ async def test_a_normal_answer_quoting_the_refusal_blocks_nothing(
     assert lane.store.blocked_until() == []
     assert result.status != "refused"
     assert lane.launches() == [_MODELS[_FLASH]] * 3
+
+
+# The text the command-line program prints for the provider's refusal (request id invented).
+_RENDERED = (
+    "API Error: Request rejected (429) \u00b7 [1308][Usage limit reached for 5 hour. "
+    "Your limit will reset at {stamp}][20990101000000aaaaaaaaaaaaaaaa]"
+)
+
+
+def _stated(reset: datetime) -> str:
+    return reset.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _soon() -> datetime:
+    return (datetime.now(UTC) + timedelta(minutes=30)).replace(microsecond=0)
+
+
+def _call_of(
+    lane: _Lane,
+    handler: HandlerHarnessDelegation,
+    quota: HandlerHarnessQuota | None = None,
+) -> HandlerHarnessBackendCall:
+    """The backend call with the reader and sink the handler under test was built with."""
+    return HandlerHarnessBackendCall(
+        runner=HandlerHarnessProcessRunner(
+            environment=lane,
+            agents=_AGENTS,
+            settings=TierSettings({_OTHER: tier_row(["subscription"])}),
+        ),
+        gate=AcceptAllGate(),
+        cost_sink=ListCostSink(),
+        overlay=_overlay(),
+        quota=quota
+        or HandlerHarnessQuota(
+            agents=_AGENTS,
+            snapshot=handler._quota_snapshot,
+            sink=handler._quota_sink(),
+            source=EnumProviderQuotaSource.INPROCESS_EFFECT,
+        ),
+    )
+
+
+@pytest.fixture
+def stand_in_key() -> Iterator[None]:
+    with patch(
+        f"{_RUNNER}.resolve_api_key_async",
+        AsyncMock(return_value=SecretStr("stand-in")),
+    ):
+        yield
+
+
+@pytest.fixture
+def published(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """What the emit effect is asked to publish; nothing reaches a broker."""
+    monkeypatch.delenv("ONEX_DATABASE_TOPOLOGY_PROFILE", raising=False)
+    sent: list[dict[str, object]] = []
+
+    def publish(_self: object, **kwargs: object) -> None:
+        sent.append(kwargs)
+
+    monkeypatch.setattr(EmitEffectTopicPublisher, "publish", publish)
+    return sent
+
+
+async def test_the_refusal_the_provider_really_sends_is_stored(tmp_path: Path) -> None:
+    lane = _Lane(tmp_path)
+    reset = _soon()
+    lane.answer(_RENDERED.format(stamp=_stated(reset)), is_error=True)
+
+    await lane.request(pin=_FLASH)
+    second = await lane.request(pin=_GLM)
+
+    assert lane.store.blocked_until() == [reset]
+    assert lane.launches() == [_MODELS[_FLASH]]
+    assert _refused(second) == {_GLM: (EnumHarnessRungRefusal.PROVIDER_QUOTA,)}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The log said: " + _RENDERED.format(stamp="2099-01-01 00:00:00"),
+        _RENDERED.format(stamp="2099-01-01 00:00:00") + " was the line",
+        "API Error: Request rejected (429) \u00b7 [1308][Usage limit reached for 5 hour.]",
+        "API Error: Request rejected (429) \u00b7 Usage limit reached",
+    ],
+    ids=["prose-before", "prose-after", "no-reset", "no-code-no-reset"],
+)
+async def test_a_429_without_the_whole_refusal_form_stores_no_time(
+    tmp_path: Path, text: str
+) -> None:
+    lane = _Lane(tmp_path)
+    lane.answer(text, is_error=True)
+
+    result = await lane.request(pin=_FLASH)
+
+    assert lane.store.blocked_until() == []
+    assert result.attempts[0].exit_cause == "not_logged_in"
+
+
+async def test_the_self_run_client_starts_one_plan_model_in_three_requests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published: list[dict[str, object]],
+    stand_in_key: None,
+) -> None:
+    lane = _Lane(tmp_path)
+    reset = _soon()
+    lane.answer(_RENDERED.format(stamp=_stated(reset)), is_error=True)
+    store = SqliteDatabaseAdapter(tmp_path / "delegation.sqlite")
+    monkeypatch.setattr(
+        evidence_db_resolution,
+        "resolve_local_delegation_evidence_db",
+        lambda: store,
+    )
+    results = []
+    for pin in (_FLASH, _FLASH, _GLM):
+        port = select_delegation_dispatch_port(LoopbackBus(accepted))
+        assert isinstance(port, RuntimeDelegationDispatchPort)
+        handler = port._local_harness
+        assert isinstance(handler, HandlerHarnessDelegation)
+        handler._call = _call_of(lane, handler)
+        results.append(await handler.handle(call_request(pinned_backend_id=pin)))
+
+    assert lane.launches() == [_MODELS[_FLASH]]
+    assert [r.status for r in results[1:]] == ["refused", "refused"]
+    assert _refused(results[1]) == {_FLASH: (EnumHarnessRungRefusal.PROVIDER_QUOTA,)}
+    reader = SqliteProviderQuotaReader(store.db_path)
+    snapshot = read_provider_quota_snapshot(reader, tenant_id=None)
+    assert [b.blocked_until for b in snapshot.blocks] == [reset]
+    assert [e["event_type"] for e in published].count("provider.quota.observed") == 1
+
+
+async def test_the_in_process_road_records_and_reads_its_own_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published: list[dict[str, object]],
+    stand_in_key: None,
+) -> None:
+    lane = _Lane(tmp_path)
+    lane.answer(_RENDERED.format(stamp=_stated(_soon())), is_error=True)
+    built: list[HandlerHarnessDelegation] = []
+
+    def bind(handler: HandlerHarnessDelegation) -> HandlerHarnessBackendCall:
+        built.append(handler)
+        return _call_of(lane, handler)
+
+    monkeypatch.setattr(HandlerHarnessDelegation, "_bind", bind)
+    results = []
+    for _ in range(2):
+        port = LocalDelegationDispatchPort(
+            evidence_db_path=tmp_path / "delegation.sqlite",
+            harness_overlay=_overlay(),
+        )
+        results.append(await _dispatch(port, _FLASH))
+
+    assert lane.launches() == [_MODELS[_FLASH]]
+    assert "provider_quota" in str(results[1])
+    assert "quota_unreadable" not in str(results)
+    assert [e["event_type"] for e in published].count("provider.quota.observed") == 1
+
+
+async def _dispatch(port: LocalDelegationDispatchPort, pin: str) -> dict[str, object]:
+    return await port.dispatch(
+        prompt="Write add(a, b).",
+        task_type="code_generation",
+        correlation_id=uuid4(),
+        max_tokens=None,
+        source_file_path=None,
+        source_session_id=None,
+        wait=True,
+        execution_timeout_seconds=30,
+        terminal_delivery_margin_seconds=5,
+        quality_contract_mode="extend",
+        acceptance_criteria=(),
+        tenant_id="omninode",
+        backend_id=pin,
+    )
+
+
+async def test_the_deployed_runtime_reads_the_stored_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in_key: None
+) -> None:
+    lane = _Lane(tmp_path)
+    await lane.request(pin=_FLASH)
+    monkeypatch.setattr(
+        provider_quota_state,
+        "resolve_provider_quota_reader",
+        lambda: SqliteProviderQuotaReader(lane.store.path),
+    )
+    handler = HandlerHarnessDelegation()
+
+    result = await _call_of(lane, handler).handle(call_request(pinned_backend_id=_GLM))
+
+    assert _refused(result) == {_GLM: (EnumHarnessRungRefusal.PROVIDER_QUOTA,)}
+    assert lane.launches() == [_MODELS[_FLASH]]
+
+
+async def test_a_reader_that_raises_is_not_read_as_no_limit(
+    tmp_path: Path, stand_in_key: None
+) -> None:
+    lane = _Lane(tmp_path)
+
+    def broken() -> ModelProviderQuotaSnapshot:
+        raise OSError("record unread")
+
+    result = await lane.request(pin=_FLASH, snapshot=broken)
+
+    assert _refused(result) == {_FLASH: (EnumHarnessRungRefusal.QUOTA_UNREADABLE,)}
+    assert lane.launches() == []
+
+
+async def test_another_credential_answers_the_request_that_hit_the_limit(
+    tmp_path: Path,
+) -> None:
+    lane = _Lane(tmp_path)
+
+    result = await lane.request()
+
+    assert lane.launches() == [_MODELS[_FLASH], _MODELS[_OTHER]]
+    assert result.status == "completed"
+    assert result.backend_id == _OTHER
+
+
+async def test_an_unrecorded_limit_launches_no_second_plan_model(
+    tmp_path: Path, stand_in_key: None
+) -> None:
+    lane = _Lane(tmp_path)
+
+    class _Unrecorded(HandlerHarnessQuota):
+        def observe(self, *_args: object) -> None:
+            return None
+
+    quota = _Unrecorded(
+        agents=_AGENTS,
+        snapshot=lambda: ModelProviderQuotaSnapshot.empty(as_of=datetime.now(UTC)),
+        sink=lane.store,
+        source=EnumProviderQuotaSource.INPROCESS_EFFECT,
+    )
+    handler = HandlerHarnessDelegation()
+
+    result = await _call_of(lane, handler, quota).handle(call_request())
+
+    assert lane.launches() == [_MODELS[_FLASH], _MODELS[_OTHER]]
+    assert _refused(result)[_GLM] == (EnumHarnessRungRefusal.QUOTA_UNREADABLE,)

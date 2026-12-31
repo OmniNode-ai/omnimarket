@@ -606,6 +606,8 @@ broker_acl_grants:
 harness_backend_call:
   receipt_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_harness_receipt:HandlerClaudeHarnessReceipt"
   quota_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota:HandlerHarnessQuota"
+  # OMN-24676: a process that runs a model itself records a refusal in the local store it reads.
+  local_record_factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record:HandlerLocalQuotaRecord"
   agents_call_site: harness_backend
   attempt_topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
 
@@ -702,6 +704,11 @@ harness_quota_handler:
   handler:
     name: "HandlerHarnessQuota"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota"
+
+local_quota_record_handler:
+  handler:
+    name: "HandlerLocalQuotaRecord"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record"
 
 claude_api_backend_call_handler:
   handler:

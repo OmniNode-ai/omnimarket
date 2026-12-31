@@ -95,11 +95,25 @@ def _glm_window_code() -> str:
     return code
 
 
+# What the command-line program prints for a refused request, read as one anchored form: its prefix, the
+# provider's code, the sentence and an optional last bracket holding the provider's request id.
+_CLI_REFUSAL = re.compile(
+    rf"API Error: Request rejected \({HTTPStatus.TOO_MANY_REQUESTS.value}\) \u00b7 "
+    r"\[(?P<code>[0-9]+)\]\[(?P<message>[^\[\]]+)\](?:\[[0-9a-z]+\])?",
+    re.ASCII,
+)
+
+
 def _glm_quota_message(result: object, window_code: str) -> str | None:
     """Require a full GLM refusal or Claude API error envelope, never a quoted example."""
     if not isinstance(result, str):
         return None
     message = result.strip()
+    if (printed := _CLI_REFUSAL.fullmatch(message)) is not None:
+        message = printed["message"]
+        if printed["code"] != window_code:
+            return None
+        return message if _GLM_RESET_MESSAGE.fullmatch(message) else None
     has_code = False
     if message.startswith("API Error: "):
         message = message.removeprefix("API Error: ").removeprefix(
