@@ -20,9 +20,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from omnimarket.handlers.container.container_overlay_dependencies import (
-    packaged_contract_value,
-)
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.rules_unit_roots import (
     UnitRoots,
@@ -51,7 +48,8 @@ from omnimarket.nodes.node_worktree_reconcile_effect.models.model_unreadable_uni
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-_PACKAGE = "omnimarket.nodes.node_worktree_reconcile_effect"
+#: The settings record the settings command declares for this list.
+_UNIT_LIST_RECORD = "worktree_reconcile_units"
 #: The state ``systemctl list-unit-files`` prints for a unit created through the manager's API.
 _TRANSIENT = "transient"
 #: ActiveState values of a unit that is not running and is not about to run.
@@ -67,15 +65,14 @@ def load_stored_unit_list(
 
     A declared store, else the lane's, is asked. One that does not answer raises.
     """
-    overlay_id = str(
-        packaged_contract_value(_PACKAGE, "unreadable_unit_list_setting", "overlay_id")
-    )
     if store is None:
         from omnimarket.handlers.overlay_store import declared_source
 
-        store, _ = declared_source.resolve_declared_or_lane_store(overlay_id, environ)
+        store, _ = declared_source.resolve_declared_or_lane_store(
+            _UNIT_LIST_RECORD, environ
+        )
     record = load_store_setting(
-        overlay_id,
+        _UNIT_LIST_RECORD,
         ModelUnreadableUnitList,
         environ,
         store=store,

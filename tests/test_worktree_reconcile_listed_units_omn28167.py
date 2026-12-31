@@ -201,7 +201,7 @@ class _Store:
         return None if self.document is None else {"document": self.document}
 
 
-def test_the_loader_reads_the_record_the_contract_names() -> None:
+def test_the_loader_reads_its_record() -> None:
     store = _Store({KEY: [LISTED]})
     assert load_stored_unit_list({}, store=store) == frozenset({LISTED})
     assert store.asked == [OVERLAY_ID]

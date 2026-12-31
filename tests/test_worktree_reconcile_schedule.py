@@ -33,6 +33,10 @@ class _NoInstalledUnits:
     def __init__(self, **kwargs: object) -> None:
         type(self).built_with = dict(kwargs)
 
+    @classmethod
+    def for_host(cls, declared: object) -> "_NoInstalledUnits":
+        return cls(declared_environment_files=declared)
+
     def read(self) -> UnitRoots:
         return UnitRoots.from_paths({})
 
