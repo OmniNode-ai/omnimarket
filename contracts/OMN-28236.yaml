@@ -30,16 +30,16 @@ requirements:
       - id: AC7
         statement: "AC7: records the emit spool sets aside raise one lab alarm request per host, topic and reason for each day with something new, send nothing while that set is unchanged, and send one OK when the quarantine empties -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_quarantine_report_omn28236.py -q fails at the merge base, where nothing reads the quarantine"
   - id: req-agent-messages-stop-switch
-    statement: One row in the settings store stops every agent message sent or read through the node, and what waited is carried once after the row is gone.
+    statement: One row in the settings store stops every agent message sent or read through the node by a client that has this check and reads that store, and what waited is carried once after the row is gone, within the limits each relay already has.
     acceptance:
       - id: AC9
-        statement: "AC9: while the settings store holds messaging_stopped in /agent-message/policy, every send and every read is refused as messaging_stopped and nothing is signed, queued or returned -- falsifier: a send or a read is accepted while the row is there"
+        statement: "AC9: while the settings store holds messaging_stopped in /agent-message/policy, every send and every read that starts is refused as messaging_stopped and nothing is signed, queued or returned. A message already in the send queue still goes out, a read already running may still answer, the projection keeps recording, and a host whose store block names another address, folder, environment or a local store sees no stop row and is not stopped -- falsifier: a send or a read that starts while the row is in the store it reads is accepted"
       - id: AC10
         statement: "AC10: the row is read on every call, so one running node refuses the next call after a stop and takes the next call after the row is gone -- falsifier: a call answers from an earlier read of the row"
       - id: AC11
-        statement: "AC11: a store that cannot be read is refused as stop_state_unknown -- falsifier: a send or a read is accepted while the store is down, refuses, or is not declared"
+        statement: "AC11: a host whose store cannot be read, or that declares none, is refused every send and read as stop_state_unknown -- falsifier: a send or a read is accepted while the store is down, refuses, or is not declared"
       - id: AC12
-        statement: "AC12: a relay pass during a stop saves no new read position, and after the start every waiting message is carried once, by both relays -- falsifier: a message is missing or doubled after a stop"
+        statement: "AC12: a relay pass during a stop saves no new read position, and after the start every waiting message is carried once, by both relays, within their existing limits: the agent hub relay reads the newest 200 topic messages, the Concord relay carries 30 an hour each way and refuses a topic message over that. A relay first started during a stop saves where it starts, which passes over no waiting message -- falsifier: a message inside those limits is missing or doubled after a stop"
 evidence_requirements:
   - kind: tests
     description: The relay cases pass at the pushed head.
@@ -122,7 +122,7 @@ dod_evidence:
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_stop.py -q --no-cov -p no:randomly --refuse-skips
         cwd: .
   - id: dod-omn28236-stop-switch-relays
-    description: "AC12: the Concord relay and the agent hub relay over the real node, with a stop before a pass and in the middle of one. Every case fails at the merge base, where nothing stops a pass."
+    description: "AC12: the Concord relay and the agent hub relay over the real node, with a stop before a pass, in the middle of one and at a relay's first start, and the agent hub relay after its hub was replaced by one that counts from 1 again. The stop cases fail at the merge base, where nothing stops a pass; the replaced hub passes there and guards the bus id that keeps a repeat one message."
     source: manual
     binds_ac: [AC12]
     checks:

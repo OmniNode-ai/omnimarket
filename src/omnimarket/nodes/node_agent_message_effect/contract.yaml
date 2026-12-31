@@ -117,7 +117,10 @@ message_contract:
     accept_legacy_name: accept_legacy
     # While policy_folder holds this row, send and read are refused (messaging_stopped). The row is read on every call and
     # stops by being there, whatever its value; {"by": ..., "at": <ISO-8601>, "reason": ...} is repeated in the refusal.
-    # A store that gives no answer, or a host that declares none, is refused too (stop_state_unknown).
+    # A store that gives no answer, or a host that declares none, is refused too (stop_state_unknown). The row stops only
+    # callers of this node that have this check and read this same store: a host whose store block names another address,
+    # root folder or environment, or a local store, sees no stop row and goes on. A message already in the emit spool still
+    # goes out, a read already running may still answer, and node_projection_agent_message keeps recording.
     messaging_stopped_name: messaging_stopped
 
 # The runtime principal holds the grants a sender and a reader need on the topic. Per-host agent logins are declared by the

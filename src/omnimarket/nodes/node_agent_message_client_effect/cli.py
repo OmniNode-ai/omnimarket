@@ -21,7 +21,9 @@ sets ``sent_at`` in UTC. The broker is the declared bus lane: ``--bus-lane dev``
 ``$ONEX_AGENT_MESSAGE_BUS_LANE``) or ``--kafka-bootstrap``; ``--bus inmemory`` is the offline bus.
 Refusals: missing_recipient, missing_thread, empty_text, unknown_platform, unknown_kind,
 bad_since, bad_limit (exit 2); undeclared_broker, broker_refused, node_unavailable,
-messaging_stopped, stop_state_unknown (exit 3).
+messaging_stopped, stop_state_unknown (exit 3). messaging_stopped: the settings store this host reads
+holds the row that stops agent messages; stop_state_unknown: this host could not read its store. A host
+whose settings name another store does not see the stop.
 
 MCP server: ``onex agent-message serve-mcp --bus-lane dev`` serves two tools over stdio,
 ``send_agent_message(to, thread, kind, platform, text)`` and
@@ -473,7 +475,9 @@ def relay_agent_hub_command(
     """Relay between a local Agent Hub room and the agent message topic (pilot, OMN-26583).
 
     Prints one JSON line per pass: the event ids sent to the topic, the room sequence numbers
-    posted, senders left in the topic, and the read's unverified and rejection counts.
+    posted, senders left in the topic, and the read's unverified and rejection counts. While agent
+    messages are stopped a pass is refused and the relay keeps its place; after the start it carries
+    what waited, of the topic at most the newest 200 messages.
     """
     _remember_bus(
         ctx,
@@ -589,7 +593,8 @@ def relay_concord_command(
 
     Prints one JSON line per pass: ids carried each way and refusals by id, never message text. A
     pass Concord or the bus fails says so on stderr, marks nothing unsent as sent, and is retried;
-    the run exits 3 when the last pass failed.
+    the run exits 3 when the last pass failed. A stop of agent messages is such a pass; after the
+    start what waited is carried within max_messages_per_hour.
     """
     from omnimarket.nodes.node_agent_message_client_effect.adapter_concord_cli import (
         ConcordCli,

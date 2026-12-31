@@ -6,7 +6,9 @@ Each relay runs its own handler, the client's bus path and the real agent messag
 and the sender directory are fakes. The failure modes:
 
 - a pass during a stop moves the saved position, so what waited is never carried;
-- a stop that lands in the middle of a pass leaves a message already sent unsaved, so it is sent again as a new one.
+- a stop that lands in the middle of a pass leaves a message already sent unsaved, so it is sent again as a new one;
+- two room messages of two hubs, or of a hub that was replaced, share a number and the words, so one hides the other;
+- a relay first started during a stop does not save where it started, so what waited before the start is history to it.
 """
 
 from __future__ import annotations
@@ -218,10 +220,15 @@ class _ConcordLane(_Lane):
 
 
 @pytest.fixture(params=[_HubLane, _ConcordLane], ids=["agent-hub", "concord"])
-def lane(request: pytest.FixtureRequest, tmp_path: Path) -> _Lane:
+def new_lane(request: pytest.FixtureRequest, tmp_path: Path) -> _Lane:
     made: _Lane = request.param(tmp_path / "spool")
-    made.step()
     return made
+
+
+@pytest.fixture
+def lane(new_lane: _Lane) -> _Lane:
+    new_lane.step()
+    return new_lane
 
 
 def test_what_waited_during_a_stop_is_carried_once_after_the_start(
@@ -268,3 +275,71 @@ def test_a_stop_in_the_middle_of_a_pass_sends_nothing_twice(
     lane.step()
     assert lane.peer_has() == ["out-1", "out-2"]
     assert lane.delivered() == ["in-1"]
+
+
+def test_a_relay_first_started_during_a_stop_carries_what_was_written_during_it(
+    new_lane: _Lane,
+) -> None:
+    """The first pass saves where it starts, stop or not. That is no new read position: it passes over no message
+    that waited, and without it the pass after the start would begin at that later moment and skip them all."""
+    new_lane.stop()
+    new_lane.refused_step()
+    started = new_lane.saved
+    new_lane.say("out-1")
+    new_lane.peer_says("in-1")
+    new_lane.refused_step()
+    assert new_lane.saved == started
+
+    new_lane.start()
+    new_lane.step()
+    new_lane.step()
+    assert new_lane.peer_has() == ["out-1"]
+    assert new_lane.delivered() == ["in-1"]
+
+
+def _state_of_the_relay_before(lane: _HubLane) -> str:
+    return ModelAgentHubRelayState(room_seq=0, bus_since=lane.now).model_dump_json()
+
+
+def _new_state(lane: _HubLane) -> str:
+    return ModelAgentHubRelayState().model_dump_json()
+
+
+def _room_position_cleared(lane: _HubLane) -> str:
+    kept = ModelAgentHubRelayState.model_validate_json(lane.saved)
+    return kept.model_copy(update={"room_seq": None}).model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "reset", [_new_state, _room_position_cleared, _state_of_the_relay_before]
+)
+def test_the_same_words_under_the_same_number_of_another_hub_are_another_message(
+    tmp_path: Path, reset: Callable[[_HubLane], str]
+) -> None:
+    lane = _HubLane(tmp_path / "spool")
+    lane.step()
+    lane.say("hello")
+    lane.step()
+    # Another hub, empty, that counts from 1 again; the operator set the relay's state back for it.
+    lane.room = hub_case.FakeRoom()
+    lane.saved = reset(lane)
+    lane.step()
+    lane.say("hello")
+    lane.step()
+    assert lane.peer_has() == ["hello", "hello"]
+
+
+def test_a_state_file_with_no_relay_id_gets_one_before_the_first_send(
+    tmp_path: Path,
+) -> None:
+    """A state file of the relay before this change: a stop in its first pass must not double what that pass sent."""
+    lane = _HubLane(tmp_path / "spool")
+    lane.saved = _state_of_the_relay_before(lane)
+    lane.say("out-1")
+    lane.say("out-2")
+    lane.bus.after_publish = lane.stop
+    lane.refused_step()
+    lane.bus.after_publish = lambda: None
+    lane.start()
+    lane.step()
+    assert lane.peer_has() == ["out-1", "out-2"]
