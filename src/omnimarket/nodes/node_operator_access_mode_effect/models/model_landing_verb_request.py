@@ -11,8 +11,10 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class ModelLandingVerbRequest:
-    """One Bash call: its command, the hook payload and the launcher-declared lane."""
+    """One Bash call: its command, the hook payload, the hook's environment, and whether it
+    comes from the main thread of a session a person reads."""
 
     command: str
     payload: Mapping[str, Any] = field(default_factory=dict)
-    declared_lane: str = ""
+    environ: Mapping[str, str] = field(default_factory=dict)
+    operator_session: bool = False

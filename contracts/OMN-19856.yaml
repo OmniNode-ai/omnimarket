@@ -4,7 +4,8 @@ ticket_id: OMN-19856
 title: "Only the landing lane may merge, arm, rerun or watch CI"
 summary: >-
   The operator-supervision PreToolUse hook of node_operator_access_mode_effect refuses gh pr merge, gh run rerun
-  and gh pr checks --watch from every lane but the landing lane. The ticket names another repository for AC1 and
+  and gh pr checks --watch from every lane and session the settings store does not list as a landing lane. The
+  operator's orchestrator session is one it can list. The ticket names another repository for AC1 and
   AC2; it takes no new code, so their test lives here under the same path and -k name. AC3 is a ledger state that
   this change does not alter and is not delivered here.
 delivers: [AC1, AC2]
@@ -13,7 +14,7 @@ interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn19856-landing-verb-guard
-    statement: "Only the landing lane may run the guarded gh verbs."
+    statement: "Only the landing lanes the settings store lists may run the guarded gh verbs."
     acceptance:
       - id: AC1
         statement: "AC1: gh pr merge, gh pr merge --auto, gh run rerun and gh pr checks --watch from a non-landing lane are refused with a message naming /omni:pr-handoff -- falsifier: uv run pytest tests/user_hooks -k landing_verb_guard in the private operator repository"
@@ -30,8 +31,8 @@ emergency_bypass:
 dod_evidence:
   - id: dod-omn19856-landing-verb-guard
     description: >-
-      The hook refuses the guarded verbs for a non-landing lane with a line naming /omni:pr-handoff and passes them
-      for landing-controller. The test files do not exist at the merge base.
+      The hook refuses the guarded verbs for a lane or session the stored value does not list, with a line naming
+      /omni:pr-handoff, and passes them for each one it lists. The test files do not exist at the merge base.
     source: manual
     binds_ac: [AC1, AC2]
     checks:

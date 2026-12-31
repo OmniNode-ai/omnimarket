@@ -18,8 +18,10 @@ description: >
   local paths in remote mode), the attention-only push gate, and the remote setup check at
   session start. Silent turns allow only single-line attention items across all assistant text blocks.
   Agent and Workflow Mac routes are refused while the lab has free slots.
-  gh pr merge, gh run rerun and gh pr checks --watch are refused from every lane but the landing
-  lane the standing landing RULING 2026-09-29T06:34:17Z names (OMN-19856).
+  gh pr merge, gh run rerun and gh pr checks --watch are refused from every lane and session not
+  listed at landing_lanes of the node_operator_access_mode_effect record in the settings store, read
+  from the host's store snapshot; with no stored value none may run them. The listed name
+  orchestrator-session stands for the operator's session that ran session start (OMN-19856).
   Installed as user-level Claude Code hooks by onex-user-hooks-install.
 
 handler:

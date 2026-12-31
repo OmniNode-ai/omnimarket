@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-19856: only the landing lane may merge, arm, rerun or watch CI.
+"""OMN-19856: only the landing lanes may merge, arm, rerun or watch CI.
 
 The hook is a copied stdlib script, so it is exercised the way Claude Code runs it: a
 subprocess fed a PreToolUse payload, exit 2 and one stderr line on refusal.
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.overlay_store.snapshot_root import render_document
 from omnimarket.nodes.node_operator_access_mode_effect.handlers.handler_operator_hooks_installer import (
     install_operator_hooks,
 )
@@ -122,9 +123,22 @@ UNGUARDED = [
     "((x<<y))\nls",
 ]
 
-_HOST_ENV = frozenset(
-    {"ONEX_LANE", "OMNI_HOME", "ONEX_REGISTRY_ROOT", "ONEX_HOOK_REFUSAL_SEAM"}
-)
+# Nothing of the host that runs this file reaches the hook: no lane, no launcher marker.
+_HOST_PREFIXES = ("CLAUDE", "ONEX_")
+_HOST_NAMES = frozenset({"OMNI_HOME", "OMNI_ACCESS_MODE", "LANDING_WORKER_TAG"})
+
+# The stored value these tests stand in for the settings store.
+STORED_LANES = ("landing-controller", "orchestrator-session")
+SESSION = "5e55-orchestrator"
+
+
+def _store(home: Path, lanes: tuple[str, ...]) -> None:
+    """The host's snapshot of the setting, in the bytes the store refresh writes."""
+    folder = home / ".local/state/onex/overlay-store/node_operator_access_mode_effect"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "overlay.yaml").write_bytes(
+        render_document({"landing_lanes": list(lanes)})
+    )
 
 
 def _run(
@@ -135,11 +149,25 @@ def _run(
 
 
 def _run_in(
-    state: Path, command: str, lane: str | None, **extra: object
+    state: Path,
+    command: str,
+    lane: str | None,
+    *,
+    stored: tuple[str, ...] | None = STORED_LANES,
+    entrypoint: str | None = None,
+    **extra: object,
 ) -> subprocess.CompletedProcess[str]:
     # No registry root and no seam: a refusal here must not write a ledger row on the host.
-    env = {k: v for k, v in os.environ.items() if k not in _HOST_ENV}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(_HOST_PREFIXES) and k not in _HOST_NAMES
+    }
     env["HOME"] = str(state)
+    if entrypoint is not None:
+        env["CLAUDE_CODE_ENTRYPOINT"] = entrypoint
+    if stored is not None:
+        _store(state, stored)
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     if lane is not None:
         env["ONEX_LANE"] = lane
@@ -169,7 +197,7 @@ def test_landing_verb_guard_refuses_a_non_landing_lane(command: str) -> None:
 
 
 @pytest.mark.parametrize("command", GUARDED)
-def test_landing_verb_guard_passes_the_ruled_landing_lane(command: str) -> None:
+def test_landing_verb_guard_passes_a_stored_landing_lane(command: str) -> None:
     result = _run(command, "landing-controller")
     assert (result.returncode, result.stderr) == (0, "")
 
@@ -211,23 +239,30 @@ def test_landing_verb_guard_reads_a_subagent_lane_from_its_sidecar(
 def test_landing_verb_guard_runs_from_the_installed_copy(tmp_path: Path) -> None:
     settings: dict[str, object] = {}
     install_operator_hooks(settings, tmp_path / "hooks", sys.executable)
+    _store(tmp_path, STORED_LANES)
     hooks = settings["hooks"]
     assert isinstance(hooks, dict)
     command = hooks["PreToolUse"][0]["hooks"][0]["command"]
-    result = subprocess.run(
-        command,
-        shell=True,
-        input=json.dumps(
-            {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}}
-        ),
-        env={"HOME": str(tmp_path), "ONEX_LANE": "q-build-lane"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-    assert result.returncode == 2
-    assert "/omni:pr-handoff" in result.stderr
+
+    def installed(lane: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command,
+            shell=True,
+            input=json.dumps(
+                {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}}
+            ),
+            env={"HOME": str(tmp_path), "ONEX_LANE": lane},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+
+    refused = installed("q-build-lane")
+    assert refused.returncode == 2
+    assert "/omni:pr-handoff" in refused.stderr
+    passed = installed("landing-controller")
+    assert (passed.returncode, passed.stderr) == (0, "")
 
 
 def test_landing_verb_guard_test_runs_write_no_refusal_row(
@@ -252,14 +287,105 @@ def test_landing_verb_guard_test_runs_write_no_refusal_row(
         "gh pr checks 12 --watch",
     ],
 )
-def test_landing_verb_guard_names_the_handoff_in_a_main_session(
-    command: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_landing_verb_guard_names_the_handoff_in_a_main_session(command: str) -> None:
     """A payload with no agent_id also meets the main-session rules, which refuse --watch."""
-    # An operator's own session: none of the launcher's headless markers, which _run copies.
-    for name in [n for n in os.environ if n.startswith(("CLAUDE", "ONEX_"))]:
-        monkeypatch.delenv(name)
     result = _run(command, "q-build-lane", agent_id=None)
     assert result.returncode == 2, result.stderr
     assert "/omni:pr-handoff" in result.stderr
     assert len(result.stderr.strip().splitlines()) == 1
+
+
+def _opt_in(home: Path) -> None:
+    """What the session-start skill writes for the session that runs it."""
+    marker = home / ".local/state/onex/session-opt-in"
+    marker.mkdir(parents=True, exist_ok=True)
+    (marker / SESSION).write_text("")
+
+
+def _in_session(
+    home: Path,
+    command: str,
+    *,
+    opted_in: bool = True,
+    entrypoint: str = "cli",
+    agent_id: str | None = None,
+    stored: tuple[str, ...] | None = STORED_LANES,
+) -> subprocess.CompletedProcess[str]:
+    if opted_in:
+        _opt_in(home)
+    return _run_in(
+        home,
+        command,
+        None,
+        stored=stored,
+        entrypoint=entrypoint,
+        session_id=SESSION,
+        agent_id=agent_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "command", ["gh pr merge 12 --squash", "gh run rerun 999 --failed"]
+)
+def test_landing_verb_guard_passes_the_orchestrator_session(
+    command: str, tmp_path: Path
+) -> None:
+    result = _in_session(tmp_path, command)
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+@pytest.mark.parametrize(
+    ("opted_in", "entrypoint", "agent_id", "stored"),
+    [
+        (False, "cli", None, STORED_LANES),
+        (True, "sdk-cli", None, STORED_LANES),
+        (True, "cli", "a7", STORED_LANES),
+        (True, "cli", None, ("landing-controller",)),
+    ],
+    ids=["another-session", "headless-run", "subagent-of-it", "not-stored"],
+)
+def test_landing_verb_guard_refuses_every_other_session(
+    opted_in: bool,
+    entrypoint: str,
+    agent_id: str | None,
+    stored: tuple[str, ...],
+    tmp_path: Path,
+) -> None:
+    result = _in_session(
+        tmp_path,
+        "gh pr merge 12",
+        opted_in=opted_in,
+        entrypoint=entrypoint,
+        agent_id=agent_id,
+        stored=stored,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "/omni:pr-handoff" in result.stderr
+
+
+def test_landing_verb_guard_takes_the_lanes_from_the_stored_value(
+    tmp_path: Path,
+) -> None:
+    stored = ("q-named-lander", "q-second-lander")
+    for lane in stored:
+        result = _run_in(tmp_path, "gh pr merge 1", lane, stored=stored)
+        assert (result.returncode, result.stderr) == (0, ""), lane
+    result = _run_in(tmp_path, "gh pr merge 1", "landing-controller", stored=stored)
+    assert result.returncode == 2
+
+
+@pytest.mark.parametrize("stored", [None, ()], ids=["no-record", "empty-list"])
+def test_landing_verb_guard_refuses_all_without_a_stored_value(
+    stored: tuple[str, ...] | None, tmp_path: Path
+) -> None:
+    result = _run_in(tmp_path, "gh pr merge 1", "landing-controller", stored=stored)
+    assert result.returncode == 2
+    assert "node_operator_access_mode_effect/landing_lanes" in result.stderr
+    assert len(result.stderr.strip().splitlines()) == 1
+
+
+def test_landing_verb_guard_no_lane_name_claims_to_be_the_session(
+    tmp_path: Path,
+) -> None:
+    result = _run_in(tmp_path, "gh pr merge 1", "orchestrator-session")
+    assert result.returncode == 2

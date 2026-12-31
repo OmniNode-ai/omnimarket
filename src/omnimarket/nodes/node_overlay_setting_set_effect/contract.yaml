@@ -1929,6 +1929,13 @@ settable_settings:
     path: kept
     document_model: "omnimarket.models.overlay_store:ModelOverlayStoreKeepList"
     first_document: {kept: {}}
+  # OMN-19856: the lanes the operator hook lets merge, rerun or watch CI. No record admits none.
+  - overlay_id: node_operator_access_mode_effect
+    loader_asserted: false
+    key: landing_lanes
+    path: landing_lanes
+    document_model: "omnimarket.models.overlay_documents.model_landing_lanes_overlay:ModelLandingLanesOverlay"
+    first_document: {}
   # OMN-20804: the automation liveness overlay's declared entries. The overlay file only bootstraps
   # (RULING 2026-12-10T12:18:31Z), so an entry for a new unit is a store write, never an edit of that file. The overlay completeness
   # check (node_automation_liveness_overlay_check_effect) reads the store's entries beside the file's. The value is the whole list

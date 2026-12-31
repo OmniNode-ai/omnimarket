@@ -61,6 +61,7 @@ from .handlers.handler_attention_push_gate import (
 from .handlers.handler_foreground_bash_guard import (
     FETCH_TOOLS,
     HandlerForegroundBashGuard,
+    session_opted_in,
 )
 from .handlers.handler_lab_dispatch_gate import (
     HandlerLabDispatchGate,
@@ -86,9 +87,6 @@ from .models.model_push_gate_request import ModelPushGateRequest
 from .models.model_remote_setup_request import ModelRemoteSetupRequest
 from .models.model_silence_request import ModelSilenceRequest
 
-OPTIN_DIR_ENV = "ONEX_SESSION_OPTIN_DIR"
-OPTIN_ENV = "ONEX_SESSION_OPTIN"
-OPTIN_TOKEN = re.compile(r"^[A-Za-z0-9._-]+$")
 MODE_COMMAND = re.compile(
     r"^\s*/?mode(?:\s+(local|remote|auto|show))?\s*[.!]?\s*$", re.IGNORECASE
 )
@@ -265,31 +263,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return loaded if isinstance(loaded, dict) else {}
-
-
-def session_opted_in(session_id: str, environ: Mapping[str, str]) -> bool:
-    """Whether this session opted in to session start (OMN-21149, operator ruling).
-
-    Session start is optional and manual: the session-start skill writes the session's id to the
-    shared marker directory, or the session was launched with ONEX_SESSION_OPTIN=1;
-    ONEX_SESSION_OPTIN=0 keeps it out. The default is out.
-    """
-    decided = environ.get(OPTIN_ENV, "").strip().lower()
-    if decided in {"1", "on", "true"}:
-        return True
-    if decided in {"0", "off", "false"}:
-        return False
-    if not OPTIN_TOKEN.match(session_id):
-        return False
-    override = environ.get(OPTIN_DIR_ENV, "").strip()
-    home = environ.get("HOME", "").strip()
-    if override:
-        directory = Path(override)
-    elif home:
-        directory = Path(home) / ".local" / "state" / "onex" / "session-opt-in"
-    else:
-        return False
-    return (directory / session_id).is_file()
 
 
 def on_session_start(payload: Mapping[str, Any], environ: Mapping[str, str]) -> int:

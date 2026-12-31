@@ -57,7 +57,7 @@ import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from ..models.model_foreground_bash_request import ModelForegroundBashRequest
 from ..models.model_hook_verdict import ModelHookVerdict
@@ -597,7 +597,18 @@ def heavy_problems(command: str) -> list[str]:
     return problems
 
 
-_LANDING_LANE = "landing-controller"
+# The lanes that may land are the list at ``landing_lanes`` of this node's record in the settings
+# store, read from the snapshot the store refresh keeps on each host.
+_LANES_SETTING = "node_operator_access_mode_effect/landing_lanes"
+_LANES_RECORD = "node_operator_access_mode_effect/overlay.yaml"
+_LANES_KEY = "landing_lanes:"
+_LANE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The name the stored list uses for the operator's orchestrator session, whose lane name changes
+# with each session. No declared or sidecar lane takes it.
+_ORCHESTRATOR_SESSION = "orchestrator-session"
+OPTIN_DIR_ENV = "ONEX_SESSION_OPTIN_DIR"
+OPTIN_ENV = "ONEX_SESSION_OPTIN"
+OPTIN_TOKEN = re.compile(r"^[A-Za-z0-9._-]+$")
 _KEYWORDS = frozenset(
     {"if", "then", "else", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"}
 )
@@ -867,6 +878,31 @@ class _ShellReader:
         return True
 
 
+def session_opted_in(session_id: str, environ: Mapping[str, str]) -> bool:
+    """Whether this session opted in to session start (OMN-21149, operator ruling).
+
+    Session start is optional and manual: the session-start skill writes the session's id to the
+    shared marker directory, or the session was launched with ONEX_SESSION_OPTIN=1;
+    ONEX_SESSION_OPTIN=0 keeps it out. The default is out.
+    """
+    decided = environ.get(OPTIN_ENV, "").strip().lower()
+    if decided in {"1", "on", "true"}:
+        return True
+    if decided in {"0", "off", "false"}:
+        return False
+    if not OPTIN_TOKEN.match(session_id):
+        return False
+    override = environ.get(OPTIN_DIR_ENV, "").strip()
+    home = environ.get("HOME", "").strip()
+    if override:
+        directory = Path(override)
+    elif home:
+        directory = Path(home) / ".local" / "state" / "onex" / "session-opt-in"
+    else:
+        return False
+    return (directory / session_id).is_file()
+
+
 class HandlerForegroundBashGuard:
     """Refuse a main-session Bash call that can prompt, chain or wait, and landing verbs."""
 
@@ -876,10 +912,14 @@ class HandlerForegroundBashGuard:
             if request.main_session
             else ModelHookVerdict.allow()
         )
-        # OMN-19856: the landing verbs are refused in every session and lane.
+        # OMN-19856: the landing verbs are refused in every session and lane the store
+        # does not list.
         landing = self._landing_verdict(
             ModelLandingVerbRequest(
-                request.command, request.payload, request.environ.get("ONEX_LANE", "")
+                command=request.command,
+                payload=request.payload,
+                environ=request.environ,
+                operator_session=request.main_session and request.operator_facing,
             )
         )
         if landing.allowed:
@@ -937,22 +977,50 @@ class HandlerForegroundBashGuard:
         verb = cls._find(request.command)
         if not verb:
             return ModelHookVerdict.allow()
-        lane = cls._lane(request.payload, request.declared_lane)
-        if lane == _LANDING_LANE:
+        lane = cls._lane(request)
+        stored = cls._stored_lanes(request.environ.get("HOME", "").strip())
+        if lane in stored:
             return ModelHookVerdict.allow()
+        listed = "lists" if stored else "holds no value on this host for"
         return ModelHookVerdict.refuse(
-            f"BLOCKED (OMN-19856): {verb} belongs to the landing lane ({_LANDING_LANE}); "
-            f"lane {lane or 'unresolved'} hands the PR over with /omni:pr-handoff.",
+            f"BLOCKED (OMN-19856): {verb} is only for the lanes the settings store {listed} "
+            f"{_LANES_SETTING}; lane {lane or 'unresolved'} hands the PR over with "
+            "/omni:pr-handoff.",
             guard="handler_landing_verb_guard.py",
             reason_class="landing-verb-outside-landing-lane",
         )
 
     @staticmethod
-    def _lane(payload: Mapping[str, Any], declared: str) -> str:
-        """A subagent's spawn sidecar name, else the launcher-declared lane."""
+    def _stored_lanes(home: str) -> frozenset[str]:
+        """The block list under ``landing_lanes`` in the host's store snapshot, else nothing."""
+        if not home:
+            return frozenset()
+        record = (
+            Path(home) / ".local" / "state" / "onex" / "overlay-store" / _LANES_RECORD
+        )
+        try:
+            lines = record.read_text("utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return frozenset()
+        if _LANES_KEY not in lines:
+            return frozenset()
+        names: set[str] = set()
+        for line in lines[lines.index(_LANES_KEY) + 1 :]:
+            if not line.startswith("- "):
+                break
+            if _LANE_NAME.fullmatch(line[2:]):
+                names.add(line[2:])
+        return frozenset(names)
+
+    @staticmethod
+    def _lane(request: ModelLandingVerbRequest) -> str:
+        """A subagent's spawn sidecar name, else the launcher-declared lane, else the role
+        of the operator's session that ran session start."""
+        payload = request.payload
         agent_id = payload.get("agent_id")
         transcript = payload.get("transcript_path")
         session_id = payload.get("session_id")
+        name = ""
         if agent_id and isinstance(transcript, str) and isinstance(session_id, str):
             sidecar = Path(transcript).parent / session_id / "subagents"
             try:
@@ -961,8 +1029,17 @@ class HandlerForegroundBashGuard:
             except (OSError, ValueError):
                 data = None
             if isinstance(data, dict) and isinstance(data.get("name"), str):
-                return str(data["name"]) or declared.strip()
-        return declared.strip()
+                name = str(data["name"])
+        lane = name or request.environ.get("ONEX_LANE", "").strip()
+        if lane == _ORCHESTRATOR_SESSION:
+            return ""
+        if (
+            not lane
+            and request.operator_session
+            and session_opted_in(str(session_id or ""), request.environ)
+        ):
+            return _ORCHESTRATOR_SESSION
+        return lane
 
     @classmethod
     def _is_assignment(cls, tok: str) -> bool:
