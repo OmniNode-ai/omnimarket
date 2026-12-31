@@ -26,7 +26,9 @@ summary: >-
   with the previous-pass record so the next pass prints it for a killed one, and names the holder of a held line. No
   deadline, window, limit or skip rule changes. The run on the lab cluster needs the image built after the merge and is
   not delivered here.
-delivers: ["AC16"]
+  For Codex placement the nineteenth criterion uses the launcher's count of occupied places and the host's
+  available slots. Among eligible hosts the one with more free places ranks first.
+delivers: ["AC19"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -116,6 +118,11 @@ requirements:
     acceptance:
       - id: "AC16"
         statement: "AC16: isolated: a fill pass prints the seconds of each part of its lanes read, the pass after a killed one prints the stage the killed pass reached, and a held line's reason names the holding lane -- falsifier: a test of the fill tick in which a pass is cut after the lanes read and the next pass prints no stage for it, or a held line whose reason names no lane"
+  - id: "req-omn28003-ac19"
+    statement: "Codex placement respects the free slots and the cap after launcher reservations"
+    acceptance:
+      - id: "AC19"
+        statement: "AC19: isolated: lane placement picks only a host with a free place under its declared cap, counting the places this launcher already took, and never starts a unit the host then refuses; with one host full and one free the free one is picked -- falsifier: `uv run pytest tests -q -k placement_picks_free_place` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -318,4 +325,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_held_holder_and_cut_pass_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac19-free-places"
+    description: >-
+      The placement handler receives the occupied count and available slots. A host at its cap gets
+      no lane even with a stale positive slot count. A host with more usable places wins before
+      spare cores, and a full pool returns no host.
+    source: "manual"
+    binds_ac: ["AC19"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_compute/test_unranked_host_placement.py -q --no-cov -p no:randomly -k placement_picks_free_place"
         cwd: "."

@@ -51,6 +51,8 @@ event_bus:
 terminal_event: onex.evt.omnimarket.remote-lane-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.remote-lane-decision-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/orchestration/core.py
 externally_consumed_topics:
 - onex.evt.omnimarket.remote-lane-decided.v1
 metadata:

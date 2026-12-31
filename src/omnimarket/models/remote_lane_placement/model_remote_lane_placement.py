@@ -16,7 +16,15 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+)
 
 from omnimarket.models.model_engine_experiment import ModelEngineExperimentRow
 from omnimarket.models.model_engine_ladder import ladder_of
@@ -90,6 +98,17 @@ class ModelRemoteLaneHostReading(BaseModel):
     # another host runs here only when the repair target is in this list. None: the reader did not try, which
     # keeps the host off a repair lane (fail closed).
     ssh_reach: tuple[str, ...] | None = None
+
+    @model_serializer(mode="wrap")
+    def _preserve_omitted_capacity(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Keep an omitted bound distinct from an explicit zero across the bus."""
+        data: dict[str, object] = handler(self)
+        for field in ("lane_slots", "lane_cap"):
+            if field not in self.model_fields_set:
+                data.pop(field, None)
+        return data
 
 
 class ModelRemoteLaneAttempt(BaseModel):

@@ -12,9 +12,8 @@ A port of the remote-lane runner's ``eligible``, ``choose_codex`` and the shared
   pick is the best spread key (an idle host, then the lowest fill, then free capacity,
   memory, the launching host, the name).
 - A Codex lane holds no Claude login, so no Claude mark keeps it off a host. A
-  Codex-specific usage mark does keep it off that host. It takes
-  the admitted host the Codex bar passes with the most free capacity, then memory,
-  then the name.
+  Codex-specific usage mark does keep it off that host. Among ranked hosts passing
+  the Codex bar it takes the most free lane places, then spare cores, memory and name.
 
 Collaborator machines (OMN-21599, operator RULING 2026-10-30T16:45:31Z): a host whose reading is a
 ``contributor`` takes a lane only bound to the lane its own row declares, never to a lane the
@@ -259,8 +258,30 @@ def _spread_key(
     )
 
 
-def _codex_key(reading: ModelRemoteLaneHostReading) -> tuple[float, float, str]:
-    return (_rank(reading), reading.mem_avail_gb, reading.name)
+def _codex_places(reading: ModelRemoteLaneHostReading) -> int | None:
+    """Bound advertised slots by remaining places after the launcher's recount.
+
+    Older Codex readers supplied only their refusal. An omitted bound differs
+    from an explicit zero, which always rules the host out.
+    """
+    bounds: list[int] = []
+    if "lane_slots" in reading.model_fields_set:
+        bounds.append(reading.lane_slots)
+    if "lane_cap" in reading.model_fields_set:
+        bounds.append(reading.lane_cap - reading.placed)
+    return min(bounds, default=None)
+
+
+def _codex_key(
+    reading: ModelRemoteLaneHostReading,
+) -> tuple[bool, int, float, float, str]:
+    return (
+        reading.rank_free is not None,
+        _codex_places(reading) or 0,
+        _rank(reading),
+        reading.mem_avail_gb,
+        reading.name,
+    )
 
 
 def _drift_judged(request: ModelRemoteLanePlacementRequest) -> bool:
@@ -338,10 +359,12 @@ def _select(
     if codex:
         fit = []
         for reading in admitted:
-            if reading.codex_refusal is None:
-                fit.append(reading)
-            else:
+            if reading.codex_refusal is not None:
                 reasons[reading.name] = f"codex: {reading.codex_refusal}"
+            elif (places := _codex_places(reading)) is not None and places <= 0:
+                reasons[reading.name] = "no-lane-slot"
+            else:
+                fit.append(reading)
         if fit:
             pick = max(fit, key=_codex_key)
     else:
