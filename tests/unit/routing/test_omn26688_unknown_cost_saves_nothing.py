@@ -26,6 +26,14 @@ sync ones and the ones of the cloud. "Guard" was right before and must stay righ
  17 guard: a failed run                             it gets a saving
  18 guard: a stated cost, then the second event     the saving is above price minus cost
   + guard: a run of the harness-delegate skill      its saving is lost (OMN-21208)
+ 19 a paid answer that was refused, no status       it is forgotten, and the saving too large
+ 20 the same answer, and nobody knows its price     it counts as free
+ 21 a call broke off, and only the first event has  the second event takes it for free, or a
+    its tokens                                      free model of the house makes it unknown
+ 22 a customer's key in a tier declared free        the tier decides, and it counts as free
+ 23 the second event names no accepted call         it counts as free
+ 24 an unpriced call, then a harness run            its saving stays in the delegation record
+ 25 a run dearer than the comparison                it books a saving
 """
 
 from __future__ import annotations
@@ -87,7 +95,10 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_projection_saving
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SavingsProjectionRunner,
 )
-from omnimarket.pricing import build_premium_counterfactual
+from omnimarket.pricing import (
+    build_premium_counterfactual,
+    recompute_actual_cost_and_savings,
+)
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.projection.runner import MessageMeta
 from tests.helpers.tenant_registry import (
@@ -140,6 +151,8 @@ class Call:
     route: str | None = None
     says_zero: bool = False
     answered: bool = True
+    #: The history names no status, as for an empty, refused or broken-off answer.
+    no_status: bool = False
 
 
 _REFLECTION = resolve_byok_backend_by_id("byok-reflection")
@@ -164,6 +177,24 @@ OWN = Call(
 HARNESS = replace(HOUSE, tier="harness", backend="harness:a-tool:a-model")
 ADDRESS = Call("other", endpoint="https://models.example/v1", backend=None)
 SILENT = replace(UNPRICED, answered=False)
+PAID_HOUSE = Call(
+    "paid-house-model",
+    endpoint="http://localhost:9/v1",
+    tier="cheap_cloud",
+    backend=None,
+)
+_FREE_TIER = "cheap_frontier"
+
+
+def _paid_house_cost() -> float:
+    house = recompute_actual_cost_and_savings(
+        tier_name=PAID_HOUSE.tier,
+        prompt_tokens=TOKENS[0],
+        completion_tokens=TOKENS[1],
+        premium_counterfactual=None,
+    )
+    assert house.cash_cost_usd > 0
+    return float(house.cash_cost_usd)
 
 
 def _listed_cost() -> float:
@@ -199,6 +230,15 @@ def _no_tier_but_a_cost(event: dict[str, Any]) -> None:
     event["cumulative_attempt_cost"] = event["final_attempt_cost"] = 0.0005
 
 
+def _no_accepted_call(event: dict[str, Any]) -> None:
+    """Only the refused calls stand in the history."""
+    event["escalation_history"] = [
+        entry
+        for entry in event["escalation_history"]
+        if entry["acceptance_decision"] != "accept"
+    ]
+
+
 def _says_zero(event: dict[str, Any]) -> None:
     event["cumulative_attempt_cost"] = event["final_attempt_cost"] = 0.0
 
@@ -224,6 +264,45 @@ RUNS = {
     ),
     "14 no tier": Run((UNPRICED,), 0.0, change=_no_tier),
     "18 no tier but a cost": Run((UNPRICED,), 0.0005, change=_no_tier_but_a_cost),
+    "19 a paid answer without a status, then a free one": Run(
+        (replace(LISTED, no_status=True), FREE), _listed_cost()
+    ),
+    "19 a paid answer without a status, then the house's own tier": Run(
+        (replace(PAID_HOUSE, no_status=True), HOUSE), _paid_house_cost()
+    ),
+    "20 an unpriced answer without a status, then a free one": Run(
+        (replace(UNPRICED, no_status=True), FREE), None
+    ),
+    "20 an unpriced answer without a status, then the house's own tier": Run(
+        (replace(UNPRICED, no_status=True), HOUSE), None
+    ),
+    "20 a zero without a status in a paid tier of the house": Run(
+        (replace(PAID_HOUSE, says_zero=True, no_status=True), FREE),
+        _paid_house_cost(),
+        second_knows=False,
+    ),
+    "11 an earlier zero in a paid tier of the house": Run(
+        (replace(PAID_HOUSE, says_zero=True), FREE),
+        _paid_house_cost(),
+        second_knows=False,
+    ),
+    "21 a call on a key broke off, then a free one": Run(
+        (replace(SILENT, no_status=True), FREE), 0.0, second_knows=False
+    ),
+    "21 a free model of the house broke off, then a free one": Run(
+        (replace(HOUSE, answered=False, no_status=True), FREE), 0.0
+    ),
+    "22 a key in a free tier": Run((replace(BEAM, tier=_FREE_TIER),), None),
+    "22 a key in a free tier, then a free model": Run(
+        (replace(BEAM, tier=_FREE_TIER), FREE), None
+    ),
+    "22 a key in a free tier, the list has a price": Run(
+        (replace(LISTED, tier=_FREE_TIER),), _listed_cost()
+    ),
+    "22 two paid calls on a key in a free tier": Run(
+        (replace(LISTED, tier=_FREE_TIER),) * 2, 2 * _listed_cost(), second_knows=False
+    ),
+    "24 an unpriced call, then a harness run": Run((UNPRICED, HARNESS), None),
 }
 
 
@@ -258,7 +337,7 @@ def _entry(call: Call, *, accepted: bool) -> dict[str, Any]:
         latency_ms=10,
         fallback_recommended=not accepted,
         attempted_at=datetime.now(UTC),
-        http_status=200 if call.answered else 503,
+        http_status=None if call.no_status else 200 if call.answered else 503,
         acceptance_decision=decision.ACCEPT if accepted else decision.CLIMB,
         acceptance_reason=(
             reason.QUALITY_BAR_MET if accepted else reason.ACCEPTANCE_CRITERIA_FAILED
@@ -432,7 +511,7 @@ def _comparison(calls: int) -> float:
 def test_the_two_records_say_what_the_run_cost(
     run: Run, order: tuple[str, ...], write: Callable[..., Records]
 ) -> None:
-    """Cases 1 to 11, 14, 15, 16 and 18."""
+    """Cases 1 to 11, 14 to 16, 18 to 22, and 24."""
     first = _first_event(run)
     events = {FIRST: first, SECOND: _second_event(first)}
     records = write([(topic, events[topic]) for topic in order])
@@ -543,14 +622,118 @@ def _local_second_event(*sources: str, tier: str = "local") -> dict[str, Any]:
 
 
 @WRITERS
+@pytest.mark.parametrize(
+    "sources", [("unknown", "measured"), ("measured", "unknown")], ids="-".join
+)
 def test_one_call_that_was_not_measured_makes_the_run_unknown(
-    write: Callable[..., Records],
+    sources: tuple[str, ...], write: Callable[..., Records]
 ) -> None:
-    """Case 12."""
-    records = write([(SECOND, _local_second_event("unknown", "measured"))])
+    """Case 12. The event itself says "measured" when one of its calls was."""
+    event = _local_second_event(*sources)
+    assert event["metrics"]["cost_measured"] is True
+    records = write([(SECOND, event)])
     assert records.delegation["cost_usd"] is None
     assert records.savings == []
     assert records.saving == 0
+
+
+@WRITERS
+@pytest.mark.parametrize(
+    ("facts", "known"),
+    [
+        ({"backend_id": "byok-openrouter", "http_status": 429}, True),
+        ({"backend_id": "byok-openrouter", "http_status": 503}, True),
+        ({"backend_id": "byok-openrouter"}, False),
+        ({"tier": ""}, False),
+        ({}, True),
+    ],
+    ids=["throttled", "down", "key, no status", "no tier, no status", "own server"],
+)
+def test_a_failed_first_try_on_this_computer(
+    facts: dict[str, Any], known: bool, write: Callable[..., Records]
+) -> None:
+    """Case 21 on a computer, where the second event is the only one. A try that ended
+    with an error status, or on the house's free tier, costs nothing, and the saving of the
+    call that answered stays. What a key without a status cost is not clear."""
+    event = _local_second_event("unknown", "measured")
+    event["attempts"][0].update(
+        {"finish_reason": None, "failure_class": "timeout", **facts}
+    )
+    records = write([(SECOND, event)])
+    if known:
+        assert float(records.delegation["cost_usd"]) == 0
+        assert records.saving == pytest.approx(_comparison(1), abs=2e-6)
+    else:
+        assert records.delegation["cost_usd"] is None
+        assert records.savings == []
+        assert records.saving == 0
+
+
+@WRITERS
+@pytest.mark.parametrize("order", ORDERS.values(), ids=ORDERS)
+def test_a_run_dearer_than_the_comparison_saves_nothing(
+    order: tuple[str, ...], write: Callable[..., Records]
+) -> None:
+    """Case 25."""
+
+    def dear(event: dict[str, Any]) -> None:
+        event["cumulative_attempt_cost"] = event["final_attempt_cost"] = 1.0
+
+    first = _first_event(Run((UNPRICED,), 1.0, change=dear))
+    events = {FIRST: first, SECOND: _second_event(first)}
+    records = write([(topic, events[topic]) for topic in order])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(1.0)
+    assert records.savings == []
+    assert records.saving <= 0
+
+
+@WRITERS
+@pytest.mark.parametrize("order", ORDERS.values(), ids=ORDERS)
+def test_a_list_price_above_the_comparison_saves_nothing(
+    order: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+    write: Callable[..., Records],
+) -> None:
+    """Case 25: the event states 0, and only the price list knows that the run was dear."""
+    first = _first_event(Run((FREE,), 0.0))
+    events = {FIRST: first, SECOND: _second_event(first)}
+    shipped = model_catalog.shipped_pricing_index()
+    dear = {("openrouter", _FREE): {"cost": {"input": 1000, "output": 1000}}}
+    monkeypatch.setattr(
+        model_catalog,
+        "pricing_models_dev_index",
+        lambda: shipped._replace(models={**shipped.models, **dear}),
+    )
+    records = write([(topic, events[topic]) for topic in order])
+    assert float(records.delegation["cost_usd"]) == pytest.approx(sum(TOKENS) / 1000)
+    assert records.savings == []
+    assert records.saving <= 0
+
+
+@WRITERS
+@pytest.mark.parametrize("names_calls", [True, False])
+def test_an_old_event_that_names_no_accepted_call(
+    names_calls: bool, write: Callable[..., Records]
+) -> None:
+    """Case 23: before OMN-16932 the attempts held only refused calls. So the price of the
+    call that answered is not known. An event that names no call at all keeps its 0, as an
+    event without a tier does."""
+    event = _local_second_event("unknown")
+    event["metrics"]["cost_measured"] = None
+    refused = {"usage_source": None, "finish_reason": None, "http_status": 503}
+    event["attempts"][0].update(
+        refused, quality_gate_passed=False, acceptance_decision="climb"
+    )
+    if not names_calls:
+        event["attempts"] = []
+    records = write([(SECOND, event)])
+    if names_calls:
+        assert records.delegation["cost_usd"] is None
+        assert records.savings == []
+        assert records.saving == 0
+    else:
+        assert float(records.delegation["cost_usd"]) == 0
+        assert records.saving == pytest.approx(_comparison(1), abs=2e-6)
 
 
 @WRITERS
@@ -589,9 +772,9 @@ def test_a_harness_run_keeps_its_saving_omn21208(
 def test_a_failed_run_saves_nothing(
     order: tuple[str, ...], write: Callable[..., Records]
 ) -> None:
-    """Case 17."""
+    """Case 17. No call of a failed run is accepted, and its cost stays as it was."""
     first = {
-        **_first_event(RUNS["4 a really free model"]),
+        **_first_event(Run((SILENT, FREE), 0.0, change=_no_accepted_call)),
         "quality_passed": False,
         "operational_outcome": "inference_failed",
         "content_verdict": "not_applicable",
@@ -606,3 +789,5 @@ def test_a_failed_run_saves_nothing(
     records = write([events[topic] for topic in order])
     assert records.savings == []
     assert float(records.delegation["cost_savings_usd"] or 0) == 0
+    assert records.delegation["cost_usd"] is not None
+    assert float(records.delegation["cost_usd"]) == 0

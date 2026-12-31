@@ -144,13 +144,16 @@ class HandlerRunSavingsCost:
     ) -> ModelRunSavingsCost:
         """The run of a ``delegate-skill-completed`` event.
 
-        An event whose attempts name no accepted call says nothing about the last one.
+        When its attempts name no accepted call, a cost of 0 for the last one is unknown.
+        An event of the old form, without attempts, keeps the cost that it states.
         """
         earlier = _earlier_calls(one.model_dump(mode="json") for one in event.attempts)
         deciding = next((one for one in event.attempts if _is_accepted(one)), None)
         measured = event.metrics.cost_measured
         if deciding is not None and deciding.usage_source is not None:
             measured = deciding.usage_source.value == "measured"
+        elif event.attempts and deciding is None and measured is None:
+            measured = False
         last = ModelRunCall(
             stated_usd=_rest(event.metrics.cost_usd, earlier),
             measured=measured,
@@ -244,8 +247,13 @@ def _is_accepted(attempt: ModelDelegateSkillAttemptRecord) -> bool:
 
 
 def _earlier_calls(history: Iterable[object]) -> tuple[ModelRunCall, ...]:
-    """The answered calls before the last one. The accepted call stands in the history a
-    second time, at no cost on purpose, and is left out."""
+    """The calls before the last one that may have cost something. The accepted call stands
+    in the history a second time, at no cost on purpose, and is left out.
+
+    A refused or empty answer names no status and no end word, but it has tokens or a cost.
+    The second event has no tokens for its attempts. A call that it does not explain is kept
+    without them, so that only a free tier or a free model makes it cost nothing.
+    """
     calls: list[ModelRunCall] = []
     for entry in history:
         if not isinstance(entry, Mapping):
@@ -256,15 +264,27 @@ def _earlier_calls(history: Iterable[object]) -> tuple[ModelRunCall, ...]:
         ):
             continue
         status = entry.get("http_status")
-        answered = isinstance(status, int) and 200 <= status < 300
-        if not (answered or entry.get("finish_reason")):
-            continue
+        cost = _amount(entry.get("cost_usd")) or Decimal(0)
+        tier = str(entry.get("tier_name") or entry.get("tier") or "")
         source = entry.get("usage_source")
+        measured = None if source is None else str(source) == "measured"
+        answered = (
+            (isinstance(status, int) and 200 <= status < 300)
+            or entry.get("finish_reason")
+            or cost > 0
+            or _count(entry.get("prompt_tokens"))
+            or _count(entry.get("completion_tokens"))
+        )
+        if not answered:
+            if "prompt_tokens" in entry or isinstance(status, int) or measured:
+                # No tokens, an error status, or a measured 0: it cost nothing.
+                continue
+            measured = None if tier else False
         calls.append(
             ModelRunCall(
-                stated_usd=_amount(entry.get("cost_usd")) or Decimal(0),
-                measured=None if source is None else str(source) == "measured",
-                tier=str(entry.get("tier_name") or entry.get("tier") or ""),
+                stated_usd=cost,
+                measured=measured,
+                tier=tier,
                 backend_id=str(
                     entry.get("backend_ref") or entry.get("backend_id") or ""
                 ),
@@ -299,7 +319,11 @@ def _cost_of(
         return Decimal(0), FREE_LOCAL
     if not call.tier:
         return Decimal(0), ""
-    if call.tier == TENANT_OVERLAY_TIER_NAME:
+    if (
+        call.tier == TENANT_OVERLAY_TIER_NAME
+        or resolve_byok_backend_by_id(call.backend_id) is not None
+    ):
+        # The provider bills the customer's key, whatever the tier is declared to cost.
         return _price_list_cost(call, price_of_call), METERED
     prompt, completion = call.tokens or (0, 0)
     house = recompute_actual_cost_and_savings(

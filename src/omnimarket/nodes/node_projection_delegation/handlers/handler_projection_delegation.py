@@ -62,6 +62,7 @@ from omnimarket.handlers.handler_modelled_terminal_savings import (
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
+    resolve_byok_backend_by_id,
 )
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
@@ -2083,7 +2084,10 @@ def _measure_actual_cost(
                 cost_tier_name=event.cost_tier_name, cost_measurement_source=run.source
             )
         source = run.source or ("metered" if run.cost_usd > 0 else "")
-        if source and event.cost_tier_name == TENANT_OVERLAY_TIER_NAME:
+        if source and (
+            event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            or resolve_byok_backend_by_id(event.backend_id) is not None
+        ):
             return ModelActualCostProjection(
                 cost_usd=float(run.cost_usd),
                 cost_savings_usd=(
@@ -2430,7 +2434,6 @@ def _state_run_cost(
     """
     if (
         "cost_measurement_source" in row
-        or _is_harness_tier(row.get("cost_tier_name"))
         or event.status != "completed"
         or event.quality_gate_passed is False
     ):
@@ -2442,7 +2445,7 @@ def _state_run_cost(
         row.update(
             cost_usd=None, cost_savings_usd=0.0, cost_measurement_source=run.source
         )
-    elif run.source:
+    elif run.source and not _is_harness_tier(row.get("cost_tier_name")):
         row.update(cost_usd=run.cost_usd, cost_measurement_source=run.source)
         if run.source == "free_local":
             row["cost_tier_type"] = run.source

@@ -410,6 +410,8 @@ async def test_real_postgres_harness_saving_keeps_counterfactual(
         ("1 no price, Reflection AI", False),
         ("1 no price, OpenRouter", False),
         ("4 a really free model", True),
+        ("19 a paid answer without a status, then a free one", True),
+        ("20 an unpriced answer without a status, then a free one", False),
     ],
 )
 async def test_real_postgres_a_run_of_unknown_cost_books_no_saving(
@@ -462,12 +464,16 @@ async def test_real_postgres_a_run_of_unknown_cost_books_no_saving(
             correlation,
         )
         booked = await conn.fetch(
-            "SELECT savings_usd FROM savings_estimates WHERE session_id=$1",
+            "SELECT savings_usd, local_cost_usd FROM savings_estimates "
+            "WHERE session_id=$1",
             correlation,
         )
     if known:
-        assert row["cost_usd"] == 0
+        assert float(row["cost_usd"]) == pytest.approx(RUNS[name].cost)
         assert row["cost_savings_usd"] > 0
+        assert [float(one["local_cost_usd"]) for one in booked] == [
+            pytest.approx(RUNS[name].cost, abs=1e-6)
+        ]
         assert [one["savings_usd"] > 0 for one in booked] == [True]
     else:
         assert row["cost_usd"] is None
