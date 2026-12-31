@@ -517,6 +517,16 @@ consume_concurrency:
 probe_admission:
   min_interval_seconds: 300
 
+# OMN-28808: a traffic stop holds delegation at this door until its end time. The stop record is a
+# ledger HOLD naming `surface` with an `until=`; the HOLD's own lane and the prefixed callers below go
+# on, and so does a request that names no lane. An empty surface reads nothing. A settings store record
+# `delegation_traffic_stop` replaces the block.
+delegation_traffic_stop:
+  surface: ""
+  passed_lane_prefixes: ["session:", "unattributed:", "principal:"]
+  read_timeout_seconds: 5
+  reading_max_age_seconds: 15
+
 # OMN-21325: the largest prompt, in UTF-8 bytes, a delegate-skill request may
 # carry. A larger request is refused before any model call with a failed
 # terminal (terminal_failure_cause refused_before_dispatch, error_message
@@ -648,6 +658,11 @@ broker_acl_grants:
       # OMN-18925: the gate record the in-process port publishes, on its own topic.
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: DESCRIBE}
+      # OMN-28808: the traffic stop asks the work ledger query node which holds are in force.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-query-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-query-completed.v1, operation: DESCRIBE}
 
 terminal_event: onex.evt.omnimarket.delegate-skill-completed.v1
 
@@ -721,6 +736,11 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_local_transport_cause"
       class: "HandlerLocalTransportCause"
+  # OMN-28808: the door asks it whether a standing traffic stop holds a request.
+  traffic_stop:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_traffic_stop"
+      class: "HandlerTrafficStop"
 
 handler_routing:
   routing_strategy: operation_match

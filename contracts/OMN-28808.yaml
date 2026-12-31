@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28808
+title: "A traffic stop holds delegation at the delegation door until its end time"
+summary: >-
+  The delegation door asks the ledger which HOLDs are in force on the surface its contract names, and ends a held
+  lane's request before any rung runs until the HOLD's end time. The shipped surface is empty, so a deployment that
+  sets none reads nothing. The ticket's first two criteria stay open and are not listed here.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28808-door-stop
+    statement: A standing traffic stop is honoured at the delegation door until its end time.
+    acceptance:
+      - id: AC3
+        statement: "AC3: isolated: the delegation door refuses a request under a standing stop and serves one after its end"
+evidence_requirements:
+  - kind: tests
+    description: Run the delegation door traffic stop tests.
+    command: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator -q --no-cov -n 0 -p no:randomly -k delegation_traffic_stop
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28808-door-stop
+    description: >-
+      The delegation door ends a held lane's request under a standing stop with the hold named, and serves the same
+      request from the hold's end time on.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator -q --no-cov -n 0 -p no:randomly -k delegation_traffic_stop
+        cwd: .
+  - id: dod-omn28808-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      door's stop check.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_traffic_stop.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerTrafficStop' > /dev/null"
+        cwd: .
+  - id: dod-omn28808-integration-proof
+    description: Run the delegation door's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28808 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator -q --no-cov -n 0 -p no:randomly'
+        cwd: .
