@@ -388,6 +388,13 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_lab_job/migrations/0000_create_lab_job.sql
       access: read_write
       role: lab_job_transitions
+    # OMN-17541: the refresh receipts the lane refresh tick reads. Created directly in omninode_internal.
+    - name: lane_mirror_receipts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_lane_mirror_refresh_scheduled_effect/migrations/0001_create_lane_mirror_receipts.sql
+      access: read
+      role: lane_mirror_receipts
     # OMN-23055 (rebuild plan section 7.5, step 0 row 3): the four relations of the gate
     # store's Postgres backend. Declared here for the same OMN-15361 SQL gate reason as the
     # lab job read models above. Created directly in omninode_internal.

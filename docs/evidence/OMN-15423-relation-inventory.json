@@ -8328,6 +8328,61 @@
     },
     {
       "accessor_nodes": [
+        "node_lane_mirror_refresh_scheduled_effect",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_lane_mirror_refresh_scheduled_effect/migrations/0001_create_lane_mirror_receipts.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_lane_mirror_refresh_scheduled_effect/contract.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT TO omninode_runtime"
+      ],
+      "indexes": [
+        "lane_mirror_receipts_lane_ended_idx"
+      ],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (lane_id, identity_hash, attempt)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_lane_mirror_refresh_scheduled_effect",
+      "name": "lane_mirror_receipts",
+      "owner_declaration": "node_lane_mirror_refresh_scheduled_effect",
+      "partitioning": [],
+      "producer": "node_lane_mirror_refresh_scheduled_effect",
+      "readers": [
+        "node_lane_mirror_refresh_scheduled_effect",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": []
+    },
+    {
+      "accessor_nodes": [
         "node_projection_lane_work",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -9829,6 +9884,7 @@
         "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
+        "node_lane_mirror_refresh_scheduled_effect",
         "node_lane_result_sweep_scheduled_effect",
         "node_ledger_outbox_drain_scheduled_effect",
         "node_llm_delegation_call_effect",

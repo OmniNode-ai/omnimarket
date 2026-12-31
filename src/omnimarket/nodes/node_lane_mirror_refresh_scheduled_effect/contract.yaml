@@ -30,6 +30,22 @@ schedule:
     base_seconds: 60
     transient_reasons: [REGISTRY_UNREACHABLE, LEASE_HELD]
 
+# OMN-17541: the receipts table the scheduled tick reads.
+db_io:
+  db_tables:
+    - name: lane_mirror_receipts
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_lane_mirror_receipts.sql"
+      access: read
+      role: lane_mirror_receipts
+
+# OMN-17541: the settings document that names, by reference, the database the receipts are read from.
+read_binding:
+  settings_overlay_id: node_lane_mirror_refresh_scheduled_effect
+  settings_key: read_database_ref
+  missing_reason: lane-refresh-read-binding-missing
+
 handler:
   module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_refresh_schedule
   class: HandlerLaneRefreshTick
