@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The fill pod, ticket closer, local Done gate and integration publisher read operating limits from the settings
-store (OMN-28340).
+"""Typed operating limits read from the settings store (OMN-28340).
 
 No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
 without theirs; the integration publisher sends a full copy on every pass without its own, and the verifier without its
@@ -26,6 +25,19 @@ class ModelFillPodLimits(BaseModel):
     )
     max_runners: int = Field(
         gt=0, description="Runners the pod can hold across all placement waves."
+    )
+
+
+class ModelScmRerunRequestLimits(BaseModel):
+    """The ``scm_rerun_request_limits`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    timeout_s: float = Field(
+        gt=0,
+        strict=True,
+        allow_inf_nan=False,
+        description="Seconds to wait for the landing workflow to answer a rerun request.",
     )
 
 
@@ -121,5 +133,6 @@ __all__ = [
     "ModelDodVerifyGateLimits",
     "ModelFillPodLimits",
     "ModelIntegrationPublishLimits",
+    "ModelScmRerunRequestLimits",
     "ModelSprintCloserRunLimits",
 ]

@@ -19,6 +19,10 @@ Failure modes, listed before the tests. "Guard" passes on the code before the ch
   Z9  guard: the sizes from models.dev are lost together with the price
   Z10 guard: the mark of Reflection AI also stands on another provider, whose free
       models then become unknown
+  Z11 the cloud record of a run without a price, at any provider, stores the whole
+      comparison price as a saving; guard: a run with a price keeps its saving
+  Z12 guard: a saving that an earlier event stored comes back into the cloud record
+      when a later event says that the cost is unknown
 """
 
 from __future__ import annotations
@@ -58,7 +62,16 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     price_text,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+    TABLE,
+    HandlerProjectionDelegation,
+    ModelTaskDelegatedEvent,
+    _canonical_result_to_task_delegated_payload,
     _unpriced_cost_as_null,
+)
+from omnimarket.pricing import build_premium_counterfactual
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
+from omnimarket.projection.tenant_registry_resolution import (
+    TENANT_REGISTRY_MIRROR_TABLE,
 )
 from tests.unit.nodes.node_projection_delegation.test_cloud_dev_byok_terminal_spend_fold_omn27585 import (
     _fold,
@@ -248,6 +261,60 @@ def _cloud_row() -> dict[str, object]:
     return _unpriced_cost_as_null(_stored_row(_cloud_terminal()))
 
 
+def _with_a_comparison(provider: str, model: str) -> ModelTaskDelegatedEvent:
+    """The ``task-delegated`` event of a run, which carries the price of the premium
+    model that the saving is counted against."""
+    fields: dict[str, Any] = {
+        **_canonical_result_to_task_delegated_payload(_cloud_terminal(provider, model)),
+        "premium_counterfactual": build_premium_counterfactual(
+            prompt_tokens=219, completion_tokens=5
+        ),
+    }
+    event = ModelTaskDelegatedEvent(**fields)
+    assert event.premium_counterfactual is not None
+    assert event.premium_counterfactual.counterfactual_cost_usd > 0
+    return event
+
+
+def _written_with_a_comparison(
+    monkeypatch: pytest.MonkeyPatch, provider: str, model: str
+) -> dict[str, object]:
+    """The row that the real writer stores for that event."""
+    event = _with_a_comparison(provider, model)
+    handler, db = HandlerProjectionDelegation(), InmemoryDatabaseAdapter()
+    db.tables[TENANT_REGISTRY_MIRROR_TABLE] = [
+        {"tenant_slug": "acme", "tenant_uuid": event.tenant_id}
+    ]
+    monkeypatch.setattr(handler, "_publish_row_snapshot", lambda _written: None)
+    handler.project(event, db)
+    (row,) = db.query(TABLE)
+    return row
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [("reflection", _BEAM), ("openrouter", "example-vendor/unlisted-model")],
+)
+def test_ac17_the_cloud_record_of_an_unpriced_run_has_no_saving(
+    source: str, monkeypatch: pytest.MonkeyPatch, provider: str, model: str
+) -> None:
+    """Z11."""
+    row = _written_with_a_comparison(monkeypatch, provider, model)
+    assert (row["model_name"], row["cost_usd"]) == (model, None)
+    assert row["cost_savings_usd"] == 0, "a saving is counted against an unknown cost"
+    assert row["premium_counterfactual"], "the comparison itself is no longer stored"
+
+
+def test_ac17_the_cloud_record_of_a_priced_run_keeps_its_saving(
+    keep: Keep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z11, the guard."""
+    keep(input=0.4, output=0.4)
+    row = _written_with_a_comparison(monkeypatch, "reflection", _BEAM)
+    assert row["cost_usd"] == pytest.approx(224 * 0.4 / 1_000_000)
+    assert float(str(row["cost_savings_usd"])) > 0
+
+
 def test_ac17_the_cloud_record_has_no_cost(source: str) -> None:
     """Z2."""
     row = _cloud_row()
@@ -341,7 +408,10 @@ def test_ac17_a_zero_in_the_providers_own_list_stays_a_price(source: str) -> Non
 
 def test_ac17_a_model_that_is_free_elsewhere_stays_free(source: str) -> None:
     """Z8."""
-    assert model_catalog.models_dev_price_per_1m("openrouter", _FREE) == (0, 0)
+    assert model_catalog.models_dev_price_per_1m("openrouter", _FREE) == (
+        Decimal(0),
+        Decimal(0),
+    )
     assert price_pair(_row_in_the_tui("openrouter", {"id": _FREE})) == "$0.00 / $0.00"
 
 
@@ -351,4 +421,25 @@ def test_ac17_a_zero_at_every_other_provider_is_a_price(
 ) -> None:
     """Z10."""
     keep()
-    assert model_catalog.models_dev_price_per_1m(provider, _FREE) == (0, 0)
+    assert model_catalog.models_dev_price_per_1m(provider, _FREE) == (
+        Decimal(0),
+        Decimal(0),
+    )
+
+
+def test_ac17_a_stored_saving_does_not_come_back(
+    source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z12: the record was written before this change, then an event arrives again."""
+    handler, db = HandlerProjectionDelegation(), InmemoryDatabaseAdapter()
+    event = _with_a_comparison("reflection", _BEAM)
+    db.tables[TENANT_REGISTRY_MIRROR_TABLE] = [
+        {"tenant_slug": "acme", "tenant_uuid": event.tenant_id}
+    ]
+    monkeypatch.setattr(handler, "_publish_row_snapshot", lambda _written: None)
+    handler.project(event, db)
+    (stored,) = db.tables[TABLE]
+    stored["cost_savings_usd"] = 0.5
+    handler.project(event, db)
+    (row,) = db.query(TABLE)
+    assert (row["cost_usd"], row["cost_savings_usd"]) == (None, 0)

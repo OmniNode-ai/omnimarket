@@ -78,6 +78,8 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.projection-read.v1
   terminal_events:
     success: onex.evt.omnimarket.projection-read-completed.v1
+  callers:
+    - path: src/omnimarket/nodes/node_local_dashboard_serve_effect/handlers/handler_local_dashboard_serve.py
 
 event_bus:
   subscribe_topics:

@@ -2860,10 +2860,23 @@ def _build_v2_terminal(
     if any(not criterion.strip() for criterion in inputs.failed_acceptance_criteria):
         return (None, ("failed_acceptance_criteria_blank_entry",))
 
-    routed_identity: dict[str, object] = {
+    routed_fields: dict[str, object] = {
         "backend_ref": inputs.backend_ref,
         "pricing_manifest_version": inputs.pricing_manifest_version,
     }
+
+    # OMN-28794: pass the measured evidence through unchanged, only on a
+    # routed terminal whose Core version supports it. Older readers forbid extras.
+    terminal_type = (
+        ModelDelegationTerminalCompletedV2
+        if inputs.completed
+        else ModelDelegationTerminalFailedRoutedV2
+    )
+    if (
+        inputs.response_contract_evidence is not None
+        and "response_contract_evidence" in terminal_type.model_fields
+    ):
+        routed_fields["response_contract_evidence"] = inputs.response_contract_evidence
 
     if inputs.completed:
         if not inputs.quality_passed:
@@ -2875,7 +2888,7 @@ def _build_v2_terminal(
         return (
             ModelDelegationTerminalCompletedV2(
                 **common,
-                **routed_identity,
+                **routed_fields,
                 routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
                 terminal_outcome=EnumDelegationTerminalOutcome.COMPLETED,
                 quality_passed=True,
@@ -2903,7 +2916,7 @@ def _build_v2_terminal(
     return (
         ModelDelegationTerminalFailedRoutedV2(
             **common,
-            **routed_identity,
+            **routed_fields,
             routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
             terminal_outcome=EnumDelegationTerminalOutcome.FAILED,
             quality_passed=False,
@@ -7217,6 +7230,18 @@ class HandlerDelegationWorkflow:
                     detail=away,
                 ),
             )
+        # OMN-28736: when no model answered, the failed terminal says it in its reason.
+        if (
+            inputs.completed
+            and workflow is not None
+            and workflow.routing_decision is not None
+        ):
+            without_answer = CUSTOMER_MODEL_LIST.without_answer(
+                workflow.customer_model_failures,
+                answered_by=workflow.routing_decision.selected_model,
+            )
+            if without_answer is not None:
+                rule_evaluations = (*rule_evaluations, without_answer)
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
@@ -7555,7 +7580,14 @@ class HandlerDelegationWorkflow:
             route=workflow.inference_route,
             provider=workflow.inference_provider,
             credential_source=workflow.inference_credential_source,
-            response_contract_evidence=workflow.response_contract_evidence,
+            # When extraction yielded nothing, a failed run can return an
+            # earlier draft. The bank stores no contract evidence for that
+            # draft. Neither terminal may pair it with the latest response.
+            response_contract_evidence=(
+                None
+                if content and not workflow.inference_content
+                else workflow.response_contract_evidence
+            ),
             output_refusal=workflow.output_refusal,
             preamble_chars=workflow.preamble_chars,
             provenance=workflow.request.provenance,

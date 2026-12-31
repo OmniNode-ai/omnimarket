@@ -27,7 +27,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -63,7 +63,6 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
-from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
@@ -698,6 +697,32 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
 
 
+def _raw_reply_record(
+    body: Mapping[str, object], content: str, *, source_field: str
+) -> ModelDelegationRawResponse:
+    """Keep the answer, with the reply's own id and model name (OMN-28794).
+
+    Only the reply supplies them. The installed record decides what may be
+    added, and a record with an addition is validated again.
+    """
+    record = ModelDelegationRawResponse.from_provider_content(
+        content, source_field=source_field
+    )
+    origin = {
+        name: value
+        for name, value in (
+            ("provider_response_id", body.get("id")),
+            ("provider_reported_model", body.get("model")),
+        )
+        if name in ModelDelegationRawResponse.model_fields
+        and isinstance(value, str)
+        and value.strip()
+    }
+    if not origin:
+        return record
+    return ModelDelegationRawResponse.model_validate({**record.model_dump(), **origin})
+
+
 def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
     """The provider the row of this backend names (OMN-26688 AC8).
 
@@ -726,12 +751,14 @@ def _as_it_ended(
     """
     end = result.finish_reason
     if end is EnumProviderFinishReason.UNRECOGNISED:
-        word = choice.get("finish_reason") or choice.get("stop_reason")
+        word = str(choice.get("finish_reason") or choice.get("stop_reason"))
+        # The scrubber only decides: a word that repeats a key is not logged at all.
+        clean = scrub_secrets(word, sent_keys) == word
         logger.warning(
             "unknown end word from %s for %s: %s",
             request.provider,
             request.model_id,
-            scrub_key_values(SENT_KEY_REMOVAL.cut(str(word), sent_keys))[:64],
+            word[:64] if clean else "(it held a key)",
         )
     if end is EnumProviderFinishReason.ERROR or choice.get("error"):
         failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
@@ -1825,8 +1852,8 @@ class HandlerLlmDelegationCall:
         # made a scratchpad score 1.0.
         finish_reason = finish_reason_from_choice(choices[0])
         content: str = choices[0].get("message", {}).get("content") or ""
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field="choices[0].message.content"
+        raw_response = _raw_reply_record(
+            response_json, content, source_field="choices[0].message.content"
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator
@@ -1956,8 +1983,8 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
             )
         content = reading.content
-        raw_response = ModelDelegationRawResponse.from_provider_content(
-            content, source_field=reading.source_field
+        raw_response = _raw_reply_record(
+            response_json, content, source_field=reading.source_field
         )
         content, reasoning_stripped_chars = strip_leading_inline_reasoning(
             content, request.inline_reasoning_terminator

@@ -20,4 +20,5 @@ class ProtocolFrameLayout(Protocol):
 
     def handle(
         self, request: ModelNodeFrameLayoutRequest
-    ) -> ModelNodeFrameComputeResult: ...
+    ) -> ModelNodeFrameComputeResult:
+        """Answer the written files, or the refusals."""
