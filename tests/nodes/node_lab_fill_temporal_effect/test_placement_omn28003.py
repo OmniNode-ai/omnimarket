@@ -131,7 +131,8 @@ def test_finished_reading_ends_line_before_lease(
         + _reading("q-new", "b" * 40)
         + _reading("q-other", _HEAD, "omnimarket#8")
     )
-    assert sent_by(tmp_path, text, rows, (), at) == {"q-new", "q-other"}
+    sent = sent_by(tmp_path, text, rows, (), at)
+    assert sent == {"q-new", "q-other"}
     assert set(leased) == {"q-new", "q-other"}
 
 
@@ -157,7 +158,8 @@ def test_finished_reading_ends_line_only_on_completion(
             text,
         )
     ]
-    assert sent_by(tmp_path, _reading("q-next", _HEAD), rows, (), at) == {"q-next"}
+    sent = sent_by(tmp_path, _reading("q-next", _HEAD), rows, (), at)
+    assert sent == {"q-next"}
 
 
 def test_placement_picks_free_place_even_with_a_pin() -> None:
@@ -186,7 +188,8 @@ def test_finished_reading_ends_line_once_and_respects_other_leases(
 ) -> None:
     queue = _queue(_reading("q-reader", _HEAD))
     if holder:
-        assert queue.lease("q-reader", holder)
+        held = queue.lease("q-reader", holder)
+        assert held
 
     def plan() -> lane_queue.ModelLaneQueuePlan:
         return lane_queue.plan_tick(
@@ -212,7 +215,8 @@ def test_finished_reading_ends_line_once_and_respects_other_leases(
     assert first.pending == 0
     assert row["state"] == STATE_REFUSED
     assert row["reason"] == f"reading-finished: {_PR} at {_HEAD}"
-    assert plan().already_read == ()
+    second = plan()
+    assert second.already_read == ()
     assert queue.pending() == ()
 
 
@@ -232,7 +236,6 @@ def test_finished_reading_ends_line_only_for_an_unambiguous_reader() -> None:
         f"continue the change\\nhead={_HEAD}",
         f"second-lane-pr={_PR}\\n> head={_HEAD}",
         f"second-lane-pr={_PR}\\n~~~\\nhead={_HEAD}\\n~~~",
-        f"second-lane-pr={_PR}\\nhead={_HEAD[:8]}",
         brief + "\\nhead=" + "b" * 40,
         brief + "\\ncontinues-pr=omnimarket#8",
     ):

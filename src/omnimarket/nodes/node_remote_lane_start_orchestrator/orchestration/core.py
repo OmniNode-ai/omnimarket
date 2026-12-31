@@ -101,6 +101,9 @@ from omnimarket.nodes.node_remote_lane_start_orchestrator.orchestration.provisio
     LaneProvisioner,
     ProvisioningState,
 )
+from omnimarket.nodes.node_remote_lane_start_orchestrator.protocols.protocol_lane_placement import (
+    LanePlacementStep,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
@@ -213,7 +216,7 @@ class RemoteLaneStartOrchestrator:
         ledger_reader: ProtocolLedgerReader,
         host: HandlerRemoteLaneStartEffect,
         login: ProtocolEngineLoginDraw | None = None,
-        placement: HandlerRemoteLanePlacement | None = None,
+        placement: LanePlacementStep | None = None,
         close: HandlerRemoteLaneResult | None = None,
         receipts: ProtocolReceiptSink | None = None,
         echo: Callable[[str], None] = print,
@@ -235,7 +238,7 @@ class RemoteLaneStartOrchestrator:
         self._host = host
         self._login = login
         self._login_refusal = ""
-        self._placement = placement or HandlerRemoteLanePlacement()
+        self.placement = placement or HandlerRemoteLanePlacement()
         self._close = close or HandlerRemoteLaneResult()
         # An observe-mode start writes no receipt on any ending (no host, unsupported shape, observed): the sink it is
         # given is replaced, so a file sink wired by the caller is never reached.
@@ -684,7 +687,7 @@ class RemoteLaneStartOrchestrator:
             )
             receipt.state = EnumRemoteLaneStartOutcome.NO_HOST.value
             return self._result(EnumRemoteLaneStartOutcome.NO_HOST, receipt)
-        decision = self._placement.handle(
+        decision = self.placement.handle(
             ModelRemoteLanePlacementRequest(
                 engine=host_engine,
                 pinned_host=request.pinned_host,
