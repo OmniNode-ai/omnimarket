@@ -207,6 +207,6 @@ def _read(ran: ModelDelegateCliRun, name: str, where: str, flag: str) -> CloudOu
         save_cloud(False, name)
     if not failure.runs_here:
         return CloudOutcome(where=where, line=f"{failure.line} {_OR_CLAUDE}")
-    said = _KEY_LINES.get(failure.cause.value)
-    line = said.format(where=where, run=run[:8]) if said else failure.line
+    own = _KEY_LINES.get(failure.cause.value)
+    line = own.format(where=where, run=run[:8]) if own else failure.line
     return CloudOutcome(where=where, line=line, run_here=True)
