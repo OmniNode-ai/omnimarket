@@ -715,8 +715,9 @@ class HandlerLabDiskWatermark:
         )
         ended: tuple[str, ...] = ()
         open_jobs: tuple[str, ...] = ()
+        jobs_unread = False
         if settings.job_reading is not None:
-            classes, ended, open_jobs = self._read_jobs(
+            classes, ended, open_jobs, jobs_unread = self._read_jobs(
                 row, settings.job_reading, classes
             )
             classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
@@ -738,6 +739,7 @@ class HandlerLabDiskWatermark:
             classes=classes,
             ended_jobs=ended,
             open_jobs=open_jobs,
+            jobs_unread=jobs_unread,
         )
         excess = self._class_sizes_exceed_volume(row, settings, read)
         if excess:
@@ -768,7 +770,9 @@ class HandlerLabDiskWatermark:
         row: ModelWatermarkHost,
         settings: ModelJobReadingSettings,
         classes: tuple[ModelDiskClassReading, ...],
-    ) -> tuple[tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...]]:
+    ) -> tuple[
+        tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...], bool
+    ]:
         """The classes with each unheld folder's own work filled in, and the ended and open jobs.
 
         An unread ledger reports no job ended and leaves every folder unchecked, so the fill rule takes nothing.
@@ -785,7 +789,7 @@ class HandlerLabDiskWatermark:
         )
         found = self.jobs(names, settings)
         if found is None:
-            return classes, (), ()
+            return classes, (), (), True
         checked = tuple(
             reading.model_copy(
                 update={
@@ -807,7 +811,7 @@ class HandlerLabDiskWatermark:
             else reading
             for reading in classes
         )
-        return checked, found[0], found[1]
+        return checked, found[0], found[1], False
 
     @staticmethod
     def _on_volumes(
