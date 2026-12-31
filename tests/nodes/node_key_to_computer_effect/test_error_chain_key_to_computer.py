@@ -23,7 +23,13 @@ Failure modes, written before the tests:
 * The database gives every new transaction the older view of the tables.
 * The switch file is missing or wrong, or the migration has not run, and the
   routes work all the same.
-* The API's own part fails with an HTTP error, and its words go out.
+* The API's own part fails with an HTTP error, and its words go out, or the log
+  does not say what failed.
+* Two collects of one request overlap, one gets the key, and the other tells the
+  person that nothing was sent.
+* A check of the API refuses with a 400, and the person reads about a wrong form.
+* A save records nobody, a machine, or a person while the feature is off. The wrong
+  person can then send the key, or nobody can.
 """
 
 from __future__ import annotations
@@ -39,7 +45,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_key_to_computer_effect.enums.enum_key_send_refusal import (
@@ -347,6 +353,17 @@ async def test_only_the_person_who_saved_the_key_can_answer_or_look(host: Host) 
             )
         )
     assert shown.value.code is EnumKeySendRefusal.NOT_YOUR_KEY
+    # The saver, signed in to another account.
+    with pytest.raises(KeySendRefusedError) as shown:
+        HandlerKeyToComputerShow(build_container(host, LIMITS)).handle(
+            ModelShowCall(
+                environment="dev",
+                account=host.account_with_key(),
+                request_id=request_id,
+                claims=sign_in(),
+            )
+        )
+    assert shown.value.code is EnumKeySendRefusal.NOT_FOUND
     assert host.states() == ["waiting"]
 
 
@@ -365,12 +382,11 @@ async def test_the_fifth_wrong_code_ends_the_request(host: Host) -> None:
     assert host.states() == ["closed"]
 
 
-def test_a_limit_that_the_table_cannot_count_to_is_refused() -> None:
-    """The table counts to 5. With a higher limit every later wrong code would be free."""
-    with pytest.raises(ValidationError, match="wrong_codes"):
-        ModelKeyToComputerLimits.model_validate(
-            {**LIMITS.model_dump(), "wrong_codes": 6}
-        )
+@pytest.mark.parametrize(("limit", "value"), [("wrong_codes", 6), ("ask_every_s", 61)])
+def test_a_limit_out_of_its_range_is_refused(limit: str, value: int) -> None:
+    """The table counts to 5 wrong codes: a later one would be free. onex asks no slower."""
+    with pytest.raises(ValidationError, match=limit):
+        ModelKeyToComputerLimits.model_validate({**LIMITS.model_dump(), limit: value})
 
 
 @pytest.mark.parametrize(
@@ -516,6 +532,40 @@ async def test_a_key_that_is_gone_after_the_yes_is_not_sent(
     second = await _collect(host, account, request_id, secret)
     assert (second, len(host.key_reads)) == (EnumKeySendRefusal.KEY_CHANGED, 1)
     assert host.states() == ["approved"]
+
+
+@pytest.mark.parametrize("saver", ["somebody-else", None])
+async def test_a_key_with_another_saver_after_the_yes_is_not_read(
+    host: Host, saver: str | None
+) -> None:
+    account, request_id, secret = _approved(host)
+    host.sql(
+        "UPDATE tenant_inference_credential_operations SET saved_by_sub = %s", saver
+    )
+    ended = await _collect(host, account, request_id, secret)
+    assert (ended, host.key_reads) == (EnumKeySendRefusal.KEY_CHANGED, [])
+
+
+@pytest.mark.parametrize("gone", _GONE)
+async def test_a_slow_collect_does_not_say_that_nothing_was_sent(
+    host: Host, tmp_path: Path, gone: Callable[[Host], None]
+) -> None:
+    """The other collect of the same request got the key, and then the key went away."""
+    account, request_id, secret = _approved(host)
+    method, path, rest = _calls(request_id, secret)[-1]
+    async with served(switched(host, tmp_path)[0], account) as http:
+
+        async def the_other_is_first() -> None:
+            host.while_reading = None
+            other = await http.request(method, path, **rest)
+            assert other.json()["status"] == "sent"
+            gone(host)
+
+        host.while_reading = the_other_is_first
+        slow = await http.request(method, path, **rest)
+    assert (slow.status_code, host.states()) == (409, ["sent"])
+    assert "sealed_key" not in slow.text
+    assert "Nothing was sent" not in slow.json()["detail"]["message"]
 
 
 # --- the row lock ------------------------------------------------------------------
@@ -805,6 +855,55 @@ async def test_the_words_of_an_http_error_inside_go_out_on_no_route(
             assert refused.json()["detail"]["code"] == "KEY_SEND_UNAVAILABLE"
             assert "inner words" not in refused.text
     assert "inner words" not in caplog.text
+    # What failed and where, for whoever reads the log.
+    assert caplog.text.count("HTTPException in database, line") == 4
+
+
+async def test_the_limit_and_the_end_have_their_own_status(
+    host: Host, tmp_path: Path
+) -> None:
+    account, request_id, secret = _approved(host)
+    for _ in range(9):
+        _started(host, account, Computer())
+    host.end_in(0)
+    calls = _calls(request_id, secret)
+    async with served(switched(host, tmp_path)[0], account) as http:
+        start, ended = [
+            await http.request(method, path, **rest)
+            for method, path, rest in (calls[0], calls[-1])
+        ]
+    assert (start.status_code, ended.status_code) == (429, 410)
+    assert int(start.headers["retry-after"]) in range(1, 3601)
+
+
+# --- whom a save records ---------------------------------------------------------------
+
+
+def _save(claims: dict[str, Any] | None) -> Request:
+    """A save as the API sees it, with what the middleware verified. ``None``: a cloud key."""
+    state = {} if claims is None else {"oidc_claims": claims}
+    return Request({"type": "http", "headers": [], "state": state})
+
+
+async def test_a_save_records_the_person_and_nobody_else(
+    host: Host, tmp_path: Path
+) -> None:
+    api = switched(host, tmp_path)[0]
+    assert api.saver(_save(sign_in())) == SAVER
+    for claims in (None, {}, sign_in(typ="ID"), sign_in(azp="tenant-acme-client")):
+        assert api.saver(_save(claims)) is None
+
+
+async def test_a_save_records_nobody_while_the_feature_is_off_or_shut(
+    host: Host, tmp_path: Path
+) -> None:
+    """It also never fails: a save must work without this feature."""
+    off = switched(host, tmp_path, None)[0]
+    host.broken = OSError("no database")
+    shut = switched(host, tmp_path)[0]
+    assert [api.saver(_save(sign_in())) for api in (off, shut)] == [None, None]
+    host.broken = None
+    assert shut.saver(_save(sign_in())) == SAVER
 
 
 async def test_a_failure_after_a_key_went_out_does_not_say_that_nothing_was_sent(
@@ -870,14 +969,15 @@ async def test_a_body_that_cannot_be_read_has_the_wrong_form(
     assert "Key to computer failed" not in caplog.text
 
 
+@pytest.mark.parametrize("status", [400, 401])
 async def test_a_refusal_of_the_api_itself_goes_out_as_it_is(
-    host: Host, tmp_path: Path
+    host: Host, tmp_path: Path, status: int
 ) -> None:
     """What the API hands in as its check of a cloud key may refuse by itself."""
 
     def refuse() -> None:
         raise HTTPException(
-            401, detail="Who are you?", headers={"x-why": "key"}
+            status, detail="Who are you?", headers={"x-why": "key"}
         ) from ValueError("no such key")
 
     account = host.account_with_key()
@@ -887,7 +987,10 @@ async def test_a_refusal_of_the_api_itself_goes_out_as_it_is(
             headers={"x-api-key": "k"},
             json={"collect_secret": "x" * 43},
         )
-    assert (refused.status_code, refused.json()) == (401, {"detail": "Who are you?"})
+    assert (refused.status_code, refused.json()) == (
+        status,
+        {"detail": "Who are you?"},
+    )
     assert refused.headers["cache-control"] == "no-store"
     assert refused.headers["x-why"] == "key"
 

@@ -106,6 +106,21 @@ _STATUS: dict[EnumKeySendRefusal, int] = {
 }
 
 
+#: What FastAPI answers to a body that it cannot read. A test holds these words.
+UNREADABLE_BODY = (400, "There was an error parsing the body")
+
+
+def _log_failure(exc: Exception) -> None:
+    """The type and the place of a failure. Its text can hold the key."""
+    last = traceback.extract_tb(exc.__traceback__)[-1]
+    logger.error(
+        "Key to computer failed: %s in %s, line %s",
+        type(exc).__name__,
+        last.name,
+        last.lineno,
+    )
+
+
 class MigrationMissingError(RuntimeError):
     """The feature is on and its migration has not run. The API must not start."""
 
@@ -265,7 +280,8 @@ class HandlerKeyToComputerApi:
         try:
             yield
         except AnyHTTPException as exc:
-            raise RuntimeError(type(exc).__name__) from None
+            _log_failure(exc)
+            raise KeySendRefusedError(EnumKeySendRefusal.UNAVAILABLE) from None
 
     async def _guarded(
         self,
@@ -284,21 +300,13 @@ class HandlerKeyToComputerApi:
             # The stock answer repeats what was sent.
             refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
         except AnyHTTPException as exc:
-            # FastAPI's own 400 for a body that it cannot read, or a check of the API.
-            if exc.status_code != status.HTTP_400_BAD_REQUEST or not isinstance(
-                exc.__cause__, (ValueError, RecursionError)
-            ):
+            # FastAPI's own answer to a body that it cannot read, or a check of the API.
+            if (exc.status_code, exc.detail) != UNREADABLE_BODY:
                 exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
                 raise
             refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
         except Exception as exc:
-            last = traceback.extract_tb(exc.__traceback__)[-1]
-            logger.error(
-                "Key to computer failed: %s in %s, line %s",
-                type(exc).__name__,
-                last.name,
-                last.lineno,
-            )
+            _log_failure(exc)
             refused = KeySendRefusedError(EnumKeySendRefusal.UNAVAILABLE)
         else:
             response.headers["Cache-Control"] = "no-store"

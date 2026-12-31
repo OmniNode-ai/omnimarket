@@ -52,7 +52,9 @@ KEY_SEND_SENTENCES: Final[Mapping[EnumKeySendRefusal, str]] = {
     EnumKeySendRefusal.EXPIRED: "The 5 minutes are over. Nothing was sent.",
     EnumKeySendRefusal.ANSWERED: "This request already has an answer.",
     EnumKeySendRefusal.USED: "This request is used up. Start again in onex.",
-    EnumKeySendRefusal.KEY_CHANGED: "This key was replaced or disconnected. Nothing was sent.",
+    # Another collect of the same request can have got the key a moment before. So
+    # this does not say whether one was sent.
+    EnumKeySendRefusal.KEY_CHANGED: "This key was replaced or disconnected.",
     EnumKeySendRefusal.NO_KEY: "There is no saved key for this provider.",
     EnumKeySendRefusal.NOT_ALLOWED: "This key cannot be used in a second place.",
     EnumKeySendRefusal.WRONG_FORM: "This request does not have the right form.",

@@ -32,14 +32,15 @@ CONTRACT = yaml.safe_load(
 )
 
 
+@pytest.mark.parametrize("environment", ["dev", "staging"])
 async def test_a_key_goes_from_the_start_in_onex_to_the_computer_once(
-    host: Host, tmp_path: Path
+    host: Host, tmp_path: Path, environment: str
 ) -> None:
     account, computer = host.account_with_key(), Computer()
     route = CONTRACT["endpoints"]
     cloud_key, person = {"x-api-key": "k"}, {"authorization": "Bearer t"}
-    api, state = switched(host, tmp_path)
-    assert (state.environment, state.open) == ("dev", True)
+    api, state = switched(host, tmp_path, f"environment: {environment}\n")
+    assert (state.environment, state.open) == (environment, True)
     async with served(api, account) as http:
         started = await http.post(
             route["start_request"]["path"],
@@ -70,9 +71,10 @@ async def test_a_key_goes_from_the_start_in_onex_to_the_computer_once(
         sent = await http.post(collect, headers=cloud_key, json=secret)
         again = await http.post(collect, headers=cloud_key, json=secret)
     assert PLANTED not in sent.text
+    assert sent.headers["cache-control"] == "no-store"
     bound = {
         "account": account,
-        "environment": "dev",
+        "environment": environment,
         "provider": PROVIDER,
         "request": request_id,
     }
