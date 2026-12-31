@@ -9,7 +9,7 @@ summary: >-
   so at arrival, and only that typed answer makes the caller ask for the next place, under the first deadline. The checks
   drive the command through its real entry with the real placement, and a real pool host over the in-memory bus. No second
   worker has checked the criteria as they are worded now.
-delivers: [AC1, AC2]
+delivers: [AC1, AC2, AC5]
 context:
   ac_binding_provenance:
     dod-omn28708-changes-nothing-else:
@@ -53,6 +53,11 @@ requirements:
         statement: "AC1: a caller that asks for waiting gets the first place an allowed host offers after a full-lab refusal, with exactly one unit sent, and ends with 75 and the time waited when the stored ceiling is over; an unread or absent ceiling means no waiting"
       - id: AC2
         statement: "AC2: every other refusal, a dry run and every caller that does not ask for waiting behave as before, and nothing is sent a second time unless the host's typed answer says that the unit was not started because its place was taken"
+  - id: req-omn28708-notice-of-own-bus
+    statement: A lab caller judges a host only by the notice of the service on its own bus.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a lab caller judges a host, and takes its start token, only from the capacity notice of the service on its own bus; a notice of another bus never decides, and an unmarked one never carries a waiting unit"
 evidence_requirements:
   - kind: tests
     description: Run the waiting checks.
@@ -131,4 +136,16 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py tests/unit/lab_work/test_place_taken_omn28708.py tests/unit/lab_work/test_place_rules_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_wait_changes_nothing_else
+        cwd: .
+  - id: dod-omn28708-notice-of-own-bus
+    description: >-
+      A lab caller places a unit, and takes a start token, only from a notice marked with its own bus lane; a notice of
+      another lane never decides and an unmarked one never carries a waiting unit. Proposed by the lane that placed the
+      change; no second worker has accepted it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work -q -k notice_of_own_bus --no-cov -n 0 -p no:randomly
         cwd: .
