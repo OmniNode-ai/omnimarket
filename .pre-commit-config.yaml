@@ -1477,6 +1477,15 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-25384: SYNC with the ci.yml step 'Delegation gate lane gate'.
+      - id: delegation-gate-lane-check
+        name: the delegation nightly gates on the dev lane only (OMN-25384)
+        language: system
+        entry: uv run python -m omnibase_core.cli.cli_commands node node_delegation_gate_lane_check_effect
+        files: ^(\.github/workflows/delegation-regression-nightly\.yml|src/omnimarket/nodes/node_delegation_gate_lane_check_effect/.*)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-18774: a relation whose owning contract declares it
       # omninode_internal or platform_catalog is written through an operation
       # class that REFUSES a tenant_id key and binds no app.tenant_id, so a

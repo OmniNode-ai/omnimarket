@@ -3,6 +3,8 @@ ticket_id: OMN-25384
 title: The Delegation Health Check gates dev on a nightly run against dev; stability's run alarms and never gates dev
 summary: The Delegation Health Check that gates omnimarket merges into dev reads the newest run of delegation-regression-nightly.yml by file name. That workflow measured the stability lane, so a broken stability environment froze the merge queue for about 12 hours while dev was healthy. The nightly's gating leg now measures the dev lane (same golden tasks and assertions; the lane's broker, transport and mechanism come from the lane overlay), and the stability measurement is a second, alarm-only leg of the same job (continue-on-error) that cannot turn the run's conclusion, which the check reads, red.
 is_seam_ticket: false
+delivers:
+- AC1
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -20,6 +22,25 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn25384-integration-proof
+  description: The packaged node is run through the ONEX runtime over this checkout, the way the CI step runs it, and reads the real nightly workflow.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnibase_core.cli.cli_commands node node_delegation_gate_lane_check_effect
+    cwd: .
+    execution_scope: local_done_gate
+- id: dod-omn25384-ac1-mechanism-wired
+  description: node_delegation_gate_lane_check_effect runs as a step of the lint-group-1 CI job and as a pre-commit hook. It refuses a nightly whose gating leg does not measure dev or whose other leg can turn the run red; its tests replay nine such mutations. The ledger CORRECTION row that links the handler to the ruling is written outside this repository and is not proven by this check.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_gate_lane_check_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25384-ac1-gate-reads-dev
   description: The workflow-shape tests pass at the pushed head; at the merge base the nightly measures the stability lane with no gating and alarm-only legs, so sixteen of the nineteen tests in the new file read red there; the other three replay the pinned reader over dispatched and scheduled run rows and do not read the workflow. The replay tests run the pinned check reader over the run conclusion of a failed alarm-only leg with a green dev leg (passes) and of a failed dev leg (fails), and over a dispatched lane=dev run (not admitted at the pin). Observed, not only modelled, in run 44107046501 (dispatch, head f941a4f78f7a) had its alarm-only leg red on the golden-task runner and its gating dev leg green, and concluded success.
   source: manual

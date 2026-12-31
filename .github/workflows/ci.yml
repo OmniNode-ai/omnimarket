@@ -543,6 +543,10 @@ jobs:
       # OMN-14158 bypass. SYNC with pre-commit hook 'aiokafka-construction-auth'.
       - name: Bare aiokafka construction gate (auth kwargs)
         run: uv run python scripts/ci/check_aiokafka_construction_auth.py
+      # OMN-25384: the nightly the Delegation Health Check reads gates on dev only.
+      # SYNC with pre-commit hook 'delegation-gate-lane-check'.
+      - name: Delegation gate lane gate
+        run: uv run python -m omnibase_core.cli.cli_commands node node_delegation_gate_lane_check_effect
 
   lint-group-2:
     needs: repo-evidence-preflight
