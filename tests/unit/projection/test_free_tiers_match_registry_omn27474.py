@@ -45,6 +45,11 @@ _VIEWS = (
         "omnimarket.nodes.node_projection_savings",
         "migrations/104_delegation_savings_free_model_zero.sql",
     ),
+    # OMN-27499: the newest shared savings view still names them.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "migrations/107_delegation_savings_byok_price.sql",
+    ),
     # OMN-26688 AC3 revisions, of the local store only.
     (
         "omnimarket.nodes.node_projection_savings",

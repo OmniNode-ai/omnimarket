@@ -1,0 +1,71 @@
+schema_version: 1.0.0
+ticket_id: OMN-27499
+title: 'The shared savings view and the shared metering refresh count the same unpriced runs by one pricing rule'
+summary: 'The shared metering refresh prices a run on a customer''s own key (BYOK) from its provider''s catalogue or models.dev, and a metered cost on the tenant_overlay tier as it stands. The shared savings view knew only the pricing manifest''s models, so it counted those runs unpriced. Migration 107 adds the table savings_priced_byok_pairs, which the metering writer fills with the (backend, model) pairs the stored runs name, priced by the same lookup the refresh uses, and changes only the view''s unpriced flag to read it. Every served column keeps its name, type and position. Three limits remain. (1) A price that changes later does not move the stored count of runs already folded; a backfill that names the tenant folds them again, unless it also names days and is held back by a refresh spacing above zero: then it folds nothing, the next refresh does not fold them again either, and the backfill must be sent again. The view does move. When a held pair loses its price, or its price becomes zero or stops being zero, the view moves at the next fill of any tenant. When a price is new or returns, the view moves only at the next fill that names the pair, because an unpriced pair is not held. (2) After the deploy, the view still counts an old BYOK run of an idle tenant as unpriced until a refresh fills its pair. Under the writer role with row-level security, a scheduled refresh that names no tenant does not fill it, unless the lane''s own runs name the same pair, or the tenant is late: since the writer last started, its last terminal refresh was held back or found no new run. (3) models.dev prices are read from disk, never from the network: from the copy kept under the ONEX home, or from the price list shipped in the install when that copy is missing or unreadable. A run that needs such a price and is folded while the one in use does not give it keeps count 1 in the refresh until a backfill, also after the price can be read again. When the one in use holds no prices at all (for example, a kept copy that is valid but empty), a held pair stays held, and the view counts the run 0 throughout. Otherwise the view counts it 1 until the next fill that names the pair once the price is back.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27499-one-pricing-rule
+  statement: On a shared Postgres store, the savings view and the shared metering refresh count the same BYOK runs unpriced.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a BYOK run on a (backend, model) pair the provider''s catalogue prices above zero, with a positive stored cost, counts 0 in the view''s unpriced_call_count and 0 in the refresh''s runs_unknown_spend -- falsifier: the real-Postgres case ac1_catalogue_priced fails on dev, where the view counts 1 and the refresh 0'
+  - id: AC2
+    statement: 'AC2: a BYOK run on a (backend, model) pair the provider''s catalogue lists at a price of zero, with a positive stored cost, counts 1 in both -- falsifier: the real-Postgres case ac2_catalogue_free_positive_cost fails when the fill marks the catalogue''s free pair as priced, where the view counts 0 and the refresh 1'
+  - id: AC3
+    statement: 'AC3: a run on the tenant_overlay tier with cost source metered and a positive cost, naming no BYOK backend, counts 0 in both -- falsifier: the real-Postgres case ac3_overlay_metered_no_backend fails on dev, where the view counts 1 and the refresh 0'
+evidence_requirements:
+- kind: tests
+  description: The shared savings unpriced test file passes at the pushed head on a real Postgres, with no skip.
+  command: uv run pytest tests/test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres.py -q -n 0 -p no:randomly --no-cov --refuse-skips
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27499-ac1-catalogue-priced
+  description: 'AC1: its own case on a real Postgres. It fails at the merge base (view 1, refresh 0) and passes with migration 107. The hosted evidence job gives every bound test a Postgres, so this check runs there; a skip fails it.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres.py -k ac1_catalogue_priced -q -n 0 -p no:randomly --no-cov --refuse-skips
+    cwd: .
+- id: dod-omn27499-ac2-catalogue-free
+  description: 'AC2: its own case on a real Postgres. Dev counts this run 1 in both already, so the case alone passes at the merge base too; it failed when the fill was made to mark the free pair as priced on purpose. It runs in one command with the AC1 case: the run fails at the merge base through AC1, and passes on the change only when the free pair is still unpriced as well.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres.py -k "ac2_catalogue_free_positive_cost or ac1_catalogue_priced" -q -n 0 -p no:randomly --no-cov --refuse-skips
+    cwd: .
+- id: dod-omn27499-ac3-overlay-metered
+  description: 'AC3: its own case on a real Postgres. It fails at the merge base (view 1, refresh 0) and passes with migration 107.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres.py -k ac3_overlay_metered_no_backend -q -n 0 -p no:randomly --no-cov --refuse-skips
+    cwd: .
+- id: dod-omn27499-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries migration 107 with the pair table. The read fails at dev, which has no such file. It binds no criterion and does not attest a live deployment.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_savings/migrations/107_delegation_savings_byok_price.sql?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep "savings_priced_byok_pairs" > /dev/null'
+    cwd: .
+- id: dod-omn27499-integration-proof
+  description: The whole real-Postgres test file runs on a lab host at the pushed head; a skip fails it. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27499 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres.py -q -n 0 -p no:randomly --no-cov --refuse-skips
+    cwd: .

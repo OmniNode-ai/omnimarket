@@ -331,7 +331,7 @@ def _models_dev_cost(
 
 
 def models_dev_price_with_read_time(
-    provider: str, model_id: str
+    provider: str, model_id: str, index: ModelsDevIndex | None = None
 ) -> tuple[tuple[Decimal, Decimal], str | None] | None:
     """A model's models.dev ``(input, output)`` USD per 1M and when it was read, or None.
 
@@ -341,12 +341,13 @@ def models_dev_price_with_read_time(
     ``fetched_at`` of the same index the price came from. ``provider`` is the ONEX provider id,
     mapped to models.dev's through ``provider_ids``. None when the provider has
     no models.dev id, models.dev does not list the model, or the entry states
-    no input or output price, or a zero that means "not known".
+    no input or output price, or a zero that means "not known". A caller pricing many
+    models passes one ``index``, since each read of the kept copy parses the whole file.
     """
     md_provider = models_dev_provider_id(provider)
     if not md_provider:
         return None
-    index = pricing_models_dev_index()
+    index = index or pricing_models_dev_index()
     cost = _models_dev_cost(provider, index.models.get((md_provider, model_id)))
     price_in, price_out = (
         stated_number(cost.get("input")),
@@ -362,7 +363,7 @@ def models_dev_price_per_1m(
 ) -> tuple[Decimal, Decimal] | None:
     """A model's ``(input, output)`` USD per 1M tokens as models.dev lists it, or None."""
     found = models_dev_price_with_read_time(provider, model_id)
-    return found[0] if found is not None else None
+    return found[0] if found else None
 
 
 def _positive(value: Any) -> int | None:
@@ -566,7 +567,7 @@ def runtime_catalog_entry(provider: str, model_id: str) -> ModelCatalogEntry:
     """
     index = pricing_models_dev_index()
     result = recalled_provider_listing(provider)
-    if result is not None:
+    if result:
         listing, kept_at = result
         for model in listing.models:
             if model.id == model_id:
