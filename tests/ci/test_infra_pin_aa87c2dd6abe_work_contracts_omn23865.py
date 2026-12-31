@@ -23,8 +23,8 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261231045022-397549dacf4a"
-    "#397549dacf4a2b5dc1cdcd5b546e9c1be391a40c"
+    "omnibase_infra.git?tag=dev-20261231111729-faaa9e6e0e11"
+    "#faaa9e6e0e11d2a0e8193066730f3edfe50661c2"
 )
 
 

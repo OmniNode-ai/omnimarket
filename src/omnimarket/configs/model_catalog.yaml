@@ -6,8 +6,8 @@
 # capability or source list of its own.
 #
 # Precedence, highest first: the provider's own list (which models exist, their
-# ids, and the provider's published context and price); the canonical pricing
-# contract; models.dev for supplemental metadata; real pinned tests for status.
+# ids, and the provider's published context and price); the fixed price onex holds
+# for it; models.dev for supplemental metadata; real pinned tests for status.
 # A model that only a catalogue lists is never shown as available.
 
 models_dev:
@@ -29,13 +29,33 @@ shipped_price_list:
   file: model_price_list.v1.json
 
 # OMN-23413 AC34: what a provider's own model list said when the explorer last
-# read it. A delegation call prices and limits from this copy and never lists
-# models itself (one call, one provider request). Older than this is ignored.
+# read it, or a command did. A delegation call prices and limits from this copy and
+# never lists models itself (one call, one provider request).
 provider_listing:
   cache_file: cache/provider_models_{provider}.json
+  # OMN-26688 AC20: an older list is still used, and what it states is named with
+  # its date, in the words below.
   max_age_hours: 24
+  old_words:
+    price: "{source}, price of {date}"
+    size: "{source}, list of {date}"
+    row: "{words}, read {date}"
+  # The providers whose list anybody may read. `onex models refresh-prices` reads
+  # them without a key; they are the ones that state prices (read 2026-12-30).
+  public: [openrouter, opencode, opencode-go]
+  # Why such a list could not be renewed, in the words of that command.
+  refused_words:
+    empty: it names no model
+    inconclusive: no usable answer
+    rejected: it now asks for a key
   # Only a regular file up to this size is read; anything else is no listing.
   max_bytes: 33554432
+
+# A price that no provider's list states and that onex holds itself, in the words
+# the details of a model show beside it (OMN-26688 AC20).
+fixed_price_words:
+  byok_provider_backends: from the provider's price page
+  model_registry: held by onex
 
 # These routes size the request from the selected model's combined entry.
 # If both sources omit the limit, use this operational request budget. The

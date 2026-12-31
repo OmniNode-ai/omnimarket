@@ -12,22 +12,33 @@ page in front of customers with nobody touching the docs. Failure modes:
       docs page reads out of order;
   G4  the export the website reads leaves the changelog out;
   G5  a version that /update can offer has no short news, which the release run would
-      refuse on the day of the release (OMN-26620 AC232, AC238).
+      refuse on the day of the release (OMN-26620 AC232, AC238);
+  G6  the committed onex_docs.json, which the website reads, names another newest
+      version than the package (OMN-27629 Amendment 13 A5);
+  G7  the entry of a version that customers already have is deleted, from the notes
+      or from the committed file. The versions are written out here, because a list
+      made from the same files would lose the entry with them (OMN-27629 A5).
 """
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from pathlib import Path
 
-from omnimarket.nodes.node_onex_setup_effect.cli_docs_export import docs_export
+from omnimarket.nodes.node_onex_setup_effect.cli_docs_export import (
+    DOCS_EXPORT,
+    docs_export,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
 MARKER = re.compile(r"\[\[([a-z]+):([^\[\]]+)\]\]")
 ONEX_PYPROJECT = Path("packages", "omninode-onex", "pyproject.toml")
+#: Every version released up to 2026-12-29. Add to it; never take one out.
+RELEASED = tuple(f"0.0.{patch}" for patch in range(1, 12))
 
 
 def _onex_version() -> str:
@@ -118,3 +129,29 @@ def test_the_export_carries_the_changelog() -> None:
         {"version": e.version, "summary": e.summary, "changes": list(e.changes)}
         for e in tui_design().changelog
     ]
+
+
+def _committed() -> dict[str, object]:
+    """The file as it is saved in the repository, not a fresh export of the notes."""
+    return dict(json.loads(DOCS_EXPORT.read_text(encoding="utf-8")))
+
+
+def _committed_versions() -> list[str]:
+    entries = _committed()["changelog"]
+    assert isinstance(entries, list)
+    return [str(entry["version"]) for entry in entries]
+
+
+def test_the_committed_docs_file_names_the_package_version() -> None:
+    """G6: run the docs export again after a version bump."""
+    version = _onex_version()
+    assert _committed()["onex_version"] == version
+    assert _committed_versions()[0] == version
+
+
+def test_every_released_version_keeps_its_entry() -> None:
+    """G7."""
+    notes = [entry.version for entry in tui_design().changelog]
+    assert [version for version in RELEASED if version not in notes] == []
+    committed = _committed_versions()
+    assert [version for version in RELEASED if version not in committed] == []

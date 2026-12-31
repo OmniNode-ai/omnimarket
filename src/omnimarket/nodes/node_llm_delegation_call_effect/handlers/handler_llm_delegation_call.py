@@ -59,6 +59,7 @@ from omnimarket.handlers import answer_parts
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
+    live_model_price,
     models_dev_price_with_read_time,
     models_dev_provider_id,
     runtime_catalog_entry,
@@ -74,7 +75,6 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
     byok_backend_provider,
     byok_declared_price_per_1m,
-    byok_model_price_with_source,
     resolve_byok_backend_by_endpoint,
     token_limit_field_for_endpoint,
 )
@@ -525,8 +525,9 @@ def _priced_cost(
     price_source, price_read_at).
 
     A call on a customer's own key (``provider`` is a BYOK backend id) is priced
-    by its model only: the catalogue's declared price, else the model
-    registry's price (OMN-21260). A model with neither is unpriced: zero cost,
+    by its model only: the price in the provider's own kept list (OMN-26688 AC20),
+    the catalogue's declared price, the model registry's price (OMN-21260), then
+    models.dev's. A model with none is unpriced: zero cost,
     zero savings and cost basis UNKNOWN, never the tier's rate, which once
     booked a paid OpenRouter model at cheap_frontier's 0.0.
 
@@ -544,11 +545,9 @@ def _priced_cost(
     missing or the tier is not declared.
     """
     if byok_backend_provider(provider) is not None:
-        # OMN-23413 AC35/AC34: the catalogue's and the registry's declared price
-        # come first; then the combined entry (the provider's kept list over
-        # models.dev), so a catalog row with no price never hides a declared one
-        # and models.dev alone never outranks the provider's own list.
-        priced = byok_model_price_with_source(
+        # OMN-26688 AC20: one function decides. The combined entry comes after it,
+        # for a list that states one side only and models.dev the other (AC34).
+        priced = live_model_price(
             provider,
             endpoint_url,
             model_id,

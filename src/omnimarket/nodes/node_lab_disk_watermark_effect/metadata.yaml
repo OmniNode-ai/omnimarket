@@ -5,7 +5,8 @@ version: 0.1.0
 description: >
   Disk watermark of a lab pool host: writes its reading and pages past the declared page mark; marks, volumes and the
   reading file come from the overlay. A volume below the free share of inodes the contract declares writes the lab
-  stack reaper's alarm rows, naming the owner, through the bus append command.
+  stack reaper's alarm rows, naming the owner, through the bus append command. Names ended and open jobs and own
+  work in the disk reading, and lists or executes the removal of whole folders.
 omnibase_core_compat: '>=0.47.31,<0.48.0'
 entry_points:
   onex.nodes:

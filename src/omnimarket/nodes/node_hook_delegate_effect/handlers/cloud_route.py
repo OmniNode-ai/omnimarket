@@ -30,6 +30,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     CLOUD_OWN_LINES,
     CLOUD_SIGN_IN_FIRST,
     cloud_blocker,
+    cloud_key_page,
     cloud_runs_dir,
     cloud_saved,
     cloud_where_and_flag,
@@ -50,12 +51,12 @@ _BLOCKED: Final[dict[str, str]] = {
     "cloud_not_set_up": (
         "Cloud is off: {where} needs a cloud key, so onex ran this on this "
         "computer; run onex{flag} cloud login --api-key-stdin and paste one from "
-        "your OmniNode dashboard."
+        "{page}."
     ),
     "cloud_other_environment": (
         "Cloud is off: your saved cloud key is for another environment, so onex "
         "ran this on this computer; run onex{flag} cloud login --api-key-stdin and "
-        "paste a key for {where}."
+        "paste a key for {where} from {page}."
     ),
 }
 _BLOCKED_ANY: Final[str] = (
@@ -125,8 +126,12 @@ def cloud_first(
     where, flag = cloud_where_and_flag(name)
     why = cloud_blocker()
     if why is not None:
-        line = _BLOCKED.get(why, _BLOCKED_ANY)
-        return CloudOutcome(line=line.format(where=where, flag=flag), run_here=True)
+        return CloudOutcome(
+            line=_BLOCKED.get(why, _BLOCKED_ANY).format(
+                where=where, flag=flag, page=cloud_key_page()
+            ),
+            run_here=True,
+        )
     wait = max(1, int(limit))
     ran = cli.run(
         [
