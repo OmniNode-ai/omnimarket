@@ -1538,6 +1538,7 @@ node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
 node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
+node_provider_price_refresh_effect = "omnimarket.nodes.node_provider_price_refresh_effect"
 node_provider_request_fields_compute = "omnimarket.nodes.node_provider_request_fields_compute"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
@@ -2233,7 +2234,10 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-28737: infra moves to dev-20261231111729-faaa9e6e0e11, the first infra dev tag that vendors node_projection_tenant_credentials
 # migrations 0012_create_tenant_computer_providers.sql (omnibase_infra#7132) and
 # 0013_grant_app_dashboard_select_tenant_computer_providers.sql (omnibase_infra#7137) byte-identical. It locks the core tag below, which is unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261231111729-faaa9e6e0e11" }
+# OMN-26688: infra moves to dev-20261231132355-c1a3fe20eeff, the first infra dev tag that vendors node_provider_price_refresh_effect
+# migrations 0001_create_provider_price_lists.sql and 0002_grant_omninode_runtime_provider_price_lists.sql byte-identical
+# (omnibase_infra#7140; Sibling Release Compatibility Gate). The core pin is unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261231132355-c1a3fe20eeff" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.

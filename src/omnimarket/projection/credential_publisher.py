@@ -97,6 +97,9 @@ from omnimarket.nodes.node_inference_credentials.container.container_hosted_serv
 from omnimarket.nodes.node_inference_credentials.handlers.handler_hosted_server_save import (
     CredentialKeyRefusedError as CredentialKeyRefusedError,
 )
+from omnimarket.nodes.node_model_setup_effect.container.container_byok_plan_choice import (
+    BYOK_PLAN_CHOICE,
+)
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     credential_expiry_warning as credential_expiry_warning,
 )
@@ -479,13 +482,11 @@ async def _resolve_registration_plan(
     """The plan a registration files under, or ``None`` for a single-plan provider.
 
     Returns ``(plan, model)``; ``model`` is what detection resolved for the
-    detected plan from the key's model list, or ``None`` when it did not run.
+    detected plan from the key's model list, or ``None`` when it found none.
 
     OMN-20157: a plan the catalogue declares detection-only (z.ai's Coding Plan,
-    whose terms bar third-party use) is never filed. It is refused with the
-    plan's typed ``refusal_code`` (:class:`ByokPlanNotPermittedError`) when the
-    customer names it, when detection finds the key answers only there, and when
-    a detector names it, before anything is stored or published.
+    whose terms bar third-party use) is never filed. Whoever names it, customer or
+    detector, it is refused before anything is stored or published.
 
     Raises:
         ByokPlanNotPermittedError: the plan is detection-only.
@@ -493,22 +494,23 @@ async def _resolve_registration_plan(
     """
     if request.plan is not None:
         require_byok_plan_permitted(request.provider, request.plan)
-        return request.plan, None
     # Detection-only products count; explicitly selected protocol variants do
     # not turn a single-product provider into a multi-product key probe.
     if len(byok_automatic_plans(request.provider)) <= 1:
-        return None, None
+        return request.plan, None
+    # OMN-26688 AC14: a named plan says where the key goes, not what kind of key it is.
+    # So the provider is asked then too, and only a detection-only plan stops the save.
     detection = await plan_detector(request.provider, request.key_value)
-    if detection.refused_plan is not None:
-        require_byok_plan_permitted(request.provider, detection.refused_plan)
-    if detection.plan is None:
+    choice = BYOK_PLAN_CHOICE.choose(request.plan, detection)
+    for named in choice.to_check:
+        require_byok_plan_permitted(request.provider, named)
+    if choice.plan is None:
         raise CredentialPlanUndeterminedError(
             request.provider,
             detection.outcome,
             byok_routable_plans(request.provider),
         )
-    require_byok_plan_permitted(request.provider, detection.plan)
-    return detection.plan, detection.model
+    return choice.plan, choice.model
 
 
 async def _resolve_registration_model(
