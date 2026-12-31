@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from omnimarket.events.provider_quota import EnumProviderQuotaSource
+from omnimarket.inference.provider_quota_policy import load_provider_quota_policy
 from omnimarket.inference.provider_quota_state import ModelProviderQuotaSnapshot
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
@@ -39,6 +40,14 @@ from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "harness_handlers"
 OVERLAY_FIXTURE = FIXTURES / "delegation_routing.harness.overlay.yaml"
 RECORDED_ROW = FIXTURES / "dev_row_glm_flash_code_generation_provider_error.json"
+
+
+# The plan provider's origin, as the packaged quota policy matches it: no address is spelled in a test.
+GLM_ORIGIN = "https://" + next(
+    str(p.match_endpoint_host)
+    for p in load_provider_quota_policy().providers
+    if p.provider_id == "zai"
+)
 
 
 def load_overlay() -> ModelDelegationRoutingOverlay:
@@ -147,7 +156,7 @@ def open_quota() -> HandlerHarnessQuota:
     return HandlerHarnessQuota(
         agents={
             "claude-glm": {
-                "env": {"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic"},
+                "env": {"ANTHROPIC_BASE_URL": f"{GLM_ORIGIN}/api/anthropic"},
                 "secret_env": {"ANTHROPIC_AUTH_TOKEN": "fixture.glm"},
             }
         },

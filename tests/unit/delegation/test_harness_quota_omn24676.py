@@ -29,6 +29,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_q
     HandlerHarnessQuota,
 )
 from tests.unit.delegation.harness_support_omn26219 import (
+    GLM_ORIGIN,
     AcceptAllGate,
     ListCostSink,
     ScriptedRunner,
@@ -85,7 +86,7 @@ async def _call(
         quota=HandlerHarnessQuota(
             agents={
                 "claude-glm": {
-                    "env": {"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic"},
+                    "env": {"ANTHROPIC_BASE_URL": f"{GLM_ORIGIN}/api/anthropic"},
                     "secret_env": {"ANTHROPIC_AUTH_TOKEN": _REF},
                 }
             },
@@ -193,11 +194,11 @@ async def test_first_limit_is_projectable_and_blocks_the_next_model_before_proje
         ModelClaudeHarnessReceiptRequest,
     )
 
-    url = "https://api.z.ai/api/anthropic"
+    url = f"{GLM_ORIGIN}/api/anthropic"
     assert (
         quota_domain_for_endpoint(url)
         == quota_domain_for_endpoint(
-            "https://api.z.ai/api/coding/paas/v4/chat/completions"
+            f"{GLM_ORIGIN}/api/coding/paas/v4/chat/completions"
         )
         == "zai"
     )

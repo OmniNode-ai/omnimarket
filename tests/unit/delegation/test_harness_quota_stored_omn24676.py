@@ -52,6 +52,7 @@ from omnimarket.nodes.node_projection_provider_quota.models import (
     ModelProviderQuotaProjectionRequest,
 )
 from tests.unit.delegation.harness_support_omn26219 import (
+    GLM_ORIGIN,
     OVERLAY_FIXTURE,
     AcceptAllGate,
     ListCostSink,
@@ -74,7 +75,7 @@ _RUNNER = (
 )
 _AGENTS = {
     "claude-glm": {
-        "env": {"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic"},
+        "env": {"ANTHROPIC_BASE_URL": f"{GLM_ORIGIN}/api/anthropic"},
         "secret_env": {"ANTHROPIC_AUTH_TOKEN": "fixture.glm"},
     }
 }
