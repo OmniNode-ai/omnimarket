@@ -15,6 +15,7 @@ from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units i
     ModelServeUnitsRequest,
 )
 from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
+    REFRESH_UNIT,
     SERVE_ENV,
     SERVE_UNIT,
     Host,
@@ -22,6 +23,7 @@ from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
 )
 
 LABEL = "ai.omninode." + SERVE_UNIT.removesuffix(".service")
+REFRESH_LABEL = "ai.omninode." + REFRESH_UNIT.removesuffix(".service")
 NOW = 10_000
 UID = 501
 SERVE_PID = 777
@@ -75,13 +77,33 @@ class MacHost(Host):
         return self.request(platform="launchd", **kw)
 
 
-def test_launchd_dry_run_renders_one_plist_for_the_serve_and_none_for_clone_refresh(
+def test_launchd_dry_run_renders_the_clone_refresh_plist(tmp_path: Path) -> None:
+    host = MacHost(tmp_path)
+    result = host.handler().handle(host.plist_request())
+    assert result.status == "success", result.stderr
+    plist = plistlib.loads(result.environments[f"{REFRESH_LABEL}.plist"].encode())
+    assert plist["Label"] == REFRESH_LABEL
+    # A clean SIGTERM stop stays stopped; a crash restarts.
+    assert plist["KeepAlive"] == {"SuccessfulExit": False}
+    command = plist["ProgramArguments"][2]
+    assert "handler_canonical_clone_refresh_serve serve" in command
+    assert '--sync-command "$CLONE_REFRESH_SYNC_COMMAND"' in command
+    env = plist["EnvironmentVariables"]
+    assert env["CLONE_REFRESH_HOST_NAME"] == "pool-a"
+    assert env["CLONE_REFRESH_BUS_LANE"] == "test-lane"
+    # launchd passes values as written: the systemd environment-file quoting must not survive.
+    assert env["CLONE_REFRESH_SYNC_COMMAND"].startswith("python3 ")
+    assert env["CLONE_REFRESH_SYNC_COMMAND"].endswith("sync --repo {repo}")
+    assert plist["StandardOutPath"].endswith("refresh-a/serve.log")
+
+
+def test_launchd_dry_run_renders_one_plist_per_declared_unit(
     tmp_path: Path,
 ) -> None:
     host = MacHost(tmp_path)
     result = host.handler().handle(host.plist_request())
     assert result.status == "success", result.stderr
-    assert set(result.environments) == {f"{LABEL}.plist"}
+    assert set(result.environments) == {f"{LABEL}.plist", f"{REFRESH_LABEL}.plist"}
     plist = plistlib.loads(result.environments[f"{LABEL}.plist"].encode())
     assert plist["Label"] == LABEL
     assert plist["KeepAlive"] is True
@@ -111,8 +133,10 @@ def test_launchd_install_writes_the_plist_and_bootstraps_an_unloaded_serve(
     assert result.changed is True
     path = host.home / "Library/LaunchAgents" / f"{LABEL}.plist"
     assert plistlib.loads(path.read_bytes())["Label"] == LABEL
+    refresh = path.with_name(f"{REFRESH_LABEL}.plist")
     assert host.launchctl("bootstrap") == [
-        ["launchctl", "bootstrap", f"gui/{UID}", str(path)]
+        ["launchctl", "bootstrap", f"gui/{UID}", str(path)],
+        ["launchctl", "bootstrap", f"gui/{UID}", str(refresh)],
     ]
 
 
@@ -140,7 +164,8 @@ def test_launchd_install_restarts_a_serve_that_started_before_its_clone_head(
     assert result.status == "success", result.stderr
     assert result.changed is True
     assert host.launchctl("kickstart") == [
-        ["launchctl", "kickstart", "-k", f"gui/{UID}/{LABEL}"]
+        ["launchctl", "kickstart", "-k", f"gui/{UID}/{LABEL}"],
+        ["launchctl", "kickstart", "-k", f"gui/{UID}/{REFRESH_LABEL}"],
     ]
 
 
@@ -240,7 +265,11 @@ def test_launchd_uninstall_boots_out_and_removes_the_plist(tmp_path: Path) -> No
     result = host.handler().handle(host.plist_request(mode="uninstall"))
     assert result.status == "success", result.stderr
     assert not (host.home / "Library/LaunchAgents" / f"{LABEL}.plist").exists()
-    assert host.launchctl("bootout") == [["launchctl", "bootout", f"gui/{UID}/{LABEL}"]]
+    assert not (host.home / "Library/LaunchAgents" / f"{REFRESH_LABEL}.plist").exists()
+    assert host.launchctl("bootout") == [
+        ["launchctl", "bootout", f"gui/{UID}/{LABEL}"],
+        ["launchctl", "bootout", f"gui/{UID}/{REFRESH_LABEL}"],
+    ]
 
 
 def test_systemd_platform_still_refuses_a_local_host(tmp_path: Path) -> None:
@@ -272,4 +301,7 @@ def test_launchd_label_drops_the_onex_word_of_the_declared_unit_name(
     base["clone_refresh"]["name"] = "onex-unit-b.service"
     declared = ModelServeUnitsOverlay.model_validate(base)
     result = host.handler(overlay=lambda: declared).handle(host.plist_request())
-    assert set(result.environments) == {"ai.omninode.unit-a.plist"}
+    assert set(result.environments) == {
+        "ai.omninode.unit-a.plist",
+        "ai.omninode.unit-b.plist",
+    }
