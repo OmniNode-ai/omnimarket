@@ -12,7 +12,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
-from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
+from omnibase_core.models.delegation.wire.model_quality_gate import (
+    ModelQualityRuleEvaluation,
+)
+
+from omnimarket.enums.enum_chosen_model_failure import (
+    CHOSEN_MODELS_WITHOUT_ANSWER_RULE,
+    EnumChosenModelFailure,
+)
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
@@ -162,8 +169,29 @@ class HandlerCustomerModelList:
         """Add each chosen model's own reason when more than one was asked."""
         if len(failures) < 2:
             return reason
-        tried = "; ".join(f"{model}: {_WORDS[why]}" for model, why in failures.items())
-        return f"{reason} Models tried: {tried}."
+        return f"{reason} Models tried: {_each_with_its_reason(failures)}."
+
+    def without_answer(
+        self, failures: Mapping[str, EnumChosenModelFailure], *, answered_by: str
+    ) -> ModelQualityRuleEvaluation | None:
+        """The record that an answered task keeps of the other models it asked.
+
+        It is a scored rule because the receipt already carries those. It is added after
+        the verdict, so it changes no score. ``None`` when no other model was asked.
+        """
+        others = {m: why for m, why in failures.items() if m != answered_by}
+        if not others:
+            return None
+        return ModelQualityRuleEvaluation(
+            rule=CHOSEN_MODELS_WITHOUT_ANSWER_RULE,
+            enforcement="scored",
+            passed=False,
+            detail=_each_with_its_reason(others),
+        )
+
+
+def _each_with_its_reason(failures: Mapping[str, EnumChosenModelFailure]) -> str:
+    return "; ".join(f"{model}: {_WORDS[why]}" for model, why in failures.items())
 
 
 __all__ = ["HandlerCustomerModelList"]
