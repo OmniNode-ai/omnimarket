@@ -785,7 +785,7 @@ async def test_an_error_that_holds_the_key_is_in_no_answer_and_no_log(
     assert len(host.key_reads) == 1
     assert refused.json()["detail"] == {
         "code": "KEY_SEND_UNAVAILABLE",
-        "message": "This did not work just now. Nothing was sent. Try again."
+        "message": "This did not work just now. Try again."
         " If it goes on, check on the web page that the key is still connected.",
     }
     assert "Key to computer failed" in caplog.text
@@ -805,6 +805,23 @@ async def test_the_words_of_an_http_error_inside_go_out_on_no_route(
             assert refused.json()["detail"]["code"] == "KEY_SEND_UNAVAILABLE"
             assert "inner words" not in refused.text
     assert "inner words" not in caplog.text
+
+
+async def test_a_failure_after_a_key_went_out_does_not_say_that_nothing_was_sent(
+    host: Host, tmp_path: Path
+) -> None:
+    account, request_id, secret = _approved(host)
+    calls = _calls(request_id, secret)
+    async with served(switched(host, tmp_path)[0], account) as http:
+        method, path, rest = calls[-1]
+        collected = await http.request(method, path, **rest)
+        assert collected.json()["status"] == "sent"
+        host.broken = OSError("no database")
+        for method, path, rest in calls:
+            refused = await http.request(method, path, **rest)
+            detail = refused.json()["detail"]
+            assert detail["code"] == "KEY_SEND_UNAVAILABLE", path
+            assert "Nothing was sent" not in detail["message"], path
 
 
 async def test_a_token_cannot_start_or_collect(host: Host, tmp_path: Path) -> None:

@@ -57,8 +57,10 @@ KEY_SEND_SENTENCES: Final[Mapping[EnumKeySendRefusal, str]] = {
     EnumKeySendRefusal.NOT_ALLOWED: "This key cannot be used in a second place.",
     EnumKeySendRefusal.WRONG_FORM: "This request does not have the right form.",
     EnumKeySendRefusal.TOO_MANY: "Too many requests this hour. Try again later.",
+    # Every route gives this code, also after a key was sent. So it does not say
+    # whether one was.
     EnumKeySendRefusal.UNAVAILABLE: (
-        "This did not work just now. Nothing was sent. Try again. If it "
-        "goes on, check on the web page that the key is still connected."
+        "This did not work just now. Try again. If it goes on, check on the web "
+        "page that the key is still connected."
     ),
 }
