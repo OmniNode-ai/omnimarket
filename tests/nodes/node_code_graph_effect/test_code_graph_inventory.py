@@ -101,7 +101,8 @@ def test_lists_every_node_contract_and_declared_unit(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _registry(tmp_path)
-    assert _run(root, capsys, "--count", "nodes") == (0, "5\n")
+    counted = _run(root, capsys, "--count", "nodes")
+    assert counted == (0, "5\n")
     code, out = _run(root, capsys)
     assert code == 0
     assert "layer=platform" in _row(out, "node_logged")
@@ -126,7 +127,8 @@ def test_each_row_names_its_last_evidence_with_a_time_or_none(
     assert _row(out, "onex-sweep.timer").endswith("last_evidence=none")
     # A wiring line and a ledger row that only mention the node are not a run of it.
     assert _row(out, "node_idle").endswith("last_evidence=none")
-    assert _run(root, capsys, *_evidence(tmp_path), "--count", "none") == (0, "3\n")
+    counted = _run(root, capsys, *_evidence(tmp_path), "--count", "none")
+    assert counted == (0, "3\n")
 
 
 def test_an_unread_source_never_reads_none(
@@ -139,13 +141,16 @@ def test_an_unread_source_never_reads_none(
         line.endswith("last_evidence=unread:dispatch,loaded-unit,job-record,ledger")
         for line in out.splitlines()
     )
-    assert _run(root, capsys, "--count", "none")[0] == 1
+    code, _ = _run(root, capsys, "--count", "none")
+    assert code == 1
 
 
 def test_a_missing_row_or_an_empty_registry_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _run(_registry(tmp_path), capsys, "--row", "node_absent")[0] == 1
+    code, _ = _run(_registry(tmp_path), capsys, "--row", "node_absent")
+    assert code == 1
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert _run(empty, capsys)[0] == 3
+    code, _ = _run(empty, capsys)
+    assert code == 3
