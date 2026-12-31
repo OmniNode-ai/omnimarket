@@ -9,6 +9,9 @@ topic gets a new route that takes every new call, and the old route is retired: 
 nothing new and is closed once its in-flight calls have ended. A call is keyed by the
 server's own correlation id, ends in exactly one result (reply, failed reply or timeout),
 and a reply that arrives after its call ended finds no pending entry and is dropped.
+A call its caller cancels publishes one cancel request for its correlation id on the
+topic the contract declares. A call that reaches the wait limit with an unknown outcome
+names its correlation id, so the caller can read the run instead of sending it again.
 
 The handler imports no bus implementation: it speaks to ``ProtocolMcpBusClient``.
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -28,6 +32,12 @@ from omnibase_core.models.core.model_envelope_metadata import ModelEnvelopeMetad
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
+from omnimarket.models.delegation.wire.model_delegation_cancel_request import (
+    ModelDelegationCancelRequest,
+)
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission import (
     HandlerMcpToolCallAdmission,
 )
@@ -52,6 +62,9 @@ SOURCE_TOOL = "node_mcp_server_effect"
 TEXT_TIMED_OUT = "MCP tool timed out"
 TEXT_TIMED_OUT_UNKNOWN = "MCP tool timed out, outcome unknown"
 TEXT_INVALID_ARGUMENTS = "Invalid MCP tool arguments"
+PACKAGE = "omnimarket.nodes.node_mcp_server_effect"
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -109,6 +122,7 @@ class HandlerMcpToolCallDispatch:
         self._now = now
         self._current: dict[str, _Route] = {}
         self._retiring: list[_Route] = []
+        self._cancels: set[asyncio.Task[None]] = set()
         self._lock = asyncio.Lock()
 
     async def handle(
@@ -172,11 +186,21 @@ class HandlerMcpToolCallDispatch:
             )
             reply = await asyncio.wait_for(future, timeout=listing.timeout_seconds)
         except TimeoutError:
+            if listing.access_class is EnumMcpAccessClass.READ:
+                return _error(TEXT_TIMED_OUT)
             return _error(
-                TEXT_TIMED_OUT
-                if listing.access_class is EnumMcpAccessClass.READ
-                else TEXT_TIMED_OUT_UNKNOWN
+                f"{TEXT_TIMED_OUT_UNKNOWN}; correlation_id={correlation_id}. "
+                "Read that run before sending the call again."
             )
+        except asyncio.CancelledError:
+            # A task of its own: the cancelled scope would cancel an await here.
+            cancel = ModelDelegationCancelRequest(
+                correlation_id=correlation_id, tenant_id=str(request.tenant_id)
+            )
+            task = asyncio.create_task(self._publish_cancel(cancel))
+            self._cancels.add(task)
+            task.add_done_callback(self._cancels.discard)
+            raise
         finally:
             route.pending.pop(correlation_id, None)
             if route.retired and not route.pending:
@@ -198,6 +222,29 @@ class HandlerMcpToolCallDispatch:
             text=result.model_dump_json(),
             structured_content=result.model_dump(mode="json"),
         )
+
+    async def _publish_cancel(self, cancel: ModelDelegationCancelRequest) -> None:
+        correlation_id = cancel.correlation_id
+        topic = str(packaged_contract_value(PACKAGE, "event_bus", "publish_topics")[0])
+        envelope = ModelEventEnvelope[dict[str, Any]](
+            payload=cancel.model_dump(mode="json"),
+            correlation_id=correlation_id,
+            tenant_id=cancel.tenant_id,
+            source_tool=SOURCE_TOOL,
+            event_type=".".join(topic.split(".")[2:4]),
+        )
+        if self._bus is None:
+            return
+        try:
+            await self._bus.publish(
+                topic,
+                str(correlation_id).encode(),
+                envelope.model_dump_json().encode(),
+            )
+        except Exception:
+            _logger.exception(
+                "cancel request not published: correlation_id=%s", correlation_id
+            )
 
     async def _route_for(self, listing: ModelMcpToolListing) -> _Route:
         async with self._lock:
@@ -255,6 +302,7 @@ class HandlerMcpToolCallDispatch:
         return on_message
 
     async def close(self) -> None:
+        await asyncio.gather(*self._cancels)
         for route in [*self._current.values(), *self._retiring]:
             await route.close()
         self._current.clear()

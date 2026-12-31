@@ -234,6 +234,9 @@ from omnimarket.models.delegation.quality_bar_evidence import (
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     names_unanswered_settings_store,
 )
+from omnimarket.models.delegation.wire.model_delegation_cancel_request import (
+    ModelDelegationCancelRequest,
+)
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     EnumNamedTestRunStatus,
     ModelNamedTestFile,
@@ -584,6 +587,7 @@ _PER_STEP_DISPATCH: dict[type, str] = {
     # is just a second raise -- the record would be DLQ'd again and the caller
     # would still never be told.
     ModelBoundaryFailureTerminal: "handle_boundary_failure_terminal",
+    ModelDelegationCancelRequest: "handle_cancel_request",
 }
 
 # OMN-17445: the three command topics this orchestrator dispatches legs to,
@@ -703,6 +707,7 @@ type DelegationWorkflowInput = (
     | ModelQualityGateResult
     | ModelAgentTaskLifecycleEvent
     | ModelBoundaryFailureTerminal
+    | ModelDelegationCancelRequest
 )
 
 
@@ -3956,6 +3961,98 @@ class HandlerDelegationWorkflow:
         failure, as the terminal contract allows a zero-attempt run no other.
         """
         assert workflow.request is not None
+        limit = workflow.request.requested_timeout_seconds
+        attempts = workflow.compliance_attempts
+        _logger.warning(
+            "OMN-18925: request time limit passed, no further model tried: "
+            "correlation_id=%s limit_seconds=%s attempts=%d",
+            workflow.correlation_id,
+            limit,
+            attempts,
+        )
+        return self._close_without_further_attempt(
+            workflow,
+            reason=(
+                f"the request time limit of {limit}s passed before the next model "
+                f"could be tried; {attempts} attempt(s) ran and no further one "
+                f"was started."
+            ),
+            outcome=(
+                EnumDelegationOperationalOutcome.TIMEOUT
+                if attempts
+                else EnumDelegationOperationalOutcome.BOUNDARY_FAILURE
+            ),
+            terminal_failure_reason=(
+                None if attempts else "delegation_request_time_passed"
+            ),
+            terminal_failure_cause=(
+                EnumDelegationTerminalFailureCause.TIMEOUT if attempts else None
+            ),
+        )
+
+    def handle_cancel_request(
+        self,
+        cancel: ModelDelegationCancelRequest,
+    ) -> list[BaseModel]:
+        """Close a run its caller stopped (OMN-28711).
+
+        The run goes to FAILED, so a routing decision, inference response or gate
+        result that arrives later finds it terminal and starts nothing. A run this
+        orchestrator does not hold, one already terminal, and a request from a
+        different tenant than the run's are each a no-op.
+        """
+        workflow = self._workflows.get(cancel.correlation_id)
+        if workflow is None or workflow.request is None:
+            _logger.warning(
+                "metric_name=delegation_cancel_unmatched correlation_id=%s",
+                cancel.correlation_id,
+            )
+            return []
+        if workflow.state in _TERMINAL_STATES:
+            return []
+        if (
+            cancel.tenant_id
+            and workflow.tenant_id
+            and cancel.tenant_id != workflow.tenant_id
+        ):
+            _logger.error(
+                "metric_name=delegation_cancel_tenant_mismatch correlation_id=%s",
+                cancel.correlation_id,
+            )
+            return []
+        attempts = workflow.compliance_attempts
+        _logger.info(
+            "OMN-28711: delegation cancelled by its caller: correlation_id=%s "
+            "attempts=%d",
+            workflow.correlation_id,
+            attempts,
+        )
+        return self._close_without_further_attempt(
+            workflow,
+            reason=(
+                f"delegation cancelled by the caller; {attempts} attempt(s) "
+                f"finished and no further one was started."
+            ),
+            outcome=(
+                EnumDelegationOperationalOutcome.CANCELLED
+                if attempts
+                else EnumDelegationOperationalOutcome.BOUNDARY_FAILURE
+            ),
+            terminal_failure_reason="delegation_cancelled",
+            terminal_failure_cause=None,
+        )
+
+    def _close_without_further_attempt(
+        self,
+        workflow: DelegationWorkflowState,
+        *,
+        reason: str,
+        outcome: EnumDelegationOperationalOutcome,
+        terminal_failure_reason: str | None,
+        terminal_failure_cause: EnumDelegationTerminalFailureCause | None,
+    ) -> list[BaseModel]:
+        """Fail a run now, calling no provider; report the last call that ran."""
+        assert workflow.request is not None
         request = workflow.request
         attempts = workflow.compliance_attempts
         last_served = workflow.last_served_attempt
@@ -3991,11 +4088,6 @@ class HandlerDelegationWorkflow:
             prior_prompt_tokens -= prompt_tokens
             prior_completion_tokens -= completion_tokens
         content, history_dicts = _terminal_response_fields(workflow, "")
-        reason = (
-            f"the request time limit of {request.requested_timeout_seconds}s "
-            f"passed before the next model could be tried; {attempts} attempt(s) "
-            f"ran and no further one was started."
-        )
         terminal_inputs = TerminalEmissionInputs(
             completed=False,
             correlation_id=workflow.correlation_id,
@@ -4005,11 +4097,7 @@ class HandlerDelegationWorkflow:
             content=content,
             quality_passed=False,
             quality_score=None,
-            operational_outcome=(
-                EnumDelegationOperationalOutcome.TIMEOUT
-                if attempts
-                else EnumDelegationOperationalOutcome.BOUNDARY_FAILURE
-            ),
+            operational_outcome=outcome,
             content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
             latency_ms=(time.time_ns() - workflow.started_at_ns) // 1_000_000,
             prompt_tokens=prompt_tokens,
@@ -4023,12 +4111,8 @@ class HandlerDelegationWorkflow:
             premium_counterfactual=None,
             escalation_count=workflow.escalation_count,
             escalation_history=history_dicts,
-            terminal_failure_reason=(
-                None if attempts else "delegation_request_time_passed"
-            ),
-            terminal_failure_cause=(
-                EnumDelegationTerminalFailureCause.TIMEOUT if attempts else None
-            ),
+            terminal_failure_reason=terminal_failure_reason,
+            terminal_failure_cause=terminal_failure_cause,
             routing_tiers_hash=None,
             escalation_config_hash=None,
             attempts_count=attempts,
@@ -4050,13 +4134,6 @@ class HandlerDelegationWorkflow:
             pricing_manifest_version=(
                 workflow.pricing_manifest_version if backend_ref else None
             ),
-        )
-        _logger.warning(
-            "OMN-18925: request time limit passed, no further model tried: "
-            "correlation_id=%s limit_seconds=%s attempts=%d",
-            workflow.correlation_id,
-            request.requested_timeout_seconds,
-            attempts,
         )
         self._advance(workflow, EnumDelegationState.FAILED)
         return self._emit_terminal(terminal_inputs)

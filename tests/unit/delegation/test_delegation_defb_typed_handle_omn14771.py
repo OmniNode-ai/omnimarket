@@ -41,6 +41,9 @@ from omnibase_infra.runtime.boundary_failure_terminal import (
     ModelBoundaryFailureTerminal,
 )
 
+from omnimarket.models.delegation.wire.model_delegation_cancel_request import (
+    ModelDelegationCancelRequest,
+)
 from omnimarket.nodes.node_delegation_orchestrator.enums import EnumDelegationState
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     _PER_STEP_DISPATCH,
@@ -141,6 +144,10 @@ def _lifecycle(cid: UUID) -> ModelAgentTaskLifecycleEvent:
     )
 
 
+def _cancel_request(cid: UUID) -> ModelDelegationCancelRequest:
+    return ModelDelegationCancelRequest(correlation_id=cid)
+
+
 def _routing_failure_terminal(cid: UUID) -> ModelBoundaryFailureTerminal:
     """OMN-17397: the terminal omnibase_infra's consume boundary publishes."""
     return ModelBoundaryFailureTerminal(
@@ -164,6 +171,7 @@ _ALL_BUILDERS = (
     (_gate_result, "handle_gate_result"),
     (_lifecycle, "handle_agent_task_lifecycle"),
     (_routing_failure_terminal, "handle_boundary_failure_terminal"),
+    (_cancel_request, "handle_cancel_request"),
 )
 
 
