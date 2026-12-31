@@ -6,7 +6,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from types import TracebackType
 from typing import Any, Protocol
+
+from omnibase_infra.nodes.node_dlq_depth_monitor_effect.models.model_dlq_depth_monitor_request import (
+    ModelDlqDepthMonitorRequest,
+)
+from omnibase_infra.nodes.node_dlq_depth_monitor_effect.models.model_dlq_depth_monitor_result import (
+    ModelDlqDepthMonitorResult,
+)
+from omnibase_infra.protocols.protocol_dlq_admin_transport import (
+    ProtocolDlqAdminTransport,
+)
 
 from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
@@ -411,6 +422,27 @@ class ProtocolJobReader(Protocol):
         ...
 
 
+class ProtocolDlqDepthTransport(ProtocolDlqAdminTransport, Protocol):
+    """The dead-letter monitor's read-only transport, opened and closed around one read."""
+
+    async def __aenter__(self) -> ProtocolDlqDepthTransport: ...
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+
+
+class ProtocolDlqDepthMonitor(Protocol):
+    async def handle(
+        self, request: ModelDlqDepthMonitorRequest
+    ) -> ModelDlqDepthMonitorResult:
+        """Count the arrivals and judge every dead-letter topic of the transport."""
+        ...
+
+
 class K3sDatastoreUnreadableError(Exception):
     """The server's journal or database size could not be read; the message names the cause."""
 
@@ -595,6 +627,8 @@ __all__ = [
     "ProtocolDeploymentReader",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
+    "ProtocolDlqDepthMonitor",
+    "ProtocolDlqDepthTransport",
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",

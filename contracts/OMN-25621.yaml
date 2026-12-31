@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-25621"
+title: "A lab host row can name its adopt-merged minute, and the settings command can set it"
+summary: >-
+  The host row takes adopt_merged_minute, a whole number from 0 to 59, and the settings command accepts
+  hosts.{name}.adopt_merged_minute for one row. This is the settings part of AC7: the timer that reads the minute and
+  its spacing and missing-minute refusals live in another repository and are not proven here.
+delivers: ["AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn25621-settable-minute"
+    statement: >-
+      Each lab host row can name the minute its adopt-merged timer fires, set through the settings store.
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: the adopt-merged timer of a Linux lab host is rendered at the minute its own row in the lab host table names, two hosts closer than 15 minutes apart are refused, and a host whose row names no minute is refused by name -- falsifier: uv run pytest tests/test_host_reconcile_cli.py -q -k adopt_merged_one_host_at_a_time fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn25621-ac7-settable-minute"
+    description: >-
+      The settings part of AC7 only. The set handler writes the minute on the named host's row and no other, and
+      refuses a value that is not a minute; a table file holding the key loads. Fails at the merge base, where the key
+      is not declared.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_adopt_merged_minute.py -q"
+        cwd: "."
+  - id: "dod-omn25621-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the set handler's tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-25621 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_adopt_merged_minute.py -q --no-cov -p no:randomly"
+        cwd: "."

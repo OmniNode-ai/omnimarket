@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -25,6 +27,7 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
@@ -37,10 +40,10 @@ from omnimarket.enums.enum_sibling_premise import (
 )
 from omnimarket.lab_work.bus import _bytes
 from omnimarket.models.dev_merge_redeploy import (
-    EnumDevMergeMode,
     EnumDevMergeOutcome,
     ModelDevMergeRedeployReceipt,
 )
+from omnimarket.models.dev_merge_redeploy_overlay import EnumDevMergeMode
 from omnimarket.models.sibling_premise_verdict import (
     ModelSiblingPremiseVerdict,
 )
@@ -51,6 +54,9 @@ from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.protocol_d
 )
 from omnimarket.nodes.node_release_sibling_premise_compute.handlers.handler_sibling_premise import (
     HandlerSiblingPremise,
+)
+from omnimarket.nodes.node_release_sibling_premise_effect.handlers.adapter_branch_history import (
+    GitBranchHistory,
 )
 from omnimarket.nodes.node_release_sibling_premise_effect.handlers.adapter_receipt_source import (
     InMemoryReceiptSource,
@@ -300,12 +306,13 @@ def _golden_history(
     *, descendants: dict[str, tuple[str, ...]] | None = None
 ) -> FakeHistory:
     """The walk of the golden facts; its first sha is runtime-affecting."""
-    planted = {SHA_CANDIDATE: (SHA_REBUILD,)} if descendants is None else descendants
+    if descendants is None:
+        descendants = {SHA_CANDIDATE: (SHA_REBUILD,)}
     return FakeHistory(
         head=SHA_CANDIDATE,
         walk=(SHA_CANDIDATE, SHA_DOCS, SHA_OLDER),
         times={SHA_CANDIDATE: MERGED_AT},
-        descendants=planted,
+        descendants=descendants,
     )
 
 
@@ -714,3 +721,63 @@ def test_terminal_event_topics_are_the_declared_states() -> None:
     assert (
         topics.failure == "onex.evt.omnimarket.release-sibling-premise-read-failed.v1"
     )
+
+
+def _git(clone: Path, *args: str) -> str:
+    identity = {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    done = subprocess.run(
+        ["git", "-C", str(clone), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ) | identity,
+    )
+    return done.stdout.strip()
+
+
+def _commit(clone: Path, message: str) -> str:
+    _git(clone, "commit", "--allow-empty", "-q", "-m", message)
+    return _git(clone, "rev-parse", "HEAD")
+
+
+def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both side commits first reach the branch at the merge. The original
+    revision of a squash-merged pull request never reaches the branch."""
+    _git(tmp_path, "init", "-q", "-b", BASE)
+    first = _commit(tmp_path, "first")
+    _git(tmp_path, "checkout", "-q", "-b", "unmerged")
+    unmerged = _commit(tmp_path, "pull request head, squash-merged later")
+    _git(tmp_path, "checkout", "-q", "-b", "side", first)
+    side_first = _commit(tmp_path, "first side commit")
+    side_tip = _commit(tmp_path, "second side commit")
+    _git(tmp_path, "checkout", "-q", BASE)
+    second = _commit(tmp_path, "second")
+    _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    merge = _git(tmp_path, "rev-parse", "HEAD")
+    last = _commit(tmp_path, "last")
+    # The named branch is read, not whatever the clone has checked out.
+    _git(tmp_path, "checkout", "-q", "unmerged")
+    # The overlay writes clone_dir with a variable, as in $OMNI_HOME.
+    monkeypatch.setenv("PREMISE_TEST_CLONE", str(tmp_path))
+    history = GitBranchHistory()
+
+    assert history.descendants("$PREMISE_TEST_CLONE", BASE, first) == (
+        last,
+        merge,
+        second,
+    )
+    assert history.descendants(str(tmp_path), BASE, first) == (last, merge, second)
+    assert history.descendants(str(tmp_path), BASE, side_tip) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, side_first) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, merge) == (last,)
+    assert history.descendants(str(tmp_path), BASE, unmerged) == ()
+    assert history.descendants(str(tmp_path), BASE, last) == ()

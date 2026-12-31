@@ -37,7 +37,7 @@ from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
-from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+from omnimarket.handlers.model_provider_labels import KEY_HINTS, MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
 from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
@@ -162,6 +162,13 @@ def _refuse_plan_not_permitted(provider: str, plan: str) -> None:
         ) from None
 
 
+#: The sentence for a key whose plan the check did not find; any other outcome is "unknown".
+_UNDECIDED_PLAN = {
+    "rejected": "model_key_plans_refused",
+    "ambiguous": "model_key_plan_unclear",
+}
+
+
 def resolve_plan(
     provider: str | None, value: str, plan_option: str | None, echo: Echo = _quiet
 ) -> tuple[str | None, str | None]:
@@ -192,6 +199,8 @@ def resolve_plan(
         return None, None
     declared = byok_provider_plans(provider)
     routable = byok_routable_plans(provider)
+    if routable != declared:  # AC14: a plan that a customer may not use here
+        echo(KEY_HINTS[provider])
     if plan_option is not None:
         named = plan_option.strip().lower()
         if named not in declared:
@@ -208,27 +217,17 @@ def resolve_plan(
         "key with a one-token request to find which is yours."
     )
     detection = asyncio.run(detect_byok_plan(provider, value))
-    if detection.refused_plan is not None:
+    if detection.refused_plan:
         _refuse_plan_not_permitted(provider, detection.refused_plan)
     if detection.plan is not None:
         _refuse_plan_not_permitted(provider, detection.plan)
         echo(f"Detected plan: {detection.plan}.")
+        if detection.outcome == "no_credit":
+            echo(cli_failure.say("model_no_credit", provider=MODEL_LABELS[provider]))
         return detection.plan, detection.model
-    if detection.outcome == "rejected":
-        raise ModelKeyRefusedError(
-            f"every {provider} plan refused that key. Check that you copied the "
-            "whole key from the provider's key page. Nothing was stored."
-        )
-    if detection.outcome == "ambiguous":
-        raise ModelKeyRefusedError(
-            f"more than one {provider} plan accepts that key, and they are metered "
-            "differently, so this command will not choose for you. Run it again "
-            f"with --plan {' or --plan '.join(routable)}. Nothing was stored."
-        )
+    sentence = _UNDECIDED_PLAN.get(detection.outcome, "model_key_plan_unknown")
     raise ModelKeyRefusedError(
-        f"could not tell which {provider} plan that key belongs to (a plan could "
-        "not be reached, or answered with a throttle). Run the command again "
-        f"with --plan {' or --plan '.join(routable)}. Nothing was stored."
+        cli_failure.say(sentence, provider=provider, plans=" or --plan ".join(routable))
     )
 
 
@@ -594,14 +593,12 @@ def store_key(
         raise ModelKeyRefusedError(str(refusal)) from None
     if receipt:
         echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
-    if provider is not None and catalog.is_keyed(provider, PROVIDERS):
+    if (new := result.untested) is not None and catalog.is_keyed(new, PROVIDERS):
         # OMN-21259: a new key starts untested; the old key's failed test
         # must not keep it out of routing.
-        model_handler().handle(
-            ModelModelSetupRequest(operation="forget", provider=provider)
-        )
+        model_handler().handle(ModelModelSetupRequest(operation="forget", provider=new))
     route_ref = result.route_ref
-    if receipt and provider is not None and route_ref is not None:
+    if receipt and route_ref is not None:
         details = [
             f"plan: {plan}" if plan is not None else None,
             f"model: {model}" if model is not None else None,

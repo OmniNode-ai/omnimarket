@@ -4,9 +4,14 @@
 
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
     HandlerPrLandingGithubEffect,
+    HandlerPrLandingLastLook,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
 )
 
-__all__ = ["HandlerPrLandingGithubEffect", "LandingAppTransportSource"]
+__all__ = [
+    "HandlerPrLandingGithubEffect",
+    "HandlerPrLandingLastLook",
+    "LandingAppTransportSource",
+]

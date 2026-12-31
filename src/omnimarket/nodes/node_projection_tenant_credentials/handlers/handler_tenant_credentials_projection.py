@@ -84,6 +84,10 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
 )
+from omnimarket.models.model_credential_models_changed import (
+    SECRET_SHAPED_KEYS,
+    ModelCredentialModelsChangedEvent,
+)
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
 from omnimarket.projection.dlq import (
     correlation_id_from_payload,
@@ -107,7 +111,8 @@ from omnimarket.projection.tenant_registry_resolution import (
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
-from .handler_tenant_credentials_store import (
+from .handler_credential_route_write import (
+    HandlerCredentialRouteWrite,
     registered_expected_version,
     registered_models,
 )
@@ -122,6 +127,11 @@ KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
     }
 )
 
+
+_SUPERSEDED_LOG = (
+    "credential-registered for tenant_id=%s provider=%s arrived after "
+    "a newer save of the same key slot; the route stays with that save."
+)
 
 #: The full credential-state row: every catalog column, never a secret.
 #: OMN-19996: last_used_at rides along so a register or revoke publishes the
@@ -308,6 +318,12 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             for exposure in self._snapshot_exposures
             if exposure.topic in _subscribed
         }
+        # OMN-28770: the models-only change topic, named by the contract.
+        self._models_changed_topic: str = str(
+            self._contract["credential_writes"]["deployed_projection"][
+                "models_changed_topic"
+            ]
+        )
         # OMN-19996: the delegation terminals (completed and failed) this node
         # reads for the key each run used. A topic counts only when the
         # contract both subscribes to and routes it AND the canonical topic
@@ -370,6 +386,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             return await self._project_registered(data, meta)
         if topic == topic_revoked:
             return await self._project_revoked(data, meta)
+        if topic == self._models_changed_topic and topic in subscribe:
+            return await self._project_models_changed(data, meta)
         state_table = self._state_tables.get(topic)
         if state_table == self._table_credentials:
             return await self._apply_credential_state(data)
@@ -679,6 +697,79 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             raise ValueError("a credential event must name its tenant")
         return resolved
 
+    async def _project_models_changed(
+        self, data: dict[str, Any], meta: MessageMeta
+    ) -> bool:
+        """Replace a saved key's models; a route on that key takes them (OMN-28770).
+
+        One statement: the key row changes only at ``expected_version``, live,
+        under its own tenant and provider, and the route update reads that
+        write. ``secret_ref`` is never set, so no route moves. A second
+        delivery finds the version already raised and changes nothing.
+        """
+        try:
+            event = ModelCredentialModelsChangedEvent.model_validate(data)
+        except ValueError as exc:
+            # The model hides input values in its error text.
+            # A secret-shaped field is never copied onto the DLQ topic.
+            return await self._route_malformed_to_dlq(
+                {k: v for k, v in data.items() if k not in SECRET_SHAPED_KEYS},
+                f"credential-models-changed is malformed: {exc}",
+                meta,
+            )
+        tenant_id = await self._registry_tenant_uuid(event.tenant_id)
+        rows = await self.db_for(
+            self._table_routing_overlay, operation="write"
+        ).execute(
+            f"""
+            WITH chosen AS (
+              UPDATE {self._table_credentials}
+              SET models = $5::JSONB,
+                  version = {self._table_credentials}.version + 1
+              WHERE api_key_ref = $2::TEXT AND tenant_id = $1::TEXT
+                AND provider = $3::TEXT AND revoked_at IS NULL
+                AND version = $4::BIGINT
+              RETURNING {_CREDENTIAL_STATE_COLUMNS}
+            ), route AS (
+              UPDATE {self._table_routing_overlay}
+              SET model_name = $6::TEXT, models = $5::JSONB,
+                  version = {self._table_routing_overlay}.version + 1,
+                  updated_at = NOW()
+              WHERE tenant_id = $1::TEXT AND secret_ref = $2::TEXT
+                AND EXISTS (SELECT 1 FROM chosen)
+              RETURNING {_OVERLAY_STATE_COLUMNS}
+            )
+            SELECT to_jsonb(chosen) AS credential_state,
+                   to_jsonb(route) AS route_state
+            FROM chosen LEFT JOIN route ON TRUE
+            """,
+            tenant_id,
+            event.api_key_ref,
+            event.provider,
+            event.expected_version,
+            json.dumps(event.models),
+            event.models[0],
+            tenant=tenant_id,
+        )
+        if not rows:
+            logger.warning(
+                "credential_models_change_refused tenant_id=%s expected_version=%s",
+                tenant_id,
+                event.expected_version,
+            )
+            return True
+        await self._publish_snapshot_if_available(
+            _credential_state(rows[0]), meta, data
+        )
+        for row in rows:
+            route = row.get("route_state")
+            if isinstance(route, str):
+                route = json.loads(route)
+            await self._publish_snapshot_if_available(
+                route, meta, data, table=self._table_routing_overlay
+            )
+        return True
+
     async def _project_registered(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
@@ -783,6 +874,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         # The route write also records the key's own model choices on its
         # catalog row (OMN-21217); that later row is the one to publish.
         chosen = _credential_state(route) if route is not None else None
+        if route is not None and route.get("superseded"):
+            route = None  # OMN-26992: only the key's own models were written.
         committed = chosen if chosen is not None else (rows[0] if rows else None)
         await self._publish_snapshot_if_available(committed, meta, data)
         await self._publish_snapshot_if_available(
@@ -815,6 +908,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         Returns the committed route row, carrying the key's catalog row as the
         route write left it under ``credential_state``, when a route exists
         for this credential afterwards, ``None`` when none was minted.
+        OMN-26992: when a newer save of the same key slot holds the route, the
+        route stays as it is and only the key's own models are written; the
+        result is then ``superseded`` and carries the catalog row alone.
         ``None`` is not an error: an undeclared provider is catalogued and left
         unrouted rather than inheriting a platform backend and its house
         credential.
@@ -853,20 +949,31 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             )
             return None
 
-        # Runs after the route write in one statement, and only when it wrote:
-        # the key's own choices change exactly when the route's do.
-        chosen_models = f"""
+        def newer_save(ref: str) -> str:
+            return HandlerCredentialRouteWrite.superseded(
+                ref,
+                "$1::TEXT",
+                "$2::TEXT",
+                credentials=self._table_credentials,
+                routes=self._table_routing_overlay,
+            )
+
+        superseded = newer_save("$7::TEXT")
+
+        # Runs after the route write in one statement: the key's own choices
+        # change when the route's do, and for a save that came too late for it.
+        def chosen_models(when: str) -> str:
+            return f"""
             , chosen AS (
               UPDATE {self._table_credentials}
               SET models = NULLIF($10::JSONB, '[]'::JSONB),
                   version = {self._table_credentials}.version + 1
               WHERE api_key_ref = $7::TEXT AND tenant_id = $1::TEXT
                 AND revoked_at IS NULL
-                AND EXISTS (SELECT 1 FROM route)
+                AND ({when})
               RETURNING {_CREDENTIAL_STATE_COLUMNS}
             )
             SELECT route.*, (SELECT to_jsonb(chosen) FROM chosen) AS credential_state
-            FROM route
             """
 
         if expected_version is not None:
@@ -883,9 +990,11 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 WHERE tenant_id = $1 AND task_type = $2 AND version = $11
                   AND NOT EXISTS (SELECT 1 FROM {self._table_credentials}
                       WHERE api_key_ref = $7 AND revoked_at IS NOT NULL)
+                  AND NOT {superseded}
                 RETURNING {_OVERLAY_STATE_COLUMNS}
                 )
-                {chosen_models}
+                {chosen_models("EXISTS (SELECT 1 FROM route)")}
+                FROM route
                 """,
                 tenant_id,
                 BYOK_ALL_TASK_TYPES,
@@ -904,11 +1013,17 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 current = await self.db_for(
                     self._table_routing_overlay, operation="write"
                 ).execute(
-                    f"SELECT version FROM {self._table_routing_overlay} WHERE tenant_id = $1 AND task_type = $2",
+                    f"SELECT version, {newer_save('$3::TEXT')} AS superseded "
+                    f"FROM {self._table_routing_overlay} "
+                    "WHERE tenant_id = $1 AND task_type = $2",
                     tenant_id,
                     BYOK_ALL_TASK_TYPES,
+                    api_key_ref,
                     tenant=tenant_id,
                 )
+                if current and current[0].get("superseded"):
+                    logger.info(_SUPERSEDED_LOG, tenant_id, provider)
+                    return None
                 logger.warning(
                     "credential_models_version_conflict tenant_id=%s current_version=%s",
                     tenant_id,
@@ -925,57 +1040,87 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         # a live route from the later register would hand the tenant a working
         # route to a credential they already revoked. ON CONFLICT still covers
         # the ordinary re-delivery case, so the write stays idempotent.
-        rows = await self.db_for(
-            self._table_routing_overlay, operation="write"
-        ).execute(
-            f"""
-            WITH route AS (
-            INSERT INTO {self._table_routing_overlay} (
-              tenant_id, task_type, backend_id, provider, endpoint_url, model_name,
-              secret_ref, timeout_ms, max_tokens, created_at, updated_at, models, version
+        # OMN-26992: the subqueries of ON CONFLICT ... WHERE read the statement's
+        # own snapshot, so a newer save that lands while this statement waits for
+        # the row is not seen there. The row's version is: when it is no longer
+        # the one this snapshot saw, nothing is written and a new statement looks
+        # again. A newer save stores its key before its route, so it is either
+        # seen here or writes its route afterwards.
+        writes = self._contract["credential_writes"]["deployed_projection"]
+        for _ in range(writes["route_write_attempts"]):
+            rows = await self.db_for(
+                self._table_routing_overlay, operation="write"
+            ).execute(
+                f"""
+                WITH verdict AS (
+                SELECT {superseded} AS superseded,
+                  EXISTS (SELECT 1 FROM {self._table_credentials}
+                    WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL) AS revoked,
+                  (SELECT version FROM {self._table_routing_overlay}
+                    WHERE tenant_id = $1::TEXT AND task_type = $2::TEXT) AS seen_version
+                ), route AS (
+                INSERT INTO {self._table_routing_overlay} (
+                  tenant_id, task_type, backend_id, provider, endpoint_url, model_name,
+                  secret_ref, timeout_ms, max_tokens, created_at, updated_at, models, version
+                )
+                SELECT
+                  $1::TEXT, $2::TEXT, $3::TEXT, $4::TEXT, $5::TEXT, $6::TEXT,
+                  $7::TEXT, $8::INTEGER, $9::INTEGER, NOW(), NOW(), $10::JSONB, 1
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM {self._table_credentials}
+                   WHERE api_key_ref = $7::TEXT
+                     AND revoked_at IS NOT NULL
+                )
+                  AND NOT (SELECT superseded FROM verdict)
+                ON CONFLICT (tenant_id, task_type) DO UPDATE SET
+                  backend_id = EXCLUDED.backend_id,
+                  provider = EXCLUDED.provider,
+                  endpoint_url = EXCLUDED.endpoint_url,
+                  model_name = EXCLUDED.model_name,
+                  secret_ref = EXCLUDED.secret_ref,
+                  timeout_ms = EXCLUDED.timeout_ms,
+                  max_tokens = EXCLUDED.max_tokens,
+                  models = EXCLUDED.models,
+                  version = {self._table_routing_overlay}.version + 1,
+                  updated_at = NOW()
+                WHERE NOT EXISTS (SELECT 1 FROM {self._table_credentials}
+                    WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL)
+                  AND {self._table_routing_overlay}.version IS NOT DISTINCT FROM
+                    (SELECT seen_version FROM verdict)
+                RETURNING {_OVERLAY_STATE_COLUMNS}
+                )
+                {
+                    chosen_models(
+                        "EXISTS (SELECT 1 FROM route) OR (SELECT superseded FROM verdict)"
+                    )
+                }, verdict.superseded,
+                  (route.id IS NULL AND NOT verdict.superseded) AS overtaken
+                FROM verdict LEFT JOIN route ON TRUE
+                WHERE route.id IS NOT NULL OR NOT verdict.revoked
+                """,
+                tenant_id,
+                BYOK_ALL_TASK_TYPES,
+                backend.backend_id,
+                backend.provider,
+                backend.endpoint_url,
+                model,
+                api_key_ref,
+                backend.timeout_ms,
+                backend.max_tokens,
+                json.dumps(models or []),
+                # OMN-15919: bind app.tenant_id to the tenant this statement
+                # actually names. The adapter previously derived the GUC on its
+                # own from resolve_read_tenant(None) -- a second resolver that
+                # has never seen this row -- so the RLS policy compared a value
+                # this writer chose against one it did not.
+                tenant=str(tenant_id),
             )
-            SELECT
-              $1::TEXT, $2::TEXT, $3::TEXT, $4::TEXT, $5::TEXT, $6::TEXT,
-              $7::TEXT, $8::INTEGER, $9::INTEGER, NOW(), NOW(), $10::JSONB, 1
-            WHERE NOT EXISTS (
-              SELECT 1 FROM {self._table_credentials}
-               WHERE api_key_ref = $7::TEXT
-                 AND revoked_at IS NOT NULL
+            if not rows or not rows[0].get("overtaken"):
+                break
+        else:
+            raise RuntimeError(
+                "the delegation route changed during every attempt to write it"
             )
-            ON CONFLICT (tenant_id, task_type) DO UPDATE SET
-              backend_id = EXCLUDED.backend_id,
-              provider = EXCLUDED.provider,
-              endpoint_url = EXCLUDED.endpoint_url,
-              model_name = EXCLUDED.model_name,
-              secret_ref = EXCLUDED.secret_ref,
-              timeout_ms = EXCLUDED.timeout_ms,
-              max_tokens = EXCLUDED.max_tokens,
-              models = EXCLUDED.models,
-              version = {self._table_routing_overlay}.version + 1,
-              updated_at = NOW()
-            WHERE NOT EXISTS (SELECT 1 FROM {self._table_credentials}
-                WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL)
-            RETURNING {_OVERLAY_STATE_COLUMNS}
-            )
-            {chosen_models}
-            """,
-            tenant_id,
-            BYOK_ALL_TASK_TYPES,
-            backend.backend_id,
-            backend.provider,
-            backend.endpoint_url,
-            model,
-            api_key_ref,
-            backend.timeout_ms,
-            backend.max_tokens,
-            json.dumps(models or []),
-            # OMN-15919: bind app.tenant_id to the tenant this statement
-            # actually names. The adapter previously derived the GUC on its
-            # own from resolve_read_tenant(None) -- a second resolver that
-            # has never seen this row -- so the RLS policy compared a value
-            # this writer chose against one it did not.
-            tenant=str(tenant_id),
-        )
         if not rows:
             logger.info(
                 "credential-registered for tenant_id=%s provider=%s minted no "
@@ -985,6 +1130,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 provider,
             )
             return None
+        if rows[0].get("superseded"):
+            logger.info(_SUPERSEDED_LOG, tenant_id, provider)
+            return dict(rows[0])
         logger.info(
             "BYOK delegation route minted for tenant_id=%s provider=%s "
             "backend_id=%s (task_type=%r) -- delegations for this tenant now "

@@ -21,8 +21,12 @@ description: >-
   The pressure mark reads the
   larger of the used bytes and the used file slots. A directory is removed whole, a symlink is removed itself and
   never its target. A package store is emptied, oldest version directory first, only past the pressure mark, over
-  its ceiling and with no live process of its tool running. Every host, path, window and ceiling is a row of the
-  node overlay, never of this node.
+  its ceiling and with no live process of its tool running. An entry the overlay's keep list holds, by a word of its
+  name or a path inside it, and an entry holding a git repository with uncommitted, untracked or unpushed work (or
+  one git cannot read) are never removed and are named apart with their reason. The pass also keeps a Git store
+  with registered linked worktrees, even when those worktrees are clean or outside the declared root. It checks
+  for registrations again before removal. Every host, path, window, ceiling and keep-list value is in the node overlay,
+  never in this node.
 input_model:
   name: ModelTempRetentionRequest
   module: omnimarket.nodes.node_temp_retention_effect.models.model_temp_retention_request
@@ -53,6 +57,10 @@ retention_bounds:
   temp_root_leaf_patterns: ["pytest-of-?*"]
   store_leaf_names:
     pnpm: .pnpm-store
+  # The most one git question about a repository may take; past it the repository counts as unreadable and is kept.
+  git_timeout_seconds: 30
+  # How many of the largest name classes a pass reports.
+  report_class_count: 10
 schedule:
   # The node's own timer, rendered as a systemd user unit the way the consumer-group guard node renders its own:
   # `python -m omnimarket.nodes.node_temp_retention_effect schedule <verb>`. A first pass at install, then every

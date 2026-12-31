@@ -18,7 +18,9 @@ from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import 
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
-    pending_command,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github as handler_module,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     is_command_pending,
@@ -373,7 +375,7 @@ async def test_effect_requires_its_current_state_io_dispatch(
         ),
         omnidash_analytics_db_url=SecretStr("postgresql://fixture.invalid/analytics"),
     )
-    monkeypatch.setattr(pending_command, "get_settings", lambda: settings)
+    monkeypatch.setattr(handler_module, "get_settings", lambda: settings)
     transport = FakeGithubLandingTransport(_policy_scenario(name))
     result = await HandlerPrLandingGithubEffect(
         transport,

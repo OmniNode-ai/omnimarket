@@ -65,6 +65,18 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "wait_for_lab_place"
+      handler:
+        name: "HandlerLabUnitWaitEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect"
+      input_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceRequest"
+      output_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceOutcome"
+    - operation: "admit_lab_work_unit"
+      handler:
+        name: "HandlerLabPlaceAdmissionEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect"
+      input_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalRequest"
+      output_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalResult"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
@@ -149,6 +161,13 @@ test_run:
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# Before a unit that runs pytest is started, the seconds the repository records for the test files its command names are
+# summed and divided by the parallel workers it asks for; a unit whose time limit cannot cover that is refused. A path or
+# repository with no record is not judged. A run that selects part of those files (-k, --splits, ...) is not judged, nor
+# is one under a -m expression the record was not measured with.
+recorded_time:
+  record_path: config/test_file_durations.json
+  recorded_marker_expressions: ["not kafka", ""]
 # A unit that reaches its time limit or its file-entry budget is told first (SIGTERM, so a lane guard stops its scope and
 # writes its end line), and every process of it still running after the grace is killed, before its folder is removed
 # (OMN-28657). The grace covers the guard's own scope stop (30 seconds).
@@ -182,3 +201,14 @@ metadata:
     - "OMN-20105"
     - "OMN-20101"
     - "OMN-16737"
+
+# OMN-28708: the one setting of the waiting of `onex lab-work run --wait-seconds`. The contract names it and holds no
+# value; an unread or absent record means no waiting.
+settings:
+  lab_unit_longest_wait_seconds:
+    overlay_id: lab_unit_wait_limits
+    model: omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitWaitSetting
+    unit: seconds
+    meaning: >-
+      The longest a lab unit's caller may wait for a place after a full-lab refusal. A caller's own number above it is
+      cut to it.

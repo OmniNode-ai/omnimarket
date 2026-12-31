@@ -89,7 +89,7 @@ handler_routing:
     - operation: "function_generation.read_earlier_run"
       message_category: "event"
       handler:
-        name: "HandlerFunctionGenerationOpenRunRead"
+        name: "HandlerFunctionGenerationEarlierRunRead"
         module: "omnimarket.nodes.node_function_generation_open_run_read_effect.handlers.handler_function_generation_open_run_read"
       event_model:
         name: "ModelGenerationEarlierRunDue"

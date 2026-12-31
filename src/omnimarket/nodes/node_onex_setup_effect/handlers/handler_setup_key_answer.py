@@ -30,11 +30,18 @@ _LOST: Final = (
     "the gateway did not answer, so the key may or may not be saved. Look at Provider "
     "API Keys on the web before you run this again."
 )
+#: The cloud stores a key first and records it after that. It answers 503 when either
+#: step fails, in the same words, so its words do not say whether the key is stored.
+_UNFINISHED: Final = (
+    "the gateway could not finish saving the key, so it may or may not be saved. Look "
+    "at Provider API Keys on the web before you run this again."
+)
 
 
 class HandlerSetupKeyAnswer:
     """The stored key's view, which holds no key, or a refusal in the server's words. An
-    answer that was lost after the key went out is neither: the key may be stored."""
+    answer that was lost after the key went out is neither, and so is a 503: the key may
+    be stored."""
 
     def handle(
         self, answer: httpx.Response | httpx.HTTPError, origin: str, value: str
@@ -53,6 +60,8 @@ class HandlerSetupKeyAnswer:
             if answer.status_code == 201 and isinstance(view, dict):
                 return view
             raise GatewayKeyRegistrationError(_LOST)
+        if answer.status_code == 503:
+            raise GatewayKeyRegistrationError(_UNFINISHED)
         reason = _reason(answer).replace(value, "[key]")
         if not reason:
             if answer.status_code in _BROKE_OFF:

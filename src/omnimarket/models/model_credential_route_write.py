@@ -21,3 +21,5 @@ class ModelCredentialRouteWrite:
     postgres_read: str
     sqlite_models_write: str | None = None
     postgres_models_write: str | None = None
+    # False when the second statement may match no row (OMN-28770).
+    require_models_target: bool = True

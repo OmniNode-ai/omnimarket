@@ -64,7 +64,6 @@ out.
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Final, Literal
@@ -74,11 +73,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from omnimarket.handlers.network_bindings import network_host
+from omnimarket.nodes.node_inference_credentials.container.container_public_address import (
+    PUBLIC_ADDRESS,
+)
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
 )
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG, HOUSE_TENANT_UUID
+from omnimarket.protocols.protocol_public_address import SERVER_ADDRESS_REFUSED_MESSAGE
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 # The customer-facing error code. A stable, machine-readable contract: gateway
@@ -155,6 +157,9 @@ class EnumDelegationSurface(StrEnum):
     CUSTOMER_LOCAL = "customer_local"
 
 
+is_non_public_host = PUBLIC_ADDRESS.is_non_public_host
+
+
 class EnumCustomerKeyRefusalReason(StrEnum):
     """Why a customer's delegation terminated in a refusal."""
 
@@ -170,6 +175,9 @@ class EnumCustomerKeyRefusalReason(StrEnum):
     # inference and a customer's own credential does not make our GPU theirs.
     # Not actionable by the customer: a routing/overlay misconfiguration.
     LAB_BACKEND_ON_CUSTOMER_PATH = "lab_backend_on_customer_path"
+    # OMN-28737: the customer's own server has an address that is not public.
+    # Actionable: use the server from onex.
+    ADDRESS_NOT_PUBLIC = "address_not_public"
     # OMN-25506: the customer's registered key was accepted at register time but
     # the provider refused it at run time (HTTP 401 or 403). Actionable: replace
     # the key. Never escalated to another tier or a house key.
@@ -197,6 +205,9 @@ _BOUNDARY_REASON_PHRASES: Final[Mapping[EnumCustomerKeyRefusalReason, str]] = {
     EnumCustomerKeyRefusalReason.PROVIDER_KEY_REJECTED: (
         "the provider refused the key registered for this tenant"
     ),
+    EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC: (
+        "the address of the server is not public"
+    ),
 }
 
 
@@ -221,6 +232,7 @@ _REASON_REMEDIATION: Final[Mapping[EnumCustomerKeyRefusalReason, str]] = {
         "tenant. Registering the same key again does not clear this; replace "
         "it with a valid provider key and retry."
     ),
+    EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC: SERVER_ADDRESS_REFUSED_MESSAGE,
 }
 
 
@@ -535,34 +547,6 @@ def lab_backend_hosts(backends: Mapping[str, object]) -> frozenset[str]:
     return frozenset(host for host in hosts if host is not None)
 
 
-def is_non_public_host(host: str) -> bool:
-    """Whether ``host`` names something inside OmniNode's network, not the internet.
-
-    An IP literal is non-public when it is private, loopback, link-local,
-    unspecified or otherwise reserved. A name is non-public when it is
-    ``localhost``, ends in a cluster/LAN suffix, or is a single label (an
-    in-cluster service name). A public DNS name that RESOLVES to a private
-    address is not detected here: this is a check on what the row says, not a
-    resolver, and the derived lab-host set above still catches every lab host
-    the contract names.
-    """
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return (
-            host == network_host("loopback.name")
-            or host.endswith((".localhost", ".local", ".internal", ".lan", ".svc"))
-            or "." not in host
-        )
-    return (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_unspecified
-        or address.is_reserved
-    )
-
-
 def routing_surface_for_runtime(
     *, tenant_id: str | None, runtime_tenant_id: str | None
 ) -> EnumDelegationSurface:
@@ -663,8 +647,10 @@ def enforce_customer_key_terminus(
     whose endpoint host is a lab host (:func:`lab_backend_hosts`) or a
     non-public address (:func:`is_non_public_host`) is refused, whatever
     credential it carries. A customer's own credential does not make our GPU
-    theirs. Omitted (``None``) the check is skipped, which is the state of
-    every caller that predates it. The CUSTOMER_LOCAL surface is exempt: on the
+    theirs. A server the customer named that is no lab host is refused for its
+    address (``ADDRESS_NOT_PUBLIC``, OMN-28737), not as our hardware. Omitted
+    (``None``) the check is skipped, which is the state of every caller that
+    predates it. The CUSTOMER_LOCAL surface is exempt: on the
     customer's own machine a local endpoint is the customer's own hardware.
 
     Raises:
@@ -698,12 +684,15 @@ def enforce_customer_key_terminus(
 
     if surface is EnumDelegationSurface.CLOUD:
         host = _endpoint_host(endpoint_url)
-        if host is not None and (
-            host in {h.strip().lower() for h in lab_hosts} or is_non_public_host(host)
-        ):
+        on_lab = host in {h.strip().lower() for h in lab_hosts}
+        if host is not None and (on_lab or is_non_public_host(host)):
             raise CustomerKeyRefusedError(
                 ModelCustomerKeyRefusal(
-                    reason=EnumCustomerKeyRefusalReason.LAB_BACKEND_ON_CUSTOMER_PATH,
+                    reason=(
+                        EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC
+                        if customer_declared_backend and not on_lab
+                        else EnumCustomerKeyRefusalReason.LAB_BACKEND_ON_CUSTOMER_PATH
+                    ),
                     tenant_id=normalized_tenant,
                     task_type=task_type,
                     surface=surface,

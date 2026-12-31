@@ -44,6 +44,7 @@ _OPERATIONS = {
     "failed_jobs",
     "db_standby",
     "k3s_datastore",
+    "dlq_depth",
     "node_unreachable",
     "rollout_no_room",
     "deployment_not_ready",

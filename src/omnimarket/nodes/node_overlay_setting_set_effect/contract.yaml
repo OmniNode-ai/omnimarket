@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28609: the lander's one-target window. No record means the lander writes as it does without the setting.
+  - overlay_id: landing_window
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.pr_landing_window.model_pr_landing_window_setting:ModelPrLandingWindowSetting"
+    first_document: {}
+    whole_document: true
   # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
   # the store; the watch ends its run failed without it.
   - overlay_id: capture_expected_hosts
@@ -139,6 +147,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28101: the pinned cutover instance of the landing snapshot pass asks the store under its own name; a record
+  # replaces its overlay file whole, so it is set whole.
+  - overlay_id: node_pr_landing_snapshot_effect_cutover
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_overlay:ModelSnapshotOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
   - overlay_id: node_delegated_test_loop_orchestrator
     loader_asserted: false
@@ -153,6 +170,13 @@ settable_settings:
     key: write_goal_binding
     path: write_goal_binding
     document_model: "omnimarket.models.overlay_documents.model_pr_landing_goal_binding_overlay:ModelPrLandingGoalBindingOverlay"
+    first_document: {}
+  # OMN-28708: the longest a lab unit's caller may wait for a place; the store holds the only value.
+  - overlay_id: lab_unit_wait_limits
+    loader_asserted: false
+    key: lab_unit_longest_wait_seconds
+    path: lab_unit_longest_wait_seconds
+    document_model: "omnimarket.models.model_lab_unit_wait_setting:ModelLabUnitWaitSetting"
     first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
@@ -1764,6 +1788,11 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.system_volume_gib
     path: hosts/[name={name}]/system_volume_gib
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-25621: the minute of the hour, 0 to 59, at which a lab host's adopt-merged timer fires, one value per host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.adopt_merged_minute
+    path: hosts/[name={name}]/adopt_merged_minute
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.
