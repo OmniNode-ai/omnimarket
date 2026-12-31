@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.lane_closeout.model_lane_closeout_folder_outcome import (
+    ModelLaneCloseoutFolderOutcome,
+)
 from omnimarket.models.lane_closeout.model_lane_closeout_tree_outcome import (
     ModelLaneCloseoutTreeOutcome,
 )
@@ -25,6 +28,10 @@ class ModelLaneCloseoutRecord(BaseModel):
     closed_at: str
     ended_by: str  # the end marker's file name, or "orphan-age" / "orphan-lane-dir"
     trees: tuple[ModelLaneCloseoutTreeOutcome, ...] = Field(default=())
+    folders: tuple[ModelLaneCloseoutFolderOutcome, ...] = Field(
+        default=(),
+        description="Every folder of the lane beside its trees: what was read in it, where it was saved and why it stayed.",
+    )
     end_record: ModelLaneGuardEndRecord | None = None
     end_record_error: str = Field(
         default="",

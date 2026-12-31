@@ -63,6 +63,12 @@ def settings(tmp_path: Path) -> ModelLaneCloseoutSweepSettings:
         max_lanes_per_sweep=50,
         tick_budget_seconds=180,
         salvage_branch_prefix="salvage",
+        saved_dir=str(tmp_path / "saved"),
+        throwaway_names=(".venv", "__pycache__", "*.pyc"),
+        secret_names=(".env", "*.pem"),
+        secret_action="remove",
+        outbox_names=("ledger-outbox.rows",),
+        save_max_bytes=10_000_000,
     )
 
 
