@@ -6,6 +6,8 @@ A due row whose every named owner reads healthy now has only its next-check cell
 ``[checked HH:MMZ <what was read>]`` stamp replaced. An owner that cannot be read is never rolled and is printed UNREAD.
 A row whose lane ended or is silent, whose owner is NONE or whose named pull request is merged or closed becomes an
 unowned item. A row with no parseable date, or a closed marker (DONE or CLOSED) at the start of its next-check cell, prints NO-DATE.
+A row whose note says DONE and then names its evidence (OMN-28340: a pull request, a commit, a UTC stamp or a lane) is done,
+whatever its owner and next check read, and prints DONE. The checked stamp is the roll's own reading and is not evidence.
 """
 
 from __future__ import annotations
@@ -31,6 +33,14 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?")
 _PR_REF = re.compile(r"[A-Za-z0-9_.-]+#\d+")
 _CHECKED = re.compile(r"\s*\[checked [^\]]*\]")
 _CLOSED = re.compile(r"\b(?:DONE|CLOSED)\b", re.IGNORECASE)
+# Upper case only, at the start of the note or of a sentence: "not DONE" and "PARTLY DONE" are not the mark.
+_DONE_MARK = re.compile(r"(?:^|[.;]\s+)(?:\*\*)?DONE\b")
+_EVIDENCE = re.compile(
+    rf"{_PR_REF.pattern}"
+    r"|\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b"
+    r"|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z"
+    r"|\b[a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d{4}\b"
+)
 _OWNER_TOKEN = re.compile(r"[^\s(:,]+")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
@@ -47,6 +57,12 @@ def _parse_time(text: str) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+def _done_with_evidence(note: str) -> bool:
+    text = _CHECKED.sub("", note).strip()
+    mark = _DONE_MARK.search(text)
+    return mark is not None and _EVIDENCE.search(text, mark.end()) is not None
 
 
 _QUEUE_ENDED = frozenset({"refused", "released", "held"})
@@ -86,6 +102,7 @@ class HandlerOpenWorkRoll:
         unowned: list[ModelUnownedRow] = []
         unread: list[ModelUnreadRow] = []
         no_date: list[str] = []
+        done: list[str] = []
         in_open = False
         columns: dict[str, int] | None = None
         for number, line in enumerate(lines):
@@ -103,6 +120,10 @@ class HandlerOpenWorkRoll:
             if _SEPARATOR.match(stripped) or not columns:
                 continue
             ref = cells[0] if cells else ""
+            note_at = columns.get("note", len(cells))
+            if note_at < len(cells) and _done_with_evidence(cells[note_at]):
+                done.append(ref)
+                continue
             next_cell = cells[columns["next"]] if columns["next"] < len(cells) else ""
             due = _parse_time(next_cell)
             if not due or _CLOSED.search(next_cell):
@@ -137,14 +158,18 @@ class HandlerOpenWorkRoll:
         ]
         out_lines += [f"NO-DATE {ref}" for ref in no_date]
         out_lines += [f"UNREAD {u.row_ref}: {u.reason}" for u in unread]
+        out_lines += [f"DONE {ref}" for ref in done]
         printed = len(unowned) + len(no_date)
         count = f"rolled={len(rolled)} printed={printed} unread={len(unread)}"
+        if done:
+            count += f" done={len(done)}"
         return ModelOpenWorkRollResult(
             table_text="\n".join(lines),
             rolled=tuple(rolled),
             unowned=tuple(unowned),
             unread=tuple(unread),
             no_date=tuple(no_date),
+            done=tuple(done),
             lines=(*out_lines, count),
             count_line=count,
         )
@@ -158,7 +183,9 @@ class HandlerOpenWorkRoll:
                 found.setdefault("owner", index)
             elif "next" in lowered or "check" in lowered:
                 found.setdefault("next", index)
-        return found if len(found) == 2 else {}
+            elif "note" in lowered:
+                found.setdefault("note", index)
+        return found if {"owner", "next"} <= found.keys() else {}
 
     def _read_owners(
         self,

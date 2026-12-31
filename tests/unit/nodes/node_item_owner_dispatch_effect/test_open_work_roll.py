@@ -395,3 +395,95 @@ def test_open_work_roll_cli_two_ledgers_and_queue_file_unowned_reading(
     for name in ("live.md", "archive.md", "queue.json"):
         assert name in out[2]
     assert out[3] == "rolled=0 printed=2 unread=1"
+
+
+def _noted(
+    note: str,
+    *,
+    next_cell: str = REAL_DUE,
+    header: str = "Notes",
+    item: str = "the work",
+) -> ModelOpenWorkRollResult:
+    """One row of an ended lane: unowned unless its note closes it (OMN-28340)."""
+    table = (
+        f"## Open\n\n| Item | Owner | Next check | {header} |\n"
+        "| --- | --- | --- | --- |\n"
+        f"| {item} | lane-ended-0100 | {next_cell} | {note} |\n"
+    )
+    result = _run(table)
+    assert result.table_text == table or result.rolled
+    return result
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "DONE: omnimarket#9002 merged",
+        "DONE, merged as 82ad83db3",
+        "DONE, read at 2026-12-16T01:35Z",
+        "DONE, report of q-latevalue24400-1953",
+        "waited on the runner. DONE: omnimarket#9002 merged",
+        "waited on the runner; DONE: omnimarket#9002 merged",
+        "**DONE** omnimarket#9002 merged",
+    ],
+)
+def test_open_work_roll_done_note_with_evidence_counts_as_done(note: str) -> None:
+    result = _noted(note)
+    assert result.done == ("the work",)
+    assert result.unowned == ()
+    assert result.unread == ()
+    assert result.rolled == ()
+    assert "DONE the work" in result.lines
+    assert result.count_line == "rolled=0 printed=0 unread=0 done=1"
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "DONE",
+        "DONE, all good now",
+        "DONE, see 1234567",
+        "DONE, the fence was defaced",
+        "done: omnimarket#9002 merged",
+        "not DONE: omnimarket#9002 is open",
+        "PARTLY DONE: omnimarket#9002 merged",
+        "DONEISH omnimarket#9002",
+        "omnimarket#9002 merged. DONE",
+        "DONE [checked 01:00Z pull requests omnimarket#9002 open]",
+    ],
+)
+def test_open_work_roll_done_note_without_evidence_stays_open(note: str) -> None:
+    result = _noted(note)
+    assert result.done == ()
+    assert [u.row_ref for u in result.unowned] == ["the work"]
+    assert result.count_line == "rolled=0 printed=1 unread=0"
+
+
+@pytest.mark.parametrize("next_cell", ["2026-12-16T04:00Z", "when ready", "DONE"])
+def test_open_work_roll_done_note_holds_whatever_the_next_check(
+    next_cell: str,
+) -> None:
+    result = _noted("DONE: omnimarket#9002 merged", next_cell=next_cell)
+    assert result.done == ("the work",)
+    assert result.no_date == ()
+
+
+def test_open_work_roll_done_note_is_read_from_the_note_column_only() -> None:
+    mark = "DONE: omnimarket#9002 merged"
+    in_item = _noted("waiting", item=mark)
+    assert in_item.done == ()
+    assert [u.row_ref for u in in_item.unowned] == [mark]
+    other = _noted(mark, header="Detail")
+    assert other.done == ()
+    assert [u.row_ref for u in other.unowned] == ["the work"]
+    named = _noted(mark, header="State / note")
+    assert named.done == ("the work",)
+
+
+def test_open_work_roll_short_row_has_no_note() -> None:
+    table = (
+        "## Open\n\n| Item | Owner | Next check | Notes |\n| --- | --- | --- | --- |\n"
+        f"| the work | lane-ended-0100 | {REAL_DUE} |\n"
+    )
+    result = _run(table)
+    assert [u.row_ref for u in result.unowned] == ["the work"]

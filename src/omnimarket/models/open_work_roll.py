@@ -67,6 +67,8 @@ class ModelOpenWorkRollResult(_Frozen):
     unowned: tuple[ModelUnownedRow, ...]
     unread: tuple[ModelUnreadRow, ...]
     no_date: tuple[str, ...]
+    #: Rows whose note says DONE and names its evidence (OMN-28340).
+    done: tuple[str, ...] = ()
     lines: tuple[str, ...]
     count_line: str
 
