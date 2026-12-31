@@ -164,7 +164,7 @@ class ModelLabTestHarnessOverlay(BaseModel):
     schedule: ModelRuntimeTickScheduleConfig
     #: A reading older than this is NOT WORKING.
     max_age_seconds: int = Field(gt=0)
-    #: How long past a unit's own limit the caller waits for its receipt.
+    #: How long past a unit's own limit, and past the host's queue age limit, the caller waits for its receipt.
     receipt_slack_seconds: int = Field(ge=0, le=3600)
     #: Where the current reading is written for the floor to read.
     current_result_path: str = Field(min_length=1)

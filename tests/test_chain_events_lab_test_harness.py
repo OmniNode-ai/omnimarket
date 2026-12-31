@@ -46,6 +46,9 @@ from omnimarket.nodes.node_lab_test_harness_effect.handlers import (
     HandlerLabTestHarnessEffect,
     InMemoryLabTestHarnessStore,
 )
+from omnimarket.nodes.node_lab_test_harness_effect.handlers import (
+    handler_lab_test_harness_effect as harness_handler,
+)
 from omnimarket.nodes.node_lab_test_harness_effect.handlers.handler_lab_test_harness_effect import (
     FAILURE_GOLDEN,
     FAILURE_INFRA,
@@ -323,8 +326,9 @@ async def test_error_the_broken_input_made_good_emits_a_typed_failure_and_no_pla
 
 
 async def test_error_a_silent_lab_host_ends_the_run_chain_in_an_infrastructure_failure(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(harness_handler, "DEFAULT_MAX_COMMAND_AGE_SECONDS", 0)
     url_base, sha = make_origin(tmp_path)
     live = LiveLabBus(url_base, tmp_path / "work", serve=False)
     base = overlay(sha, tmp_path, receipt_slack_seconds=0)

@@ -44,6 +44,9 @@ from omnimarket.nodes.node_lab_test_harness_effect.handlers import (
     InMemoryLabTestHarnessStore,
     JsonFileLabTestHarnessStore,
 )
+from omnimarket.nodes.node_lab_test_harness_effect.handlers import (
+    handler_lab_test_harness_effect as harness_handler,
+)
 from omnimarket.validators.contract_topic_graph import GRAPH_PACKAGES, build_graph
 from tests.helpers.lab_test_harness_fakes import (
     T0,
@@ -272,9 +275,10 @@ async def test_error_the_golden_command_broken_turns_the_reading_red(
 
 
 async def test_error_a_silent_lab_host_is_an_infrastructure_error_not_a_pass(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Injected break: no host serves the command topic, so no receipt arrives."""
+    monkeypatch.setattr(harness_handler, "DEFAULT_MAX_COMMAND_AGE_SECONDS", 0)
     url_base, sha = make_origin(tmp_path)
     live = LiveLabBus(url_base, tmp_path / "work", serve=False)
     overlay = make_overlay(sha, tmp_path / "r.json", receipt_slack_seconds=0)
