@@ -80,7 +80,7 @@ in_process_handlers:
       class: HandlerRecordProvenBuild
     input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildRequest
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildResult
-    description: Record the running build as proven under the roll lock without applying anything.
+    description: Record the running build as proven under the roll lock without applying anything; the request can name holds with a reason and an end, and an ended hold refuses the record.
 
 input_model:
   name: ModelRuntimeTick
@@ -102,7 +102,7 @@ descriptor:
     - "after a passed check, kubectl set image on the work record writer alone, put back if it does not come up"
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
-    - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; applies nothing"
+    - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; the request can name holds with a reason and an end, and an ended hold refuses the record; applies nothing"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:
