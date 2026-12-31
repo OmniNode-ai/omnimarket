@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The lab dev build decision, its git and registry reads, and its shell answer (OMN-27641).
 
-A merge to omnimarket dev reaches the lab registry through a Kubernetes CronJob that runs these functions, builds the
-head they pick and pushes it under a tag the lab rollout node ranks. The CronJob itself is in the lab's infrastructure
-repository; what is pinned here is the part that decides.
+A Kubernetes CronJob polls the latest dev head, builds eligible inputs and pushes a tag the lab rollout node ranks.
 """
 
 from __future__ import annotations
@@ -17,7 +15,6 @@ import pytest
 
 from omnimarket.handlers.lab_dev_build_decision import (
     LabDevBuildError,
-    decide_lab_dev_build,
     extras_fingerprint,
     parse_extras,
 )
@@ -34,8 +31,13 @@ from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.lab_dev_build import (
     EnumDevBuildAction,
     ModelDevBuild,
+    ModelInfraBaseReading,
     ModelLabDevBuildDecisionRequest,
     ModelLabDevBuildDecisionResult,
+    ModelLabDevBuildDemand,
+)
+from omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision import (
+    HandlerLabDevBuildDecision,
 )
 
 pytestmark = pytest.mark.unit
@@ -173,15 +175,18 @@ def _decide(
     newest: ModelDevBuild | None = None,
     base: str = BASE,
     api_tags: tuple[str, ...] = (BASE,),
+    demand: ModelLabDevBuildDemand | None = None,
+    now: datetime = NOW,
 ) -> ModelLabDevBuildDecisionResult:
-    return decide_lab_dev_build(
+    return HandlerLabDevBuildDecision().handle(
         ModelLabDevBuildDecisionRequest(
             head=head,
             extras=extras,
             base_tag=base,
             newest_build=newest,
             api_tags=api_tags,
-            now=NOW,
+            now=now,
+            demand=demand,
         )
     )
 
@@ -198,7 +203,8 @@ def test_a_head_never_built_is_built_under_a_tag_the_lab_rollout_ranks() -> None
 
 def test_a_head_built_with_the_same_extras_and_base_is_skipped() -> None:
     newest = ModelDevBuild(tag=BUILT, head=HEAD, extras="-", base=BASE)
-    decision = _decide(newest=newest)
+    assert _decide(newest=newest).action is EnumDevBuildAction.WAIT
+    decision = _decide(newest=newest, now=NOW + timedelta(hours=4))
     assert decision.action is EnumDevBuildAction.SKIP
     assert decision.tag == BUILT
     assert "already built" in decision.reason
@@ -206,12 +212,16 @@ def test_a_head_built_with_the_same_extras_and_base_is_skipped() -> None:
 
 def test_a_new_dev_head_is_built_after_an_older_one() -> None:
     newest = ModelDevBuild(tag=BUILT, head=OLD_HEAD, extras="-", base=BASE)
-    assert _decide(newest=newest).action is EnumDevBuildAction.BUILD
+    assert _decide(newest=newest).action is EnumDevBuildAction.WAIT
+    due = NOW + timedelta(hours=3, minutes=30)
+    assert _decide(newest=newest, now=due).action is EnumDevBuildAction.BUILD
 
 
 def test_a_new_pinned_commit_rebuilds_the_same_head() -> None:
     newest = ModelDevBuild(tag=BUILT, head=HEAD, extras="-", base=BASE)
-    decision = _decide(newest=newest, extras=(EXTRA,))
+    assert _decide(newest=newest, extras=(EXTRA,)).action is EnumDevBuildAction.WAIT
+    demand = ModelLabDevBuildDemand(source="lab-update", head=HEAD)
+    decision = _decide(newest=newest, extras=(EXTRA,), demand=demand)
     assert decision.action is EnumDevBuildAction.BUILD
     assert decision.extras == (EXTRA,)
 
@@ -220,7 +230,8 @@ def test_an_ended_pin_rebuilds_the_same_head_without_the_commit() -> None:
     newest = ModelDevBuild(
         tag=BUILT, head=HEAD, extras=extras_fingerprint((EXTRA,)), base=BASE
     )
-    decision = _decide(newest=newest, extras=())
+    assert _decide(newest=newest, extras=()).action is EnumDevBuildAction.WAIT
+    decision = _decide(newest=newest, extras=(), now=NOW + timedelta(hours=4))
     assert decision.action is EnumDevBuildAction.BUILD
     assert decision.extras == ()
 
@@ -229,7 +240,9 @@ def test_a_newer_base_rebuilds_the_same_head() -> None:
     newest = ModelDevBuild(
         tag=BUILT, head=HEAD, extras="-", base="20261218T000000Z-0000000a"
     )
-    assert _decide(newest=newest).action is EnumDevBuildAction.BUILD
+    assert _decide(newest=newest).action is EnumDevBuildAction.WAIT
+    demand = ModelLabDevBuildDemand(source="runtime-image-change", head=HEAD)
+    assert _decide(newest=newest, demand=demand).action is EnumDevBuildAction.BUILD
 
 
 def test_a_base_without_an_onex_api_tag_holds_the_build() -> None:
@@ -263,11 +276,120 @@ def test_the_environment_file_holds_only_shell_safe_words() -> None:
 
 def test_a_skip_names_no_build() -> None:
     newest = ModelDevBuild(tag=BUILT, head=HEAD, extras="-", base=BASE)
-    assert render_env(_decide(newest=newest)).splitlines()[0] == "ACTION=skip"
+    decision = _decide(newest=newest, now=NOW + timedelta(hours=4))
+    assert render_env(decision).splitlines()[0] == "ACTION=skip"
 
 
 def test_a_clock_before_the_pin_end_is_not_the_decisions_business() -> None:
-    # now only names the tag's stamp; the pins were already filtered by parse_extras against the same clock
+    # The pins were already filtered by parse_extras against the same clock.
     assert _decide().tag.startswith(
         (NOW + timedelta(seconds=0)).strftime("%Y%m%dT%H%M%SZ")
     )
+
+
+def test_build_on_request_newer_base_does_not_hide_the_last_dev_build() -> None:
+    latest_base = "20261219T102500Z-22222222"
+    registry = FakeRegistry(
+        {BASE: {}, BUILT: _builder_labels(OLD_HEAD), latest_base: {}}
+    )
+    reading = read_registry(registry, "ns/runtime")
+    assert reading.base_tag == latest_base
+    assert reading.newest_build is not None
+    assert reading.newest_build.tag == BUILT
+    assert registry.reads == [latest_base, BUILT]
+    assert (
+        _decide(
+            newest=reading.newest_build, base=latest_base, api_tags=(latest_base,)
+        ).action
+        is EnumDevBuildAction.WAIT
+    )
+
+
+def test_build_on_request_six_unasked_builds_a_day_with_continuous_merges() -> None:
+    newest = ModelDevBuild(
+        tag="20261219T0630Z-bbbbbbbb", head=OLD_HEAD, extras="-", base=BASE
+    )
+    starts = []
+    for minute in range(0, 24 * 60, 10):
+        head = f"{minute:040x}"
+        tick = NOW + timedelta(minutes=minute)
+        decision = HandlerLabDevBuildDecision().handle(
+            ModelLabDevBuildDecisionRequest(
+                head=head,
+                extras=(),
+                base_tag=BASE,
+                newest_build=newest,
+                api_tags=(BASE,),
+                now=tick,
+            )
+        )
+        if decision.action is EnumDevBuildAction.BUILD:
+            starts.append(minute)
+            assert decision.head == head
+            assert build_time(decision.tag) == tick
+            newest = ModelDevBuild(tag=decision.tag, head=head, extras="-", base=BASE)
+        else:
+            assert decision.action is EnumDevBuildAction.WAIT
+            assert decision.tag == ""
+    assert starts == [0, 240, 480, 720, 960, 1200]
+
+
+def test_build_on_request_does_not_guess_the_age_of_an_invalid_tag() -> None:
+    newest = ModelDevBuild(
+        tag="20260230T103000Z-aaaaaaaa", head=OLD_HEAD, extras="-", base=BASE
+    )
+    with pytest.raises(LabDevBuildError, match="time"):
+        _decide(newest=newest)
+
+
+def test_build_on_request_uses_the_latest_build_even_with_multiple_bases() -> None:
+    registry = FakeRegistry(
+        {
+            BASE: {},
+            "20261219T090000Z-11111111": _builder_labels(HEAD),
+            BUILT: _builder_labels(OLD_HEAD),
+        }
+    )
+    reading = read_registry(registry, "ns/runtime")
+    assert reading.newest_build is not None
+    assert reading.newest_build.tag == BUILT
+    assert reading.base_tag == BASE
+    assert registry.reads == [BUILT, "20261219T090000Z-11111111", BASE]
+
+    older_base = "20261219T101000Z-11111111"
+    latest_base = "20261219T102000Z-22222222"
+    bases = FakeRegistry(
+        {older_base: {}, latest_base: {}, BUILT: _builder_labels(HEAD)}
+    )
+    assert read_registry(bases, "ns/runtime").base_tag == latest_base
+
+
+def test_build_on_request_clock_must_be_aware_and_a_future_build_waits() -> None:
+    newest = ModelDevBuild(tag=BUILT, head=OLD_HEAD, extras="-", base=BASE)
+    with pytest.raises(ValueError, match="now"):
+        _decide(newest=newest, now=NOW.replace(tzinfo=None))
+    future = newest.model_copy(update={"tag": "99991231T235959Z-bbbbbbbb"})
+    assert _decide(newest=future).action is EnumDevBuildAction.WAIT
+    assert (
+        _decide(newest=newest, now=NOW - timedelta(hours=1)).action
+        is EnumDevBuildAction.WAIT
+    )
+
+
+def test_build_on_request_does_not_bypass_the_infra_wait() -> None:
+    request = ModelLabDevBuildDecisionRequest(
+        head=HEAD,
+        extras=(),
+        base_tag=BASE,
+        newest_build=None,
+        api_tags=(BASE,),
+        now=NOW,
+        demand=ModelLabDevBuildDemand(source="runtime-image-change", head=HEAD),
+        infra=ModelInfraBaseReading(
+            head=OLD_HEAD, head_committed_at=NOW, base_tags=(), wait_seconds=600
+        ),
+    )
+    handler = HandlerLabDevBuildDecision()
+    assert handler.handle(request).action is EnumDevBuildAction.WAIT
+    after = request.model_copy(update={"now": NOW + timedelta(seconds=600)})
+    assert handler.handle(after).action is EnumDevBuildAction.BUILD

@@ -91,6 +91,12 @@ from omnimarket.models.model_inference_credential_create_request import (
 from omnimarket.models.model_inference_credential_response import (
     ModelInferenceCredentialResponse as ModelInferenceCredentialResponse,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_hosted_server_save import (
+    HOSTED_SERVER_SAVE,
+)
+from omnimarket.nodes.node_inference_credentials.handlers.handler_hosted_server_save import (
+    CredentialKeyRefusedError as CredentialKeyRefusedError,
+)
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     credential_expiry_warning as credential_expiry_warning,
 )
@@ -205,24 +211,6 @@ class CredentialPlanUndeterminedError(ValueError):
             f"could not decide which {provider} plan this key belongs to "
             f"({detail}). Submit it again naming one of: {', '.join(plans)}."
         )
-
-
-class CredentialKeyRefusedError(ValueError):
-    """The provider refused this key, or offers it none of the catalogue's models.
-
-    OMN-20157. Raised by :func:`register_inference_credential` BEFORE anything is
-    stored or published, when the provider's own list-models endpoint, asked
-    with the key, refuses it (``rejected``), refuses on the account's billing
-    (``billing``) or lists no model the catalogue prefers for that provider
-    (``no_match``). Carries the typed outcome and the customer-facing message,
-    which quotes the provider with credential shapes scrubbed; never the key. A
-    ``ValueError`` so the intake route treats it as the customer's input.
-    """
-
-    def __init__(self, provider: str, outcome: str, message: str) -> None:
-        self.provider = provider
-        self.outcome = outcome
-        super().__init__(message)
 
 
 class ModelInferenceCredentialRevokeResponse(BaseModel):
@@ -627,9 +615,7 @@ async def register_inference_credential(
         CredentialStoreWriteRejectedError: the store declined the write.
     """
     if request.base_url is not None and not allow_custom_endpoint:
-        raise ValueError(
-            "Custom URLs require explicit local endpoint registration; hosted intake cannot request private-network discovery"
-        )
+        HOSTED_SERVER_SAVE.handle(request.provider)
     plan, detected_model = await _resolve_registration_plan(request, plan_detector)
     model: str | None
     if request.models:

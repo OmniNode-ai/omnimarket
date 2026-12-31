@@ -380,12 +380,12 @@ def _resolve_bound_host(declared: str | None) -> str | None:
 @click.option(
     "--base-url",
     default=None,
-    help="Explicit custom server base URL; never inferred from another provider.",
+    help="Explicit custom server base URL; never inferred from another provider. Not for the cloud: refused when you are signed in.",
 )
 @click.option(
     "--connection-id",
     default=None,
-    help="Independent custom endpoint identity, paired with --base-url.",
+    help="Independent custom endpoint identity, paired with --base-url. Not for the cloud: refused when you are signed in.",
 )
 @click.option("--expected-version", type=click.IntRange(min=1), default=None)
 @click.option(
@@ -458,8 +458,9 @@ def register_tenant_key(
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
     check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
+    own = (base_url, connection_id)
     signed_in = _key_cloud(
-        provider, _signed_in_gateway, host, store_choice, expect_cloud, tenant
+        provider, _signed_in_gateway, host, store_choice, expect_cloud, tenant, own
     )
     if signed_in is None and tenant is None:
         raise click.ClickException(
@@ -468,7 +469,7 @@ def register_tenant_key(
     bound_host = _resolve_bound_host(host)
     if not (value := _read_value(f"llm.{provider}.api_key")):
         raise click.ClickException("no value was read from stdin; nothing was stored.")
-    if signed_in is not None:
+    if signed_in:
         with refusals_as_click_messages():
             click.echo(
                 register_signed_in(
@@ -482,8 +483,6 @@ def register_tenant_key(
                     expected_version=expected_version,
                     expires_at=expires_at,
                     workspace_id=workspace_id,
-                    base_url=base_url,
-                    connection_id=connection_id,
                 )
             )
         return

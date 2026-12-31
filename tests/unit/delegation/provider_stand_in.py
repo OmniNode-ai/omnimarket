@@ -134,6 +134,7 @@ def every_provider_is_here(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]
     here = StandIn()
     send = httpx.HTTPTransport.handle_request
     connect = socket.socket.connect
+    look_up = socket.getaddrinfo
 
     def to_the_stand_in(
         self: httpx.HTTPTransport, request: httpx.Request
@@ -142,6 +143,15 @@ def every_provider_is_here(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]
         request.url = httpx.URL(f"http://127.0.0.1:{here.server.server_port}/")
         return send(self, request)
 
+    def every_name_is_public(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        # OMN-28737: the cloud looks a customer's own server up before it calls it.
+        # No name is asked for outside this machine.
+        name = host.decode() if isinstance(host, bytes) else str(host or "")
+        if name in ("", "localhost") or ":" in name or name.replace(".", "").isdigit():
+            return look_up(host, port, *args, **kwargs)
+        found = ("93.184.216.34", port or 0)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", found)]
+
     def only_this_machine(self: socket.socket, address: Any) -> None:
         if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1"):
             raise AssertionError(f"the test tried to reach {address[0]}")
@@ -149,6 +159,7 @@ def every_provider_is_here(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", to_the_stand_in)
     monkeypatch.setattr(socket.socket, "connect", only_this_machine)
+    monkeypatch.setattr(socket, "getaddrinfo", every_name_is_public)
     monkeypatch.delenv("DELEGATION_RUNTIME_PROFILE", raising=False)
     try:
         yield here

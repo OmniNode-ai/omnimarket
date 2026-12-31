@@ -299,3 +299,42 @@ def test_declared_layout_is_refused_when_a_place_has_too_few_parts(path: str) ->
     assert [(item.reason, item.parameter) for item in result.refusals] == [
         ("path is not a normalized relative POSIX path", path)
     ]
+
+
+# The class or function that registers the handler is one ASCII Python identifier after one colon.
+_REFUSED_REFERENCES = {
+    "empty": "",
+    "no colon": "omnimarket.lamp",
+    "no module": ":register_lamp",
+    "no name": "omnimarket.lamp:",
+    "two colons": "omnimarket.lamp:PluginLamp:register_lamp",
+    "a doubled colon": "omnimarket.lamp::register_lamp",
+    "a dotted name": "omnimarket.lamp:PluginLamp.register",
+    "a space inside": "omnimarket.lamp:register lamp",
+    "a space before": "omnimarket.lamp: register_lamp",
+    "a space after": "omnimarket.lamp:register_lamp ",
+    "a call": "omnimarket.lamp:register_lamp()",
+    "a path": "src/omnimarket/lamp.py:register_lamp",
+    "a path after the colon": "omnimarket.lamp:lamp/register",
+    "a digit first": "omnimarket.lamp:1register",
+    "a capital in the module": "omnimarket.Lamp:register_lamp",
+    "the keyword lambda": "omnimarket.lamp:lambda",
+    "the keyword class": "omnimarket.lamp:class",
+    "the keyword None": "omnimarket.lamp:None",
+    "a letter outside ASCII": "omnimarket.lamp:registr\u00e9",
+    "a trailing line break": "omnimarket.lamp:register_lamp\n",
+    "a trailing carriage return": "omnimarket.lamp:register_lamp\r",
+}
+
+
+@pytest.mark.parametrize("label", list(_REFUSED_REFERENCES))
+def test_declared_layout_is_refused_for_a_reference_that_names_nothing(
+    label: str,
+) -> None:
+    request = kept_request()
+    request["adapter_reference"] = _REFUSED_REFERENCES[label]
+
+    with pytest.raises(ValidationError) as raised:
+        lay_out(request)
+
+    assert [error["loc"] for error in raised.value.errors()] == [("adapter_reference",)]

@@ -43,6 +43,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     DelegatePinViolationError,
+    DiffReadError,
     LoopReceiptExistsError,
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
@@ -59,6 +60,7 @@ __all__ = [
     "RESPONSE_CONTRACT",
     "TOOL_SCHEMAS",
     "DelegatePinViolationError",
+    "DiffReadError",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
     "HandlerDelegateAnswer",

@@ -63,10 +63,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     # with neither reproduces the configuration. Empty defers to the installing shell, then to the last install.
     appender_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     host_table_path: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
-    # The psql invocation (command and connection arguments, no query) on the runtime host that opens the database the alarm
-    # reads hook events from. Host data, persisted in the alarm unit's install record; empty defers to the installing shell's
-    # ONEX_ALARM_HOOK_EVENTS_PSQL, then to the last install. A single line.
-    hook_events_psql: str = Field(default="", pattern=r"^[^\r\n]*$")
+    # The file that declares where the hook-events database runs; the alarm reads it at each tick. Host data, persisted in
+    # the alarm unit's install record; empty defers to the installing shell's ONEX_ALARM_HOOK_EVENTS_DATABASE_FILE.
+    hook_events_database_file: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # The name the ledger knows the installing host by, persisted in a unit that declares this input (the factory floor
     # publisher's join J5 step and its ledger reads name it). Empty defers to the installing shell's ONEX_LEDGER_HOST_NAME.
     ledger_host_name: str = Field(

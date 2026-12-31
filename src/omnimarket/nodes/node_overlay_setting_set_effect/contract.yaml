@@ -1789,6 +1789,11 @@ settable_settings:
     key: hosts.{name}.system_volume_gib
     path: hosts/[name={name}]/system_volume_gib
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-25621: the minute of the hour, 0 to 59, at which a lab host's adopt-merged timer fires, one value per host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.adopt_merged_minute
+    path: hosts/[name={name}]/adopt_merged_minute
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.
   - overlay_id: lab_hosts

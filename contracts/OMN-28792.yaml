@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28792
+title: "An allowed rollback decision is carried out by the deploy path, pinning prod to the target digest"
+summary: >-
+  node_prod_rollback_execute_effect is the acting half of OMN-28791. The gate returned a decision nothing consumed, so
+  the corridor still had the hand step under a second grant as its only way to roll production back. The executor takes
+  an allowed decision, pins production's runtime to its rollback_target_digest and reads the serving digest back,
+  reporting success only when it equals the target. It never re-decides: it reads allowed and rollback_target_digest
+  and nothing else, because re-deriving the verdict is how the two halves drift apart. It declares no command topic,
+  the same rule the gated sync node follows, since a production mutation is not something a bus message may request.
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28792-rollback-executed
+    statement: An allowed rollback decision is carried out against production and verified by readback.
+    acceptance:
+      - id: AC1
+        statement: "AC1: an allowed decision pins prod to its rollback_target_digest and the executor reads back that prod is serving exactly that digest"
+      - id: AC2
+        statement: "AC2: a decision with allowed false performs no cluster write at all, whatever its outcome"
+      - id: AC3
+        statement: "AC3: a decision whose rollback_target_digest is None performs no cluster write even if allowed is somehow true"
+      - id: AC4
+        statement: "AC4: the executor does not re-evaluate the gate's inputs, so a change to grant, health or pinning cannot flip its behaviour on a decision already made"
+      - id: AC5
+        statement: "AC5: a readback showing prod serving a digest other than the target fails the run loudly rather than reporting success"
+      - id: AC6
+        statement: "AC6: the chosen mechanism is recorded, with the Argo deploy-key blocker resolved or explicitly routed around"
+context:
+  ac_binding_provenance:
+    dod-omn28792-pins-and-reads-back:
+      - label: AC1
+        criterion_hash: d4a3a1283701fc240ed07d1c40e3e0565ef04f82399fe17cf05a5fa7979af784
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+    dod-omn28792-refusal-writes-nothing:
+      - label: AC2
+        criterion_hash: 2a913a489cba6dfac3243e717c98afb516f9c554265c49cfcc5538e585f6ae74
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+    dod-omn28792-no-target-writes-nothing:
+      - label: AC3
+        criterion_hash: 5c828fd68d2e9367399eb643c2605497889fb6bd5667e8079f0335f207221b95
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+    dod-omn28792-never-re-decides:
+      - label: AC4
+        criterion_hash: 67119f5cc728d8064420b4465c315306667e9af7f539bcac9bae7f6a8b389a0d
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+    dod-omn28792-readback-mismatch-fails-loudly:
+      - label: AC5
+        criterion_hash: 53009c086b217334ddc85b2fd24bdb9d6f673c2d771aef4f27500ed58b97a507
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+    dod-omn28792-mechanism-recorded:
+      - label: AC6
+        criterion_hash: e25ff01abe15abc91c7eeb7f400f552f25f3662b536cec0ce1b689742554cc85
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-31T01:20:00Z"
+evidence_requirements:
+  - kind: tests
+    description: Run the rollback executor node's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28792-pins-and-reads-back
+    description: An allowed decision pins the target and the executor verifies prod serves exactly it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k pins_prod_and_reads_the_target_back
+        cwd: .
+  - id: dod-omn28792-refusal-writes-nothing
+    description: Every refusing gate outcome results in no cluster write and no readback.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k performs_no_cluster_write
+        cwd: .
+  - id: dod-omn28792-no-target-writes-nothing
+    description: An allowed decision naming no target writes nothing and refuses by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k with_no_target_performs_no_cluster_write
+        cwd: .
+  - id: dod-omn28792-never-re-decides
+    description: The request carries none of the gate's inputs, and an allowed verdict with a target is acted on without a further check.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k 'cannot_carry_the_facts_the_gate_weighed or allowed_verdict_is_acted_on'"
+        cwd: .
+  - id: dod-omn28792-readback-mismatch-fails-loudly
+    description: A third digest and an unreadable readback are both failures, naming both digests.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k 'different_digest_fails_loudly or unreadable_readback'"
+        cwd: .
+  - id: dod-omn28792-mechanism-recorded
+    description: The node is registered and discoverable, and the mechanism is the Argo-fronted runtime pin named in the contract.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k defb_handler_returns_the_result_directly
+        cwd: .
+  - id: dod-omn28792-integration-proof
+    description: >-
+      Run the rollback executor node's tests at the pushed revision on a lab worker, so the executor is
+      exercised on a live surface and not only in this working tree. It binds no criterion. NOTE: AC1's
+      own falsifier asks for a cluster run recording the serving digest before and after a real rollback;
+      that is a production mutation and is NOT covered by this item, which runs the node's tests only.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28792 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .

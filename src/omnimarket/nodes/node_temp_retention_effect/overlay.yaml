@@ -17,6 +17,15 @@
 # store_ceilings: the most a package store may hold once its filesystem is past the pressure mark. The store holds a
 #   re-fetchable cache, 0.7 GiB on both hosts when measured on 2026-11-05; 2 GiB is 3 percent of the 64 GiB runs mount
 #   of the smaller host.
+# keep (OMN-28167): what no host's pass removes, whatever its age. name_words are substrings of an entry's own name;
+#   paths are fnmatch patterns of "/" separated components, and an entry that is or holds such a path is kept. Both are
+#   edited here, or in the settings store record of this node. They do not replace the git check: a folder whose repository
+#   holds uncommitted, untracked or unpushed work is kept without a line here.
+#   The delegation database and the spooled events are named by their declared locations: a bare file name or a
+#   bare `spool` also matched the fixtures of test run folders.
+keep:
+  name_words: [hidden, sealed, frozen, checks, limitsplit, sweepcheckswire, attachprep, attachcallers, attachsplit, triesread, hostlist, screen46, stage2, closepack, closerehearse, closedry, sizejobs, comparisons, incident, passrunner, runner]
+  paths: ['.onex_state/rsd-hidden-checks', '.onex_state/reports', '.omninode/frozen-checks', '.onex_studies', '.claude_scratch/reports', '.omninode/delegation/delegation*.sqlite*', 'onex-event-emit-effect-spool', 'onex/event-emit-effect-spool']
 hosts:
   - name: h051
     scheduler: systemd-user
@@ -38,6 +47,9 @@ hosts:
       - path: /var/tmp
         protected_name_patterns: ['onex-prepr', 'onex-lane-guard', 'systemd-private-.*']
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # Its parent is renewed by every run, so the /data/lab-run/runs/.tmp rule never reaches an old pytest-N folder inside it (OMN-28167).
+      - path: /data/lab-run/runs/.tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   - name: h053
@@ -56,20 +68,29 @@ hosts:
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # Its parent is renewed by every run, so the /data/lab-run/runs/.tmp rule never reaches an old pytest-N folder inside it (OMN-28167).
+      - path: /data/lab-run/runs/.tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
-  # h201 and h202 (OMN-26097): pytest temp only. Their /tmp is covered by the per-lane cache reaper (onex-tmp-reaper), and a whole-/tmp rule is a separate decision.
-  #   Read 2026-11-19T21:35Z: /tmp/pytest-of-jonah held 174 MiB on h201 and 427 MiB on h202; the point of the row is that a host holding pytest
-  #   temp has an age rule for it, so a lane that leaves 11 GB (h051) is bounded on every host.
+  # The two rows below (OMN-28167): /tmp itself ages out as on the two rows above, with the same names kept. They named only the pytest folder
+  #   (OMN-26097), so a run folder left directly in /tmp waited for the system's own default. The per-lane cache reaper
+  #   (onex-tmp-reaper) still runs beside this rule.
   - name: h201
     scheduler: systemd-user
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
+      - path: /tmp
+        protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
   - name: h202
     scheduler: systemd-user
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
+      - path: /tmp
+        protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
