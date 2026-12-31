@@ -15,6 +15,8 @@ description: >
   typed messages addressed to one recipient, optionally in one thread, bounded by a count and a since-time,
   oldest first. Both operations use the broker this node's contract overlay declares (event_bus, resolved
   by resolve_dialable_broker); a node with no declaration answers a typed broker_not_declared result.
+  Before either, every call asks the settings store whether agent messages are stopped: a stop is refused as
+  messaging_stopped and a store that gives no answer as stop_state_unknown, with nothing signed, queued or scanned.
 
 handler:
   module: omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message
@@ -113,6 +115,10 @@ message_contract:
     revoked_prefix: _revoked_
     policy_folder: /agent-message/policy
     accept_legacy_name: accept_legacy
+    # While policy_folder holds this row, send and read are refused (messaging_stopped). The row is read on every call and
+    # stops by being there, whatever its value; {"by": ..., "at": <ISO-8601>, "reason": ...} is repeated in the refusal.
+    # A store that gives no answer, or a host that declares none, is refused too (stop_state_unknown).
+    messaging_stopped_name: messaging_stopped
 
 # The runtime principal holds the grants a sender and a reader need on the topic. Per-host agent logins are declared by the
 # broker permission piece of the agent message bus, not here. The GROUP grant serves installed clients that still read

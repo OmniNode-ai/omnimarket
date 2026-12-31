@@ -20,7 +20,8 @@ to read a file, or ``-`` for stdin. The sender defaults to ``$ONEX_LANE``, then
 sets ``sent_at`` in UTC. The broker is the declared bus lane: ``--bus-lane dev`` (or
 ``$ONEX_AGENT_MESSAGE_BUS_LANE``) or ``--kafka-bootstrap``; ``--bus inmemory`` is the offline bus.
 Refusals: missing_recipient, missing_thread, empty_text, unknown_platform, unknown_kind,
-bad_since, bad_limit (exit 2); undeclared_broker, broker_refused, node_unavailable (exit 3).
+bad_since, bad_limit (exit 2); undeclared_broker, broker_refused, node_unavailable,
+messaging_stopped, stop_state_unknown (exit 3).
 
 MCP server: ``onex agent-message serve-mcp --bus-lane dev`` serves two tools over stdio,
 ``send_agent_message(to, thread, kind, platform, text)`` and

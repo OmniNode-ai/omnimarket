@@ -150,12 +150,18 @@ A refusal prints one line on stderr and exits non-zero with no stack trace:
 | Refusal | Exit |
 | -- | -- |
 | `missing_recipient`, `missing_thread`, `empty_text`, `unknown_platform`, `unknown_kind`, `bad_since`, `bad_limit`, `sender_mismatch`, `missing_target`, `unexpected_target`, `unknown_target`, `not_original_sender` | 2 |
-| `undeclared_broker`, `broker_refused`, `node_unavailable` | 3 |
+| `undeclared_broker`, `broker_refused`, `node_unavailable`, `messaging_stopped`, `stop_state_unknown` | 3 |
 
 `sender_mismatch` means the `--from` name is registered to a different broker login than the one
 sending; nothing is published. Any other refusal of the node (for example `unknown_sender` when this
 host holds no signing key for the sender and legacy messages are switched off) comes back as
 `broker_refused`.
+
+`messaging_stopped` means the settings store holds the row `messaging_stopped` in `/agent-message/policy`:
+every send and read is refused until the row is gone, and the refusal says who stopped messages and why
+when the row does. `stop_state_unknown` means this host could not read the store (it is down, it refused, or
+the host declares none), so nothing proves that messages are not stopped. A relay keeps its position through
+both and carries what waited after the start.
 
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
@@ -226,8 +232,8 @@ its message counts as `unverified` for every reader.
 
 Limits that hold today:
 
-- The dev settings store is reachable from one lab host only (h053). From any other host a send
-  cannot sign and a read shows `unknown_sender` for the senders it cannot look up.
+- The dev settings store is reachable from one lab host only. From any other host every send and read is
+  refused `stop_state_unknown`.
 - A sender registered for a test cannot yet be removed from the real store: the revoke is not merged
   and the store adapter can create a secret but not delete one. Use a test sender name that you
   expect to stay registered.

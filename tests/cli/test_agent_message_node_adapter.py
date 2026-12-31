@@ -67,7 +67,7 @@ def bus() -> FakeBus:
 @pytest.fixture
 def handler(bus: FakeBus, tmp_path: Path) -> HandlerAgentMessage:
     emitter = HandlerEventEmitEffect(publish_adapter=bus, spool_dir=tmp_path / "spool")
-    return HandlerAgentMessage(emitter=emitter, bus=bus)
+    return HandlerAgentMessage(emitter=emitter, bus=bus, registry=FakeAgentDirectory())
 
 
 def _message(**updates: object) -> ModelAgentMessage:
@@ -174,7 +174,9 @@ def test_a_message_only_spooled_is_a_broker_refusal(tmp_path: Path) -> None:
     emitter = HandlerEventEmitEffect(
         publish_adapter=DownBroker(), spool_dir=tmp_path / "spool"
     )
-    down = HandlerAgentMessage(emitter=emitter, bus=FakeBus())
+    down = HandlerAgentMessage(
+        emitter=emitter, bus=FakeBus(), registry=FakeAgentDirectory()
+    )
     with pytest.raises(AgentMessageRefusalError) as caught:
         _run_send(down, _message())
     assert caught.value.code is EnumClientRefusal.BROKER_REFUSED
@@ -189,7 +191,9 @@ def test_a_node_with_no_declared_broker_is_undeclared_broker(
                 "node_agent_message_effect declares no event_bus"
             )
 
-    undeclared = HandlerAgentMessage(emitter=Undeclared(), bus=FakeBus())
+    undeclared = HandlerAgentMessage(
+        emitter=Undeclared(), bus=FakeBus(), registry=FakeAgentDirectory()
+    )
     with pytest.raises(AgentMessageRefusalError) as caught:
         _run_send(undeclared, _message())
     assert caught.value.code is EnumClientRefusal.UNDECLARED_BROKER

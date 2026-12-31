@@ -55,6 +55,7 @@ sender_proof:
     revoked_prefix: _revoked_
     policy_folder: /agent-message/policy
     accept_legacy_name: accept_legacy
+    messaging_stopped_name: messaging_stopped  # the node's switch; the writer keeps recording during a stop
 
 golden_path:
   - "Consume a record of the agent message topic"

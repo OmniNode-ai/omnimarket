@@ -163,6 +163,8 @@ _REFUSAL_FOR_NODE_REFUSAL: dict[EnumNodeRefusal, EnumAgentMessageRefusal] = {
     EnumNodeRefusal.INVALID_MESSAGE: EnumAgentMessageRefusal.BROKER_REFUSED,
     EnumNodeRefusal.PUBLISH_FAILED: EnumAgentMessageRefusal.BROKER_REFUSED,
     EnumNodeRefusal.READ_FAILED: EnumAgentMessageRefusal.BROKER_REFUSED,
+    EnumNodeRefusal.MESSAGING_STOPPED: EnumAgentMessageRefusal.MESSAGING_STOPPED,
+    EnumNodeRefusal.STOP_STATE_UNKNOWN: EnumAgentMessageRefusal.STOP_STATE_UNKNOWN,
 }
 
 

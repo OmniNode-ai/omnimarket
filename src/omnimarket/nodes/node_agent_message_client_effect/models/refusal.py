@@ -23,9 +23,11 @@ class EnumAgentMessageRefusal(StrEnum):
     UNDECLARED_BROKER = "undeclared_broker"
     BROKER_REFUSED = "broker_refused"
     NODE_UNAVAILABLE = "node_unavailable"
+    MESSAGING_STOPPED = "messaging_stopped"
+    STOP_STATE_UNKNOWN = "stop_state_unknown"
 
 
-#: Process exit code per refusal: 2 for a request the caller must fix, 3 for a broker problem.
+#: Process exit code per refusal: 2 for a request the caller must fix, 3 for a broker problem or a stop.
 REFUSAL_EXIT_CODES: dict[EnumAgentMessageRefusal, int] = {
     EnumAgentMessageRefusal.MISSING_RECIPIENT: 2,
     EnumAgentMessageRefusal.MISSING_THREAD: 2,
@@ -42,6 +44,8 @@ REFUSAL_EXIT_CODES: dict[EnumAgentMessageRefusal, int] = {
     EnumAgentMessageRefusal.UNDECLARED_BROKER: 3,
     EnumAgentMessageRefusal.BROKER_REFUSED: 3,
     EnumAgentMessageRefusal.NODE_UNAVAILABLE: 3,
+    EnumAgentMessageRefusal.MESSAGING_STOPPED: 3,
+    EnumAgentMessageRefusal.STOP_STATE_UNKNOWN: 3,
 }
 
 

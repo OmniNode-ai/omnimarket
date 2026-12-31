@@ -11,9 +11,15 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.nodes.node_agent_message_client_effect.cli import agent_message_group
+from omnimarket.nodes.node_agent_message_effect.container import (
+    container_agent_message_effect as container,
+)
 from tests.cli.agent_message_fakes import FIXED_NOW, FakeAgentMessageNode, make_runtime
 from tests.nodes.node_architecture_discovery_orchestrator.broker_overlay_support import (
     install_broker_overlays,
+)
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
 )
 
 pytestmark = pytest.mark.unit
@@ -192,6 +198,8 @@ def test_a_node_with_no_declared_broker_is_a_typed_refusal(
     install_broker_overlays(
         tmp_path, monkeypatch, None, nodes=("node_agent_message_effect",)
     )
+    # A host with no settings store is refused before its broker is looked up, so this one has a store.
+    monkeypatch.setattr(container, "create_directory", FakeAgentDirectory)
     result = CliRunner().invoke(agent_message_group, [*_SEND, "--bus", "inmemory"])
     assert result.exit_code == 3, result.output
     assert "refused: undeclared_broker:" in result.output

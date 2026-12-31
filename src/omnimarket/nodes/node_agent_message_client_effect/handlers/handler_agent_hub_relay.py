@@ -5,7 +5,8 @@
 Room to topic: a room message after the saved cursor that mentions ``@<relay handle>`` and was not
 posted by the relay is sent to ``bus_to`` on ``thread`` as ``bus_sender``, the one registered relay
 sender. The room handle goes into the text as ``[agent-hub #<channel> @<handle> seq=<n>]``; the hub
-does not prove who a handle is, so the relay never sends as that handle.
+does not prove who a handle is, so the relay never sends as that handle. The bus id comes from the
+room message, so one sent again after a pass that ended early is the same message to every reader.
 
 Topic to room: a message addressed to ``bus_sender`` on ``thread`` from a sender on ``bus_peers`` is
 posted into the channel under the relay handle, prefixed ``[onex bus from=<sender> id=<id>]``. A
@@ -23,6 +24,7 @@ saved cursor ahead of that clock comes back to it, so a clock that is set back c
 from __future__ import annotations
 
 import errno
+import hashlib
 import re
 import time
 import urllib.error
@@ -293,7 +295,28 @@ class HandlerAgentHubRelay:
                     platform=cfg.platform,
                     text=room_to_bus_text(message),
                     sender=cfg.bus_sender,
+                    stable_id=self._bus_id(cfg, message),
                 )
             )
             sent.append(result.message.message_id)
         return cursor, sent
+
+    @staticmethod
+    def _bus_id(
+        cfg: ModelAgentHubRelayConfig, message: ModelAgentHubRoomMessage
+    ) -> str:
+        """One id for one room message to one lane and thread, so a pass that ends early may send it again.
+
+        The text is part of it: a hub whose store was replaced counts from 1 again.
+        """
+        parts = (
+            cfg.bus_to,
+            cfg.thread,
+            message.channel,
+            str(message.seq),
+            message.sender,
+            message.body,
+        )
+        return (
+            "agent-hub-relay:" + hashlib.sha256("\0".join(parts).encode()).hexdigest()
+        )

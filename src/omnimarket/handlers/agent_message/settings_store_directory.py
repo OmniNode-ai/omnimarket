@@ -20,12 +20,17 @@ from omnimarket.models.agent_message.model_agent_signing_key import (
 from omnimarket.models.agent_message.model_registered_agent_sender import (
     ModelRegisteredAgentSender,
 )
+from omnimarket.models.secret_store.model_secret_store_result import (
+    ModelSecretStoreResult,
+)
 
 
 class ProtocolAgentSettingStore(Protocol):
     """The store seam: one value by folder and name, in process."""
 
     async def read(self, folder: str, name: str) -> SecretStr | None: ...
+
+    async def resolve(self, folder: str, name: str) -> ModelSecretStoreResult: ...
 
 
 class SettingsStoreAgentDirectory:
@@ -34,7 +39,7 @@ class SettingsStoreAgentDirectory:
     def __init__(
         self, store: ProtocolAgentSettingStore, layout: dict[str, str]
     ) -> None:
-        self._store = store
+        self.store = store
         self._senders_folder = layout["senders_folder"]
         self._keys_folder = layout["keys_folder"]
         self._revoked_prefix = layout["revoked_prefix"]
@@ -44,14 +49,14 @@ class SettingsStoreAgentDirectory:
     async def _revoked(self, name: str) -> bool:
         """A tombstone row marks a revoked name; the store is create-only, so the sender row itself stays."""
         return (
-            await self._store.read(self._senders_folder, self._revoked_prefix + name)
+            await self.store.read(self._senders_folder, self._revoked_prefix + name)
             is not None
         )
 
     async def lookup(self, name: str) -> ModelRegisteredAgentSender | None:
         if await self._revoked(name):
             return None
-        raw = await self._store.read(self._senders_folder, name)
+        raw = await self.store.read(self._senders_folder, name)
         if raw is None:
             return None
         try:
@@ -62,7 +67,7 @@ class SettingsStoreAgentDirectory:
 
     async def accepts_legacy(self) -> bool:
         """True until the store row says otherwise: the legacy shape stays readable until the cutover."""
-        raw = await self._store.read(self._policy_folder, self._accept_legacy_name)
+        raw = await self.store.read(self._policy_folder, self._accept_legacy_name)
         if raw is None:
             return True
         return raw.get_secret_value().strip().lower() not in {"false", "0", "no"}
@@ -70,7 +75,7 @@ class SettingsStoreAgentDirectory:
     async def signing_key(self, name: str) -> ModelAgentSigningKey | None:
         if await self._revoked(name):
             return None
-        raw = await self._store.read(self._keys_folder, name)
+        raw = await self.store.read(self._keys_folder, name)
         if raw is None:
             return None
         try:
