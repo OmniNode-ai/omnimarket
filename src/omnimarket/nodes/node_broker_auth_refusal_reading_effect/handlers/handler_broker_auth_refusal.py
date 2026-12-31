@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -24,6 +25,11 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
+from omnimarket.nodes.node_broker_auth_refusal_reading_effect.adapters.broker_log import (
+    Runner,
+    SshBrokerLog,
+    run_process,
+)
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.models.model_broker_auth_refusal import (
     ModelBrokerAuthRefusalCommand,
     ModelBrokerAuthRefusalResult,
@@ -33,6 +39,8 @@ from omnimarket.nodes.node_broker_auth_refusal_reading_effect.models.model_broke
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.overlay import (
     ModelBrokerAuthRefusalOverlay,
+    ModelBrokerKubernetesLog,
+    ModelBrokerLogSource,
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.protocols import (
     BrokerLogError,
@@ -161,6 +169,63 @@ def summarize(
         ),
         sample=_clean(sample)[:sample_max_chars],
     )
+
+
+def _in_utc(line: str) -> str:
+    """The line with its leading stamp in UTC: ``kubectl logs --timestamps`` writes the node's own offset."""
+    stamp, _, rest = line.partition(" ")
+    try:
+        parsed = datetime.fromisoformat(stamp)
+    except ValueError:
+        return line
+    if parsed.tzinfo is None:
+        return line
+    return f"{parsed.astimezone(UTC):%Y-%m-%dT%H:%M:%S.%fZ} {rest}"
+
+
+class KubectlBrokerLog:
+    """The broker log port for a Kubernetes Deployment: ``kubectl logs``, keeping the lines that hold the needle."""
+
+    def __init__(
+        self,
+        broker: ModelBrokerKubernetesLog,
+        timeout_seconds: int,
+        run: Runner = run_process,
+    ) -> None:
+        self._broker = broker
+        self._timeout = timeout_seconds
+        self._run = run
+
+    def matching_lines(self, needle: str, window_seconds: int) -> tuple[str, ...]:
+        broker = self._broker
+        argv = [
+            *broker.kubectl_command,
+            "logs",
+            "-n",
+            broker.namespace,
+            f"deployment/{broker.deployment}",
+            f"--since={int(window_seconds)}s",
+            "--timestamps",
+        ]
+        try:
+            done = self._run(argv, None, self._timeout)
+        except subprocess.TimeoutExpired:
+            raise BrokerLogError("log-read-timeout") from None
+        except OSError as exc:
+            raise BrokerLogError(f"log-read-unstartable-{type(exc).__name__}") from None
+        if done.returncode:
+            raise BrokerLogError(f"log-read-exit-{done.returncode}")
+        text = done.stdout.decode("utf-8", errors="replace")
+        return tuple(_in_utc(line) for line in text.splitlines() if needle in line)
+
+
+def broker_log(
+    source: ModelBrokerLogSource, environ: Mapping[str, str]
+) -> KubectlBrokerLog | SshBrokerLog:
+    """The reader of the broker the overlay names."""
+    if source.kubernetes is None:
+        return SshBrokerLog(source, environ)
+    return KubectlBrokerLog(source.kubernetes, source.read_timeout_seconds)
 
 
 class HandlerBrokerAuthRefusal:
@@ -389,7 +454,9 @@ def answer_command(
 
 __all__ = [
     "HandlerBrokerAuthRefusal",
+    "KubectlBrokerLog",
     "answer_command",
+    "broker_log",
     "events_of",
     "load_topics",
     "split_control",

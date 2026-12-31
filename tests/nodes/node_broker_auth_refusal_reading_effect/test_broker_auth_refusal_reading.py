@@ -17,6 +17,8 @@ from omnimarket.nodes.node_broker_auth_refusal_reading_effect.adapters.broker_lo
     SshControlRuns,
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.handlers.handler_broker_auth_refusal import (
+    KubectlBrokerLog,
+    broker_log,
     summarize,
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.models.model_broker_auth_refusal import (
@@ -28,6 +30,9 @@ from omnimarket.nodes.node_broker_auth_refusal_reading_effect.overlay import (
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.protocols import (
     BrokerLogError,
+)
+from omnimarket.nodes.node_broker_auth_refusal_reading_effect.runtime_broker_auth_refusal import (
+    build_handler,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
@@ -217,6 +222,71 @@ def test_the_ssh_backend_refuses_an_unset_host_variable() -> None:
     log = SshBrokerLog(overlay().log_source, {}, _Runner(0))
     with pytest.raises(BrokerLogError, match="ssh-host-variable-unset"):
         log.matching_lines(NEEDLE, 600)
+
+
+def _kubernetes_config() -> dict[str, object]:
+    config = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    del config["log_source"]["compose_project"]
+    del config["log_source"]["service"]
+    config["log_source"]["kubernetes"] = {
+        "kubectl_command": ["example-kubectl"],
+        "namespace": "example-bus",
+        "deployment": "example-broker",
+    }
+    return config
+
+
+def test_the_kubernetes_backend_reads_the_deployment_log_in_utc() -> None:
+    offset_line = f"2026-11-09T09:57:32.919171949-05:00 WARN kafka - {NEEDLE} (Unexpected auth request 3)"
+    runner = _Runner(0, offset_line + "\n2026-11-09T09:57:33-05:00 INFO other\n")
+    source = ModelBrokerAuthRefusalOverlay.model_validate(
+        _kubernetes_config()
+    ).log_source
+    lines = KubectlBrokerLog(source.kubernetes, 30, runner).matching_lines(NEEDLE, 600)
+    assert lines == (
+        f"2026-11-09T14:57:32.919171Z WARN kafka - {NEEDLE} (Unexpected auth request 3)",
+    )
+    argv, _ = runner.calls[0]
+    assert argv == [
+        "example-kubectl",
+        "logs",
+        "-n",
+        "example-bus",
+        "deployment/example-broker",
+        "--since=600s",
+        "--timestamps",
+    ]
+
+
+def test_the_kubernetes_backend_names_a_failed_read() -> None:
+    source = ModelBrokerAuthRefusalOverlay.model_validate(
+        _kubernetes_config()
+    ).log_source
+    with pytest.raises(BrokerLogError, match="log-read-exit-1"):
+        KubectlBrokerLog(source.kubernetes, 30, _Runner(1)).matching_lines(NEEDLE, 600)
+
+
+@pytest.mark.parametrize("keep", ["both", "neither"])
+def test_the_log_source_names_exactly_one_broker_location(keep: str) -> None:
+    config = _kubernetes_config()
+    source = config["log_source"]
+    assert isinstance(source, dict)
+    if keep == "both":
+        source |= {"compose_project": "example-project", "service": "example-broker"}
+    else:
+        del source["kubernetes"]
+    with pytest.raises(ValidationError, match="exactly one"):
+        ModelBrokerAuthRefusalOverlay.model_validate(config)
+
+
+def test_the_cli_builds_the_reader_the_overlay_names() -> None:
+    handler, _ = build_handler(
+        ModelBrokerAuthRefusalOverlay.model_validate(_kubernetes_config()),
+        {"EXAMPLE_BROKER_SSH_HOST": "broker-host", "EXAMPLE_HOST_NAME": HOST},
+        write=False,
+    )
+    assert isinstance(handler._source, KubectlBrokerLog)
+    assert isinstance(broker_log(overlay().log_source, {}), SshBrokerLog)
 
 
 def test_host_constant_matches_the_row() -> None:

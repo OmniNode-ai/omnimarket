@@ -112,6 +112,13 @@ overlay:
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
   model: omnimarket.nodes.node_broker_auth_refusal_reading_effect.overlay.ModelBrokerAuthRefusalOverlay
 
+lab_proof_surface:
+  runs_by: command
+  reason: "A systemd user timer the node's schedule verb installs on a lab host runs it hourly; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host, and a probe of the dev broker that writes nothing"
+    host_classes: [lab]
+
 metadata:
   ticket: OMN-19044
   transport_type: inmemory
