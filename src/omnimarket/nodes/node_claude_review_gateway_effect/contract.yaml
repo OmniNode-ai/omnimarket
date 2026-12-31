@@ -17,7 +17,9 @@ description: >
   as bound to this host (tenant_inference_credentials.bound_host), its value
   resolved through the secret store, fill-first by key name. No key it can
   spend, an upstream rate limit, overload, server error or timeout answer 503
-  so the voter's overflow list moves the review on. A refused or credit-
+  so the voter's overflow list moves the review on. A request the provider's API
+  refuses (an HTTP 4xx other than a timeout or throttle) also answers 503, with
+  reason api_request_refused and one log line. A refused or credit-
   exhausted key is set aside until the overlay-declared interval expires, then
   retried once. Each refusal records its class and time, and each set-aside and
   retry publishes a key-reference-only bus event. The next key on the host serves. A dry run
@@ -120,6 +122,13 @@ event_bus:
 externally_consumed_topics:
   - onex.evt.omnimarket.review-gateway-key-set-aside.v1
   - onex.evt.omnimarket.review-gateway-key-retry.v1
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A host unit on a lab host runs onex models review-gateway, which serves the voter endpoint; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, a refusal driven through the real delegation call effect included"
+    host_classes: [lab]
 
 runtime_dispatch:
   external_trigger: true

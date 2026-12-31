@@ -101,9 +101,11 @@ class EnumReviewGatewayReason(StrEnum):
 
     A voter's transport renders the reply body after its own anchored error text, so
     a reader of the voter result can tell exhausted credit from any other upstream
-    failure by this field alone.
+    failure by this field alone, and a request the provider's API refused
+    (``api_request_refused``) from a provider that could not be reached.
     """
 
+    API_REQUEST_REFUSED = "api_request_refused"
     CREDIT_EXHAUSTED = "credit_exhausted"
     GATEWAY_UPSTREAM_FAILED = "gateway_upstream_failed"
 
