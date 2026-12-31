@@ -5,14 +5,29 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from uuid import uuid4
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
+from omnibase_core.models.delegation.wire import (
+    ModelDelegationRequest,
+    ModelRoutingIntent,
+)
+from omnibase_core.runtime.runtime_local import RuntimeLocal, load_workflow_contract
+from omnibase_infra.runtime.auto_wiring.discovery import (
+    discover_contracts_from_paths,
+)
+from omnibase_infra.runtime.auto_wiring.handler_wiring import PayloadTypeMatcher
 
+from omnimarket.models.delegation.model_claude_backend_first_request import (
+    ModelClaudeBackendFirstRequest,
+)
 from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
@@ -20,7 +35,11 @@ from omnimarket.models.delegation.model_endpoint_load_snapshot import (
 from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
     ModelClaudeApiCreditsOverlay,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+    handler_claude_backend_first as claude_first_module,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_claude_backend_first import (
+    HandlerClaudeBackendFirst,
     claude_backend_first,
     no_local_place_free,
 )
@@ -207,3 +226,86 @@ def test_claude_only_when_local_full_only_the_new_field_needs_never_send_words()
         ModelClaudeApiCreditsOverlay.model_validate(
             {"routes_when_local_full": {WHEN_FULL_CLASS: BACKEND}}
         )
+
+
+# --- the routing entry itself: the entry, never a top-level handler block ---
+
+CONTRACT_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_delegation_routing_reducer"
+    / "contract.yaml"
+)
+
+
+def test_routing_entry_direct_call_resolves_as_at_the_merge_base(
+    tmp_path: Path,
+) -> None:
+    """A direct call of the node resolves no handler, exactly as on dev.
+
+    The contract declares no terminal_event, no handler_routing.default_handler
+    and (after this change) no top-level handler block, so RuntimeLocal's own
+    resolver answers none and the run fails closed instead of running a class
+    the bus never dispatches.
+    """
+    runtime = RuntimeLocal(CONTRACT_PATH, state_root=tmp_path)
+    runtime._contract = load_workflow_contract(CONTRACT_PATH)
+    assert runtime._resolve_handler_spec() is None
+
+
+def test_routing_entry_wiring_offers_a_routing_intent_to_no_handler_but_routing_intent() -> (
+    None
+):
+    """The runtime's own wiring type-scopes each entry by its event_model."""
+    manifest = discover_contracts_from_paths([CONTRACT_PATH])
+    assert len(manifest.contracts) == 1
+    entries = manifest.contracts[0].handler_routing.handlers
+    by_operation = {entry.operation: entry for entry in entries}
+    assert set(by_operation) == {"delegation_routing", "claude_backend_first"}
+    matchers = {
+        operation: PayloadTypeMatcher(entry.event_model)
+        for operation, entry in by_operation.items()
+    }
+    intent = ModelRoutingIntent(
+        payload=ModelDelegationRequest(
+            prompt="Review this change.",
+            task_type="documentation",
+            correlation_id=str(uuid4()),
+            emitted_at=datetime.now(UTC),
+        )
+    )
+    record = ModelClaudeBackendFirstRequest(dispatch=_dispatch(WHEN_FULL_CLASS))
+    assert matchers["delegation_routing"](intent) is True
+    assert matchers["claude_backend_first"](intent) is False
+    assert matchers["claude_backend_first"](record) is True
+    assert matchers["delegation_routing"](record) is False
+
+
+def test_routing_entry_handler_answers_the_same_as_claude_backend_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = _snapshot(_load(waiting=0, running=2, house_places=2))
+    free = _snapshot(_load(waiting=0, running=1, house_places=2))
+    monkeypatch.setattr(
+        claude_first_module, "load_delegation_routing_overlay", lambda: OVERLAY
+    )
+    monkeypatch.setattr(
+        claude_first_module, "load_claude_api_credits", _when_full_credits
+    )
+    monkeypatch.setattr(claude_first_module, "read_spread_load_snapshot", lambda: full)
+    handler = HandlerClaudeBackendFirst(
+        container=cast("ModelONEXContainer", SimpleNamespace())
+    )
+    goes = ModelClaudeBackendFirstRequest(dispatch=_dispatch(WHEN_FULL_CLASS))
+    assert handler.handle(goes) == claude_backend_first(
+        _dispatch(WHEN_FULL_CLASS), OVERLAY, _when_full_credits, load=lambda: full
+    )
+    assert handler.handle(goes) == BACKEND
+    monkeypatch.setattr(claude_first_module, "read_spread_load_snapshot", lambda: free)
+    stays = ModelClaudeBackendFirstRequest(dispatch=_dispatch(WHEN_FULL_CLASS))
+    assert handler.handle(stays) == claude_backend_first(
+        _dispatch(WHEN_FULL_CLASS), OVERLAY, _when_full_credits, load=lambda: free
+    )
+    assert handler.handle(stays) is None

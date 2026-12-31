@@ -17,6 +17,9 @@ from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
+from omnimarket.models.delegation.model_claude_backend_first_request import (
+    ModelClaudeBackendFirstRequest,
+)
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
@@ -119,12 +122,15 @@ def claude_backend_first(
 
 
 class HandlerClaudeBackendFirst:
-    """The contract-named entry point of this module's one decision (OMN-27099).
+    """The handler_routing entry of this module's one decision (OMN-27099).
 
     The harness pin port of node_delegate_skill_orchestrator calls the module's
     functions directly. This class is the same decision for a caller that
     dispatches: it answers the Claude backend the request is sent to before its
-    ordinary route, or None when the ordinary route runs.
+    ordinary route, or None when the ordinary route runs. The contract's
+    ``claude_backend_first`` operation names it with its own typed event_model,
+    ModelClaudeBackendFirstRequest, so the runtime never offers it a
+    ModelRoutingIntent.
     """
 
     def __init__(self, container: ModelONEXContainer) -> None:
@@ -132,9 +138,12 @@ class HandlerClaudeBackendFirst:
         super().__init__()
         self._container = container
 
-    def handle(self, request: Mapping[str, Any]) -> str | None:
+    def handle(self, request: ModelClaudeBackendFirstRequest) -> str | None:
         return claude_backend_first(
-            request, load_delegation_routing_overlay(), load_claude_api_credits
+            request.dispatch,
+            load_delegation_routing_overlay(),
+            load_claude_api_credits,
+            load=read_spread_load_snapshot,
         )
 
 
