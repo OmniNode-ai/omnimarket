@@ -105,13 +105,13 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k with_no_target_performs_no_cluster_write
         cwd: .
   - id: dod-omn28792-never-re-decides
-    description: An allowed decision carrying an expired grant still rolls back; the executor does not re-evaluate.
+    description: The request carries none of the gate's inputs, and an allowed verdict with a target is acted on without a further check.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k expired_grant_on_an_allowed_decision_still_rolls_back
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_prod_rollback_execute_effect -q --no-cov -n 0 -p no:randomly -k 'cannot_carry_the_facts_the_gate_weighed or allowed_verdict_is_acted_on'"
         cwd: .
   - id: dod-omn28792-readback-mismatch-fails-loudly
     description: A third digest and an unreadable readback are both failures, naming both digests.
