@@ -262,7 +262,7 @@ def _server_refuses_the_long_lived(world: _World) -> None:
 
 
 def _others_can_read_it(world: _World) -> None:
-    os.chmod(world.store.credentials_path, 0o644)
+    os.chmod(world.store.credentials_path, 0o640)
 
 
 def _switch_to_nobody(world: _World) -> None:
