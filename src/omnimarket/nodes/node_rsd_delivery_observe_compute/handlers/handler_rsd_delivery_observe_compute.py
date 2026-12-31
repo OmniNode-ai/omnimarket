@@ -39,8 +39,9 @@ def decide_next_step(evidence: ModelEvidenceRecord) -> ModelNextStep:
             Identity first. Answer head_disagrees when the three head readings of the identity part do not
             name one revision, when a merged change names no merge revision, or when a change that is not
             merged names one. Answer source_unread with the reason when a head reading, the people claim,
-            the readings source, the proof reading or the history is stored not_read, and when any reading
-            of the record is marked stale. Answer source_unread with the reason when the ticket candidates
+            the readings source or the proof reading is stored not_read, and when any reading
+            of the record is marked stale. An unknown history is no reason here; the rule for an unknown
+            history below says where it counts. Answer source_unread with the reason when the ticket candidates
             of the title are not exactly one, when the owner claim holds more than one candidate or none,
             or when no writer lane is recorded.
 
@@ -105,6 +106,13 @@ def decide_next_step(evidence: ModelEvidenceRecord) -> ModelNextStep:
             7 A ready change, complete with the passed count equal to the total, green, read and
             proven at the same head: the step check_green
             with the observations reading_accepted and check_green.
+
+            The history is unknown when its source is stored not_read or its repair count is none, as
+            on a first request. Where rule 4 would give the step check_red for a proven test failure, or
+            rule 5 would give the exception reader_refused for a refused reading, and the history is
+            unknown, answer the exception source_unread instead, with no observations and a reason that
+            names the history, never a repair. An unknown history changes no other answer. An unknown
+            repair count is never zero.
 
             The owner of every answer of the kinds observations and exception is the one owner candidate
             of the claim, and on the merged path the recorded worker. Every answer is exactly one of the
