@@ -198,6 +198,8 @@ class EnumRepoWriteRefusal(StrEnum):
     LEASE_UNREADABLE = "lease_unreadable"
     CONTRACT_REQUIRED = "contract_required"
     LAB_PARITY_UNREADABLE = "lab_parity_unreadable"
+    CLOSES_WITH_OPEN_CRITERION = "closes_with_open_criterion"
+    PUBLIC_HOST_NAME = "public_host_name"
     NOT_FOUND = "not_found"
     THREAD_NOT_REPLIED = "thread_not_replied"
     LABEL_NOT_ALLOWED = "label_not_allowed"

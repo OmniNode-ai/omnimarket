@@ -11,9 +11,9 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 16, patch: 0}
+contract_version: {major: 1, minor: 17, patch: 0}
 node_type: EFFECT_GENERIC
-node_version: {major: 1, minor: 14, patch: 0}
+node_version: {major: 1, minor: 15, patch: 0}
 
 description: >
   EFFECT: the PR authoring writes a lane makes. One ModelRepoWriteRequest on
@@ -159,6 +159,11 @@ description: >
   that manifest requires for the changed files, appending the missing ones
   (OMN-18257). Any other repository costs the one read that finds no manifest.
   With no overlay or no lab_parity key nothing is read.
+  pr_create, and a pr_edit that writes a title or a body, hold what they publish to two rules (OMN-28116).
+  A body that closes a ticket is refused closes_with_open_criterion unless every unticked criterion
+  of that ticket is named in the delivers list of the change's contract, or when the ticket cannot be
+  read; a body that says Refs is not judged. In a repository that is not private, a title or body
+  naming a lab host is refused public_host_name. Nothing is written after either refusal.
   A pull request that a lane opens is a draft whatever the lane asked, and the
   answer notes it when the lane asked for a ready one; only a requester named in
   ready_right.automations (a release or version change) keeps the draft state it
@@ -383,6 +388,9 @@ secrets:
     required: false
   ONEXBOT_OCC_INSTALLATION_ID:
     description: "Optional writer installation id; absent means discover the App installation on the request's owner."
+    required: false
+  LINEAR_API_KEY:
+    description: "Ticket tracker key; read only to judge a body that closes a ticket."
     required: false
 
 overlay:

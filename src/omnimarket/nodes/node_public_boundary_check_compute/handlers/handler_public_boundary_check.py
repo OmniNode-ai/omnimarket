@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 
 from omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary import (
+    HOST_REGEX,
     ModelBoundaryRequest,
     ModelBoundaryResult,
 )
@@ -32,9 +33,6 @@ CITATION = (
 )
 
 _NODES_PREFIX = "src/omnimarket/nodes/"
-
-LAB_HOSTS = tuple("h" + digits for digits in ("051", "053", "201", "202", "101", "105"))
-HOST_REGEX = re.compile(r"\b(" + "|".join(LAB_HOSTS) + r")\b")
 
 _PRIVATE_REPOS = (
     "omninode" + "_infra",
