@@ -33,16 +33,26 @@ import hashlib
 import json
 import threading
 from collections.abc import Iterator
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from subprocess import CompletedProcess
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
+import httpx
 import pytest
-from omnibase_core.models.delegation.wire import ModelInferenceIntent
+from omnibase_core.models.delegation.wire import (
+    ModelDelegationRawResponse,
+    ModelInferenceIntent,
+)
 
 from omnimarket.delegation import response_contract_conformance_runner
+from omnimarket.delegation.deliverable_extraction import (
+    canonical_deliverable_contract_sha256,
+    resolve_task_class_deliverable_contract,
+)
+from omnimarket.delegation.output_only_acceptance import evaluate_output_only
 from omnimarket.delegation.response_contract_conformance_runner import (
     FAILURE_CLASSES,
     run_live_manifest,
@@ -63,6 +73,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     HandlerInferenceIntent,
 )
@@ -78,6 +89,7 @@ _MODEL = "Qwen3.8-27B"
 _LAB_ENDPOINT = "http://gpu-b.lab.invalid:8000/v1/chat/completions"
 _JSON_ANSWER = '{"category":"ruling","confidence":0.95}'
 _SOURCE_FIELD = "choices[0].message.content"
+_PROVIDER_UUID = "79e3d92b-0ecd-44b1-8219-95961974f58f"
 
 
 @pytest.fixture
@@ -123,19 +135,8 @@ def provider_boundary() -> Iterator[tuple[str, dict[str, Any], list[dict[str, An
         thread.join(timeout=5)
 
 
-@pytest.mark.unit
-@pytest.mark.usefixtures("stub_provider_quota_reader")
-@pytest.mark.parametrize(
-    "raw",
-    [f" \n{_JSON_ANSWER}\né ", "é" * 32768, "é" * 32769],
-    ids=["exact-whitespace", "at-utf8-bound", "over-utf8-bound"],
-)
-def test_provider_boundary_field_set_keeps_only_exact_message_content(
-    provider_boundary: tuple[str, dict[str, Any], list[dict[str, Any]]], raw: str
-) -> None:
-    endpoint, body, seen = provider_boundary
-    body["choices"][0]["message"]["content"] = raw
-    intent = ModelInferenceIntent(
+def _inference_intent(endpoint: str) -> ModelInferenceIntent:
+    return ModelInferenceIntent(
         base_url=endpoint,
         model=_MODEL,
         system_prompt="Return only JSON.",
@@ -148,6 +149,143 @@ def test_provider_boundary_field_set_keeps_only_exact_message_content(
         response_contract_output_shape="json",
         extra_headers={"X-Test-Field": "request-header-only"},
     )
+
+
+_ORIGIN_CASES = pytest.mark.parametrize(
+    ("fields", "response_id", "reported_model"),
+    [
+        ({"id": " answer-1 ", "model": " proxy-model "}, " answer-1 ", " proxy-model "),
+        ({"id": _PROVIDER_UUID}, _PROVIDER_UUID, None),
+        ({"model": "proxy-model"}, None, "proxy-model"),
+        ({}, None, None),
+        ({"id": "  ", "model": "proxy-model"}, None, "proxy-model"),
+        ({"id": "answer-3", "model": "\t"}, "answer-3", None),
+        ({"id": 42, "model": "proxy-model"}, None, "proxy-model"),
+        ({"id": "answer-4", "model": ["invalid"]}, "answer-4", None),
+    ],
+)
+
+
+def _in_memory_provider(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, object]
+) -> list[httpx.Request]:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(transport, "uses_lan_curl_transport", lambda *_a: False)
+    monkeypatch.setattr(
+        transport, "get_served_model_ids", lambda *_a, **_kw: frozenset({_MODEL})
+    )
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(respond))
+    )
+    return seen
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("stub_provider_quota_reader")
+@_ORIGIN_CASES
+def test_provider_origin_uses_only_response_fields_supported_by_core(
+    monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, object],
+    response_id: str | None,
+    reported_model: str | None,
+) -> None:
+    """Request, inventory and synthetic call IDs must never enter the carrier."""
+    raw = f" é\n{_JSON_ANSWER} "
+    seen = _in_memory_provider(
+        monkeypatch, {**fields, "choices": [{"message": {"content": raw}}]}
+    )
+    intent = _inference_intent("https://provider.invalid/v1/chat/completions")
+    result = HandlerInferenceIntent().handle(intent)
+    assert result.error_message == ""
+    assert [request.method for request in seen] == ["POST"]
+    assert result.model_used == (reported_model.strip() if reported_model else _MODEL)
+    assert result.llm_call_id.strip()
+    if response_id is not None:
+        assert result.llm_call_id == response_id
+    evidence = result.response_contract_evidence
+    assert evidence is not None
+    assert evidence.raw_response is not None
+    expected = _provider_carrier(raw, response_id, reported_model)
+    assert evidence.raw_response.model_dump(mode="json") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("stub_provider_quota_reader")
+@pytest.mark.parametrize(
+    ("protocol", "source"),
+    [
+        ("openai_chat", _SOURCE_FIELD),
+        ("anthropic_messages", "content[].text"),
+        ("anthropic_messages", "content[].input"),
+    ],
+)
+@_ORIGIN_CASES
+def test_local_provider_origin_uses_only_top_level_reply_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    protocol: Literal["openai_chat", "anthropic_messages"],
+    source: str,
+    fields: dict[str, object],
+    response_id: str | None,
+    reported_model: str | None,
+) -> None:
+    """Neither the model probe nor a nested tool ID identifies the original reply."""
+    raw = f"é</think>\n{_JSON_ANSWER}"
+    body = dict(fields)
+    if protocol == "anthropic_messages":
+        endpoint = "https://provider.invalid/v1/messages"
+        if source == "content[].input":
+            raw = _JSON_ANSWER
+            body["content"] = [
+                {"type": "tool_use", "id": "tool-call", "input": json.loads(raw)}
+            ]
+            body["stop_reason"] = "tool_use"
+        else:
+            body["content"] = [{"type": "text", "text": raw}]
+            body["stop_reason"] = "end_turn"
+    else:
+        endpoint = "https://provider.invalid/v1/chat/completions"
+        body["choices"] = [{"message": {"content": raw}, "finish_reason": "stop"}]
+    seen = _in_memory_provider(monkeypatch, body)
+    request = ModelLlmDelegationCallRequest(
+        request_id=str(uuid4()),
+        correlation_id=str(uuid4()),
+        causation_id=str(uuid4()),
+        model_id=_MODEL,
+        endpoint_ref=endpoint,
+        inference_protocol=protocol,
+        prompt="request-payload-only",
+        prompt_hash="",
+        timeout_seconds=30,
+        inline_reasoning_terminator="</think>",
+    )
+    result = HandlerLlmDelegationCall().call_endpoint(request, endpoint)
+    assert result.success, result.error_message
+    assert [request.method for request in seen] == ["POST"]
+    assert result.content == _JSON_ANSWER
+    assert result.raw_response is not None
+    expected = _provider_carrier(raw, response_id, reported_model)
+    expected["source_field"] = source
+    assert result.raw_response.model_dump(mode="json") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("stub_provider_quota_reader")
+@pytest.mark.parametrize(
+    "raw",
+    [f" \n{_JSON_ANSWER}\né ", "é" * 32768, "é" * 32769],
+    ids=["exact-whitespace", "at-utf8-bound", "over-utf8-bound"],
+)
+def test_provider_boundary_field_set_keeps_only_exact_message_content(
+    provider_boundary: tuple[str, dict[str, Any], list[dict[str, Any]]], raw: str
+) -> None:
+    endpoint, body, seen = provider_boundary
+    body["choices"][0]["message"]["content"] = raw
+    intent = _inference_intent(endpoint)
     result = HandlerInferenceIntent().handle(intent)
     assert result.error_message == ""
     assert len(seen) == 1
@@ -158,7 +296,7 @@ def test_provider_boundary_field_set_keeps_only_exact_message_content(
     assert evidence.conveyed
     carrier = evidence.raw_response
     assert carrier is not None, "provider boundary dropped the raw response"
-    expected = _carrier(raw)
+    expected = _provider_carrier(raw, body["id"], body["model"])
     if len(raw.encode("utf-8")) > 65536:
         expected["text"] = None
     assert carrier.model_dump(mode="json") == expected
@@ -190,7 +328,9 @@ def test_local_effect_field_set_captures_before_inline_reasoning_is_removed(
     assert len(seen) == 1
     assert result.content == _JSON_ANSWER
     assert result.raw_response is not None
-    assert result.raw_response.model_dump(mode="json") == _carrier(raw)
+    assert result.raw_response.model_dump(mode="json") == _provider_carrier(
+        raw, body["id"], body["model"]
+    )
 
 
 @pytest.mark.unit
@@ -247,6 +387,7 @@ async def test_local_terminal_retains_raw_bytes_before_json_extraction(
             response_contract=schema,
         )
     )
+    assert terminal is not None
     assert terminal.status == "completed"
     assert len(seen) == 1
     assert json.loads(terminal.response or "") == json.loads(_JSON_ANSWER)
@@ -256,13 +397,13 @@ async def test_local_terminal_retains_raw_bytes_before_json_extraction(
     evidence = round_trip.response_contract_evidence
     assert evidence is not None
     assert evidence.raw_response is not None, "local terminal dropped the raw response"
-    assert evidence.raw_response.model_dump(mode="json") == _carrier(raw)
-    verdict = response_contract_conformance_runner.evaluate_output_only(
+    assert evidence.raw_response.model_dump(mode="json") == _provider_carrier(
+        raw, body["id"], body["model"]
+    )
+    verdict = evaluate_output_only(
         raw_response=evidence.raw_response.text,
         caller_bytes=terminal.response or "",
-        contract=response_contract_conformance_runner.resolve_task_class_deliverable_contract(
-            "document", schema
-        ),
+        contract=resolve_task_class_deliverable_contract("document", schema),
     )
     assert verdict.evidence_basis == "raw_provider_bytes"
     assert verdict.accepted is (not trailing)
@@ -343,7 +484,9 @@ async def test_hosted_provider_terminal_and_live_grader_keep_the_same_raw_bytes(
     evidence = terminal.response_contract_evidence
     assert evidence is not None
     assert evidence.raw_response is not None
-    assert evidence.raw_response.model_dump(mode="json") == _carrier(raw)
+    assert evidence.raw_response.model_dump(mode="json") == _provider_carrier(
+        raw, body["id"], body["model"]
+    )
     wrapper_stdout = json.dumps(
         {"run_id": str(uuid4()), "result": terminal.model_dump(mode="json")}
     )
@@ -389,16 +532,25 @@ def _carrier(text: str) -> dict[str, object]:
     }
 
 
+def _provider_carrier(
+    text: str, response_id: str | None, reported_model: str | None
+) -> dict[str, object]:
+    """The older pinned Core accepts neither kwarg and emits neither field."""
+    expected = _carrier(text)
+    fields = ModelDelegationRawResponse.model_fields
+    if response_id is not None and "provider_response_id" in fields:
+        expected["provider_response_id"] = response_id
+    if reported_model is not None and "provider_reported_model" in fields:
+        expected["provider_reported_model"] = reported_model
+    return expected
+
+
 def _terminal(
     command: list[str], *, raw_response: dict[str, object] | None
 ) -> dict[str, Any]:
     task_type = command[command.index("--task-type") + 1]
     contract = json.loads(command[command.index("--response-contract") + 1])
-    resolved = (
-        response_contract_conformance_runner.resolve_task_class_deliverable_contract(
-            task_type, contract
-        )
-    )
+    resolved = resolve_task_class_deliverable_contract(task_type, contract)
     terminal = {
         "status": "completed",
         "correlation_id": str(uuid4()),
@@ -424,11 +576,7 @@ def _terminal(
             "conveyed": True,
             "validated": True,
             "output_shape": "json",
-            "contract_sha256": (
-                response_contract_conformance_runner.canonical_deliverable_contract_sha256(
-                    resolved
-                )
-            ),
+            "contract_sha256": canonical_deliverable_contract_sha256(resolved),
             "channel": "messages[0].content",
         },
         "budget_evidence": {
@@ -477,12 +625,15 @@ def _run_one(
         return CompletedProcess(args=command, returncode=0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(
-        response_contract_conformance_runner.subprocess, "run", completed
+        "omnimarket.delegation.response_contract_conformance_runner.subprocess.run",
+        completed,
     )
     receipt = run_live_manifest(
         _json_manifest(), timeout_seconds=30, locus="in-process"
     )
-    contract = receipt["contracts"][0]
+    contracts = receipt["contracts"]
+    assert isinstance(contracts, list)
+    contract = contracts[0]
     trials = contract["trials"]
     assert len(trials) == 1
     return contract, trials[0]
@@ -623,15 +774,13 @@ def _json_contract() -> Any:
     assert isinstance(contracts, list)
     entry = contracts[0]
     assert isinstance(entry, dict)
-    return response_contract_conformance_runner.resolve_task_class_deliverable_contract(
+    return resolve_task_class_deliverable_contract(
         entry["task_type"], entry["response_contract"]
     )
 
 
 @pytest.mark.unit
 def test_a_re_serialized_sole_json_value_is_not_extraction() -> None:
-    from omnimarket.delegation.output_only_acceptance import evaluate_output_only
-
     verdict = evaluate_output_only(
         raw_response=_LAB_RAW_PRETTY,
         caller_bytes=_LAB_CALLER_CANONICAL,
@@ -644,8 +793,6 @@ def test_a_re_serialized_sole_json_value_is_not_extraction() -> None:
 
 @pytest.mark.unit
 def test_a_re_serialized_json_value_followed_by_prose_is_still_refused() -> None:
-    from omnimarket.delegation.output_only_acceptance import evaluate_output_only
-
     verdict = evaluate_output_only(
         raw_response=f"{_LAB_RAW_PRETTY}\n\nNo decision text was supplied.",
         caller_bytes=_LAB_CALLER_CANONICAL,
@@ -659,8 +806,6 @@ def test_a_re_serialized_json_value_followed_by_prose_is_still_refused() -> None
 @pytest.mark.unit
 def test_a_json_value_of_another_type_is_not_the_same_value() -> None:
     """``true`` and ``1`` are equal in Python and different JSON values."""
-    from omnimarket.delegation.output_only_acceptance import evaluate_output_only
-
     verdict = evaluate_output_only(
         raw_response='{"category": "none", "confidence": true}',
         caller_bytes='{"category": "none", "confidence": 1}',

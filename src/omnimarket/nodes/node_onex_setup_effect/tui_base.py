@@ -883,12 +883,10 @@ def _whole(value: object) -> int | None:
 
 
 def _measured_cost(metrics: dict[str, object]) -> float | None:
-    """The run's cost in USD, or None when it was not measured: no cost_usd, or a
-    zero the backend marks cost_measured false, which means unknown, not free."""
+    """The run's cost in USD, or None when it was not measured: no cost_usd, or one
+    the backend marks cost_measured false, which means unknown, not free."""
     value = _finite(metrics.get("cost_usd"))
-    if value is None or value < 0:
-        return None
-    if not value and metrics.get("cost_measured") is False:
+    if value is None or value < 0 or metrics.get("cost_measured") is False:
         return None
     return value
 
