@@ -208,6 +208,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_unknown_cost_saves_nothing.py tests/unit/projection/test_omn23413_historical_unknown_cost.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26688-refusal-stays
+  description: 'The cases behind one part of AC7: on a Models page the refusal of a provider outside the ten stays in view. A read of the model list that was running, or that starts later, does not replace it, whether the provider lists its models, refuses the key or the read breaks, and the late list still fills the table. All eight cases fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -k "late_list or refusal_stays" -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26688-zai-prices
   description: 'The whole test file behind AC18, on the 18 text models of the page docs.z.ai/guides/overview/pricing, read 2026-12-30. At the merge base only glm-4.5-flash and glm-5.3-flash have a price, so this item fails there for the other 16. The tests that also pass there are regression guards: no price for a model that the page does not name, the address and the date at each price, and no price on the Coding Plan row. The page''s lower price for cached input has no field in the catalogue, so a run with cached input looks dearer than it was. No real key is used, so this does not prove that the bill of Z.AI is the same.'
   source: manual
