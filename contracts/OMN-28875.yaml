@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28875
+title: "Every coding job of the engine leaves one row on the ledger with its attempts and checks"
+summary: "A code job that ends publishes one traced event after the ended event, with every attempt in order (number, run, model, tokens, how it ended) and every check (name, result, time); a failed publish never costs the job its result and the two older events are unchanged. The delegation mirror recognises the traced event and answers one STATUS row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, with no text of the job in it; the same event twice becomes the same row. AC3, the integrated read-back on the lab host, stays open."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-code-job-trace-row
+    statement: One traced event per code job, and one ledger row from it.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a job that ends sends one trace event with every attempt in order and every check, a failed send never costs the job its result, and the two older events stay byte for byte as they were -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -q -k code_job_trace turns red when an attempt is missing"
+      - id: AC2
+        statement: "AC2: isolated: one trace event becomes one row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, the same event twice becomes the same row, and no text of the job stands in it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror -q -k code_job_trace_row turns red when a check is missing in the row"
+      - id: AC3
+        statement: "AC3: integrated: on the lab host, one real coding job of the engine is found on the ledger as one row with its attempts and checks, equal to the job's own receipt -- falsifier: on the lab host, read back by another worker, a coding job ended after the install has no such row"
+evidence_requirements:
+  - kind: tests
+    description: Run the two falsifier suites of the ticket.
+    command: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28875-trace-event
+    description: The traced event carries every attempt in order and every check, a failed publish keeps the job's result, and the two older events stay as they were.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly -k code_job_trace
+        cwd: .
+  - id: dod-omn28875-ledger-row
+    description: One traced event becomes one row naming step, run, outcome, attempts, models, tokens, checks, lane and ticket; the same event twice is the same row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace_row
+        cwd: .
+  - id: dod-omn28875-sender-receiver-together
+    description: The bytes the announcer publishes at the end of a job with two attempts and two checks go unchanged through the mirror's handle_payload, and the row holds exactly those attempts and checks.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_code_job_trace_end_to_end.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-integration-proof
+    description: Run the traced-event suites at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28875 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace'
+        cwd: .
