@@ -1,0 +1,125 @@
+# SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Prod Rollback Gate COMPUTE
+#
+# The decision half of the rollback primitive the node set never had. The
+# promotion gate computes a rollback_target on every branch and the deploy
+# carries it forward; nothing could decide whether that target may be
+# dispatched, so a prod rollback was a hand step under a second grant with no
+# machine checking it. Pure: no I/O, no bus, no DB, no subprocess, no clock.
+# It decides; the deploy workflow acts.
+---
+name: node_prod_rollback_gate_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Pure prod-rollback-gate compute node. Consumes the deterministic facts for one
+  rollback request (lane, whether the promotion actually deployed, the digest prod
+  is serving now, the rollback target, a registry read of the pinned tag on each,
+  the second grant, the dispatcher identity and probed prod health) and returns a
+  ModelProdRollbackGateDecision. Non-prod lanes are ungated. For prod it refuses,
+  with one typed outcome per branch, when the promotion never deployed (the
+  corridor's abort path applies instead and needs no grant), when either digest is
+  missing or unpinned, when the target is already what prod is serving, or when
+  the second grant is absent, consumed, expired, for another lane, not naming the
+  rollback target, for another batch, or signed by the same person dispatching it.
+  Dual control IS enforced here, unlike prod promotion (OMN-14814 disabled it for
+  a single-CODEOWNER workspace): a rollback is dispatched mid-incident, which is
+  when one person holding both halves widens the outage. Probed health rides on
+  the decision for audit and gates nothing, because a rollback is what you do when
+  prod is unhealthy. No I/O, no bus, no DB, no model calls.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: "redeploy.prod_rollback_gate.evaluate"
+      handler:
+        name: HandlerProdRollbackGate
+        module: omnimarket.nodes.node_prod_rollback_gate_compute.handlers.handler_prod_rollback_gate
+      description: "Evaluate the prod rollback gate for one rollback request."
+      input_model:
+        name: ModelProdRollbackGateCommand
+        module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
+        description: "Deterministic prod-rollback facts for one request."
+      output_model:
+        name: ModelProdRollbackGateDecision
+        module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
+        description: "Rollback decision: allowed + resolved target + typed outcome + reason."
+
+handler:
+  module: omnimarket.nodes.node_prod_rollback_gate_compute.handlers.handler_prod_rollback_gate
+  class: HandlerProdRollbackGate
+  input_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate.ModelProdRollbackGateCommand
+  output_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate.ModelProdRollbackGateDecision
+
+input_model:
+  name: ModelProdRollbackGateCommand
+  module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
+  description: "Deterministic prod-rollback facts for one rollback request."
+output_model:
+  name: ModelProdRollbackGateDecision
+  module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
+  description: "Rollback decision: allowed + resolved target + typed outcome + reason."
+
+# This gate has NO bus surface, like 176 other compute nodes here (node_ambiguity_gate
+# among them). An earlier draft declared a command topic and an event topic, and the
+# topic graph gate correctly found both dangling: nothing publishes the command and
+# nothing consumes the decision, because the dispatcher is the deploy path and the
+# executor is OMN-28792. Invented topics also pulled in broker grants for traffic that
+# never flows and chain scenarios for a chain that does not exist. The gate is called
+# in process; OMN-28792 adds topics when it adds the publisher and subscriber that
+# make them real.
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: >-
+    No bus topic reaches this gate: the deploy path calls it in process. Without this,
+    the runtime dogfood inventory reads it as bus-addressable and refuses it for having
+    no command or terminal topic, which is the right refusal for a node that claims the
+    bus and then declares none.
+  external_trigger: >-
+    A corridor dispatcher runs node_prod_rollback_gate_compute by publishing its command topic, or in process from the
+    deploy path, once prod has been read back and the second grant signed. There is no caller in the repository yet:
+    the executor that consumes an allowed decision and syncs prod to the target is the follow-on to this change.
+  on_demand:
+    command: >-
+      onex run-node node_prod_rollback_gate_compute --operation redeploy.prod_rollback_gate.evaluate, with the serving
+      digest read back from the prod runtime, the rollback target from the promotion gate decision, and the second
+      grant read from main
+    owner: OmniNode Platform Team
+
+lifecycle: experimental
+
+# Stated empty rather than left out: local_invocation_check reads these keys, and an
+# absent bus block is indistinguishable from one nobody thought about.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+lab_proof_surface:
+  runs_by: command
+  reason: >-
+    The gate has no bus surface, so no runtime attaches it and nothing on a bus logs a
+    decision: the deploy path calls it in process once prod has been read back and the
+    second grant signed. OMN-28792 adds the executor that consumes an allowed decision.
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, which cover every refusal outcome and the one allowed case"
+    host_classes: [lab]
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 2000
+  runtime_profiles: []
+
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+
+metadata:
+  transport_type: local
+  description: "Pure prod-rollback gate compute node"
+  author: "OmniNode Platform Team"
