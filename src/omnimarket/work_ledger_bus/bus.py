@@ -39,9 +39,6 @@ from omnimarket.handlers.work_ledger_consume.writer_topics import (
     take_writer_topics,
 )
 from omnimarket.lab_work.bus import _bytes, _subscribe, _uuid_or_none
-from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
-    ModelDelegateSkillTerminalProjection,
-)
 from omnimarket.models.topic_provision.model_writer_topics_template import (
     ModelWriterTopicsTemplate,
 )
@@ -189,6 +186,9 @@ class WorkLedgerAppendHost:
             self._topics.writer_command_topic(principal)
         self._mirror = HandlerWorkLedgerBusMirror()
         self._delegation_topics = load_work_ledger_delegation_topics()
+        self._delegation_command_topic: str = node_contract(
+            "node_delegate_skill_orchestrator"
+        )["runtime_dispatch"]["command_topic"]
         self._delegation_mirror = HandlerWorkLedgerDelegationMirror()
         self._landing_topics = load_work_ledger_landing_topics()
         self._landing_mirror = HandlerWorkLedgerLandingMirror()
@@ -512,12 +512,11 @@ class WorkLedgerAppendHost:
                 and raw.get("envelope_timestamp") is None
             ):
                 raise ValueError("delegation terminal has no event timestamp")
-            terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
-            if (terminal.status == "completed") != (
-                topic == self._delegation_topics[0]
-            ):
-                raise ValueError("delegation terminal status disagrees with topic")
-            request = self._delegation_mirror.handle(terminal)
+            request = self._delegation_mirror.handle_payload(
+                payload,
+                completed_topic=topic == self._delegation_topics[0],
+                command_topic=self._delegation_command_topic,
+            )
         except (ValueError, ValidationError) as exc:
             await self._publish_failure(
                 command_id, "", f"invalid delegation terminal: {exc}"

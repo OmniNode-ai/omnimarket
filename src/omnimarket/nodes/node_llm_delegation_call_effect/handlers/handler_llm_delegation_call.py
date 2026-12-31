@@ -63,7 +63,6 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
-from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
@@ -752,12 +751,14 @@ def _as_it_ended(
     """
     end = result.finish_reason
     if end is EnumProviderFinishReason.UNRECOGNISED:
-        word = choice.get("finish_reason") or choice.get("stop_reason")
+        word = str(choice.get("finish_reason") or choice.get("stop_reason"))
+        # The scrubber only decides: a word that repeats a key is not logged at all.
+        clean = scrub_secrets(word, sent_keys) == word
         logger.warning(
             "unknown end word from %s for %s: %s",
             request.provider,
             request.model_id,
-            scrub_key_values(SENT_KEY_REMOVAL.cut(str(word), sent_keys))[:64],
+            word[:64] if clean else "(it held a key)",
         )
     if end is EnumProviderFinishReason.ERROR or choice.get("error"):
         failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
