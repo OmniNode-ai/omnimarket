@@ -1,0 +1,2 @@
+error: deployment "omninode-runtime-dev-bus-main-g" exceeded its progress deadline
+FATAL: omninode-runtime-dev-bus-main-g did not become ready at registry.example/lab/omninode-runtime:20261222T192005Z-89c44e31

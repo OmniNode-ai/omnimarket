@@ -1,0 +1,2 @@
+error: timed out waiting for the condition
+FATAL: omninode-runtime-dev-bus-delegation did not become ready at registry.example/lab/omninode-runtime:20261222T192005Z-89c44e31

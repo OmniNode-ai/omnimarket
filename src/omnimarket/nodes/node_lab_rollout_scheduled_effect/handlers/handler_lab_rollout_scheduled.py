@@ -10,7 +10,16 @@ which branch holds the namespace until when; a lapsed pin is removed and the run
 workload the overlay does not carry along with the roll. A roll that still leaves a workload on another tag is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
 change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). An apply refused
 before its first change (the contract's apply_refused_before_change) is not rolled back or held: the next due run tries
-again (OMN-28116). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
+again (OMN-28116).
+
+A busy host pauses a scheduled roll (contract busy_pause, handler_lab_roll_gate, OMN-28116). When the apply or the check stops only because a rollout wait
+ran out and no container has failed, nothing is rolled back: the run records the pause, gives the day's start back and
+writes a paused row. The next due run applies the same roll again, so only the runtimes that are left move. A pause is
+bounded by the max_paused_minutes settings row, or with no row by the end of its UTC day: after that, the run takes the
+way back, unless a hold forbids an apply. A newer build replaces a paused roll, keeping its from-tag and first pause time. A failed container, found then or on any later
+run while paused (outside the roll window too), takes the way back, unless a roll hold or a member hold that cannot be
+kept forbids an apply; then the run fails and names both. A pause is dropped when a branch pin takes the namespace, the
+registry no longer lists its tag or a newer build already runs. Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 
 A roll whose check passed records its tag as the namespace's proven build. A namespace that follows another one's
@@ -88,6 +97,8 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRollDay,
     ModelLabRollGateRequest,
     ModelLabRolloutSettings,
+    ModelLabRollPause,
+    ModelLabRollPauseRequest,
     ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
@@ -561,6 +572,8 @@ class HandlerLabRolloutScheduled:
         """The roll of one due run: the branch pin, the reads, the decision, the apply and its check."""
         pinned = self._branch_pin(ports, now)
         if pinned is not None:
+            # A branch deploy replaces what the paused roll was applying.
+            self._drop_pause(ports)
             return self._event(
                 request,
                 "completed",
@@ -612,16 +625,63 @@ class HandlerLabRolloutScheduled:
             if not self._write_unrolled(overlay, detail):
                 detail += "; no STATUS row written"
             return self._event(request, "failed", detail)
+        try:
+            pause = None if scheduled is None else scheduled.pause.read()
+        except (OSError, ValueError) as exc:
+            detail = f"the pause record could not be read: {type(exc).__name__}; nothing was changed"
+            if not self._write_unrolled(overlay, detail):
+                detail += "; no STATUS row written"
+            return self._event(request, "failed", detail)
+        if (
+            scheduled is not None
+            and pause is not None
+            and scheduled.pause.superseded(pause, tags, images)
+        ):
+            self._drop_pause(ports)
+            pause = None
+        unread = False
+        if scheduled is not None and pause is not None:
+            # Read before anything that only delays a roll: the way back of a failed runtime does not wait for one.
+            failed = scheduled.pause.failed_runtimes(overlay.namespace)
+            cause: str | None
+            if failed:
+                cause = (
+                    f"a runtime failed while the roll was paused: {', '.join(failed)}"
+                )
+            else:
+                cause = scheduled.pause.overdue(pause, now)
+            if cause is not None:
+                barred = waiting or scheduled.gate.unkept_holds(holds)
+                return self._back_from_pause(
+                    request, ports, overlay, pause, cause, barred
+                )
+            unread = failed is None
         if waiting is not None:
             self._wait_note = f"; {waiting}"
-            if decision.alarms:
-                return self._event(
-                    request,
-                    "failed",
-                    f"no roll; {waiting}; alarms={len(decision.alarms)} newest={decision.newest_tag}",
-                )
-            return self._event(request, "completed", f"no roll; {waiting}")
-        roll = decision.roll
+            alarms = (
+                f"; alarms={len(decision.alarms)} newest={decision.newest_tag}"
+                if decision.alarms
+                else ""
+            )
+            return self._waits(
+                request,
+                f"{waiting}{alarms}",
+                pause,
+                unread=unread,
+                alarmed=bool(alarms),
+            )
+        if pause is None:
+            roll = decision.roll
+        elif (
+            decision.newest_tag is not None and decision.newest_tag != pause.roll.to_tag
+        ):
+            roll = ModelRoll(
+                namespace=pause.roll.namespace,
+                from_tag=pause.roll.from_tag,
+                to_tag=decision.newest_tag,
+            )
+        else:
+            roll = pause.roll
         held = self._read_hold(ports)
         if held is not None and roll != held:
             self._write_hold(ports, None)
@@ -652,7 +712,7 @@ class HandlerLabRolloutScheduled:
             if gate.day is None:
                 self._wait_note = f"; {gate.reason}"
                 if not gate.failed:
-                    return self._event(request, "completed", f"no roll; {gate.reason}")
+                    return self._waits(request, gate.reason, pause, unread=unread)
                 detail = f"no roll; {gate.reason}; nothing was changed"
                 if not self._write_row(
                     overlay, roll, EnumRolloutVerdict.FAILED, detail
@@ -661,7 +721,12 @@ class HandlerLabRolloutScheduled:
                 return self._event(request, "failed", detail)
             day = gate.day
         try:
-            readiness = ports.workloads.read_readiness(overlay.namespace)
+            # A paused roll left Deployments mid-way, which is not Ready until the apply finishes them.
+            readiness = (
+                ()
+                if pause is not None
+                else ports.workloads.read_readiness(overlay.namespace)
+            )
         except Exception as exc:
             return self._failed_read(
                 request, overlay, "workloads' readiness", type(exc).__name__, now
@@ -691,7 +756,9 @@ class HandlerLabRolloutScheduled:
                     f"no roll; the day's start could not be recorded: {type(exc).__name__}; nothing was changed",
                 )
         try:
-            if factory_image is None:
+            if scheduled is not None and pause is not None:
+                scheduled.applier.apply(roll, factory_image, resume=True)
+            elif factory_image is None:
                 ports.applier.apply(roll)
             else:
                 ports.applier.apply(roll, factory_image=factory_image)
@@ -704,17 +771,34 @@ class HandlerLabRolloutScheduled:
             if self._refused_before_change(exc):
                 self._release_day(scheduled)
                 return self._refused_untouched(request, overlay, roll, exc)
-            return self._rolled_back(
-                request,
-                overlay,
-                roll,
-                EnumRolloutVerdict.FAILED,
+            cause = (
                 f"the roll was refused at step apply: {type(exc).__name__}{self._named(exc)}"
-                + (f"; {factory_note}" if factory_note else ""),
+                + (f"; {factory_note}" if factory_note else "")
+            )
+            if isinstance(exc, LabRolloutCommandError):
+                paused = self._paused_or_back(
+                    request,
+                    ports,
+                    ModelLabRollPauseRequest(
+                        namespace=overlay.namespace, apply_error=str(exc)
+                    ),
+                    overlay,
+                    roll,
+                    pause,
+                    now,
+                    cause,
+                    hold=False,
+                )
+                if paused is not None:
+                    return paused
+            self._drop_pause(ports)
+            return self._rolled_back(
+                request, overlay, roll, EnumRolloutVerdict.FAILED, cause
             )
         try:
             check = ports.check.check(overlay.namespace)
         except Exception as exc:
+            self._drop_pause(ports)
             return self._rolled_back(
                 request,
                 overlay,
@@ -742,6 +826,22 @@ class HandlerLabRolloutScheduled:
                 )
                 + (f"; {factory_note}" if factory_note else "")
             )
+            paused = self._paused_or_back(
+                request,
+                ports,
+                ModelLabRollPauseRequest(
+                    namespace=overlay.namespace, check_detail=check.detail
+                ),
+                overlay,
+                roll,
+                pause,
+                now,
+                reason,
+                hold=True,
+            )
+            if paused is not None:
+                return paused
+            self._drop_pause(ports)
             return self._rolled_back(
                 request,
                 overlay,
@@ -750,6 +850,7 @@ class HandlerLabRolloutScheduled:
                 reason,
                 hold=True,
             )
+        self._drop_pause(ports)
         self._record_proven(ports, overlay.namespace, roll.to_tag)
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
         if factory_note:
@@ -1053,6 +1154,112 @@ class HandlerLabRolloutScheduled:
                 "%s: the held roll could not be kept; the next run may apply it again",
                 NODE_NAME,
             )
+
+    @staticmethod
+    def _drop_pause(ports: LabRolloutPorts) -> None:
+        if ports.scheduled is not None:
+            ports.scheduled.pause.write(None)
+
+    def _waits(
+        self,
+        request: ModelRuntimeTick,
+        reason: str,
+        pause: ModelLabRollPause | None,
+        *,
+        unread: bool,
+        alarmed: bool = False,
+    ) -> ModelScheduleRunEvent:
+        """A run that only waits; a paused roll is named, and is not left unseen when unreadable."""
+        detail = f"no roll; {reason}"
+        if pause is not None:
+            since = pause.paused_at.astimezone(UTC)
+            detail += f"; the roll to {pause.roll.to_tag} is paused since {since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+            if unread:
+                detail += "; the runtimes could not be read"
+            alarmed = alarmed or unread
+        return self._event(request, "failed" if alarmed else "completed", detail)
+
+    def _back_from_pause(
+        self,
+        request: ModelRuntimeTick,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        pause: ModelLabRollPause,
+        cause: str,
+        barred: str | None,
+    ) -> ModelScheduleRunEvent:
+        """The way back of a paused roll; a hold that forbids an apply is named instead."""
+        if barred is not None:
+            detail = f"no way back; {barred}; {cause}; nothing was applied"
+            if not self._write_row(
+                overlay, pause.roll, EnumRolloutVerdict.FAILED, detail
+            ):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
+        self._drop_pause(ports)
+        return self._rolled_back(
+            request,
+            overlay,
+            pause.roll,
+            EnumRolloutVerdict.ROLLED_BACK,
+            cause,
+            hold=True,
+        )
+
+    def _paused_or_back(
+        self,
+        request: ModelRuntimeTick,
+        ports: LabRolloutPorts,
+        stop: ModelLabRollPauseRequest,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        pause: ModelLabRollPause | None,
+        now: datetime,
+        cause: str,
+        *,
+        hold: bool,
+    ) -> ModelScheduleRunEvent | None:
+        """A wait ran out: the way back when a runtime failed, else a recorded pause the next run goes on from.
+
+        ``None`` when the stop was not a wait that ran out, or the run keeps no records to go on from.
+        """
+        scheduled = ports.scheduled
+        if scheduled is None:
+            return None
+        judged = scheduled.pause.judge(stop)
+        if not judged.waited:
+            return None
+        if judged.failed:
+            self._drop_pause(ports)
+            return self._rolled_back(
+                request,
+                overlay,
+                roll,
+                EnumRolloutVerdict.ROLLED_BACK,
+                f"{cause}; failed runtimes: {', '.join(judged.failed)}",
+                hold=hold,
+            )
+        since = now if pause is None else pause.paused_at
+        kept = scheduled.pause.write(ModelLabRollPause(roll=roll, paused_at=since))
+        # The next due run may go on today: this start did not finish the day's roll.
+        self._release_day(scheduled)
+        detail = (
+            f"the roll to {roll.to_tag} is paused: a rollout wait ran out and "
+            + (
+                "the runtimes could not be read"
+                if judged.failed is None
+                else "no runtime has failed"
+            )
+            + "; no way back, the next run goes on"
+        )
+        if not kept:
+            detail += "; the pause record could not be written"
+        detail += f"; {cause}"
+        alarmed = judged.failed is None or not kept
+        if not self._write_row(overlay, roll, EnumRolloutVerdict.PAUSED, detail):
+            detail += "; the STATUS row was not written"
+            alarmed = True
+        return self._event(request, "failed" if alarmed else "completed", detail)
 
     def _left_behind(
         self,

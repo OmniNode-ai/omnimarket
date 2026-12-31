@@ -1,0 +1,7 @@
+error: deployment "omnimarket-tenant-projection-writer" exceeded its progress deadline
+NOT READY: omnimarket-tenant-projection-writer
+error: deployment "omnimarket-projection-delegation-writer" exceeded its progress deadline
+NOT READY: omnimarket-projection-delegation-writer
+error: deployment "omnimarket-projection-savings-writer" exceeded its progress deadline
+NOT READY: omnimarket-projection-savings-writer
+FATAL: 3 Deployment(s) did not become ready: omnimarket-tenant-projection-writer omnimarket-projection-delegation-writer omnimarket-projection-savings-writer

@@ -16,7 +16,7 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). A roll that brings new schema steps applies only after the day's database backup is complete and its restore was read back. An unbound port, an unreadable source, a rollback or an alarm is a failed run.
+  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). A rollout wait that runs out with no failed runtime is a recorded pause, not a failure: the next run applies the same roll again, or a newer build in its place; a pause that outlasts its bound takes the way back. A roll that brings new schema steps applies only after the day's database backup is complete and its restore was read back. An unbound port, an unreadable source, a rollback or an alarm is a failed run.
 
 handler:
   module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
@@ -222,6 +222,32 @@ config:
   # same exit after the change has other words and is rolled back.
   apply_refused_before_change:
     error_pattern: '\bexited 3: .*\berror: .*\bBEFORE the rebuild\b'
+  # OMN-28116 (handler_lab_roll_gate, FileRollPause): a busy host pauses a scheduled roll; only a failed runtime starts the way back. A declared apply that
+  # stops on a rollout wait that ran out (wait_ran_out_pattern: kubectl's two wordings, the wait's own limit and the
+  # Deployment's progress deadline), with no step saying it failed (step_failed_pattern, read after the last lines of the
+  # apply script's two Deployment wait loops, wait_ending_pattern, are taken out; a Job that did not complete stays), or a
+  # check whose only notes are rollouts that ran out of time (check_wait_note_pattern), is paused when no container has
+  # failed. A container has failed when it waits with one of failed_waiting_reasons, or is not ready after
+  # failed_restart_count restarts. Every run reads the containers of a paused roll, outside the roll window and while
+  # delegation runs are in flight too, and a failed one takes the way back; a roll hold, or a member hold the roll cannot
+  # keep, applies nothing and makes the run a failed one. A pause is bounded: after the minutes of the
+  # max_paused_minutes settings row, or with no row on the first run of a later UTC day, the run takes the way back,
+  # whether the runtimes are read or not, and the same holds bar it. A build newer than the paused tag replaces a paused
+  # roll; the replacement keeps the paused from-tag as its way back and the first pause time.
+  busy_pause:
+    wait_ran_out_pattern: 'timed out waiting for the condition|deployment "[^"]+" exceeded its progress deadline'
+    wait_ending_pattern: '\bFATAL: (?:\d+ Deployment\(s\) did not become ready:|\S+ did not become ready at )'
+    step_failed_pattern: '\bFATAL\b'
+    check_wait_note_pattern: '\S+ not rolled out'
+    failed_waiting_reasons:
+      - CrashLoopBackOff
+      - ImagePullBackOff
+      - ErrImagePull
+      - InvalidImageName
+      - CreateContainerConfigError
+      - CreateContainerError
+      - RunContainerError
+    failed_restart_count: 3
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for
@@ -285,6 +311,10 @@ settings_store:
   # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
   # for a named key the store does not answer for, so it is added to their names once the row is written.
   alarm_repeat_minutes: LAB_ROLLOUT_ALARM_REPEAT_MINUTES
+  # Optional: the minutes a paused roll may last before the run takes the way back (OMN-28116, contract busy_pause).
+  # Unset takes it on the first run of a later UTC day. The host units do not pass it yet, for the same reason as the key
+  # above: it is added to their names once the row is written.
+  max_paused_minutes: LAB_ROLLOUT_MAX_PAUSED_MINUTES
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

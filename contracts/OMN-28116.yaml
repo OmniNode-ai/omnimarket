@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC47"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +128,11 @@ requirements:
     acceptance:
       - id: "AC44"
         statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac47"
+    statement: "a busy host pauses a scheduled lab roll; only a failed runtime starts the way back"
+    acceptance:
+      - id: "AC47"
+        statement: "AC47: isolated: a scheduled lab roll whose rollout wait runs out while no runtime has failed records a pause and starts no way back, and the next run applies the same roll again for the runtimes that are left; a failed runtime (a container in a declared failure state, or restarted too often) starts the way back, and every other refusal behaves as before -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_busy_host_pause_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -451,4 +456,27 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac47-busy-host-pause"
+    description: >-
+      A scheduled lab roll whose rollout wait runs out with no failed runtime records a pause and takes no way back, the
+      next run applies the same roll again, a failed runtime takes the way back and every other refusal behaves as before.
+      The waits are read from the output the apply script writes, and a paused roll's runtimes are read outside the roll
+      window too. A pause past the declared bound takes the way back, and a newer build replaces a paused roll. The file
+      fails at the merge base. It does not run against a lab cluster.
+    source: "manual"
+    binds_ac: ["AC47"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_busy_host_pause_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac47-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the busy-host pause test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac47 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_busy_host_pause_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
