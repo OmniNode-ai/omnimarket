@@ -164,6 +164,7 @@ _REFUSAL_REASONS = frozenset(
     {
         "ready_not_allowed",
         "claim_not_held",
+        "closes_with_open_criterion",
         "contract_required",
         "credential_unavailable",
         "github_refused",
@@ -177,6 +178,7 @@ _REFUSAL_REASONS = frozenset(
         "not_found",
         "org_secret_not_allowed",
         "org_secret_source_unreadable",
+        "public_host_name",
         "quota_floor",
         "required_context_not_allowed",
         "repo_secret_not_allowed",

@@ -335,7 +335,7 @@ def cloud_prompt(
         work = (
             f"- Push your change to the branch {branch} and open one pull request from it against "
             f"{landing_branch} through GitHub from this session, titled with {ticket} and only {ticket}, its body "
-            f"ending with the line `Closes {ticket}`."
+            f"ending with the line `Refs {ticket}`."
         )
     head = "\n".join(
         [
@@ -608,7 +608,7 @@ def cloud_bot_pr_text(
     body = (
         f"Opened by the remote-lane runner through the lab bot (onex scm pr-create) for cloud session "
         f"{session_url} on account {account}, run {run_id}: the session ended with branch {branch} and no pull request.\n\n"
-        f"Session's last state: {ended.get('status')} - {detail}\n\nCloses {ticket}\n"
+        f"Session's last state: {ended.get('status')} - {detail}\n\nRefs {ticket}\n"
     )
     return f"fix({ticket}): cloud lane {lane}", body
 

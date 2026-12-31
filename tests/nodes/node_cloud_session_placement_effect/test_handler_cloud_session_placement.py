@@ -77,6 +77,10 @@ def test_contract_dispatch_handler_and_models() -> None:
             "success": "onex.evt.omnimarket.cloud-session-placement-completed.v1",
             "failure": "onex.evt.omnimarket.cloud-session-placement-failed.v1",
         },
+        "on_demand": {
+            "command": f"uv run onex node {NAME} --input <request.json> --output receipt",
+            "owner": "OmniNode Platform Team",
+        },
     }
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"
@@ -279,7 +283,7 @@ def test_render_bot_pr_and_parse_error(tmp_path: Path) -> None:
         ended={"status": "idle"},
     )
     assert result.title == "fix(TASK-7): cloud lane lane_a"
-    assert result.text.endswith("Closes TASK-7\n")
+    assert result.text.endswith("Refs TASK-7\n")
     result = call(tmp_path, "parse_session", text="CLOUD-SESSION-UNREAD HTTPError: 401")
     assert result.error == "HTTPError: 401"
     assert result.parsed is None
