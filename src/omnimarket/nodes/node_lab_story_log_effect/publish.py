@@ -101,7 +101,7 @@ def publish_story_log(
     _checked(run, ["git", "-C", str(worktree), "commit", "-m", f"{title}\n\n{summary}"])
     _checked(run, ["git", "-C", str(worktree), "push", "-u", "origin", branch])
     body = worktree_root / f"lab-story-log-{label.lower()}" / "PR_BODY.md"
-    body.write_text(f"{summary}\n\nCloses {TICKET}\n", encoding="utf-8")
+    body.write_text(f"{summary}\n\nRefs {TICKET}\n", encoding="utf-8")
     _checked(
         run,
         [

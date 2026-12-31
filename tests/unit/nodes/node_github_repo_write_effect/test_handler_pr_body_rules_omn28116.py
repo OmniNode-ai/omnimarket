@@ -279,6 +279,62 @@ async def test_the_cloud_runners_own_create_passes_over_an_open_criterion(
     assert isinstance(result, ModelRepoWriteCompleted)
 
 
+async def test_the_story_logs_own_create_passes_over_an_open_criterion(
+    ticket: _Tracker, tmp_path: Path
+) -> None:
+    """The story log's own create passes over an open criterion."""
+    import subprocess
+
+    from omnimarket.nodes.node_lab_story_log_effect.publish import publish_story_log
+
+    recorded: list[list[str]] = []
+
+    def run(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess[str]:
+        if args[0] == "onex":
+            recorded.append(list(args))
+        if "show" in args:
+            return subprocess.CompletedProcess(
+                args=args, returncode=1, stdout="", stderr=""
+            )
+        if "symbolic-ref" in args:
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout="origin/main", stderr=""
+            )
+        return subprocess.CompletedProcess(
+            args=args, returncode=0, stdout="", stderr=""
+        )
+
+    publish_story_log(
+        clone=tmp_path,
+        repository=_REPO,
+        worktree_root=tmp_path / "wt",
+        label="2026-W42",
+        markdown="# log\n",
+        summary="Weekly log.",
+        run=run,
+    )
+    assert len(recorded) == 1
+    call = recorded[0]
+    title = call[call.index("--title") + 1]
+    body = Path(call[call.index("--body-file") + 1]).read_text()
+    request = create_pull_request_request(
+        _REPO, title=title, head=_HEAD_BRANCH, base="dev", body=body, draft=True
+    )
+    transport = _Recorded(
+        *_before_create(),
+        (request, _ok({"number": 7, "head": {"sha": _SHA}}, status=201)),
+    )
+    result = await _run(
+        transport,
+        EnumRepoWriteOperation.PR_CREATE,
+        title=title,
+        head=_HEAD_BRANCH,
+        base="dev",
+        body=body,
+    )
+    assert isinstance(result, ModelRepoWriteCompleted)
+
+
 async def test_closes_with_an_unreadable_ticket_is_refused(ticket: _Tracker) -> None:
     ticket.description = None
     result = await _refused(
