@@ -59,6 +59,42 @@ handler:
   module: omnimarket.nodes.node_inference_credentials.handlers.handler_inference_credentials
   class: HandlerInferenceCredentials
   input_model: omnimarket.nodes.node_inference_credentials.models.model_inference_credentials_http.ModelInferenceCredentialsRequest
+runtime_dispatch:
+  external_trigger: true
+  # A request to the runtime's HTTP mount starts this node; no topic, timer or host unit does.
+  on_demand:
+    command: an HTTP request to the runtime mount of node_inference_credentials at /v1/tenants/me/inference-credentials (POST and GET /v1/tenants/me/inference-credentials, DELETE /v1/tenants/me/inference-credentials/{api_key_ref})
+    owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: command
+  reason: "An HTTP request to the runtime mount at /v1/tenants/me/inference-credentials starts this node, and its in-process handlers run in their caller; it subscribes to no topic, so no runtime consumer logs it."
+  substitute_proof:
+    how: "The node's own tests and tests/e2e/test_own_server_address_omn28737.py at the change's exact head on a lab host"
+    host_classes: [lab]
+# OMN-28737: asked in process, so they are declared here and not in handler_routing.
+in_process_handlers:
+  # The one rule for the addresses the cloud may ask; the routing and the request use it.
+  public_address:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_public_address"
+      class: "HandlerPublicAddress"
+  # The call effect asks it which way a request to a customer's own server takes.
+  customer_server_call:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_customer_server_call"
+      class: "HandlerCustomerServerCall"
+  # The credential publisher asks it to refuse a hosted save that names a server.
+  hosted_server_save:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_hosted_server_save"
+      class: "HandlerHostedServerSave"
+# What the node calls over HTTP. Its own reads and writes go to the database, see metadata.
+endpoints:
+  # The full address in the task, https or http, checked before the connection is opened.
+  customer_server:
+    url_ref: intent.base_url
+    method: POST
+    description: "One task to the server a customer named, sent only to the public address that was checked. No redirect is followed."
 capabilities:
   - name: "inference_credentials_http"
     description: "Serve the tenant-gated BYOK submit, list and revoke routes on the runtime's port."

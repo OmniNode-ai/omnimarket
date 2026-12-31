@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28794
+title: "A delegation receipt keeps the server's response id and reported model beside the answer"
+summary: >-
+  The model call takes the response id and the model name from the reply it parsed and keeps them beside the digest of
+  the answer, and the second terminal version carries the evidence block where the installed record accepts it. The
+  locked Core record has no field for either name, so with it a receipt reads as before; both appear once the Core
+  record declares them. AC1 and AC3 stay open.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28794-answer-origin:
+      - label: AC2
+        criterion_hash: "sha256:51b297cc628d2c76f22047d8eb1fdc772dd10678ea40cb0448699d6c3ec307a6"
+        proposed_by: lane=q-rsd-marketorigin-2000
+        accepted_by: lane=q-rsd-marketoriginread-2330
+        accepted_at: "2026-12-31T01:05:14Z"
+requirements:
+  - id: req-omn28794-answer-origin
+    statement: A receipt names the origin of an answer only as the reply itself reported it.
+    acceptance:
+      - id: AC2
+        statement: >-
+          AC2: the model call fills both only from the reply it parsed: a reply with an id and no model name keeps the name
+          absent although the model listed by the server was requested, and a reply that names another model than the
+          requested one shows that other name in the caller's receipt beside the digest of the answer -- falsifier:
+          `uv run pytest tests/nodes -q -k receipt_names_answer_origin` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: Run the answer origin tests.
+    command: uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28794-answer-origin
+    description: >-
+      The call fills both names from the reply alone on a record that has the fields, and the default bus road reads as
+      the installed models allow.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k 'receipt_names_answer_origin and not in_process_command'"
+        cwd: .
+  - id: dod-omn28794-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reading of the reply's origin.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_inference_intent.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'provider_reported_model' > /dev/null"
+        cwd: .
+  - id: dod-omn28794-integration-proof
+    description: Run the answer origin tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28794 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q'
+        cwd: .
