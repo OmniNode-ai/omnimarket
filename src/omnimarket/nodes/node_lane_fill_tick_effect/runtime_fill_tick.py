@@ -651,9 +651,10 @@ def main(
         queue = HandlerFloorFillWorkQueue(
             store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
         )
-        # Read both the queue and resident runner limits before leasing any work.
-        config = with_store_limits(config, env, limits_store)
+        # Read both before leasing any work, the pod's runner budget first: without it the pod can place no line,
+        # whatever the queue's records hold, so a pass that can read neither names this one.
         memory = pass_memory_settings(limits_store)
+        config = with_store_limits(config, env, limits_store)
         batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
