@@ -10,18 +10,9 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
-    condition,
-    hosted_commands,
-    pytest_calls,
-)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
-)
-from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_hosted_command import (
-    EnumHostedCommandState,
-    ModelRsdRanTests,
 )
 from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     PASSES,
@@ -37,9 +28,8 @@ pytestmark = pytest.mark.unit
 
 VALUE_IS_NEW = 'def test_it():\n    assert open("value.txt").read() == "2\\n"\n'
 
-RAN = EnumHostedCommandState.RAN
-OWED = EnumHostedCommandState.OWED
-NOT_FOR = EnumHostedCommandState.NOT_FOR_CHANGE
+# The reader is imported inside each test: at the merge base a test then fails, not the collection.
+RAN, OWED, NOT_FOR = "ran", "owed", "not-for-change"
 
 HEAD = "a" * 40
 WORKFLOW = ".github/workflows/gate.yml"
@@ -66,7 +56,14 @@ def _decide(
     ran: tuple[str, ...] = ("tests/test_a.py",),
     ran_head: str = HEAD,
     changed: tuple[str, ...] = ("src/x.py",),
-) -> list[EnumHostedCommandState]:
+) -> list[str]:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        hosted_commands,
+    )
+    from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_hosted_command import (
+        ModelRsdRanTests,
+    )
+
     for rel in ("tests/test_a.py", "tests/folder/test_b.py", "tests/folder/test_c.py"):
         _write(tmp_path, rel, PASSES)
     _write(tmp_path, WORKFLOW, workflow)
@@ -74,7 +71,7 @@ def _decide(
     found = hosted_commands(
         tmp_path, changed=changed, base_branch="dev", head=HEAD, runs=runs
     )
-    return [command.state for command in found]
+    return [command.state.value for command in found]
 
 
 @pytest.mark.parametrize(
@@ -124,12 +121,17 @@ def test_hosted_command_ran_or_owed(
     tmp_path: Path,
     workflow: str,
     options: dict[str, Any],
-    state: EnumHostedCommandState,
+    state: str,
 ) -> None:
     assert _decide(tmp_path, workflow, **options) == [state]
 
 
 def test_hosted_command_ran_or_owed_reads_the_commands_of_a_script() -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        condition,
+        pytest_calls,
+    )
+
     script = (
         "# pytest in a comment\n"
         'echo "pytest tests/not_one.py"\n'
@@ -154,7 +156,7 @@ def test_hosted_command_ran_or_owed_in_one_check(tmp_path: Path) -> None:
     for _ in range(2):
         result = _check(root)
         assert result.line == (
-            "RSD-HANDOVER READY hosted-owed=1 [gate: pytest tests/test_other.py] owed=0"
+            "RSD-HANDOVER READY hosted-owed=1 [pytest tests/test_other.py (gate)] owed=0"
         ), result
 
 
@@ -171,7 +173,7 @@ def test_hosted_command_ran_or_owed_when_tests_were_deselected(tmp_path: Path) -
     checks = _checks(pytest_args=("-m", "not kafka"))
     result = _check(root, policy=_policy(checks))
 
-    assert "[gate: pytest tests/test_selected.py]" in result.line, result
+    assert "[pytest tests/test_selected.py (gate)]" in result.line, result
 
 
 def _recorded(tmp_path: Path) -> ModelRsdHandoverCheckResult:
@@ -200,8 +202,8 @@ def test_recorded_ready_names_the_missed_hosted_command(tmp_path: Path) -> None:
 
     assert result.verdict is EnumHandoverVerdict.READY, result
     assert (
-        "key-grain-declared: uv run pytest "
-        "tests/validators/test_key_grain_declared_omn18908.py -q"
+        "uv run pytest tests/validators/test_key_grain_declared_omn18908.py -q "
+        "(key-grain-declared)"
     ) in result.line
 
 
@@ -216,11 +218,15 @@ def test_recorded_ready_names_the_missed_hosted_command(tmp_path: Path) -> None:
     ],
 )
 def test_unread_workflow_is_owed(tmp_path: Path, text: str) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        hosted_commands,
+    )
+
     _write(tmp_path, ".github/workflows/broken.yml", text)
 
     found = hosted_commands(tmp_path, changed=(), base_branch="dev", head=HEAD, runs=[])
 
-    assert [(c.workflow, c.state) for c in found] == [("broken.yml", OWED)]
+    assert [(c.workflow, c.state.value) for c in found] == [("broken.yml", OWED)]
 
 
 def test_unread_workflow_is_owed_and_named_in_the_line(tmp_path: Path) -> None:
@@ -232,5 +238,5 @@ def test_unread_workflow_is_owed_and_named_in_the_line(tmp_path: Path) -> None:
     result = _check(root)
 
     assert result.line == (
-        "RSD-HANDOVER READY hosted-owed=1 [broken.yml: not read: ParserError] owed=0"
+        "RSD-HANDOVER READY hosted-owed=1 [broken.yml (not read: ParserError)] owed=0"
     ), result

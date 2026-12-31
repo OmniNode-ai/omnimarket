@@ -1308,12 +1308,13 @@ def hosted_commands(
 
 
 def owed_names(commands: Sequence[ModelRsdHostedCommand]) -> list[str]:
-    """Each owed command as the verdict line names it: its job, then the command or the file."""
+    """Each owed command as the verdict line names it: the command or the file, then its job.
+
+    The job stands behind: a job key that ends in "token" before a colon reads as a secret.
+    """
     return list(
         dict.fromkeys(
-            f"{c.job or c.workflow}: {c.command}"
-            if c.command
-            else f"{c.workflow}: {c.why}"
+            f"{c.command} ({c.job})" if c.command else f"{c.workflow} ({c.why})"
             for c in commands
             if c.state is EnumHostedCommandState.OWED
         )
@@ -2754,11 +2755,8 @@ def _hosted(source: _HostedFrom, notes: list[str]) -> tuple[ModelRsdHostedComman
     if commands:
         counted = ", ".join(f"{state} {states[state]}" for state in sorted(states))
         notes.append(f"hosted test commands: {counted}")
-    notes += [
-        f"hosted owed: {c.workflow} {c.job}: {c.command} ({c.why})"
-        for c in commands
-        if c.state.value == "owed"
-    ]
+    reasons = Counter(c.why for c in commands if c.state is EnumHostedCommandState.OWED)
+    notes += [f"hosted owed: {count}, {why}" for why, count in sorted(reasons.items())]
     return commands
 
 
