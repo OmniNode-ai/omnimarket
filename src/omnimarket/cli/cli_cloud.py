@@ -770,7 +770,8 @@ def cloud_delegate(
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
         # A task that needed the person's own computer is told in one sentence, below.
-        found = _failure_attribution_lines(receipt) if plain is receipt else ()
+        same = plain.terminal_remediation == receipt.terminal_remediation
+        found = _failure_attribution_lines(receipt) if same else ()
         known = {o for p in click.get_current_context().command.params for o in p.opts}
         for line in CLOUD_FAILURE_CAUSE.without_options(found, known):
             click.echo(line, err=True)

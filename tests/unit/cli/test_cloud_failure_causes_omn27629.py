@@ -33,7 +33,9 @@ own functions, so no test uses a value that is never sent. What can go wrong:
 20. a team whose own server has no public address is told to add a provider key, or a
     team without a key is told about a server; or the hook does not run the task here;
 21. a task for the person's own connected computer (OMN-28703) loses its one sentence, or
-    onex says beside it that it does not know why, or shows the runtime's code.
+    onex says beside it that it does not know why, or shows the runtime's code;
+22. that computer was away, the model that took over failed too, and the CLI leaves out
+    the code, the reason or the advice of that failure.
 """
 
 from __future__ import annotations
@@ -689,6 +691,24 @@ def test_cloud_failure_cause_your_own_computer_keeps_its_one_sentence(
     assert " ".join(result.output.split()).count(sentence) == 1
     assert "does not know why" not in result.output
     assert "own-machine" not in result.output
+
+
+def test_cloud_failure_cause_after_your_own_computer_was_away(tmp_path: Path) -> None:
+    """22: the failure of the model that took over keeps its code, reason and advice."""
+    receipt = failed_receipt(ENDINGS["refusal provider_billing"][0]).model_copy(
+        update={
+            "own_machine_away": "The connected machine 'onex-1' was away.",
+            "terminal_remediation": "Add credit with the provider.",
+        }
+    )
+    result = _failed(tmp_path, receipt)
+    said = " ".join(result.output.split())
+    assert "Your connected computer was away, so another model answered" in said
+    assert _last(result) == f"Error: {expected('provider_billing', '', RUN)}"
+    assert str(receipt.terminal_failure_code) in said
+    assert " ".join(str(receipt.terminal_failure_reason).split()) in said
+    assert "Add credit with the provider." in said
+    assert "onex-1" not in said
 
 
 @pytest.mark.parametrize("ending", ON_YOUR_GATEWAY)
