@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_answer_compute
+version: 0.1.0
+description: >-
+  Decides whether a failed check is answered by a pending run of the same head that
+  recorded a start later than the check ended.
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_red_answer_compute: omnimarket.nodes.node_red_answer_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: none
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, red-answer, pure]
+node_role: compute
+pack: routing
+display_name: Red Answer Compute

@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28851
+title: "A failed check older than a run still going sends no repair writer"
+summary: >-
+  A failed check of a watcher record is answered by a pending run of the same head that started after
+  the check ended, and an answered red is no failing check: the open-change backfill and the unworked
+  repair line, the two sources of a repair line, plan no repair writer for it, while every real red
+  beside a pending run still gets one. A missing, empty or unreadable time on either side leaves the
+  red failing as today, equal times answer no, times are compared as moments with their zone, and the
+  run number decides nothing. AC3, the integrated fill worker on the lab host after the merge, stays
+  open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28851-old-red
+    statement: An old red of a change just marked ready sends no repair writer, and every real red still does.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a failed check counts as failing unless a pending check of the same head has a recorded start later than the end of that failed check, and a missing start time, a missing end time or an unreadable time leaves it failing as today"
+      - id: AC2
+        statement: "AC2: the fill plans no repair line for an open ready change whose only failed checks are older than its pending run, and still plans one for a real red beside a pending run"
+      - id: AC3
+        statement: "AC3: integrated: after the merge the fill worker on the lab host reads one real change with an old red and a later pending run and plans no line for it"
+evidence_requirements:
+  - kind: tests
+    description: Run the two falsifier selections of the delivered criteria.
+    command: uv run --frozen pytest tests/unit/handlers tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k "old_red_with_a_later_run or fill_leaves_an_old_red_alone"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28851-old-red-rule
+    description: >-
+      A red with a later pending run of the same head is no failing check; a sibling red of the same
+      push, a missing start, a missing end, an equal time, a time without a zone and a text comparison
+      of zones each keep or drop exactly what the criterion names.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/handlers -q --no-cov -n 0 -p no:randomly -k old_red_with_a_later_run
+        cwd: .
+  - id: dod-omn28851-fill-leaves-old-red
+    description: >-
+      The backfill plans no line for the recorded old-red shape and one for the recorded real red
+      beside a pending run, and the unworked line gets the same rule from the one shared reader.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k fill_leaves_an_old_red_alone
+        cwd: .
+  - id: dod-omn28851-integration-proof
+    description: Run the new caller test files at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28851 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_pr_repair_facts_old_red_omn28851.py tests/nodes/node_lane_fill_tick_effect/test_fill_leaves_an_old_red_alone_omn28851.py tests/nodes/node_lane_fill_tick_effect/test_fill_tick_work_queue_omn28851.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

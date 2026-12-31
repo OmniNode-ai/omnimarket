@@ -12,6 +12,8 @@ and a draft or a change the watcher reads as held waits on something a worker ca
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.handlers.pr_repair_facts import (
     CLOSED_TICKET_TYPES,
@@ -19,7 +21,6 @@ from omnimarket.handlers.pr_repair_facts import (
     HELD_CLASSES,
     LANE_PREFIX,
     TICKET_PATTERN,
-    failing_checks,
     repair_lane_name,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfill import (
@@ -27,11 +28,38 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfi
     ModelOpenChangePlan,
     ModelOpenChangePlanRequest,
 )
+from omnimarket.protocols.protocol_red_answer import RED_ANSWER
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
 
 _PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 
 
 class HandlerOpenChangeBackfill:
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def _unanswered_failing_checks(self, record: Mapping[str, Any]) -> tuple[str, ...]:
+        """The record's failed checks no later pending run of the same head answers."""
+        red_answer = self._container.get_service(RED_ANSWER)
+        ci = record.get("ci") or {}
+        facts = ci.get("red_facts") or ()
+        raw = ci.get("pending_started_at")
+        starts = tuple(map(str, raw)) if isinstance(raw, list | tuple) else ()
+        return tuple(
+            sorted(
+                {
+                    str(each[0])
+                    for each in facts
+                    if str(each[1]).lower() != "cancelled"
+                    and not red_answer.red_answered_by_later_pending(
+                        str(each[3]) if len(each) > 3 else "", starts
+                    )
+                }
+            )
+        )
+
     def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan:
         issues = {str(issue.get("id", "")): issue for issue in request.issues}
         claimed = set(request.claimed_tickets)
@@ -49,7 +77,11 @@ class HandlerOpenChangeBackfill:
             ):
                 continue
             conflicting = (record.get("review") or {}).get("merge_state") == "DIRTY"
-            failing = failing_checks(record) if record.get("cls") == "red" else ()
+            failing = (
+                self._unanswered_failing_checks(record)
+                if record.get("cls") == "red"
+                else ()
+            )
             if not conflicting and not failing:
                 continue
             if record.get("cls") in HELD_CLASSES:
