@@ -314,6 +314,20 @@ class ProtocolLabHostTable(Protocol):
     def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
 
 
+class ProtocolUpsHost(Protocol):
+    """One UPS host, as far as the battery alarm reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+
+class ProtocolUpsInventory(Protocol):
+    """The UPS inventory, as far as the battery alarm reads it."""
+
+    @property
+    def hosts(self) -> Sequence[ProtocolUpsHost]: ...
+
+
 class ProtocolHostDownCompute(Protocol):
     def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
         """Each observed host's state under the down rule."""
@@ -662,6 +676,8 @@ __all__ = [
     "ProtocolServedModelReader",
     "ProtocolTopicConsumerReader",
     "ProtocolUnitStateSource",
+    "ProtocolUpsHost",
+    "ProtocolUpsInventory",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
     "ReceiptMalformedError",

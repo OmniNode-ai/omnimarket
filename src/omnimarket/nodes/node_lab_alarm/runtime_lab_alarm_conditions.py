@@ -41,6 +41,7 @@ from omnimarket.nodes.node_host_down_reading_effect.adapters.probes import (
 from omnimarket.nodes.node_host_down_reading_effect.protocols import (
     ProtocolHostProber,
 )
+from omnimarket.nodes.node_lab_alarm.adapters import condition_adapters
 from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     CommandCensusSource,
     FileCensusSource,
@@ -299,6 +300,9 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import (
     load_topics as stale_indeterminate_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_ups_batteries import (
+    HandlerUpsBatteries,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
     EnumContainerRestartsFault,
@@ -2174,6 +2178,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "rollout-no-room-probe",
     "deployment-not-ready",
     "deployment-not-ready-probe",
+    "ups-batteries",
+    "ups-batteries-probe",
     "host-down",
     "host-down-probe",
     "delegation-consumer-live",
@@ -2211,6 +2217,8 @@ _NO_FAULT_VERBS: tuple[str, ...] = (
     "rollout-no-room-probe",
     "deployment-not-ready",
     "deployment-not-ready-probe",
+    "ups-batteries",
+    "ups-batteries-probe",
     "host-down",
     "host-down-probe",
     "handoff-refusal-unanswered",
@@ -2337,6 +2345,19 @@ def run_condition_verb(
         return run_rollout_no_room(verb, overlay=overlay)
     if base == "deployment-not-ready":
         return run_deployment_not_ready(verb, overlay=overlay)
+    if base == "ups-batteries":
+        from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
+            read_low_battery,
+        )
+
+        return HandlerUpsBatteries.run_cli(
+            verb,
+            overlay=overlay,
+            inventory=read_low_battery,
+            table_source=load_host_table,
+            run=condition_adapters.run_command,
+            delivery=lambda: _delivery_for(overlay),
+        )
     if base == "host-down":
         return run_host_down(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
