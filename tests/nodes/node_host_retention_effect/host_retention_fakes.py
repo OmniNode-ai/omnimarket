@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -68,6 +69,11 @@ class FakeRunnerRemove:
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
         self.requests: list[tuple[str, str, tuple[str, ...], str]] = []
+
+    def bind_mount(
+        self, container: str, user: str, root: str, identity: str, guard: str
+    ) -> tuple[subprocess.CompletedProcess[str], FakeRunnerRemove]:
+        return subprocess.CompletedProcess([], 0, identity, ""), self
 
     def remove(
         self,

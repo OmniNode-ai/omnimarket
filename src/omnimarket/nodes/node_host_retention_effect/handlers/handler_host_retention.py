@@ -15,10 +15,12 @@ import fcntl
 import fnmatch
 import os
 import re
+import shutil
 import stat
+import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -42,6 +44,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass im
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     ArchivePort,
+    CiHostRemovePort,
     HostRetentionPorts,
     LaneLedgerState,
     LaneReceiptsPort,
@@ -739,12 +742,13 @@ def _age_class(
 
 
 @dataclass(frozen=True)
-class _RunnerExcess:
-    """What one mounted folder of a busy runner holds over its limit, measured while the job runs."""
+class _RunnerFolder:
+    """A verified mount, its guarded operations and any excess measured for the job gap."""
 
     mount: ModelRunnerMount
     host_root: Path
-    entries: tuple[tuple[str, int], ...]
+    remover: CiHostRemovePort
+    entries: tuple[tuple[str, int], ...] = ()
 
     @property
     def aside(self) -> str:
@@ -805,32 +809,101 @@ def _disposable_entries(
     return sorted(found, key=lambda item: (-item[1], item[0].name))
 
 
+def use_idle_io() -> None:
+    """Put this pass, and every program it starts, behind all other work on the disk.
+
+    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
+    A host with no ``ionice`` (macOS) keeps its own order.
+    """
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
+
+
+def paths_left(result: ModelHostRetentionResult) -> Iterator[str]:
+    """Include the declared root in the tick when a mount belongs to another folder."""
+    for kept in result.kept:
+        if kept.reason in ("not_removable", "host_folder_not_mounted"):
+            yield kept.path
+
+
 def _leave_denied(denied: RemovalDeniedError, out: _Pass) -> None:
     """Name what another user holds and leave it: the runner's own user cannot remove it, and nothing here runs as root."""
     for path in denied.paths:
         out.keep(RUNNER_WORK, path, "not_removable")
 
 
-def _clear_leftovers(
-    group: ModelRunnerGroup,
-    runner_id: str,
-    bounds: ModelRetentionBounds,
-    ports: HostRetentionPorts,
-    out: _Pass,
-) -> None:
-    """Remove what an earlier pass set aside and did not finish removing; no job reads it, so it goes while one runs."""
+def _matches_mount(reading: subprocess.CompletedProcess[str], expected: str) -> bool:
+    if reading.returncode != 0:
+        raise OSError(f"runner mount stat exited with status {reading.returncode}")
+    if re.fullmatch(r"[0-9]+:[0-9]+\n?", reading.stdout) is None:
+        raise OSError("invalid runner mount stat response")
+    return reading.stdout.removesuffix("\n") == expected
+
+
+# A runner can be replaced under the same name during a job. Repeat the check
+# in the exec that acts, before changing permissions, renaming or removing.
+_MOUNT_GUARD = (
+    'actual=$(stat -c "%d:%i" -- "$HOME/$1") || exit 1; '
+    '[ "$actual" = "$2" ] || { echo "runner mount changed" >&2; exit 1; }; shift 2; '
+)
+
+
+def _mounted_folders(
+    group: ModelRunnerGroup, runner_id: str, remover: CiHostRemovePort, out: _Pass
+) -> Iterator[_RunnerFolder]:
+    """Only measure a directory the runner sees at the declared relative path."""
     container = group.container_template.format(id=runner_id)
     for mount in group.mounts:
-        host_root = Path(mount.host_root_template.format(id=runner_id))
-        aside = _RunnerExcess(mount, host_root, ()).aside
-        if not (host_root / aside.removeprefix(f"{mount.container_root}/")).is_dir():
-            continue
+        root = Path(mount.host_root_template.format(id=runner_id))
         try:
-            ports.runner_remove.remove(
+            info = root.lstat()
+        except FileNotFoundError:
+            out.absent.append(str(root))
+            continue
+        except OSError as exc:
+            out.errors.append(f"{root}: {describe_error(exc)}")
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            out.errors.append(f"{root}: runner mount is not a directory")
+            continue
+        identity = f"{info.st_dev}:{info.st_ino}"
+        try:
+            reading, guarded = remover.bind_mount(
                 container,
                 group.container_user,
-                aside,
-                bounds.runner_aside_remove_seconds,
+                mount.container_root,
+                identity,
+                _MOUNT_GUARD,
+            )
+            if not _matches_mount(reading, identity):
+                out.keep(RUNNER_WORK, str(root), "host_folder_not_mounted")
+                continue
+        except OSError as exc:
+            out.errors.append(
+                f"{root}: {container} runner mount check: {describe_error(exc)}"
+            )
+            continue
+        yield _RunnerFolder(mount, root, guarded)
+
+
+def _clear_leftovers(
+    container: str,
+    user: str,
+    folders: list[_RunnerFolder],
+    bounds: ModelRetentionBounds,
+    out: _Pass,
+) -> None:
+    """Remove what an earlier pass set aside and did not finish removing."""
+    for folder in folders:
+        aside = folder.aside
+        host_root = folder.host_root
+        if not (
+            host_root / aside.removeprefix(f"{folder.mount.container_root}/")
+        ).is_dir():
+            continue
+        try:
+            folder.remover.remove(
+                container, user, aside, bounds.runner_aside_remove_seconds
             )
         except RemovalDeniedError as exc:
             _leave_denied(exc, out)
@@ -839,17 +912,14 @@ def _clear_leftovers(
 
 
 def _measure_excess(
-    group: ModelRunnerGroup,
-    runner_id: str,
+    folders: list[_RunnerFolder],
     bounds: ModelRetentionBounds,
     out: _Pass,
-) -> list[_RunnerExcess]:
-    found: list[_RunnerExcess] = []
-    for mount in group.mounts:
-        host_root = Path(mount.host_root_template.format(id=runner_id))
-        if not host_root.is_dir():
-            out.absent.append(str(host_root))
-            continue
+) -> list[_RunnerFolder]:
+    found: list[_RunnerFolder] = []
+    for folder in folders:
+        mount = folder.mount
+        host_root = folder.host_root
         limit = int(mount.keep_gib * _GIB)
         candidates = _disposable_entries(
             mount,
@@ -868,11 +938,11 @@ def _measure_excess(
             entries.append((entry.name, size))
             remaining -= size
         if entries:
-            found.append(_RunnerExcess(mount, host_root, tuple(entries)))
+            found.append(replace(folder, entries=tuple(entries)))
     return found
 
 
-def _propose_excess(container: str, excess: _RunnerExcess, out: _Pass) -> None:
+def _propose_excess(container: str, excess: _RunnerFolder, out: _Pass) -> None:
     for name, size in excess.entries:
         out.propose(
             ModelRetentionItem(
@@ -888,19 +958,18 @@ def _propose_excess(container: str, excess: _RunnerExcess, out: _Pass) -> None:
 def _set_aside_in_the_gap(
     container: str,
     user: str,
-    excess: list[_RunnerExcess],
-    ports: HostRetentionPorts,
+    excess: list[_RunnerFolder],
     out: _Pass,
-) -> list[_RunnerExcess]:
+) -> list[_RunnerFolder]:
     """Rename the excess of every folder out of the way while no job runs; what could be moved is returned for removal."""
-    moved: list[_RunnerExcess] = []
+    moved: list[_RunnerFolder] = []
     for one in excess:
         names = [name for name, _ in one.entries]
         if (one.host_root / PRE_COMMIT_INDEX).is_file():
             # pre-commit trusts its index: a row that names a folder that is gone fails the next hook run.
             names = [*dict.fromkeys([*names, PRE_COMMIT_INDEX])]
         try:
-            ports.runner_remove.set_aside(
+            one.remover.set_aside(
                 container, user, one.mount.container_root, names, one.aside
             )
         except OSError as exc:
@@ -913,15 +982,14 @@ def _set_aside_in_the_gap(
 def _remove_set_aside(
     container: str,
     user: str,
-    moved: list[_RunnerExcess],
+    moved: list[_RunnerFolder],
     bounds: ModelRetentionBounds,
-    ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
     """The slow part. No job reads what was set aside, so it runs whatever the runner does."""
     for one in moved:
         try:
-            ports.runner_remove.remove(
+            one.remover.remove(
                 container, user, one.aside, bounds.runner_aside_remove_seconds
             )
         except NotFinishedError:
@@ -941,7 +1009,7 @@ def _remove_set_aside(
 
 def _wait_for_gaps(
     group: ModelRunnerGroup,
-    pending: dict[str, list[_RunnerExcess]],
+    pending: dict[str, list[_RunnerFolder]],
     bounds: ModelRetentionBounds,
     ports: HostRetentionPorts,
     out: _Pass,
@@ -950,7 +1018,7 @@ def _wait_for_gaps(
 
     A removal takes minutes. Done inside the loop it hid the gaps of the other runners: 3 of 11 were cleaned in 15 minutes.
     """
-    moved: dict[str, list[_RunnerExcess]] = {}
+    moved: dict[str, list[_RunnerFolder]] = {}
     deadline = _monotonic() + bounds.runner_gap_wait_seconds
     while pending and _monotonic() < deadline and not out.spent():
         for container in list(pending):
@@ -961,7 +1029,6 @@ def _wait_for_gaps(
                     container,
                     group.container_user,
                     pending.pop(container),
-                    ports,
                     out,
                 )
         if pending:
@@ -969,24 +1036,21 @@ def _wait_for_gaps(
     for container in pending:
         out.keep(RUNNER_WORK, container, "runner_busy")
     for container, excess in moved.items():
-        _remove_set_aside(container, group.container_user, excess, bounds, ports, out)
+        _remove_set_aside(container, group.container_user, excess, bounds, out)
 
 
 def _runner_mount(
-    group: ModelRunnerGroup,
-    mount: ModelRunnerMount,
-    runner_id: str,
+    container: str,
+    user: str,
+    folder: _RunnerFolder,
     bounds: ModelRetentionBounds,
     *,
     dry_run: bool,
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
-    container = group.container_template.format(id=runner_id)
-    host_root = Path(mount.host_root_template.format(id=runner_id))
-    if not host_root.is_dir():
-        out.absent.append(str(host_root))
-        return
+    mount = folder.mount
+    host_root = folder.host_root
     candidates = _disposable_entries(mount, host_root, bounds, out)
     budget = mount.keep_gib * _GIB
     remaining = sum(size for _, size in candidates)
@@ -1003,9 +1067,7 @@ def _runner_mount(
                 evicting = False
                 continue
             try:
-                ports.runner_remove.remove(
-                    container, group.container_user, container_path
-                )
+                folder.remover.remove(container, user, container_path)
             except RemovalDeniedError as exc:
                 _leave_denied(exc, out)
                 continue
@@ -1037,7 +1099,7 @@ def _runner_group(
     out: _Pass,
 ) -> None:
     out.begin(RUNNER_WORK)
-    pending: dict[str, list[_RunnerExcess]] = {}
+    pending: dict[str, list[_RunnerFolder]] = {}
     # Measuring a runner takes minutes; half of the class budget stays for the wait. A runner that is not reached is measured by a
     # later pass, which reaches it sooner: a runner held to its limit measures fast.
     whole = out.remaining(2 * bounds.runner_gap_wait_seconds)
@@ -1046,11 +1108,15 @@ def _runner_group(
         idle = ports.runner_state.is_idle(container)
         if idle is None:
             out.keep(RUNNER_WORK, container, "runner_state_unknown")
-        elif idle is False:
+            continue
+        folders = list(_mounted_folders(group, runner_id, ports.runner_remove, out))
+        if not folders:
+            continue
+        if not idle:
             if not dry_run:
-                _clear_leftovers(group, runner_id, bounds, ports, out)
+                _clear_leftovers(container, group.container_user, folders, bounds, out)
             measure = whole > 0 and out.remaining(whole) > whole / 2
-            excess = _measure_excess(group, runner_id, bounds, out) if measure else []
+            excess = _measure_excess(folders, bounds, out) if measure else []
             if not excess or dry_run:
                 out.keep(RUNNER_WORK, container, "runner_busy")
                 for one in excess:
@@ -1058,11 +1124,11 @@ def _runner_group(
             else:
                 pending[container] = excess
         else:
-            for mount in group.mounts:
+            for folder in folders:
                 _runner_mount(
-                    group,
-                    mount,
-                    runner_id,
+                    container,
+                    group.container_user,
+                    folder,
                     bounds,
                     dry_run=dry_run,
                     ports=ports,

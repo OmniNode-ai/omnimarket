@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
 
 from omnimarket.handlers.ledger_row_grammar import parse_row
@@ -55,16 +55,6 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 
 class NotFinishedError(OSError):
     """A command that did not answer in time; what it started may still be going on."""
-
-
-def use_idle_io() -> None:
-    """Put this pass, and every program it starts, behind all other work on the disk (OMN-28183).
-
-    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
-    A host with no ``ionice`` (macOS) keeps its own order.
-    """
-    if shutil.which("ionice"):
-        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
 
 
 def _run(
@@ -144,6 +134,12 @@ class CiHostStatePort(Protocol):
 
 class CiHostRemovePort(Protocol):
     """Remove a path under the home of a runner container user."""
+
+    def bind_mount(
+        self, container: str, user: str, root: str, identity: str, guard: str
+    ) -> tuple[subprocess.CompletedProcess[str], CiHostRemovePort]:
+        """Read the mounted root and return operations pinned to the supplied host identity."""
+        ...
 
     def remove(
         self,
@@ -419,30 +415,25 @@ class DockerCiHostState:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
-    def is_idle(self, container: str) -> bool | None:
+    def _top(self, container: str, columns: str) -> str | None:
         try:
             proc = _run(
-                ["docker", "top", container, "-eo", "pid,args"],
-                timeout_s=self.timeout_s,
+                ["docker", "top", container, "-eo", columns], timeout_s=self.timeout_s
             )
         except OSError:
             return None
-        if proc.returncode != 0:
-            return None
-        return all("Runner.Worker" not in line for line in proc.stdout.splitlines())
+        return proc.stdout if proc.returncode == 0 else None
+
+    def is_idle(self, container: str) -> bool | None:
+        top = self._top(container, "pid,args")
+        return None if top is None else "Runner.Worker" not in top
 
     def between_jobs(self, container: str, setup_seconds: int) -> bool:
         """False too when the state could not be read: an unread runner is never touched."""
-        try:
-            proc = _run(
-                ["docker", "top", container, "-eo", "pid,etimes,args"],
-                timeout_s=self.timeout_s,
-            )
-        except OSError:
+        top = self._top(container, "pid,etimes,args")
+        if not top or not top.strip():
             return False
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return False
-        for line in proc.stdout.splitlines():
+        for line in top.splitlines():
             if "Runner.Worker" not in line:
                 continue
             _, _, rest = line.strip().partition(" ")
@@ -452,14 +443,47 @@ class DockerCiHostState:
         return True
 
 
+@dataclass(frozen=True)
 class DockerCiHostRemove:
     """Remove one path under a runner container user's home, as that user, after refusing unsafe paths.
 
     The path is passed to ``sh`` as an argument (never spliced into the script) and joined to ``$HOME`` inside the container.
     """
 
-    def __init__(self, timeout_s: float) -> None:
-        self.timeout_s = timeout_s
+    timeout_s: float
+    guard: str = ""
+    mount: tuple[str, ...] = ()
+
+    def bind_mount(
+        self, container: str, user: str, root: str, identity: str, guard: str
+    ) -> tuple[subprocess.CompletedProcess[str], CiHostRemovePort]:
+        reading = self._exec(container, user, 'stat -c "%d:%i" -- "$HOME/$1"', root)
+        return reading, DockerCiHostRemove(self.timeout_s, guard, (root, identity))
+
+    def _exec(
+        self,
+        container: str,
+        user: str,
+        script: str,
+        *args: str,
+        timeout_s: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        return _run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                user,
+                container,
+                "sh",
+                "-c",
+                self.guard + script,
+                "sh",
+                *self.mount,
+                *args,
+            ],
+            timeout_s=timeout_s or self.timeout_s,
+        )
 
     def remove(
         self,
@@ -469,28 +493,14 @@ class DockerCiHostRemove:
         timeout_s: float | None = None,
     ) -> None:
         path = home_relative_path
-        parts = [part for part in path.split("/") if part]
+        parts = PurePosixPath(path).parts
         if not path or path.startswith("/"):
             raise OSError(f"{path!r} is not a path relative to the home")
         if os.path.normpath(path) != path or ".." in parts:
             raise OSError(f"{path!r} is not normalised or has a '..' component")
         if len(parts) < 2:
             raise OSError(f"{path!r} has fewer than two components")
-        proc = _run(
-            [
-                "docker",
-                "exec",
-                "--user",
-                user,
-                container,
-                "sh",
-                "-c",
-                _REMOVE_SCRIPT,
-                "sh",
-                path,
-            ],
-            timeout_s=timeout_s or self.timeout_s,
-        )
+        proc = self._exec(container, user, _REMOVE_SCRIPT, path, timeout_s=timeout_s)
         if proc.returncode != 0:
             foreign = tuple(line for line in proc.stdout.splitlines() if line)
             refused = [line for line in proc.stderr.splitlines() if line]
@@ -516,27 +526,18 @@ class DockerCiHostRemove:
         for name in names:
             if not name or "/" in name or name in (".", ".."):
                 raise OSError(f"{name!r} is not the name of a direct entry")
-        proc = _run(
-            [
-                "docker",
-                "exec",
-                "--user",
-                user,
-                container,
-                "sh",
-                "-c",
-                'root="$HOME/$1"; aside="$HOME/$2"; shift 2; '
-                'mkdir -p -- "$aside" && dest="$(mktemp -d "$aside/XXXXXX")" || exit 1; '
-                'for name in "$@"; do e="$root/$name"; [ -e "$e" ] || continue; '
-                # A folder moved to another parent needs its own write bit.
-                '[ -L "$e" ] || [ ! -d "$e" ] || chmod u+w -- "$e" 2>/dev/null; '
-                'mv -- "$e" "$dest/" || exit 1; done',
-                "sh",
-                container_root,
-                aside,
-                *names,
-            ],
-            timeout_s=self.timeout_s,
+        proc = self._exec(
+            container,
+            user,
+            'root="$HOME/$1"; aside="$HOME/$2"; shift 2; '
+            'mkdir -p -- "$aside" && dest="$(mktemp -d "$aside/XXXXXX")" || exit 1; '
+            'for name in "$@"; do e="$root/$name"; [ -e "$e" ] || continue; '
+            # A folder moved to another parent needs its own write bit.
+            '[ -L "$e" ] || [ ! -d "$e" ] || chmod u+w -- "$e" 2>/dev/null; '
+            'mv -- "$e" "$dest/" || exit 1; done',
+            container_root,
+            aside,
+            *names,
         )
         if proc.returncode != 0:
             raise OSError(proc.stderr[:200])
@@ -1256,8 +1257,5 @@ class HostRetentionPorts:
             unit_files=FilesystemUnitFiles(),
             disk=ShutilDisk(),
             pre_commit_store=SqlitePreCommitStore(),
-            lane_closure=LoaderLaneClosure(),
-            lane_receipts=FilesystemLaneReceipts(),
-            archive=RetentionCleanupArchive(),
             superseded=DockerSupersededFolders(docker_timeout_s),
         )

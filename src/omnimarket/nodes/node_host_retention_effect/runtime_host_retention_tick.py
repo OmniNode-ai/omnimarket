@@ -37,8 +37,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_folder_re
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
     HandlerHostRetention,
     RefusalError,
-)
-from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    paths_left,
     use_idle_io,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read import (
@@ -195,7 +194,7 @@ def run_once(
         for item in result.items:
             if dry_run or item.action == "list":
                 _log_would_remove(item.class_name, item.path, item.bytes, item.action)
-        left.extend(k.path for k in result.kept if k.reason == "not_removable")
+        left.extend(paths_left(result))
         class_errors = [str(error) for error in result.errors]
         class_removed = sum(totals.removed_count for totals in result.totals)
         removed += class_removed
@@ -241,7 +240,7 @@ def run_once(
         "refusals": refusals,
         "errors": errors,
         "absent": absent,
-        # What another user holds: the pass could not remove it and left it (OMN-28189).
+        # Folders the runner left in place because of ownership or mount identity.
         "left": sorted(set(left)),
     }
     if status == "refused":

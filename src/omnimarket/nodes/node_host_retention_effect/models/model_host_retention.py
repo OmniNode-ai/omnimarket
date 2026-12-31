@@ -696,6 +696,7 @@ class ModelRetentionKept(_Frozen):
         "class_held_elsewhere",
         "still_removing",
         "not_removable",
+        "host_folder_not_mounted",
         "scan_budget_spent",
         "changed_under_pass",
         "not_finished",

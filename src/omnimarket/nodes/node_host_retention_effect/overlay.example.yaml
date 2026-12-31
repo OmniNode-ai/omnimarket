@@ -90,38 +90,19 @@ hosts:
         keep_days: 7
         archive: true
     runner_groups:
-      - ids: ["1", "2", "3", "4", "5"]
-        container_template: hp053-ci-runner-{id}
+      # This group mounts work and temporary space per runner. Its shared caches have no per-runner budget.
+      - ids: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+        container_template: ci-runner-{id}
         container_user: runner
         mounts:
-          - host_root_template: /data/scratch/runners/{id}/work
+          - host_root_template: /data/scratch/runners/ci-runner/{id}/work
             container_root: actions-runner/_work
             disposable_patterns: [".uv-cache", ".pnpm-store", "omni*", overlays, "knowledge*"]
             keep_gib: 4
-          - host_root_template: /data/scratch/runners/{id}/tmp
+          - host_root_template: /data/scratch/runners/ci-runner/{id}/tmp
             container_root: tmp
             disposable_patterns: ["*"]
             keep_gib: 1
-          - host_root_template: /data/scratch/cache/runners/{id}/pre-commit
-            container_root: .cache/pre-commit
-            disposable_patterns: ["*"]
-            keep_gib: 2
-          - host_root_template: /data/scratch/cache/runners/{id}/npm
-            container_root: .npm
-            disposable_patterns: ["*"]
-            keep_gib: 1
-          - host_root_template: /data/scratch/cache/runners/{id}/pnpm
-            container_root: .cache/pnpm
-            disposable_patterns: ["*"]
-            keep_gib: 1
-          - host_root_template: /data/scratch/cache/runners/{id}/pip
-            container_root: .cache/pip
-            disposable_patterns: ["*"]
-            keep_gib: 1
-          - host_root_template: /data/scratch/cache/runners/{id}/ci-envs
-            container_root: .cache/omni/ci-envs
-            disposable_patterns: ["*"]
-            keep_gib: 2
       - ids: ["1", "2", "3", "4"]
         container_template: hp053-ci-mq-runner-{id}
         container_user: runner
