@@ -14,7 +14,8 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there,
 * the declared keep list holds it neither by its name nor by a path inside it, and
 * no git repository inside it holds own work: uncommitted or untracked files, or a commit that is on no
-  remote ref. A repository git cannot be asked about counts as holding work.
+  remote ref. A repository git cannot be asked about counts as holding work. The common Git store
+  of a registered linked worktree also stays, even when the checkout is elsewhere.
 
 An entry the keep list or the git check holds is named apart in the report with its reason.
 
@@ -321,6 +322,7 @@ class _Scan:
     locked: bool = False
     kept_path: str = ""
     repositories: list[Path] = field(default_factory=list)
+    worktree_registry: Path | None = None
 
 
 def _scan(
@@ -350,6 +352,7 @@ def _scan(
     )
     kept_path = keep_path_reason((path.name,), keep_paths)
     repositories: list[Path] = []
+    worktree_registries: set[Path] = set()
     stack: list[tuple[Path, tuple[str, ...]]] = (
         [(path, (path.name,))] if stat.S_ISDIR(info.st_mode) else []
     )
@@ -380,17 +383,24 @@ def _scan(
                         stack.append((Path(entry.path), (*parts, entry.name)))
         except OSError:
             newest = float("inf")
+            continue
         # A work tree holds ``.git``; a bare repository holds the three git names itself.
-        if ".git" in names or (
-            ".git" not in parts and {"HEAD", "objects", "refs"} <= names
-        ):
+        git_store = {"HEAD", "objects", "refs"} <= names
+        if ".git" in names or (".git" not in parts and git_store):
             repositories.append(directory)
+        # Visit the store before its children. Only a real, empty directory
+        # clears the hold. Never follow a link or open the checkout it names.
+        if git_store and "worktrees" in names:
+            worktree_registries.add(directory / "worktrees")
+        if not names:
+            worktree_registries.discard(directory)
     return _Scan(
         newest=newest,
         special=special,
         locked=locked,
         kept_path=kept_path,
         repositories=repositories,
+        worktree_registry=min(worktree_registries, default=None),
     )
 
 
@@ -607,16 +617,6 @@ def read_git_work(
     return True, changed, untracked, unpushed
 
 
-def _git_keep_reason(entry: Path, repositories: list[Path], timeout: float) -> str:
-    """The reason of the first repository under ``entry`` that holds own work, else ""."""
-    for repository in sorted(repositories):
-        reason = git_work_reason(*read_git_work(repository, entry, timeout))
-        if reason:
-            where = repository.relative_to(entry.parent)
-            return f"{reason} (in {where})"
-    return ""
-
-
 # ------------------------------------------------------------------------------------------ passes
 
 
@@ -702,7 +702,9 @@ def _pass_root(
         if scan.kept_path:
             _name_kept(out, "keep list", entry, scan.kept_path)
             continue
-        work = _git_keep_reason(entry, scan.repositories, bounds.git_timeout_seconds)
+        work = HandlerTempRetention.git_keep_reason(
+            entry, scan, bounds.git_timeout_seconds
+        )
         if work:
             _name_kept(out, "git work", entry, work)
             continue
@@ -729,6 +731,7 @@ def _pass_root(
                 or rescan.newest >= cutoff
                 or rescan.locked
                 or rescan.kept_path
+                or rescan.worktree_registry is not None
             ):
                 _name_kept(out, "changed before removal")
                 continue
@@ -1025,6 +1028,19 @@ class HandlerTempRetention:
     ) -> None:
         self.now = now or time.time
         self.references = references
+
+    @staticmethod
+    def git_keep_reason(entry: Path, scan: _Scan, timeout: float) -> str:
+        """Keep a shared Git store or the first repository with local work."""
+        if scan.worktree_registry is not None:
+            where = scan.worktree_registry.relative_to(entry.parent)
+            return f"git work: linked worktree metadata (in {where})"
+        for repository in sorted(scan.repositories):
+            reason = git_work_reason(*read_git_work(repository, entry, timeout))
+            if reason:
+                where = repository.relative_to(entry.parent)
+                return f"{reason} (in {where})"
+        return ""
 
     def handle(self, request: ModelTempRetentionRequest) -> ModelRetentionPass:
         overlay = load_overlay(request.overlay_file)

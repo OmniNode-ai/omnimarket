@@ -237,6 +237,94 @@ def test_a_linked_work_tree_is_judged_by_its_own_head(
     assert "1 unpushed" in reasons(result)["dirty"]
 
 
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda peer: (peer / "kept.txt").write_text("two\n"),
+        lambda peer: (
+            (peer / "kept.txt").write_text("two\n"),
+            git(peer, "add", "kept.txt"),
+        ),
+        lambda peer: (peer / "new.txt").write_text("two\n"),
+        lambda peer: commit(peer, "linked.txt"),
+    ],
+    ids=["uncommitted", "staged", "untracked", "unpushed"],
+)
+@pytest.mark.parametrize("layout", ["outside", "sibling"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_linked_worktree_unsaved(
+    root: Path,
+    tmp_path: Path,
+    remote: Path,
+    spoil: Callable[[Path], object],
+    layout: str,
+    dry_run: bool,
+) -> None:
+    main = clone(remote, root / "a-clone" / "repo")
+    peer = tmp_path / "peer" if layout == "outside" else root / "b-peer"
+    git(main, "worktree", "add", "--detach", str(peer))
+    spoil(peer)
+    clone(remote, root / "done" / "repo")
+
+    head = git(peer, "rev-parse", "HEAD")
+    status = git(peer, "status", "--porcelain")
+
+    assert git(main, "status", "--porcelain") == ""
+
+    result = run(root, dry_run=dry_run)
+
+    assert result.removed == (str(root / "done"),)
+    assert "linked worktree" in reasons(result)["a-clone"]
+    assert (root / "done").exists() is dry_run
+    after_head = git(peer, "rev-parse", "HEAD")
+    after_status = git(peer, "status", "--porcelain")
+    assert (after_head, after_status) == (head, status)
+
+
+def test_linked_worktree_unsaved_registered_before_removal(
+    root: Path, remote: Path
+) -> None:
+    candidate = clone(remote, root / "job" / "repo")
+    linked = root.parent / "linked-checkout"
+    reads = 0
+
+    def references() -> ProcessReferences:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            git(candidate, "worktree", "add", "--detach", str(linked), "HEAD")
+            (linked / "unsaved.txt").write_text("unsaved\n")
+        return ProcessReferences()
+
+    result = run(root, dry_run=False, references=references)
+
+    assert reads == 2
+    assert result.removed == ()
+    assert candidate.is_dir()
+    status = git(linked, "status", "--porcelain")
+    assert status == "?? unsaved.txt"
+
+
+def test_linked_worktree_registration_scope(root: Path, remote: Path) -> None:
+    empty_marker = clone(remote, root / "empty-marker")
+    (empty_marker / ".git" / "worktrees").mkdir()
+    plain = root / "plain"
+    (plain / "worktrees").mkdir(parents=True)
+    (plain / "worktrees" / "entry").write_text("entry\n")
+    redirected = clone(remote, root / "redirected")
+    (redirected / ".git" / "worktrees").symlink_to(empty_marker / ".git" / "worktrees")
+    kept = clone(remote, root / "linked")
+    git(
+        kept, "worktree", "add", "--detach", str(root.parent / "outside-linked"), "HEAD"
+    )
+
+    result = run(root, dry_run=True)
+
+    assert {Path(path).name for path in result.removed} == {"empty-marker", "plain"}
+    assert "linked worktree" in reasons(result)["linked"]
+    assert "linked worktree" in reasons(result)["redirected"]
+
+
 def test_a_repository_git_cannot_read_is_kept(root: Path) -> None:
     (root / "job").mkdir()
     (root / "job" / ".git").write_text("gitdir: /nowhere/at/all\n")
