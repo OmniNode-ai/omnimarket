@@ -6,7 +6,7 @@ A name must first have the form of a model id or of a computer name, so a quote,
 bracket or a word before it hides nothing. Then nothing in it may be shaped like a
 key, an address, a host or a file path. The models of a report check every name with
 ``only_a_model_name`` or ``only_a_computer_name``; onex takes ``model_to_send``.
-``node_computer_providers_publish_effect`` declares the handler.
+``node_computer_names_compute`` declares the handler.
 
 The rule knows the usual shapes and is no proof. What looks like any other name is
 taken: a machine name without a dot, "box. home" with a space, a folder that looks like

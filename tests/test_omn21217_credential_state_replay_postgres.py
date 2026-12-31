@@ -45,6 +45,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.snapshot_publisher import encode_snapshot_delta
+from tests.conftest import _CROSS_NODE_MIGRATION_ROLES
 from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.nodes.scratch_identity_postgres import server_or_scratch_dsn
 
@@ -133,6 +134,8 @@ async def _registry() -> AsyncIterator[
     pool: asyncpg.Pool | None = None
     published = _Published()
     try:
+        # The grants of the migrations name these roles; a throwaway server has none.
+        await admin_conn.execute(_CROSS_NODE_MIGRATION_ROLES)
         await admin_conn.execute(f"CREATE SCHEMA {schema}")
         await admin_conn.execute(f"SET search_path TO {schema}, public")
         for migration in _MIGRATIONS:

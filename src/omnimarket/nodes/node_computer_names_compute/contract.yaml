@@ -30,12 +30,13 @@ output_model:
   module: omnimarket.models.model_computer_model_name
   description: The name that may go up, or none when the model is left out.
 
-# No topic on purpose: the models of the report check each name with the same rules, in the process that builds them.
+# No topic on purpose: the models of a report check each name with the rules of the same module, in the process that
+# builds them. onex, which comes in a change of its own, takes the name that this handler gives.
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "Direct Python call, in the same process, by the models of a computer's report (OMN-28737)."
+  external_trigger: "Direct Python call of the handler's module, in the same process: its rules, by the models of a computer's report (OMN-28737)."
   callers:
     - path: src/omnimarket/models/model_computer_providers.py
 
