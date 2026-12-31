@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class HandlerHostDiskEvict:
-    """Executes one evict command on this host: every folder is checked again before it is removed.
+    """Executes one evict command on this host: each folder is checked again directly before its own removal.
 
     A command for another host, past its deadline, for a class with no root here, or made of anything but folders is
     refused whole, and so is any command while the ledger cannot be read or no folder checks are wired. In practice
@@ -149,45 +149,48 @@ class HandlerHostDiskEvict:
             t.revision for t in command.targets
         ):
             return failed(refused, "not a command of whole folders")
-        jobs = checks.jobs(tuple(t.package for t in command.targets), settings)
-        if jobs is None:
+        if checks.jobs(tuple(t.package for t in command.targets), settings) is None:
             return failed(refused, "the ledger could not be read")
-        open_names = frozenset(jobs[1])
         root = Path(root_text)
         removed = 0
         freed = 0
         notes: list[str] = []
         errors: list[str] = []
 
-        def refusal(name: str) -> str:
-            plain = name not in ("", ".", "..") and "/" not in name
-            path = root / name
-            refs = checks.process_references()
-            is_link = plain and path.is_symlink()
-            return self.folder_refusal(
-                name=name,
-                is_symlink=is_link,
-                held=refs is None or (plain and self.is_held(path, refs)),
-                own_work=(
-                    checks.own_work(path, settings) if plain and not is_link else None
-                ),
-                open_names=open_names,
-                owner=checks.job_of(name, settings.job_name_patterns),
-            )
-
         def unit_refusal(name: str) -> str:
-            """The folder's own refusal, else that of a folder judged with it that exists on this host."""
-            why = refusal(name)
-            if why or name in ("", ".", "..") or "/" in name:
-                return why
+            """Why ``name`` or a folder judged with it must be kept, or "", read directly before its removal."""
+            if name in ("", ".", "..") or "/" in name:
+                return "not one folder name"
+            members = [name]
             for member in self.unit_members(name, settings.companion_suffixes):
                 if member == name or not os.path.lexists(root / member):
                     continue
                 if member not in wanted_names:
                     return f"its companion {member} is not in the command"
-                companion = refusal(member)
-                if companion:
-                    return f"its companion {member}: {companion}"
+                members.append(member)
+            # The walks are slow, so what the ledger and the processes hold is read after them.
+            own_works = [
+                None
+                if (root / member).is_symlink()
+                else checks.own_work(root / member, settings)
+                for member in members
+            ]
+            jobs = checks.jobs(tuple(members), settings)
+            if jobs is None:
+                return "the ledger could not be read"
+            refs = checks.process_references()
+            for member, own_work in zip(members, own_works, strict=True):
+                path = root / member
+                why = self.folder_refusal(
+                    name=member,
+                    is_symlink=path.is_symlink(),
+                    held=refs is None or self.is_held(path, refs),
+                    own_work=own_work,
+                    open_names=frozenset(jobs[1]),
+                    owner=checks.job_of(member, settings.job_name_patterns),
+                )
+                if why:
+                    return why if member == name else f"its companion {member}: {why}"
             return ""
 
         def gone(name: str) -> bool:
@@ -195,17 +198,14 @@ class HandlerHostDiskEvict:
             return plain and not os.path.lexists(root / name)
 
         wanted_names = frozenset(t.package for t in command.targets)
-        # Every folder is judged before any is removed, so one removal does not change another's judgment.
-        verdicts = [
-            (target, None if gone(target.package) else unit_refusal(target.package))
-            for target in command.targets
-        ]
-        for target, why in verdicts:
+        # One folder at a time: it may come into use while the folders before it are judged and removed.
+        for target in command.targets:
             name = target.package
             path = root / name
-            if why is None:
+            if gone(name):
                 notes.append(f"{name}: already gone")
                 continue
+            why = unit_refusal(name)
             if why:
                 notes.append(f"{name}: kept, {why}")
                 continue

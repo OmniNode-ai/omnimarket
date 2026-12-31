@@ -729,6 +729,19 @@ def test_temp_retention_by_fill_a_registered_tree_that_is_gone_is_not_clear(
     assert _reader(_Rows()).own_work(folder, _settings()) is not False
 
 
+def test_temp_retention_by_fill_a_tree_registry_that_cannot_be_read_is_not_clear(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "holder"
+    clone = _pushed_repo(folder / "repo", tmp_path / "remotes")
+    reader = _reader(_Rows())
+    clear = reader.own_work(folder, _settings())
+    (clone / ".git" / "worktrees" / "broken" / "gitdir").mkdir(parents=True)
+    unread = reader.own_work(folder, _settings())
+    assert clear is False
+    assert unread is not False
+
+
 def test_temp_retention_by_fill_a_tree_inside_the_same_folder_is_read(
     tmp_path: Path,
 ) -> None:
@@ -837,3 +850,92 @@ def test_temp_retention_by_fill_a_root_on_another_filesystem_states_no_volume(
     monkeypatch.setattr(watermark_module, "_same_filesystem", lambda *_: False)
     read = _read_host(tmp_path, _Rows(), volumes=("/", str(tmp_path)))
     assert {c.volume_path for c in read.classes} == {""}
+
+
+@pytest.mark.parametrize(
+    ("how", "why"),
+    [
+        ("process", "held by a process"),
+        ("claim", "open claim"),
+        ("own work", "own work"),
+        ("ledger", "the ledger could not be read"),
+    ],
+)
+def test_temp_retention_by_fill_a_folder_taken_into_use_between_removals_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, why: str
+) -> None:
+    root = tmp_path / "runs"
+    _folders(root, "a")
+    repo = _pushed_repo(root / "b" / "repo", tmp_path / "remotes")
+    held: list[Path] = []
+    rows = _Rows()
+    checks = _reader(
+        rows,
+        classes=HostDiskClassReader(
+            process_references=lambda: ProcessReferences(directories=list(held))
+        ),
+    )
+    real = HandlerHostDiskEvict.delete
+
+    def removed_then_used(path: Path) -> None:
+        real(path)
+        if how == "process":
+            held.append(root / "b")
+        elif how == "claim":
+            rows.open.append(("b", "OMN-1"))
+        elif how == "own work":
+            (repo / "new").write_text("new", encoding="utf-8")
+        elif how == "ledger":
+            rows.unread = True
+
+    monkeypatch.setattr(HandlerHostDiskEvict, "delete", staticmethod(removed_then_used))
+
+    result = _wired(checks).handle(
+        ModelHostDiskEvictInput(
+            evict=_request(_command("a", "b")),
+            host_name="host-a",
+            roots={"lab_run": str(root)},
+            job_reading=_settings(),
+        )
+    )
+
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 1
+    assert not (root / "a").exists()
+    assert (root / "b").exists()
+    assert f"b: kept, {why}" in result.detail
+
+
+def test_temp_retention_by_fill_what_processes_hold_is_read_after_the_walks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    held: list[Path] = []
+    checks = _reader(
+        _Rows(),
+        classes=HostDiskClassReader(
+            process_references=lambda: ProcessReferences(directories=list(held))
+        ),
+    )
+    real = checks.own_work
+
+    def walk_then_used(folder: Path, settings: Any) -> bool | None:
+        result = real(folder, settings)
+        if folder == tmp_path / RUN:
+            held.append(tmp_path / f"{RUN}.ctx")
+        return result
+
+    monkeypatch.setattr(checks, "own_work", walk_then_used)
+
+    result = _wired(checks).handle(
+        ModelHostDiskEvictInput(
+            evict=_request(_command(RUN, f"{RUN}.ctx")),
+            host_name="host-a",
+            roots={"lab_run": str(tmp_path)},
+            job_reading=_settings(),
+        )
+    )
+
+    assert result.evicted_count == 0
+    assert (tmp_path / RUN).exists()
+    assert (tmp_path / f"{RUN}.ctx").exists()

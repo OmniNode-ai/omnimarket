@@ -460,7 +460,8 @@ def test_temp_retention_by_fill_a_result_delivered_twice_is_counted_once() -> No
     orchestrator.read(first.model_copy(update={"host_name": "example-host-b"}))
     requests = _requests(payloads(orchestrator.scheduled.handle(tick(T0))))
     assert len(requests) == 2
-    assert _completed(orchestrator, [requests[0], requests[0]]) == []
+    first_only = _completed(orchestrator, [requests[0], requests[0]])
+    assert first_only == []
     record = _record(_completed(orchestrator, [requests[1]]))
     assert record.outcome is EnumHostDiskRunOutcome.COMPLETED
     assert [(p.host_name, p.done, p.freed_bytes) for p in record.passes] == [
@@ -474,7 +475,8 @@ def test_temp_retention_by_fill_a_result_after_the_deadline_changes_nothing() ->
     [request] = _requests(sent)
     late = T0 + dt.timedelta(seconds=orchestrator.overlay.result_deadline_seconds + 1)
     orchestrator.scheduled.handle(tick(late))
-    assert _completed(orchestrator, [request]) == []
+    after_close = _completed(orchestrator, [request])
+    assert after_close == []
 
 
 def test_temp_retention_by_fill_a_stale_reading_selects_nothing() -> None:
@@ -574,6 +576,15 @@ def test_temp_retention_by_fill_a_full_second_volume_that_frees_nothing_alarms()
         ("/", "done"),
         ("/data", "failed"),
     ]
+
+
+def test_temp_retention_by_fill_two_full_volumes_alarm_under_their_own_keys() -> None:
+    _, sent = _run(_two_volumes(80, 90, _folder("unknown-work", own_work=None)))
+    published = [
+        p.idempotency_key for p in sent if isinstance(p, ModelHostDiskSlackCommand)
+    ]
+    assert len(published) == 2
+    assert len(set(published)) == 2
 
 
 def test_temp_retention_by_fill_a_folder_is_judged_by_its_own_volume() -> None:
