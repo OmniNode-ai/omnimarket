@@ -379,6 +379,9 @@ def _escalate(t: _Tick, pr: str, *, spend_ladder: bool = False) -> None:
         update["parked_head"] = subject.head_sha
         update["parked_fingerprint"] = t.fingerprint(pr)
         update["exhaustion_owner"] = _accountable_owner(t, rec.exhaustion_owner)
+        facts = t.prs.get(pr)  # a companion has none
+        if facts is not None and _conflicting(facts):
+            update["parked_conflict_head"] = subject.head_sha
     t.put_record(pr, **update)
 
 
@@ -1487,6 +1490,10 @@ class _Cause:
     members: set[str]
 
 
+def _conflicting(p: ModelLandingPrFacts) -> bool:
+    return p.merge_state is EnumLandingMergeState.CONFLICTING
+
+
 def _parked_pr(t: _Tick, p: ModelLandingPrFacts) -> bool:
     rec = t.record_of(p.pr)
     return (
@@ -1494,6 +1501,8 @@ def _parked_pr(t: _Tick, p: ModelLandingPrFacts) -> bool:
         and rec.parked_head == p.head_sha
         and rec.parked_fingerprint == t.fingerprint(p.pr)
         and not _blocked_reds_changed(rec, p)
+        # A conflict the park does not cover yet is new work, so it lifts the park.
+        and not (_conflicting(p) and rec.parked_conflict_head != p.head_sha)
     )
 
 
@@ -2451,6 +2460,12 @@ def _running_under_ended_lease(t: _Tick, p: ModelLandingPrFacts) -> bool:
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
+    # Only a reading that shows a clean merge ends a conflict: unknown and blocked do not.
+    if t.record_of(p.pr).parked_conflict_head is not None and p.merge_state in (
+        EnumLandingMergeState.CLEAN,
+        EnumLandingMergeState.BEHIND,
+    ):
+        t.put_record(p.pr, parked_conflict_head=None)
     suspensions = t.suspensions.get(p.pr, p.suspensions)
     _date_unworked_red(t, p, suspensions)
     # An already armed green head owned by the controller still needs its
@@ -2486,6 +2501,9 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
                 exhaustion_owner=None,
                 **_NO_BLOCKED,
             )
+            # One release per conflict, whatever merge state the next park reads.
+            if _conflicting(p):
+                rec = t.put_record(pr, parked_conflict_head=p.head_sha)
     if lease is not None:
         # PinMerge: under a live lease, merge only the verified head
         if rec.awaiting_head == p.head_sha and _mergeable(p) and not p.open_parents:
