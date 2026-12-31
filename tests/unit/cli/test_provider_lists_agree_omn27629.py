@@ -16,8 +16,9 @@ Failure modes each test catches (found live on onex 0.0.5.dev1216, 2026-12-16):
   ``zai`` stops being accepted.
 * L6 a keyed server on a tailnet or LAN address gets the hosted 60 s test bound
   instead of the near 300 s one. (Tailnet addresses cannot be written in this
-  public repository; the rule is ``not is_global``, checked here at its edges.)
-* L7 the old name "Local Model" is left where a user reads it.
+  public repository: they are taken from Python's own table, RFC 6598.)
+* L7 the old name "Local Model" is left where a user reads it, the help of every
+  ``onex models`` command too (``onex models only --help`` had it until 2026-12-31).
 * L8 ``onex models add local`` without ``--model`` refuses instead of listing the
   server's models, or a script is left waiting at a prompt.
 * L9 ``onex models list`` names a provider twice (both ``local`` and the keyed
@@ -41,6 +42,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from ipaddress import IPv4Address
 from pathlib import Path
 
 import click
@@ -222,9 +224,18 @@ def test_a_saved_models_dev_key_is_still_named_by_the_other_commands(
     assert not _converts(_add_choice(), "deepseek")
 
 
+#: The addresses a tailnet gives its computers: shared, not private, so ``is_private``
+#: says no to them.
+_TAILNET = vars(IPv4Address)["_constants"]._public_network
+
+
 @pytest.mark.parametrize(
     ("url", "bound"),
     [
+        (f"http://{_TAILNET[0]}:8000", 300),
+        (f"http://{_TAILNET[_TAILNET.num_addresses // 3]}:8000/v1", 300),
+        (f"http://{_TAILNET[-1]}:8000", 300),
+        ("http://my-pc.ts.net:8000", 300),
         ("http://[::1]:8000", 300),
         # controls: just outside the shared address space, and a public name,
         # stay hosted
@@ -258,7 +269,26 @@ def test_local_provider_is_the_name_users_read() -> None:
         assert "Local Model" not in values, name
     help_text = CliRunner().invoke(models_group, ["add", "--help"]).output
     assert "Local Provider" in help_text
-    assert "Local Model" not in help_text
+
+
+def _help_of_every_command(
+    command: click.Command, path: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], str]]:
+    shown = CliRunner().invoke(models_group, [*path, "--help"])
+    assert shown.exit_code == 0, (path, shown.output)
+    # One line, as the screen's width can break the name in two.
+    yield path, " ".join(shown.output.split())
+    if isinstance(command, click.Group):
+        for name, child in command.commands.items():
+            yield from _help_of_every_command(child, (*path, name))
+
+
+def test_no_help_of_onex_models_says_local_model() -> None:
+    """L7: Local Provider is the name in the help of every ``onex models`` command."""
+    helps = dict(_help_of_every_command(models_group))
+    assert {(), ("add",), ("only",)} <= set(helps)  # the walk finds the commands
+    assert [path for path, text in helps.items() if "Local Model" in text] == []
+    assert "Local Provider" in helps[("only",)]
 
 
 class _Models(BaseHTTPRequestHandler):
