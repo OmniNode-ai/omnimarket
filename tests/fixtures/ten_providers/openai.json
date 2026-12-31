@@ -1,0 +1,121 @@
+{
+  "provider": "openai",
+  "requests": [
+    {
+      "case": "plain",
+      "computer": {
+        "address": "https://api.openai.com/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_completion_tokens": 65536,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.openai.com/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_completion_tokens": 4096,
+          "temperature": 0.5,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    },
+    {
+      "case": "no-temperature",
+      "computer": {
+        "address": "https://api.openai.com/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_completion_tokens": 65536,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.openai.com/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_completion_tokens": 4096,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    }
+  ]
+}

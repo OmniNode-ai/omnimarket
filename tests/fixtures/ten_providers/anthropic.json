@@ -1,0 +1,62 @@
+{
+  "provider": "anthropic",
+  "requests": [
+    {
+      "case": "plain",
+      "computer": {
+        "address": "https://api.anthropic.com/v1/messages",
+        "headers": {
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "<key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "messages": [
+            "user"
+          ],
+          "system": true
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            7
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://api.anthropic.com/v1/messages",
+        "headers": {
+          "user-agent": "<library>",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "<key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "messages": [
+            "user"
+          ],
+          "system": true
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            7
+          ]
+        }
+      }
+    }
+  ]
+}

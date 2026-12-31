@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-26688: a change for one provider reaches no other of the ten.
+
+What can go wrong, written down before the test:
+
+1. A rule for one provider is written so wide that it changes another's request.
+2. Shared code takes one provider for another by its address, its name or its answer.
+3. A header that one provider asks for goes to another one.
+4. A new provider is offered and nobody records what it is sent.
+5. The user's computer changes and the cloud does not, or the other way round.
+
+One task goes through the real call step to a server on this machine, from the user's
+computer and, for a provider that the cloud takes, from the cloud. What was sent and how
+the answer was read is compared with ``fixtures/ten_providers/<provider>.json``, one file
+for each. A change for one provider may change only its own file. A record names no model but
+a case; the model comes from a receipt of 2026-12-30, so a new model changes no record.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from omnimarket.handlers import handler_provider_request_fields
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+    setup_provider_traits,
+)
+from tests.unit.delegation.provider_stand_in import (
+    KEY,
+    SAID,
+    TASK,
+    StandIn,
+    every_provider_is_here,
+    from_the_cloud,
+    from_this_computer,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
+
+RECORDS = Path(__file__).parents[2] / "fixtures/ten_providers"
+EXPECTED: dict[str, dict[str, Any]] = {
+    path.stem: json.loads(path.read_text(encoding="utf-8"))
+    for path in sorted(RECORDS.glob("*.json"))
+}
+RECEIPT = json.loads(
+    (RECORDS.parent / "receipts/provider_request_fields_2026_12_30.json").read_text(
+        encoding="utf-8"
+    )
+)
+CASES = [
+    pytest.param(provider, asked, place, id=f"{provider}-{asked['case']}-{place}")
+    for provider, record in EXPECTED.items()
+    for asked in record["requests"]
+    for place in ("computer", "cloud")
+    if place in asked
+]
+#: The rule about temperature for OpenAI's own models, which OpenCode serves too.
+CHANGE_TOGETHER = {frozenset({"openai", "opencode", "opencode-go"})}
+#: What the HTTP library adds to every request; it says nothing about a provider.
+LIBRARY = {
+    "accept",
+    "accept-encoding",
+    "connection",
+    "content-length",
+    "host",
+    "x-meant-for",
+}
+
+
+@pytest.fixture
+def stand_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]:
+    with every_provider_is_here(monkeypatch) as here:
+        yield here
+
+
+def _model(provider: str, case: str) -> str:
+    """The first model of the receipt that is such a case for this provider."""
+    openai = RECEIPT["openai"]["models"]
+    if case == "no-temperature":  # a model of OpenAI that OpenCode serves too
+        served = RECEIPT["opencode"]["models"].keys() & RECEIPT["opencode-go"]["models"]
+        return next(m for m, says in openai.items() if m in served and "medium" in says)
+    if case == "thinking-off":  # a model of Z.AI that can answer without thinking
+        no_thinking: str = RECEIPT["glm"]["thinking_can_be_disabled"][0]
+        return no_thinking
+    if provider == "openai":
+        return next(m for m, says in openai.items() if says == "does not reason")
+    if provider == "opencode-go":
+        return next(m for m in RECEIPT[provider]["models"] if m not in openai)
+    return next(
+        r["model"]
+        for r in RECEIPT["requests_before"]["requests"]
+        if r["provider"] == provider
+        and ("chat_template_kwargs" in r["fields"]) is (case == "switch")
+    )
+
+
+def _headers(sent: dict[str, str]) -> dict[str, str]:
+    """The headers without what is new in each run or each version."""
+    kept = {k: v.replace(KEY, "<key>") for k, v in sent.items() if k not in LIBRARY}
+    if kept.get("user-agent", "").startswith("onex"):
+        kept["user-agent"] = "onex"
+    elif "user-agent" in kept:
+        kept["user-agent"] = "<library>"
+    if kept.get("x-opencode-session", "").startswith("ses_"):
+        kept["x-opencode-session"] = "ses_<conversation>"
+    return kept
+
+
+def _fields(body: dict[str, Any]) -> dict[str, Any]:
+    """The fields; of the words only who says them, their text is not a provider's."""
+    kept = {k: v for k, v in body.items() if k not in ("messages", "system")}
+    kept["messages"] = [message["role"] for message in body["messages"]]
+    kept["system"] = "system" in body
+    assert TASK in json.dumps(body["messages"]), "the task was not sent"
+    return kept
+
+
+async def _seen(
+    provider: str,
+    model: str,
+    place: str,
+    here: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> dict[str, Any]:
+    """What one task sends from ``place`` to ``provider``, and what comes back."""
+    url = EXPECTED[provider].get("own_address")
+    if place == "cloud":
+        got = from_the_cloud(provider, model, url=url)
+        read = {
+            "failed": bool(got.error_message),
+            "text": SAID.split("\n")[1] in got.content,
+            "model": got.model_used,
+            "end": got.finish_reason,
+            "tokens": [got.prompt_tokens, got.completion_tokens],
+        }
+    else:
+        answer = await from_this_computer(
+            monkeypatch, tmp_path, provider, model, url=url
+        )
+        read = {
+            "failed": answer.status != "completed",
+            "text": SAID.split("\n")[1] in answer.response,
+            "model": answer.model_name,
+            "end": answer.finish_reason,
+            "tokens": [answer.metrics.input_tokens, answer.metrics.output_tokens],
+        }
+    assert len(here.bodies) == 1, "one task sends one request"
+    seen = {
+        "address": here.urls[0],
+        "headers": _headers(here.headers[0]),
+        "fields": _fields(here.bodies[0]),
+        "read": read,
+    }
+    named: dict[str, Any] = json.loads(json.dumps(seen).replace(model, "<model>"))
+    return named
+
+
+def test_each_provider_that_onex_offers_has_its_own_record() -> None:
+    assert set(EXPECTED) == {p.provider for p in setup_provider_traits().offered()}
+
+
+def test_the_rules_that_change_several_providers_are_these() -> None:
+    """One line of such a rule changes the requests of all that it names. A new one is
+    written down here first, so that nobody meets the others by surprise."""
+    rules = handler_provider_request_fields._rules()
+    shared = {rule.providers for rule in rules.leave_out if len(rule.providers) > 1}
+
+    assert {frozenset(names) for names in shared} == CHANGE_TOGETHER
+
+
+@pytest.mark.parametrize(("provider", "asked", "place"), CASES)
+async def test_the_request_and_the_answer_are_those_of_the_provider(
+    provider: str,
+    asked: dict[str, Any],
+    place: str,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    model = _model(provider, asked["case"])
+
+    seen = await _seen(provider, model, place, stand_in, monkeypatch, tmp_path)
+
+    assert seen == asked[place]

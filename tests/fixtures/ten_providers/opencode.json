@@ -1,0 +1,125 @@
+{
+  "provider": "opencode",
+  "requests": [
+    {
+      "case": "switch",
+      "computer": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "authorization": "Bearer <key>",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.5,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    },
+    {
+      "case": "no-temperature",
+      "computer": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "content-type": "application/json",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "authorization": "Bearer <key>",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    }
+  ]
+}

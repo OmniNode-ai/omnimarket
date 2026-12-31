@@ -1,0 +1,69 @@
+{
+  "provider": "local",
+  "own_address": "http://gpu.lan:8000/v1/chat/completions",
+  "requests": [
+    {
+      "case": "plain",
+      "computer": {
+        "address": "http://gpu.lan:8000/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    },
+    {
+      "case": "switch",
+      "computer": {
+        "address": "http://gpu.lan:8000/v1/chat/completions",
+        "headers": {
+          "user-agent": "<library>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            9
+          ]
+        }
+      }
+    }
+  ]
+}
