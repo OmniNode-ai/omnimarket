@@ -43,6 +43,12 @@ context:
         proposed_by: lane=q-rsd-handoverowed-0700
         accepted_by: lane=q-rsd-handoverowedreader-1840
         accepted_at: "2026-12-29T21:27:00Z"
+    dod-omn28559-ac13-lab-store-entry:
+      - label: AC13
+        criterion_hash: "sha256:2c7e300513e956cb79652baa437c5022d2519af18b55b811b5b1522780163424"
+        proposed_by: lane=q-rsd-handstore-0800
+        accepted_by: lane=q-rsd-handstoreread2-1215
+        accepted_at: "2026-12-31T13:31:00Z"
 requirements:
   - id: req-omn28559-clause-faults
     statement: The hand-over check reports which parts of a delivered requirement could break unnoticed.
@@ -312,8 +318,8 @@ dod_evidence:
     description: >-
       A job that names no store takes the lab store's entry, a store given by the caller wins, a store that does not
       answer is named and never read as empty, a given or a declared store that stops answering is refused, and a
-      refused record is CANNOT-CHECK. The three answers on a lab host are read in the pull request; no second worker
-      has checked this criterion yet.
+      refused record is CANNOT-CHECK. The three answers on a lab host are read in the pull request. AC13 accepted by
+      a second reader at head f4e1d582e9f96c6f481dd855566b643f1bb0cb2b.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC13]
