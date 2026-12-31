@@ -4324,6 +4324,14 @@ class HandlerDelegationWorkflow:
             provenance=(
                 workflow.request.provenance if workflow.request is not None else None
             ),
+            # OMN-28794: the first reply's contract evidence, already folded by
+            # the inference leg, rides this terminal too. A gate leg that died
+            # at its consume boundary still followed a real reply, and the
+            # caller's receipt must say which model answered: the record holds
+            # that reply's own id, its reported model and its digest. A leg
+            # that never folded a reply (routing, or inference before one)
+            # holds None, and the emit simply claims nothing — unchanged.
+            response_contract_evidence=workflow.response_contract_evidence,
             # OMN-18223: whatever the workflow already knows about the call that
             # ran. A boundary failure on a LATER leg (the gate) follows an
             # inference that did resolve a credential, and that run's terminal

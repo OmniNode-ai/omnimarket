@@ -50,6 +50,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k 'receipt_names_answer_origin and not in_process_command'"
         cwd: .
+  - id: dod-omn28794-recombined-no-record
+    description: >-
+      A recombined answer carries no record of the rejected reply: the shrink path's accepted whole sets no raw record
+      on the result and none on the receipt's evidence block, proposed by this lane and accepted by no second worker.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k recombined_whole_carries_no_record
+        cwd: .
+  - id: dod-omn28794-refused-keeps-origin
+    description: >-
+      A failed run reached after a reply still carries that reply's record, and an earlier draft it hands back keeps its
+      own record rather than a later reply's, proposed by this lane and accepted by no second worker.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_receipt_names_answer_origin_omn28794.py -q -k 'keeps_first_reply or returned_draft_keeps_its_own_record'"
+        cwd: .
   - id: dod-omn28794-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

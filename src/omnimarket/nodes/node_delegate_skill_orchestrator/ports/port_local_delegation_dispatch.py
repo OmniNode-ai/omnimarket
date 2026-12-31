@@ -60,7 +60,6 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol, TypedDict, cast
 from uuid import UUID
 
-import yaml
 from omnibase_core.enums.enum_delegation_content_verdict import (
     EnumDelegationContentVerdict,
 )
@@ -381,11 +380,23 @@ from omnimarket.models.model_harness_backend_call import (
     ModelHarnessBackendCallResult,
 )
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_chat_messages import (
+    CHAT_MESSAGES,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_files_read import (
     FILES_READ,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_local_transport_cause import (
     LOCAL_TRANSPORT_CAUSE,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_evidence import (
+    TERMINAL_EVIDENCE,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_terminal_topics import (
+    TERMINAL_TOPICS,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_usage_projection_by_model_day import (
+    USAGE_PROJECTION_BY_MODEL_DAY,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
@@ -540,9 +551,6 @@ from omnimarket.nodes.node_projection_llm_cost.handlers.handler_projection_llm_c
 )
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_last_used,
-)
-from omnimarket.nodes.node_projection_usage_by_model_day.handlers.handler_projection_usage_by_model_day import (
-    HandlerProjectionUsageByModelDay,
 )
 from omnimarket.nodes.node_projection_usage_by_model_day.handlers.handler_usage_by_model_day_store import (
     apply_usage_call,
@@ -1776,15 +1784,6 @@ def _resolve_class_sampling_call_values(
         max_tokens if max_tokens is not None else sampling.max_tokens,
         temperature if temperature is not None else sampling.temperature,
     )
-
-
-def _chat_messages(system_prompt: str | None, prompt: str) -> list[dict[str, str]]:
-    """The chat messages one attempt sends: the system turn when there is one, then the user turn (OMN-26640)."""
-    messages: list[dict[str, str]] = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": prompt})
-    return messages
 
 
 def _attempt_configuration(
@@ -3049,6 +3048,9 @@ class LocalDelegationDispatchPort:
         # failure so a successful authorship is never silently discarded.
         best_content: str = ""
         best_content_score: float = -1.0
+        # OMN-28794: the draft's own contract evidence, and the latest reply's.
+        best_evidence: ModelDelegationContractEvidence | None = None
+        response_contract_evidence: ModelDelegationContractEvidence | None = None
         # OMN-14234 (retry-local / best-of-N): per-free-tier count of $0 re-draft
         # retries already issued. The local coder is non-deterministic (a trivial
         # refactor scored 0.8/0.64/1.0 at the 0.85 bar), so ~2/3 of first drafts
@@ -3487,6 +3489,11 @@ class LocalDelegationDispatchPort:
                 return {
                     "status": "failed",
                     "content": best_content,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
+                    ),
                     "delegated_to": backend.endpoint_ref,
                     "model_name": backend.model_id,
                     "quality_gate_passed": False,
@@ -3642,6 +3649,11 @@ class LocalDelegationDispatchPort:
                     return {
                         "status": "failed",
                         "content": best_content,
+                        **TERMINAL_EVIDENCE.handle(
+                            draft=best_content,
+                            draft_evidence=best_evidence,
+                            latest_evidence=response_contract_evidence,
+                        ),
                         "delegated_to": backend.endpoint_ref,
                         "model_name": backend.model_id,
                         "quality_gate_passed": False,
@@ -3763,6 +3775,11 @@ class LocalDelegationDispatchPort:
                         return {
                             "status": "failed",
                             "content": best_content,
+                            **TERMINAL_EVIDENCE.handle(
+                                draft=best_content,
+                                draft_evidence=best_evidence,
+                                latest_evidence=response_contract_evidence,
+                            ),
                             "delegated_to": backend.endpoint_ref,
                             "model_name": backend.model_id,
                             "quality_gate_passed": False,
@@ -4285,6 +4302,11 @@ class LocalDelegationDispatchPort:
                     # than nothing — a final transport failure (e.g. 429) must not
                     # discard a correct earlier-tier authorship.
                     "content": best_content,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
+                    ),
                     # OMN-18696: carry the typed credential refusal, when the
                     # terminating attempt was one, so the CLI and the skill read
                     # the reference name and the remediation as fields. The key
@@ -4676,6 +4698,7 @@ class LocalDelegationDispatchPort:
                 and gate_result.quality_score > best_content_score
             ):
                 best_content = result.content
+                best_evidence = response_contract_evidence
                 best_content_score = gate_result.quality_score
 
             # OMN-20172: a rubric failure climbs the ladder before the chain
@@ -4763,7 +4786,20 @@ class LocalDelegationDispatchPort:
                         and settled.answer is not None
                     ):
                         gate_result = shrink_ports.whole_gate_result
-                        result = result.model_copy(update={"content": settled.answer})
+                        # OMN-28794: no server sent the recombined text, so it
+                        # carries no raw record, never the rejected reply's and
+                        # never one rebuilt from it; the evidence copy of that
+                        # record goes the same way.
+                        result = result.model_copy(
+                            update={"content": settled.answer, "raw_response": None}
+                        )
+                        response_contract_evidence = (
+                            response_contract_evidence.model_copy(
+                                update={"raw_response": None}
+                            )
+                            if response_contract_evidence is not None
+                            else None
+                        )
                         quality_passed = True
                         acceptance_decision = EnumDelegationAcceptanceDecision.ACCEPT
                         logger.info(
@@ -5261,10 +5297,11 @@ class LocalDelegationDispatchPort:
                     # gate's verdict on it -- what the bus path records, and
                     # what the CLI requires on a completed terminal whose
                     # request declared a response contract.
-                    "response_contract_evidence": (
-                        response_contract_evidence.model_dump(mode="json")
-                        if response_contract_evidence is not None
-                        else None
+                    "response_contract_evidence": None,
+                    **TERMINAL_EVIDENCE.handle(
+                        draft=best_content,
+                        draft_evidence=best_evidence,
+                        latest_evidence=response_contract_evidence,
                     ),
                     # OMN-18696 (second pass): a quality terminal is the case
                     # the absent-key measurement actually produced -- the ladder
@@ -6278,7 +6315,9 @@ class LocalDelegationDispatchPort:
                     backend_id=backend.backend_id,
                     endpoint_ref=backend.endpoint_ref,
                     model_id=backend.model_id,
-                    messages=_chat_messages(outbound_system_prompt, outbound_prompt),
+                    messages=CHAT_MESSAGES.handle(
+                        outbound_system_prompt, outbound_prompt
+                    ),
                     requested=max_tokens,
                     meter=self._input_token_meter,
                     files=False,
@@ -7601,7 +7640,9 @@ class LocalDelegationDispatchPort:
                     timestamp=emitted_at,
                 )
                 apply_usage_call(
-                    HandlerProjectionUsageByModelDay().handle(usage_event),
+                    # OMN-28794: the projection handler the container holds,
+                    # never one built at this call site (handler-di-gate K1).
+                    USAGE_PROJECTION_BY_MODEL_DAY.handle(usage_event),
                     self._evidence_db,
                 )
             except Exception:
@@ -7681,7 +7722,9 @@ class LocalDelegationDispatchPort:
     def _publish_terminal(
         self, payload: Mapping[str, object], *, quality_passed: bool
     ) -> None:
-        topic = _local_terminal_topic(success=quality_passed)
+        # OMN-28794: the declared terminal topic comes from the handler the
+        # container holds, never from this module reading its own contract.
+        topic = TERMINAL_TOPICS.handle(success=quality_passed)
         if topic is None:
             return
         correlation = str(payload.get("correlation_id") or "")
@@ -7705,19 +7748,6 @@ class LocalDelegationDispatchPort:
 _EVIDENCE_ATTRIBUTION_KEYS: frozenset[str] = frozenset(
     {DELEGATION_CALLER_LANE_METADATA_KEY, DELEGATION_TICKET_METADATA_KEY} | LINEAGE_KEYS
 )
-
-
-def _local_terminal_topic(*, success: bool) -> str | None:
-    """This node's declared terminal topic for the outcome (OMN-20154)."""
-    contract = Path(__file__).resolve().parents[1] / "contract.yaml"
-    try:
-        raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
-        terminals = raw["runtime_dispatch"]["terminal_events"]
-        topic = terminals["success" if success else "failure"]
-    except Exception:
-        logger.warning("delegate-skill terminal topic unresolved from %s", contract)
-        return None
-    return str(topic)
 
 
 @dataclass(frozen=True, slots=True)
