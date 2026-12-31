@@ -30,6 +30,10 @@ Failure modes, written before the tests:
 * A check of the API refuses with a 400, and the person reads about a wrong form.
 * A save records nobody, a machine, or a person while the feature is off. The wrong
   person can then send the key, or nobody can.
+* A provider gets more than one current key one day, and onex gets any of them.
+* A provider that onex does not know, or a request that is not there, has the answer
+  of another fault.
+* The encryption library does not open what it locked, and the API starts.
 """
 
 from __future__ import annotations
@@ -674,6 +678,15 @@ def _refused_start(host: Host, account: str, public: bytes) -> KeySendRefusedErr
             EnumKeySendRefusal.NO_KEY,
             id="no-key",
         ),
+        pytest.param(
+            "ALTER TABLE tenant_inference_credential_winners"
+            " DROP CONSTRAINT tenant_inference_credential_winners_pkey;"
+            " INSERT INTO tenant_inference_credential_winners"
+            " SELECT tenant_id, provider, 'cred-second', 2"
+            " FROM tenant_inference_credential_winners",
+            EnumKeySendRefusal.NOT_ALLOWED,
+            id="two-current-keys",
+        ),
     ],
 )
 async def test_a_key_that_may_not_go_starts_nothing(
@@ -781,6 +794,17 @@ async def test_the_api_does_not_start_without_the_migration(
         switched(host, tmp_path)
 
 
+async def test_the_api_does_not_start_when_its_lock_does_not_open(
+    host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError("the encryption library does not open what it locked")
+
+    monkeypatch.setattr(HandlerKeyLock, "prove", broken)
+    with pytest.raises(RuntimeError, match="does not open"):
+        switched(host, tmp_path)
+
+
 async def test_after_an_outage_at_the_start_the_routes_look_again(
     host: Host, tmp_path: Path
 ) -> None:
@@ -874,6 +898,24 @@ async def test_the_limit_and_the_end_have_their_own_status(
         ]
     assert (start.status_code, ended.status_code) == (429, 410)
     assert int(start.headers["retry-after"]) in range(1, 3601)
+
+
+async def test_an_unknown_provider_and_an_unknown_request_have_their_own_answer(
+    host: Host, tmp_path: Path
+) -> None:
+    account, _, secret = _approved(host)
+    start, answer, show, collect = _calls(str(uuid4()), secret)
+    start[2]["json"]["provider"] = "nobody-knows-it"
+    async with served(switched(host, tmp_path)[0], account) as http:
+        said = [
+            await http.request(method, path, **rest)
+            for method, path, rest in (start, answer, show, collect)
+        ]
+    assert [(s.status_code, s.json()["detail"]["code"]) for s in said] == [
+        (422, "KEY_SEND_WRONG_FORM"),
+        *[(404, "KEY_SEND_NOT_FOUND")] * 3,
+    ]
+    assert (host.states(), host.key_reads) == (["approved"], [])
 
 
 # --- whom a save records ---------------------------------------------------------------

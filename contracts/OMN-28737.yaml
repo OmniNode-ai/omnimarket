@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28737
 title: "onex and each cloud environment show the same ten providers, and a key moves only on the user's yes"
-summary: "Step 1 of four: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes, and changes the models of a saved key. It delivers no acceptance criterion of the ticket (delivers is empty; the requirement names AC2 only because the hook requires a listed label): the onex CLI and TUI do not call the node yet, and each criterion is about what a person sees there. Step 5, the part of this repository: the save of a key refuses a server address, and work goes to a public address only. AC13 also asks for the refusal in the model list; that route is in the repository of onex-api, so AC13 stays undelivered here."
+summary: "Step 1 of four: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes, and changes the models of a saved key. It delivers no acceptance criterion of the ticket (delivers is empty; the requirement names AC2 only because the hook requires a listed label): the onex CLI and TUI do not call the node yet, and each criterion is about what a person sees there. Step 5, the part of this repository: the save of a key refuses a server address, and work goes to a public address only. AC13 also asks for the refusal in the model list; that route is in the repository of onex-api, so AC13 stays undelivered here. A second node holds the routes that send a saved key, locked, to one computer after the yes of the person who saved it; onex-api, the web page and onex use it in other changes, so AC14 to AC18 stay undelivered here."
 delivers: []
 is_seam_ticket: false
 interface_change: false
@@ -51,6 +51,7 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_key_to_computer_effect/test_golden_chain_key_to_computer.py tests/nodes/node_key_to_computer_effect/test_error_chain_key_to_computer.py -q --no-cov
+        cwd: .
   - id: dod-omn28737-no-server-address-in-the-cloud
     description: "The tests of the refusal: a save with a server address, public or not, is refused with one sentence at onex-api's function, at the runtime's route and at the gateway, before a name is looked up or anything is sent or stored; an own server is never asked for its models; where a saved row has an address all the same, routing and the request let work go to a public address only, also when a name moves or a server redirects; onex on the person's own computer still takes an address of the home network, in the CLI and in the TUI, for Local Provider and for OpenAI-Compatible. The three test files do not exist at the merge base. The model list route of onex-api, which AC13 also names, is in another repository and stays open here, so delivers stays empty."
     source: manual
