@@ -2,10 +2,11 @@
   "provider": "openrouter",
   "requests": [
     {
-      "case": "switch",
+      "case": "with-vllm-switch",
       "computer": {
         "address": "https://openrouter.ai/api/v1/chat/completions",
         "headers": {
+          "host": "openrouter.ai",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -22,7 +23,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -31,13 +33,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://openrouter.ai/api/v1/chat/completions",
         "headers": {
+          "host": "openrouter.ai",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -54,7 +57,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -63,7 +67,78 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
+          ]
+        }
+      }
+    },
+    {
+      "case": "with-reasoning",
+      "computer": {
+        "address": "https://openrouter.ai/api/v1/chat/completions",
+        "headers": {
+          "host": "openrouter.ai",
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 0.3,
+          "reasoning": {
+            "effort": "minimal",
+            "exclude": true
+          },
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://openrouter.ai/api/v1/chat/completions",
+        "headers": {
+          "host": "openrouter.ai",
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.5,
+          "reasoning": {
+            "effort": "minimal",
+            "exclude": true
+          },
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
           ]
         }
       }

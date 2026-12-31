@@ -6,6 +6,7 @@
       "computer": {
         "address": "https://api.reflection.ai/openai/v1/chat/completions",
         "headers": {
+          "host": "api.reflection.ai",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -18,7 +19,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -27,13 +29,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://api.reflection.ai/openai/v1/chat/completions",
         "headers": {
+          "host": "api.reflection.ai",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -46,7 +49,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -55,7 +59,7 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }

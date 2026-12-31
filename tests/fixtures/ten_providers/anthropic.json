@@ -6,6 +6,7 @@
       "computer": {
         "address": "https://api.anthropic.com/v1/messages",
         "headers": {
+          "host": "api.anthropic.com",
           "user-agent": "<library>",
           "content-type": "application/json",
           "anthropic-version": "2023-06-01",
@@ -17,7 +18,8 @@
           "messages": [
             "user"
           ],
-          "system": true
+          "system": true,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -33,6 +35,7 @@
       "cloud": {
         "address": "https://api.anthropic.com/v1/messages",
         "headers": {
+          "host": "api.anthropic.com",
           "user-agent": "<library>",
           "anthropic-version": "2023-06-01",
           "x-api-key": "<key>",
@@ -44,7 +47,8 @@
           "messages": [
             "user"
           ],
-          "system": true
+          "system": true,
+          "no_think_line": false
         },
         "read": {
           "failed": false,

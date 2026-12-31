@@ -2,10 +2,11 @@
   "provider": "opencode",
   "requests": [
     {
-      "case": "switch",
+      "case": "with-vllm-switch",
       "computer": {
         "address": "https://opencode.ai/inference/openai/v1/chat/completions",
         "headers": {
+          "host": "opencode.ai",
           "content-type": "application/json",
           "user-agent": "onex",
           "x-opencode-session": "ses_<conversation>",
@@ -19,7 +20,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -28,13 +30,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://opencode.ai/inference/openai/v1/chat/completions",
         "headers": {
+          "host": "opencode.ai",
           "authorization": "Bearer <key>",
           "user-agent": "onex",
           "x-opencode-session": "ses_<conversation>",
@@ -48,7 +51,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -57,16 +61,17 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }
     },
     {
-      "case": "no-temperature",
+      "case": "thinking",
       "computer": {
         "address": "https://opencode.ai/inference/openai/v1/chat/completions",
         "headers": {
+          "host": "opencode.ai",
           "content-type": "application/json",
           "user-agent": "onex",
           "x-opencode-session": "ses_<conversation>",
@@ -79,7 +84,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -88,13 +94,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://opencode.ai/inference/openai/v1/chat/completions",
         "headers": {
+          "host": "opencode.ai",
           "authorization": "Bearer <key>",
           "user-agent": "onex",
           "x-opencode-session": "ses_<conversation>",
@@ -107,7 +114,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -116,7 +124,70 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
+          ]
+        }
+      }
+    },
+    {
+      "case": "own-rule",
+      "computer": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "host": "opencode.ai",
+          "content-type": "application/json",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://opencode.ai/inference/openai/v1/chat/completions",
+        "headers": {
+          "host": "opencode.ai",
+          "authorization": "Bearer <key>",
+          "user-agent": "onex",
+          "x-opencode-session": "ses_<conversation>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
           ]
         }
       }

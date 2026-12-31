@@ -6,6 +6,7 @@
       "computer": {
         "address": "https://api.z.ai/api/paas/v4/chat/completions",
         "headers": {
+          "host": "api.z.ai",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -22,7 +23,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -31,13 +33,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://api.z.ai/api/paas/v4/chat/completions",
         "headers": {
+          "host": "api.z.ai",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -54,7 +57,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -63,7 +67,7 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }
@@ -73,6 +77,7 @@
       "computer": {
         "address": "https://api.z.ai/api/paas/v4/chat/completions",
         "headers": {
+          "host": "api.z.ai",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -88,7 +93,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -97,13 +103,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://api.z.ai/api/paas/v4/chat/completions",
         "headers": {
+          "host": "api.z.ai",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -119,7 +126,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -128,7 +136,7 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }

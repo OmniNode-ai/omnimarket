@@ -11,10 +11,10 @@ What can go wrong, written down before the test:
 5. The user's computer changes and the cloud does not, or the other way round.
 
 One task goes through the real call step to a server on this machine, from the user's
-computer and, for a provider that the cloud takes, from the cloud. What was sent and how
-the answer was read is compared with ``fixtures/ten_providers/<provider>.json``, one file
-for each. A change for one provider may change only its own file. A record names no model but
-a case; the model comes from a receipt of 2026-12-30, so a new model changes no record.
+computer and from the cloud. What was sent and how the answer was read is compared with
+``fixtures/ten_providers/<provider>.json``, one file for each. A change for one provider may
+change only its own file. A record names a case and no model; ``_model`` finds the model in
+the receipt of 2026-12-30.
 """
 
 from __future__ import annotations
@@ -57,17 +57,15 @@ CASES = [
     for provider, record in EXPECTED.items()
     for asked in record["requests"]
     for place in ("computer", "cloud")
-    if place in asked
 ]
-#: The rule about temperature for OpenAI's own models, which OpenCode serves too.
-CHANGE_TOGETHER = {frozenset({"openai", "opencode", "opencode-go"})}
+#: Two rules about temperature for OpenAI's own models, which OpenCode serves too.
+CHANGE_TOGETHER = [["openai", "opencode", "opencode-go"]] * 2
 #: What the HTTP library adds to every request; it says nothing about a provider.
 LIBRARY = {
     "accept",
     "accept-encoding",
     "connection",
     "content-length",
-    "host",
     "x-meant-for",
 }
 
@@ -79,24 +77,35 @@ def stand_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]:
 
 
 def _model(provider: str, case: str) -> str:
-    """The first model of the receipt that is such a case for this provider."""
+    """The first model of the receipt that is this case for this provider."""
     openai = RECEIPT["openai"]["models"]
-    if case == "no-temperature":  # a model of OpenAI that OpenCode serves too
-        served = RECEIPT["opencode"]["models"].keys() & RECEIPT["opencode-go"]["models"]
-        return next(m for m, says in openai.items() if m in served and "medium" in says)
-    if case == "thinking-off":  # a model of Z.AI that can answer without thinking
-        no_thinking: str = RECEIPT["glm"]["thinking_can_be_disabled"][0]
-        return no_thinking
-    if provider == "openai":
-        return next(m for m, says in openai.items() if says == "does not reason")
-    if provider == "opencode-go":
-        return next(m for m in RECEIPT[provider]["models"] if m not in openai)
-    return next(
-        r["model"]
+    zen, go = RECEIPT["opencode"]["models"], RECEIPT["opencode-go"]["models"]
+    own, other = (go, zen) if provider == "opencode-go" else (zen, go)
+    before = [
+        (r["model"], r["fields"])
         for r in RECEIPT["requests_before"]["requests"]
         if r["provider"] == provider
-        and ("chat_template_kwargs" in r["fields"]) is (case == "switch")
-    )
+    ]
+    found = {
+        # The list of OpenCode or of OpenCode Go names a field, and the other list does not.
+        "own-rule": [m for m, no in own.items() if no and not other.get(m)],
+        "no-rule": [m for m, no in own.items() if not no and m not in openai],
+        # A model of OpenAI that thinks, and that both lists of OpenCode have.
+        "thinking": [
+            m for m in openai if "medium" in openai[m] and m in zen and m in go
+        ],
+        "not-thinking": [m for m, says in openai.items() if says == "does not reason"],
+        "thinking-off": RECEIPT["glm"]["thinking_can_be_disabled"],
+        "with-vllm-switch": [m for m, sent in before if "chat_template_kwargs" in sent],
+        "with-reasoning": [
+            m
+            for m, sent in before
+            if "reasoning" in sent and "chat_template_kwargs" not in sent
+        ],
+        "plain": [m for m, sent in before if "chat_template_kwargs" not in sent],
+    }[case]
+    assert found, f"the receipt has no model for {provider}, {case}"
+    return str(found[0])
 
 
 def _headers(sent: dict[str, str]) -> dict[str, str]:
@@ -112,10 +121,11 @@ def _headers(sent: dict[str, str]) -> dict[str, str]:
 
 
 def _fields(body: dict[str, Any]) -> dict[str, Any]:
-    """The fields; of the words only who says them, their text is not a provider's."""
+    """The fields; of the words only who says them, and whether our switch line is there."""
     kept = {k: v for k, v in body.items() if k not in ("messages", "system")}
     kept["messages"] = [message["role"] for message in body["messages"]]
     kept["system"] = "system" in body
+    kept["no_think_line"] = "/no_think" in json.dumps(body["messages"])
     assert TASK in json.dumps(body["messages"]), "the task was not sent"
     return kept
 
@@ -163,15 +173,16 @@ async def _seen(
 
 def test_each_provider_that_onex_offers_has_its_own_record() -> None:
     assert set(EXPECTED) == {p.provider for p in setup_provider_traits().offered()}
+    assert all(record["requests"] for record in EXPECTED.values())
 
 
 def test_the_rules_that_change_several_providers_are_these() -> None:
     """One line of such a rule changes the requests of all that it names. A new one is
     written down here first, so that nobody meets the others by surprise."""
     rules = handler_provider_request_fields._rules()
-    shared = {rule.providers for rule in rules.leave_out if len(rule.providers) > 1}
+    named = [sorted(rule.providers) for rule in (*rules.leave_out, *rules.only_to)]
 
-    assert {frozenset(names) for names in shared} == CHANGE_TOGETHER
+    assert [names for names in named if len(names) > 1] == CHANGE_TOGETHER
 
 
 @pytest.mark.parametrize(("provider", "asked", "place"), CASES)

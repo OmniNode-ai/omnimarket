@@ -2,10 +2,11 @@
   "provider": "openai",
   "requests": [
     {
-      "case": "plain",
+      "case": "not-thinking",
       "computer": {
         "address": "https://api.openai.com/v1/chat/completions",
         "headers": {
+          "host": "api.openai.com",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -18,7 +19,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -27,13 +29,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://api.openai.com/v1/chat/completions",
         "headers": {
+          "host": "api.openai.com",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -46,7 +49,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -55,16 +59,17 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }
     },
     {
-      "case": "no-temperature",
+      "case": "thinking",
       "computer": {
         "address": "https://api.openai.com/v1/chat/completions",
         "headers": {
+          "host": "api.openai.com",
           "user-agent": "<library>",
           "content-type": "application/json",
           "authorization": "Bearer <key>"
@@ -76,7 +81,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -85,13 +91,14 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       },
       "cloud": {
         "address": "https://api.openai.com/v1/chat/completions",
         "headers": {
+          "host": "api.openai.com",
           "user-agent": "<library>",
           "authorization": "Bearer <key>",
           "content-type": "application/json"
@@ -103,7 +110,8 @@
             "system",
             "user"
           ],
-          "system": false
+          "system": false,
+          "no_think_line": false
         },
         "read": {
           "failed": false,
@@ -112,7 +120,7 @@
           "end": "stop",
           "tokens": [
             9,
-            9
+            5
           ]
         }
       }
