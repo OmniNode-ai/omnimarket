@@ -214,7 +214,9 @@ def test_work_drive_state_from_rows_new_head_does_not_keep_the_old_reading() -> 
 def test_work_drive_state_from_rows_recorded_case_at_each_moment(
     known: tuple[ModelWorkRow, ...], moment: str, reason: str
 ) -> None:
-    assert ask(known).reader.reason == reason, moment
+    answer = ask(known)
+    assert answer.reader.reason == reason, moment
+    assert answer.step.due is (reason == "reader_needed"), moment
 
 
 @pytest.mark.parametrize("draft", [True, False, None])
