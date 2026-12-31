@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import socket
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -513,6 +514,87 @@ def test_a_clock_that_recovers_while_the_topic_is_read_posts_no_older_message(
     relay.run_at(timedelta())
     _step_back_once(relay, monkeypatch, "room is read", timedelta(hours=-2))
     _step_back_once(relay, monkeypatch, "topic is read", timedelta(seconds=2))
+    relay.run_at(timedelta(seconds=1))
+    relay.run_at(timedelta(minutes=1))
+    assert relay.posted() == []
+
+
+def _timed(relay: _TimedRelay) -> Callable[[float], None]:
+    """Let time pass: the clock and the timer move together, and a step moves only the clock."""
+    spent = [0.0]
+    relay.relay = HandlerAgentHubRelay(
+        relay.room,
+        make_runtime(relay.node),
+        clock=lambda: relay.now,
+        timer=lambda: spent[0],
+    )
+
+    def wait(seconds: float) -> None:
+        relay.now += timedelta(seconds=seconds)
+        spent[0] += seconds
+
+    return wait
+
+
+def _slow_read(
+    relay: _TimedRelay,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    """In the next topic read a message is sent after 5 s, and the answer comes 20 s later."""
+    read = relay.node.read
+
+    def slow(*args: object) -> object:
+        monkeypatch.setattr(relay.node, "read", read)
+        wait(5)
+        relay.hear("evt-next", relay.now - FIXED_NOW)
+        answer = read(*args)
+        wait(20)
+        return answer
+
+    monkeypatch.setattr(relay.node, "read", slow)
+
+
+@pytest.mark.parametrize("back", [10, 7200], ids=["less than the read", "far"])
+@pytest.mark.parametrize("when", ["before the read", "while posting"])
+def test_a_clock_that_steps_back_hides_no_message_sent_during_a_slow_read(
+    monkeypatch: pytest.MonkeyPatch, when: str, back: int
+) -> None:
+    relay = _TimedRelay()
+    wait = _timed(relay)
+    relay.hear("evt-before-start", timedelta(minutes=-30))
+    relay.run_at(timedelta())
+    if when == "before the read":
+        _step_back_once(relay, monkeypatch, "room is read", timedelta(seconds=-back))
+        _slow_read(relay, monkeypatch, wait)
+        relay.run_at(timedelta(seconds=1))
+        posted = ["evt-next"]
+    else:
+        relay.hear("evt-1", timedelta(seconds=20))
+        post = relay.room.post
+
+        def step(channel: str, sender: str, body: str) -> int:
+            relay.now = FIXED_NOW - timedelta(seconds=back)
+            monkeypatch.setattr(relay.room, "post", post)
+            _slow_read(relay, monkeypatch, wait)
+            return post(channel, sender, body)
+
+        monkeypatch.setattr(relay.room, "post", step)
+        relay.run_at(timedelta(seconds=21))
+        posted = ["evt-1", "evt-next"]
+    relay.run_at(timedelta(seconds=60))
+    relay.run_at(timedelta(seconds=90))
+    assert relay.posted() == posted
+
+
+def test_a_clock_that_steps_back_and_recovers_in_part_posts_no_older_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _TimedRelay()
+    relay.hear("evt-before-start", timedelta(minutes=-30))
+    relay.run_at(timedelta())
+    _step_back_once(relay, monkeypatch, "room is read", timedelta(hours=-2))
+    _step_back_once(relay, monkeypatch, "topic is read", timedelta(minutes=-10))
     relay.run_at(timedelta(seconds=1))
     relay.run_at(timedelta(minutes=1))
     assert relay.posted() == []

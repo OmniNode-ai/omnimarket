@@ -21,6 +21,7 @@ An empty allowlist sends nothing either way. The first pass replays no bus histo
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -192,6 +193,7 @@ class HandlerConcordRelay:
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
         clock: Callable[[], datetime] = _utc_now,
+        timer: Callable[[], float] = time.monotonic,
     ) -> ModelConcordRelayReport:
         config, state = request.config, request.state
         _check_settings(config)
@@ -223,7 +225,17 @@ class HandlerConcordRelay:
             config, state, refused, inbox, runtime, checkpoint, now
         )
         return self._bus_to_concord(
-            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now, clock
+            config,
+            state,
+            refused,
+            to_bus,
+            held,
+            inbox,
+            runtime,
+            checkpoint,
+            now,
+            clock,
+            timer,
         )
 
     def _concord_to_bus(
@@ -301,6 +313,7 @@ class HandlerConcordRelay:
         checkpoint: Callable[[ModelConcordRelayState], None],
         now: datetime,
         clock: Callable[[], datetime],
+        timer: Callable[[], float],
     ) -> ModelConcordRelayReport:
         since = state.bus_since
         if since is None:
@@ -309,11 +322,13 @@ class HandlerConcordRelay:
         # after it, and before the position is saved. The messages between the clock and the old
         # position are read in this pass: by the next one the clock may have recovered, and an old
         # message would look like a new one. Nothing is saved until that read answers (OMN-28236).
-        since = min(since, clock())
+        # How long a read took comes from a timer, which a clock change does not touch: a message dated
+        # up to the clock before the read plus that time may be new.
+        since, began = min(since, clock()), timer()
         result = _read(config, runtime, since)
         earliest = clock()
         if since > earliest:
-            since = earliest
+            since, began = earliest, timer()
             result = _read(config, runtime, since)
         came_back = state.bus_since != since
         state = _brought_back(state, since)
@@ -325,9 +340,8 @@ class HandlerConcordRelay:
             # the clock may be new, so it is carried. The clock is read after the topic, so that holds
             # for one sent during the read too.
             read_at = clock()
-            if came_back and read_at >= old:
-                # The clock recovered during the read, so it no longer tells old from new.
-                read_at = since
+            if came_back:
+                read_at = since + timedelta(seconds=timer() - began)
             handled = _with_old_ids(handled, result.messages, read_at, old)
             state = state.model_copy(update={"handled_bus": dict(handled)})
             checkpoint(state)
@@ -378,7 +392,8 @@ class HandlerConcordRelay:
         # The next read starts at the lookback before the newest message seen, or at the oldest one
         # still waiting if that is earlier. A message dated ahead of this relay's clock is left out,
         # or it would hide every later one until its date (OMN-28236); it is read again until then.
-        earliest = min(now, earliest, clock())
+        last, began = clock(), timer()
+        earliest = min(now, earliest, last)
         newest = max(
             [since, *(m.sent_at for m in result.messages if m.sent_at <= earliest)]
         )
@@ -391,9 +406,7 @@ class HandlerConcordRelay:
         if since > earliest:
             # It stepped back while the messages were posted.
             again = _read(config, runtime, earliest)
-            read_at = clock()
-            if read_at >= since:
-                read_at = earliest
+            read_at = earliest + timedelta(seconds=timer() - began)
             handled = _with_old_ids(handled, again.messages, read_at, since)
         next_since = min(next_since, earliest)
         state = state.model_copy(
