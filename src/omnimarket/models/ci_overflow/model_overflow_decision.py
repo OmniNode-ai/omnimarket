@@ -28,6 +28,8 @@ class ModelOverflowDecision(BaseModel):
     day_limit: int
     overtaxed_since: AwareDatetime | None
     terms: ModelOverflowTerms | None = None
+    day_cost_micro_usd: int | None = None
+    day_cost_limit_micro_usd: int | None = None
 
 
 __all__ = ["ModelOverflowDecision"]

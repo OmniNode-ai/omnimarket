@@ -56,7 +56,8 @@ names:
     signature: >
       ask_id: UUID; goes: bool; reason: EnumOverflowReason; job: ModelOverflowJob | None;
       overload: EnumOverflowSignal; held_up: EnumOverflowSignal; day_limit: int;
-      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None
+      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None;
+      day_cost_micro_usd: int | None; day_cost_limit_micro_usd: int | None
     requirement: Existing record; terms is new, the terms of the load the decision was made on.
     node_kind: reducer
     path: src/omnimarket/models/ci_overflow/model_overflow_decision.py

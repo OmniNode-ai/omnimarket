@@ -97,6 +97,15 @@ def choose_reason(
     return EnumOverflowReason.READING_UNKNOWN
 
 
+def highest_day_cost(runs_today: int, limits: ModelOverflowLimits) -> int:
+    """The most the day can cost with the asked run: each run at its longest, at the price of a started minute."""
+    return (
+        (runs_today + 1)
+        * limits.workflow.outside_limit_minutes
+        * limits.price_micro_usd_per_minute
+    )
+
+
 def decide(request: ModelOverflowDecisionRequest) -> ModelOverflowDecision:
     overload = read_overload(request.load, request)
     held_up = read_held_up(request.backlog, request.limits.held_up_runs)
@@ -138,6 +147,20 @@ def decide(request: ModelOverflowDecisionRequest) -> ModelOverflowDecision:
             held_up=held_up,
             day_limit=request.limits.outside_runs_per_day,
             overtaxed_since=request.load.overtaxed_since,
+        )
+    day_cost = highest_day_cost(request.runs_today, request.limits)
+    if day_cost > request.limits.cost_micro_usd_per_day:
+        return ModelOverflowDecision(
+            ask_id=request.ask.ask_id,
+            goes=False,
+            reason=EnumOverflowReason.DAY_COST,
+            job=None,
+            overload=overload,
+            held_up=held_up,
+            day_limit=request.limits.outside_runs_per_day,
+            overtaxed_since=request.load.overtaxed_since,
+            day_cost_micro_usd=day_cost,
+            day_cost_limit_micro_usd=request.limits.cost_micro_usd_per_day,
         )
     if request.limits.mode == EnumOverflowMode.SHADOW:
         return ModelOverflowDecision(
