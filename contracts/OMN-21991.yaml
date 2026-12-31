@@ -43,7 +43,7 @@ dod_evidence:
         check_value: uv run pytest tests/nodes/node_compaction_score_compute -q --no-cov --tb=line -k "control"
         cwd: .
   - id: dod-omn21991-ac2
-    description: AC2 folds one request under six arm labels and asserts equal results, and asserts that a mutant which reads the arm label is detected.
+    description: AC2 folds one request that fills ledger recall, planted recall, mention and precision under six arm labels and asserts equal results, and asserts that a mutant which reads the arm label to change any one of those four fields is detected.
     source: manual
     binds_ac:
       - AC2
