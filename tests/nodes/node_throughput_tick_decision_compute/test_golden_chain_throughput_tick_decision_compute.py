@@ -11,6 +11,7 @@ registered contract on the in-memory bus. Error chain: a malformed request is re
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 from datetime import datetime
@@ -825,6 +826,111 @@ def test_open_upstream_excludes_a_change_from_shared_worker_selection(
     sent = _workers(ModelLandingFacts.model_validate(snapshot))
     assert sent
     assert set(sent) <= {"OmniNode-ai/omnimemory#2", "OmniNode-ai/omnimemory#3"}
+
+
+def _shared_repair_workers(
+    facts: ModelLandingFacts, change: dict[str, Any]
+) -> list[str]:
+    annotation = {"lint": "AssertionError: expected a valid result"}
+    change = {**change, "red_annotations": annotation}
+    entries = [change]
+    for number in (5, 6):
+        entries.append(
+            {
+                **change,
+                "pr": f"OmniNode-ai/omnimemory#{number}",
+                "head_sha": str(number) * 40,
+                "red_annotations": annotation,
+                "parents": [],
+                "open_parents": [],
+                "blocker_refs": [],
+            }
+        )
+    return _workers(
+        ModelLandingFacts.model_validate({**facts.model_dump(), "prs": entries})
+    )
+
+
+@pytest.mark.parametrize("judged", [True, False])
+def test_standing_external_blocker_joins_no_shared_repair(judged: bool) -> None:
+    facts = _landing_facts("op")
+    change = facts.prs[0].model_dump()
+    change["blocker_refs"] = [
+        {"ref": "omnimemory#4", "state": "OPEN", "head_sha": None}
+    ]
+    if judged:
+        change["external_judged"] = [
+            {
+                "ref": "omnimemory#4",
+                "kind": "upstream_open",
+                "head_sha": change["head_sha"],
+                "judged_at": facts.observed_at,
+            }
+        ]
+    sent = _shared_repair_workers(facts, change)
+    if judged:
+        assert not any(subject.startswith("cause:") for subject in sent)
+        assert change["pr"] not in sent
+    else:
+        assert any(subject.startswith("cause:") for subject in sent)
+
+
+@pytest.mark.parametrize("stacked", [False, True])
+def test_parked_stacked_change_gets_no_repair_of_its_own(stacked: bool) -> None:
+    facts = _landing_facts("op")
+    change = facts.prs[0].model_dump()
+    change["red_annotations"] = {"lint": "AssertionError: expected a valid result"}
+    parents = ["OmniNode-ai/omnimemory#4"] if stacked else []
+    change["parents"] = parents
+    change["open_parents"] = parents
+    state = {
+        "records": [
+            {
+                "pr": change["pr"],
+                "parked_head": change["head_sha"],
+                "parked_fingerprint": hashlib.sha256(b"").hexdigest(),
+            }
+        ]
+    }
+    sent = _workers(
+        ModelLandingFacts.model_validate(
+            {**facts.model_dump(), "prs": [change], "state": state}
+        )
+    )
+    if stacked:
+        assert sent == []
+    else:
+        assert len(sent) == 1
+        assert sent[0].startswith("cause:")
+
+
+@pytest.mark.parametrize("upstream", ["OPEN", "MERGED"])
+def test_stacked_change_the_watcher_reads_joins_no_shared_repair(
+    upstream: str,
+) -> None:
+    facts = _landing_facts("op", upstream=upstream)
+    change = facts.prs[0].model_dump()
+    sent = _shared_repair_workers(facts, change)
+    if upstream == "OPEN":
+        assert not any(subject.startswith("cause:") for subject in sent)
+        assert change["pr"] not in sent
+    else:
+        assert any(subject.startswith("cause:") for subject in sent)
+
+
+def test_stacked_change_the_controller_does_not_show_stays_out_of_shared_repair() -> (
+    None
+):
+    facts = _with_controller(
+        _landing_facts("op", upstream="OPEN"),
+        parents=[],
+        open_parents=[],
+        blocker_refs=[],
+    )
+    change = facts.prs[0].model_dump()
+    sent = _shared_repair_workers(facts, change)
+    assert not any(subject.startswith("cause:") for subject in sent)
+    assert change["pr"] not in sent
 
 
 def test_floor_counts_the_operator_and_each_declared_person() -> None:
