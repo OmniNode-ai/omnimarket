@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28783
+title: "The files and answers of the request-noop repair can be made again from the repository"
+summary: >-
+  Beside node_projection_request_noop_compute's tests stand the requests from which the layout, frame and placement
+  programs give its files and its writer's fallback, both model answers with their digests and an inventory of the
+  repair's lines. Six files are wholly from the program and the handler is mixed: its plugin is a hand-written adapter.
+  The plugin now builds the decision before the try, so a decision that cannot be built raises as itself. AC4 stays
+  open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28783-kept-evidence
+    statement: The repair's files and bodies can be made again from the repository.
+    acceptance:
+      - id: AC1
+        statement: "AC1: from the request files kept with the node the programs on dev give every file of node_projection_request_noop_compute and its shared records byte for byte, and each part they do not give is a named hand-written adapter with its lines"
+      - id: AC2
+        statement: "AC2: both decision bodies equal their stored model answers, which stand beside the node with question and answer digest, model name and run id, and the inventory covers every changed line of the repair at its present line number"
+      - id: AC3
+        statement: "AC3: a stage that is kept on the writer and never reset, a plugin that answers wired after a failed registration and a fallback that hides the error class each turn a test red"
+context:
+  ac_binding_provenance:
+    dod-omn28783-kept-requests:
+      - label: AC1
+        criterion_hash: 680aa6474be0d405a0ae712caa989fee3e672803101b31a84e33e1130472bba5
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
+    dod-omn28783-stored-answers:
+      - label: AC2
+        criterion_hash: e1d9662188ee51086a22b004e94a6d324e46d5149732e6edbd7aefecbe55d2f2
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
+    dod-omn28783-wrong-versions:
+      - label: AC3
+        criterion_hash: 25424fac980576320e9a8c5b3fa48452847d67f75b43b6b08f6eb4129f1510f2
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_projection_request_noop_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28783-kept-requests
+    description: The kept requests give the node's files and the writer's fallback byte for byte.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_request_noop_compute -q --no-cov -n 0 -p no:randomly -k files_come_from_kept_requests
+        cwd: .
+  - id: dod-omn28783-stored-answers
+    description: Both bodies equal their stored answers and the inventory covers the repair's lines.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_request_noop_compute -q --no-cov -n 0 -p no:randomly -k bodies_are_the_stored_answers
+        cwd: .
+  - id: dod-omn28783-wrong-versions
+    description: The stage, failed-registration and error-class tests, and the decision that cannot be built.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_request_noop_compute/test_request_noop_kept_evidence.py tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_stage.py tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_plugin.py -q --no-cov -n 0 -p no:randomly -k "later_delivery_is_told or told_the_stage or registration_that_raises or cannot_be_built"
+        cwd: .
+  - id: dod-omn28783-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head builds the
+      decision before registering it.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'decision = HandlerProjectionRequestNoopCompute()' > /dev/null"
+        cwd: .
+  - id: dod-omn28783-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28783 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_request_noop_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

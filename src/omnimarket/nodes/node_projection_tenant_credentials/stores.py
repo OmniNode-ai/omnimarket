@@ -330,11 +330,11 @@ class CredentialSqliteStore(_SqliteBase):
                 key: self._encode(key, value) for key, value in plan.parameters.items()
             }
             written = conn.execute(plan.sqlite_write, bound).fetchone()
-            if written is not None and plan.sqlite_models_write is not None:
-                models_written = conn.execute(
-                    plan.sqlite_models_write, bound
-                ).fetchone()
-                if models_written is None and plan.require_models_target:
+            # OMN-26992: a save that came too late for the route (no expected
+            # version) still records its own models, in this transaction.
+            if plan.sqlite_models_write and (written or not plan.expected_version):
+                found = conn.execute(plan.sqlite_models_write, bound).fetchone()
+                if written and not found and plan.require_models_target:
                     raise RuntimeError("credential model target is unavailable")
             current = conn.execute(plan.sqlite_read, bound).fetchone()
             conn.commit()
@@ -431,11 +431,14 @@ class CredentialPgStore(_PgBase):
                 }
                 cur.execute(plan.postgres_write, bound)
                 written = cur.fetchone()
-                if written is not None and plan.postgres_models_write is not None:
+                if plan.postgres_models_write and (
+                    written or not plan.expected_version
+                ):
                     # OMN-21217: the key's own choices change with its route or
-                    # not at all; raising rolls both back.
+                    # not at all; raising rolls both back. OMN-26992: a save that
+                    # came too late for the route still records its own.
                     cur.execute(plan.postgres_models_write, bound)
-                    if cur.fetchone() is None and plan.require_models_target:
+                    if written and not cur.fetchone() and plan.require_models_target:
                         raise RuntimeError("credential model target is unavailable")
                 cur.execute(plan.postgres_read, bound)
                 current = cur.fetchone()

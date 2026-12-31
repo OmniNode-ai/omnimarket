@@ -128,6 +128,7 @@ class ModelHostDiskPassOutcome(_Frozen):
     """One host's pass under the fill rule (OMN-28167): folders attempted, done and failed, and what was freed."""
 
     host_name: NonEmptyStr
+    volume_path: NonEmptyStr
     used_fraction: float = Field(ge=0)
     attempted: int = Field(ge=0)
     done: int = Field(ge=0)

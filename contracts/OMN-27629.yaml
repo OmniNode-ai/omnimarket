@@ -30,6 +30,8 @@ requirements:
         statement: "AC15: onex login --create-token keeps the sign-in after 35 minutes unused and after the short access token expires, and the onex TUI and onex setup offer it -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC16"
         statement: "AC16: the onex CLI and the onex TUI offer the same ten providers, Local Provider and OpenAI-Compatible apart, and Hopscotch and models.dev providers are refused; after a hosted provider's key passes its test, /config offers to use it in the cloud too -- falsifier: uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC22"
+        statement: "AC22: Local Provider and OpenAI-Compatible run on the person's own computer, and onex sends no server address and no key for them to the cloud -- falsifier: uv run pytest tests/unit/cli/test_own_server_stays_here_omn27629.py -q in omnimarket, failing when a signed-in register-tenant-key reads the key or sends anything for such a server"
       - id: "AC39"
         statement: "AC39: onex cloud delegate without --task-type picks the type from the prompt with the task-class authority and says which -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_submission and ac39 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC40"
@@ -205,6 +207,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac16-unfinished"
+    description: "Binds AC16's cloud offer to an answer 503, which the cloud also gives after it stored the key: the command says that the key may or may not be saved. Fails at the merge base, which says that nothing was stored."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -k a_503 -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac22"
+    description: "Binds AC22: signed in, the command refuses the address and the key of a server that a person runs before the key is read, and still saves a hosted provider's key. Fails at the merge base, which reads and sends them."
+    source: "manual"
+    binds_ac: ["AC22"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_own_server_stays_here_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-ac39"
     description: "Binds AC39: its tests pass at the head and fail on onex 0.0.5 as released."

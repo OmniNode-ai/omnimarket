@@ -30,6 +30,9 @@ from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskRead,
     ModelHostDiskVolume,
 )
+from omnimarket.nodes.node_host_disk_decision_compute.handlers.handler_host_disk_decision import (
+    decide_pass_outcome,
+)
 from omnimarket.nodes.node_host_disk_orchestrator.handlers.model_slack_command import (
     ModelHostDiskSlackCommand,
 )
@@ -102,6 +105,7 @@ def _read(
     used_gib: int,
     ended: tuple[str, ...] = (ENDED, RUN_ID),
     class_name: DiskClassName = "temp",
+    volume_path: str = "/",
 ) -> ModelHostDiskRead:
     return ModelHostDiskRead(
         correlation_id="read-1",
@@ -119,6 +123,7 @@ def _read(
             ModelDiskClassReading(
                 class_name=class_name,
                 status="read",
+                volume_path=volume_path,
                 total_bytes=sum(f.bytes for f in folders),
                 entry_count=len(folders),
                 revision_count=len(folders),
@@ -531,3 +536,155 @@ def test_temp_retention_by_fill_counts_folders_not_commands() -> None:
     )
     record = _record(_completed(orchestrator, _requests(sent)))
     assert (record.passes[0].attempted, record.passes[0].done) == (2, 2)
+
+
+def _volume(path: str, used_gib: int) -> ModelHostDiskVolume:
+    return ModelHostDiskVolume(
+        path=path,
+        total_bytes=TOTAL,
+        free_bytes=TOTAL - used_gib * GIB,
+        used_bytes=used_gib * GIB,
+    )
+
+
+def _two_volumes(
+    root_gib: int, data_gib: int, *folders: ModelDiskGroup
+) -> ModelHostDiskRead:
+    """The folders lie on /data; the system volume holds none of the fill classes."""
+    read = _read(*folders, used_gib=0, class_name="lab_run", volume_path="/data")
+    return read.model_copy(
+        update={"volumes": (_volume("/", root_gib), _volume("/data", data_gib))}
+    )
+
+
+def test_temp_retention_by_fill_a_full_second_volume_is_judged() -> None:
+    _, sent = _run(_two_volumes(30, 95, _folder("old-stray", gib=30)))
+    assert _targets(sent) == ["old-stray"]
+
+
+def test_temp_retention_by_fill_a_full_second_volume_that_frees_nothing_alarms() -> (
+    None
+):
+    _, sent = _run(_two_volumes(30, 95, _folder("unknown-work", own_work=None)))
+    record = _record(sent)
+    assert record.outcome is EnumHostDiskRunOutcome.FAILED
+    [alarm] = _full_alarms(sent)
+    assert "/data" in alarm
+    assert [(p.volume_path, p.status) for p in record.passes] == [
+        ("/", "done"),
+        ("/data", "failed"),
+    ]
+
+
+def test_temp_retention_by_fill_a_folder_is_judged_by_its_own_volume() -> None:
+    _, sent = _run(_two_volumes(80, 20, _folder("old-stray")))
+    assert _requests(sent) == []
+    [alarm] = _full_alarms(sent)
+    assert "volume / " in alarm
+
+
+def test_temp_retention_by_fill_bytes_freed_on_one_volume_do_not_clear_another() -> (
+    None
+):
+    orchestrator, sent = _run(
+        _two_volumes(80, 90, _folder("old-stray", gib=30)), practice=False
+    )
+    closed = _completed(orchestrator, _requests(sent))
+    record = _record(closed)
+    assert [(p.volume_path, p.status, p.freed_bytes) for p in record.passes] == [
+        ("/", "failed", 0),
+        ("/data", "done", 30 * GIB),
+    ]
+    assert len(_full_alarms(closed)) == 1
+
+
+def test_temp_retention_by_fill_a_class_on_no_volume_ends_jobs_only() -> None:
+    _, sent = _run(
+        _read(_folder(ENDED), _folder("old-stray"), used_gib=90, volume_path="")
+    )
+    assert _targets(sent) == [ENDED]
+
+
+PAIR = f"rlane-{ENDED}-0a1b2c"
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [{"own_work": True}, {"own_work": None}, {"held": 1}],
+)
+@pytest.mark.parametrize("member", [PAIR, f"{PAIR}.ctx"])
+def test_temp_retention_by_fill_a_run_and_its_context_folder_are_kept_together(
+    member: str, kept: dict[str, Any]
+) -> None:
+    folders = [
+        _folder(name, **(kept if name == member else {}))
+        for name in (PAIR, f"{PAIR}.ctx")
+    ]
+    _, sent = _run(_read(*folders, used_gib=90, class_name="lab_run"))
+    assert _requests(sent) == []
+
+
+def test_temp_retention_by_fill_a_kept_name_keeps_its_context_folder() -> None:
+    _, sent = _run(
+        _read(_folder("claude-1000"), _folder("claude-1000.ctx"), used_gib=90)
+    )
+    assert _requests(sent) == []
+
+
+def test_temp_retention_by_fill_an_ended_run_and_its_context_go_together() -> None:
+    _, sent = _run(
+        _read(_folder(f"{PAIR}.ctx"), _folder(PAIR), used_gib=50, class_name="lab_run")
+    )
+    assert _targets(sent) == [PAIR, f"{PAIR}.ctx"]
+
+
+def test_temp_retention_by_fill_a_unit_is_as_new_as_its_newest_folder() -> None:
+    _, sent = _run(
+        _read(
+            _folder("old-pair", age_days=40, gib=6),
+            _folder("old-pair.ctx", age_days=1, gib=6),
+            _folder("lone-stray", age_days=20, gib=10),
+            used_gib=80,
+        )
+    )
+    assert _targets(sent) == ["lone-stray"]
+
+
+def test_temp_retention_by_fill_a_unit_of_unknown_age_is_not_taken_by_age() -> None:
+    _, sent = _run(
+        _read(
+            _folder("pair", age_days=40),
+            _folder("pair.ctx", age_days=None),
+            used_gib=90,
+        )
+    )
+    assert _requests(sent) == []
+
+
+def test_temp_retention_by_fill_ended_folders_are_listed_in_name_order() -> None:
+    _, sent = _run(
+        _read(
+            _folder(f"rlane-{ENDED}-00000c"),
+            _folder(f"rlane-{ENDED}-00000a"),
+            _folder(f"rlane-{ENDED}-00000b"),
+            used_gib=50,
+        )
+    )
+    [request] = _requests(sent)
+    assert [t.package for t in request.command.targets] == [
+        f"rlane-{ENDED}-00000{x}" for x in "abc"
+    ]
+
+
+def test_temp_retention_by_fill_a_command_with_no_outcome_is_counted_failed() -> None:
+    _, sent = _run(_read(_folder("old-stray"), used_gib=80), practice=False)
+    requests = tuple(_requests(sent))
+    passed = decide_pass_outcome(
+        host_name=HOST,
+        used_fraction=0.5,
+        fail_used_fraction=0.75,
+        practice_mode=False,
+        commands=requests,
+        outcomes=(),
+    )
+    assert (passed.attempted, passed.failed, passed.done) == (1, 1, 0)

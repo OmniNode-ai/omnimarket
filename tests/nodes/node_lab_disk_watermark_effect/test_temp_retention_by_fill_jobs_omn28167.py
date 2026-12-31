@@ -38,6 +38,9 @@ from omnimarket.nodes.node_host_disk_decision_compute.handlers.handler_host_disk
     decide_host_disk,
     folder_is_kept,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    handler_lab_disk_watermark as watermark_module,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict import (
     HandlerHostDiskEvict,
 )
@@ -87,9 +90,13 @@ class _Rows:
         open_claims: Sequence[tuple[str, str]] = (),
         terminal: Sequence[str] = (),
         unread: bool = False,
+        other_rows: Sequence[str] = (),
+        other_claim_lines: Sequence[str] = (),
     ) -> None:
         self.open = list(open_claims)
         self.terminal = list(terminal)
+        self.other_rows = list(other_rows)
+        self.other_claim_lines = list(other_claim_lines)
         self.unread = unread
         self.asked: list[str] = []
 
@@ -102,6 +109,7 @@ class _Rows:
                 f"OPEN-CLAIM lane={lane} claim=x ticket={ticket} pr=none newest-row=x"
                 for lane, ticket in self.open
             ),
+            *self.other_claim_lines,
         )
 
     def rows(
@@ -112,7 +120,7 @@ class _Rows:
             f"2026-12-30T01:00:00Z | TERMINAL | lane={lane} | ticket=OMN-1 | done"
             for lane in self.terminal
             if lane in filters["lanes"]
-        )
+        ) + tuple(self.other_rows)
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -506,7 +514,9 @@ def test_temp_retention_by_fill_the_decision_keeps_an_open_claims_tree() -> None
     assert not kept(frozenset({"other"}))
 
 
-def _overlay(tmp_path: Path, *, job_reading: bool = True) -> Path:
+def _overlay(
+    tmp_path: Path, *, job_reading: bool = True, volumes: tuple[str, ...] = ("/",)
+) -> Path:
     runs = tmp_path / "runs"
     _folders(runs, "rlane-done-0a1b2c", "rlane-open-0a1b2c")
     (_pushed_repo(runs / "dirty" / "repo", tmp_path / "remotes") / "new").write_text(
@@ -533,7 +543,8 @@ def _overlay(tmp_path: Path, *, job_reading: bool = True) -> Path:
                         "reading_file": str(tmp_path / "reading.json"),
                         "admission_floor_gb": 0.000001,
                         "volumes": [
-                            {"path": "/", "warn_percent": 80, "page_percent": 90}
+                            {"path": path, "warn_percent": 80, "page_percent": 90}
+                            for path in volumes
                         ],
                         "class_roots": [{"name": "lab_run", "path": str(runs)}],
                     }
@@ -546,18 +557,28 @@ def _overlay(tmp_path: Path, *, job_reading: bool = True) -> Path:
     return path
 
 
-def _read_host(tmp_path: Path, rows: _Rows, *, job_reading: bool = True) -> Any:
+def _read_host(
+    tmp_path: Path,
+    rows: _Rows,
+    *,
+    job_reading: bool = True,
+    references: ProcessReferences | None = None,
+    volumes: tuple[str, ...] = ("/",),
+) -> Any:
+    live = references or ProcessReferences()
     handler = HandlerLabDiskWatermark(
         usage=lambda _: Usage(10**12, 9 * 10**11, 10**11),
         now=lambda: NOW,
-        classes=HostDiskClassReader(process_references=lambda: ProcessReferences()),
+        classes=HostDiskClassReader(process_references=lambda: live),
         cleanup_units=lambda: (),
         ledger_rows_from=lambda _: rows,
     )
     return handler.handle(
         ModelLabDiskWatermarkRequest(
             host_name="host-a",
-            overlay_file=str(_overlay(tmp_path, job_reading=job_reading)),
+            overlay_file=str(
+                _overlay(tmp_path, job_reading=job_reading, volumes=volumes)
+            ),
             dry_run=True,
         )
     ).host_disk
@@ -604,7 +625,7 @@ def test_temp_retention_by_fill_a_read_decide_and_practice_pass_removes_nothing(
     tmp_path: Path,
 ) -> None:
     rows = _Rows(terminal=("done",), open_claims=(("open", "OMN-1"),))
-    read = _read_host(tmp_path, rows)
+    read = _read_host(tmp_path, rows, volumes=("/", str(tmp_path)))
     policy = ModelHostDiskPolicy.model_validate(
         {
             "max_reading_age_seconds": 3600,
@@ -646,3 +667,173 @@ def test_temp_retention_by_fill_an_executor_with_no_checks_refuses(
     )
     assert isinstance(result, ModelHostDiskEvictFailed)
     assert "no folder checks" in result.detail
+
+
+def test_temp_retention_by_fill_only_a_terminal_row_ends_a_job() -> None:
+    rows = _Rows(
+        other_rows=("2026-12-30T01:00:00Z | STATUS | lane=lane-a | ticket=OMN-1",)
+    )
+    assert _reader(rows).jobs(("lane-a",), _settings()) == ((), ())
+
+
+def test_temp_retention_by_fill_only_an_open_claim_line_opens_a_job() -> None:
+    rows = _Rows(other_claim_lines=("CLOSED-CLAIM lane=lane-z ticket=OMN-9",))
+    assert _reader(rows).jobs(("x",), _settings()) == ((), ())
+
+
+def test_temp_retention_by_fill_an_unreadable_folder_is_not_checked(
+    tmp_path: Path,
+) -> None:
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    closed.chmod(0)
+    try:
+        assert _reader(_Rows()).own_work(tmp_path, _settings()) is None
+    finally:
+        closed.chmod(0o700)
+
+
+def test_temp_retention_by_fill_a_skipped_folder_name_is_not_searched(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "lane"
+    repo = _pushed_repo(folder / "node_modules" / "repo", tmp_path / "remotes")
+    (repo / "new").write_text("n", "utf-8")
+    assert _reader(_Rows()).own_work(folder, _settings()) is False
+    assert _reader(_Rows()).own_work(folder, _settings(skip_folder_names=())) is True
+
+
+@pytest.mark.parametrize("staged", [True, False])
+def test_temp_retention_by_fill_a_clone_with_a_tree_elsewhere_is_not_clear(
+    tmp_path: Path, staged: bool
+) -> None:
+    folder = tmp_path / "holder"
+    clone = _pushed_repo(folder / "repo", tmp_path / "remotes")
+    elsewhere = tmp_path / "elsewhere"
+    _git(clone, "worktree", "add", "-q", "--detach", str(elsewhere), "main")
+    if staged:
+        (elsewhere / "a").write_text("staged", encoding="utf-8")
+        _git(elsewhere, "add", "a")
+    assert _reader(_Rows()).own_work(folder, _settings()) is not False
+
+
+@pytest.mark.parametrize("where", ["holder/tree", "elsewhere"])
+def test_temp_retention_by_fill_a_registered_tree_that_is_gone_is_not_clear(
+    tmp_path: Path, where: str
+) -> None:
+    folder = tmp_path / "holder"
+    clone = _pushed_repo(folder / "repo", tmp_path / "remotes")
+    tree = tmp_path / where
+    _git(clone, "worktree", "add", "-q", "--detach", str(tree), "main")
+    tree.rename(tmp_path / "moved-away")
+    assert _reader(_Rows()).own_work(folder, _settings()) is not False
+
+
+def test_temp_retention_by_fill_a_tree_inside_the_same_folder_is_read(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "holder"
+    clone = _pushed_repo(folder / "repo", tmp_path / "remotes")
+    _git(clone, "worktree", "add", "-q", "--detach", str(folder / "tree"), "main")
+    assert _reader(_Rows()).own_work(folder, _settings()) is False
+    (folder / "tree" / "a").write_text("staged", encoding="utf-8")
+    _git(folder / "tree", "add", "a")
+    assert _reader(_Rows()).own_work(folder, _settings()) is True
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [
+        lambda root: ProcessReferences(directories=[root / "old" / "deep" / "er"]),
+        lambda root: ProcessReferences(blobs=[f"run --out {root / 'old'}/log"]),
+    ],
+    ids=["a process deeper inside", "a command text"],
+)
+def test_temp_retention_by_fill_the_executor_keeps_a_held_folder(
+    tmp_path: Path, refs: Any
+) -> None:
+    _folders(tmp_path, "old")
+    references = refs(tmp_path)
+    handler = _wired(
+        _reader(
+            _Rows(),
+            classes=HostDiskClassReader(process_references=lambda: references),
+        )
+    )
+    result = handler.handle(
+        ModelHostDiskEvictInput(
+            evict=_request(_command("old")),
+            host_name="host-a",
+            roots={"lab_run": str(tmp_path)},
+            job_reading=_settings(),
+        )
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 0
+    assert "old: kept, held by a process" in result.detail
+    assert (tmp_path / "old").exists()
+
+
+RUN = "rlane-done-0a1b2c"
+
+
+@pytest.mark.parametrize("kept", [RUN, f"{RUN}.ctx"])
+def test_temp_retention_by_fill_the_executor_keeps_a_run_and_context_together(
+    tmp_path: Path, kept: str
+) -> None:
+    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    result = _executor(tmp_path, held=(tmp_path / kept,)).handle(
+        _request(_command(RUN, f"{RUN}.ctx"))
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 0
+    assert (tmp_path / RUN).exists()
+    assert (tmp_path / f"{RUN}.ctx").exists()
+
+
+@pytest.mark.parametrize("named", [RUN, f"{RUN}.ctx"])
+def test_temp_retention_by_fill_half_a_unit_is_never_removed(
+    tmp_path: Path, named: str
+) -> None:
+    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    result = _executor(tmp_path).handle(_request(_command(named)))
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 0
+    assert (tmp_path / named).exists()
+
+
+def test_temp_retention_by_fill_a_whole_unit_is_removed(tmp_path: Path) -> None:
+    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    result = _executor(tmp_path).handle(_request(_command(RUN, f"{RUN}.ctx")))
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert (result.evicted_count, result.bytes_freed) == (2, 20)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_temp_retention_by_fill_the_reading_does_not_scan_a_held_folder(
+    tmp_path: Path,
+) -> None:
+    held = tmp_path / "runs" / "dirty"
+    read = _read_host(
+        tmp_path,
+        _Rows(),
+        references=ProcessReferences(directories=[held]),
+    )
+    assert _own_work(read)["dirty"] is None
+
+
+def test_temp_retention_by_fill_the_reading_states_the_volume_of_each_class(
+    tmp_path: Path,
+) -> None:
+    read = _read_host(tmp_path, _Rows(), volumes=("/", str(tmp_path)))
+    assert {c.class_name: c.volume_path for c in read.classes}["lab_run"] == str(
+        tmp_path
+    )
+
+
+def test_temp_retention_by_fill_a_root_on_another_filesystem_states_no_volume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watermark_module, "_same_filesystem", lambda *_: False)
+    read = _read_host(tmp_path, _Rows(), volumes=("/", str(tmp_path)))
+    assert {c.volume_path for c in read.classes} == {""}

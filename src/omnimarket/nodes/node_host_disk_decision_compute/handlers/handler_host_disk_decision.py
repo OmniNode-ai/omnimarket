@@ -147,20 +147,29 @@ def decide_host_disk(request: ModelHostDiskDecisionRequest) -> ModelHostDiskDeci
         )
         if policy.fill is None:
             continue
-        used_bytes, total_bytes = (
-            (0, 0) if volume is None else (volume.used_bytes, volume.total_bytes)
-        )
-        commands.extend(
-            _fill_commands(policy.fill, reading, used_bytes, total_bytes),
-        )
-        if total_bytes > 0:
-            fills.append(
-                ModelHostDiskHostFill(
-                    host_name=host,
-                    used_fraction=used_bytes / total_bytes,
-                    fail_used_fraction=policy.fill.fail_used_fraction,
-                )
+        for vol in reading.volumes:
+            commands.extend(
+                _fill_commands(
+                    policy.fill, reading, vol.path, vol.used_bytes, vol.total_bytes
+                ),
             )
+            if vol.total_bytes > 0:
+                fills.append(
+                    ModelHostDiskHostFill(
+                        host_name=host,
+                        volume_path=vol.path,
+                        class_names=tuple(
+                            dict.fromkeys(
+                                c.class_name
+                                for c in reading.classes
+                                if c.volume_path == vol.path
+                            )
+                        ),
+                        used_fraction=vol.used_bytes / vol.total_bytes,
+                        fail_used_fraction=policy.fill.fail_used_fraction,
+                    )
+                )
+        commands.extend(_fill_commands(policy.fill, reading, None, 0, 0))
     return ModelHostDiskDecision(
         decided_at=request.now,
         commands=tuple(commands),
@@ -169,23 +178,42 @@ def decide_host_disk(request: ModelHostDiskDecisionRequest) -> ModelHostDiskDeci
     )
 
 
+def _unit_stem(name: str, suffixes: tuple[str, ...]) -> str:
+    for suffix in suffixes:
+        if suffix and name.endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
 def _fill_commands(
     fill: ModelHostDiskFillPolicy,
     reading: ModelHostDiskHostReading,
+    volume_path: str | None,
     used_bytes: int,
     total_bytes: int,
 ) -> list[ModelHostDiskCommand]:
     """One command per folder class of the fill rule, targets in the order the rule chose them."""
     ended = frozenset(reading.ended_jobs)
-    folders: list[ModelHostDiskFillFolder] = []
+    volume_paths = {v.path for v in reading.volumes}
+    units: dict[tuple[str, str], list[tuple[str, int, int | None, bool]]] = {}
+    kept_units: set[tuple[str, str]] = set()
     for class_reading in reading.classes:
         if (
             class_reading.class_name not in fill.classes
             or class_reading.status != "read"
         ):
             continue
+        if volume_path is not None:
+            if class_reading.volume_path != volume_path:
+                continue
+        elif class_reading.volume_path in volume_paths:
+            continue
         for group in class_reading.groups:
             owner = folder_owner(group.package, fill.job_name_patterns, ended)
+            key = (
+                class_reading.class_name,
+                _unit_stem(group.package, fill.companion_suffixes),
+            )
             if folder_is_kept(
                 name=group.package,
                 owner=owner,
@@ -195,33 +223,51 @@ def _fill_commands(
                 open_jobs=frozenset(reading.open_jobs),
                 keep_patterns=fill.keep_name_patterns,
             ):
+                kept_units.add(key)
                 continue
-            folders.append(
-                ModelHostDiskFillFolder(
-                    class_name=class_reading.class_name,
-                    name=group.package,
-                    bytes=group.bytes,
-                    age_seconds=group.newest_use_age_seconds,
-                    owner_ended=owner is not None,
+            units.setdefault(key, []).append(
+                (
+                    group.package,
+                    group.bytes,
+                    group.newest_use_age_seconds,
+                    owner is not None,
                 )
             )
+    unit_folders: list[ModelHostDiskFillFolder] = []
+    for (class_name, stem), members in units.items():
+        if (class_name, stem) in kept_units:
+            continue
+        ages = [m[2] for m in members if m[2] is not None]
+        unit_folders.append(
+            ModelHostDiskFillFolder(
+                class_name=class_name,
+                name=stem,
+                bytes=sum(m[1] for m in members),
+                age_seconds=min(ages) if len(ages) == len(members) else None,
+                owner_ended=any(m[3] for m in members),
+            )
+        )
     chosen = select_by_fill(
-        tuple(folders), used_bytes, total_bytes, fill.start_used_fraction
+        tuple(unit_folders), used_bytes, total_bytes, fill.start_used_fraction
     )
     out: list[ModelHostDiskCommand] = []
     for class_name in fill.classes:
-        targets = tuple(
-            ModelHostDiskEvictTarget(
-                package=folder.name,
-                revision="",
-                bytes=folder.bytes,
-                reason=EnumHostDiskReason.OWNER_ENDED
-                if folder.owner_ended
-                else EnumHostDiskReason.DRIVE_OVER_FILL,
-            )
-            for folder in chosen
-            if folder.class_name == class_name
-        )
+        targets: list[ModelHostDiskEvictTarget] = []
+        for unit in chosen:
+            if unit.class_name != class_name:
+                continue
+            members = sorted(units[(class_name, unit.name)], key=lambda m: m[0])
+            for name, size, _age, _ended in members:
+                targets.append(
+                    ModelHostDiskEvictTarget(
+                        package=name,
+                        revision="",
+                        bytes=size,
+                        reason=EnumHostDiskReason.OWNER_ENDED
+                        if unit.owner_ended
+                        else EnumHostDiskReason.DRIVE_OVER_FILL,
+                    )
+                )
         if not targets:
             continue
         reasons = {t.reason for t in targets}
@@ -230,7 +276,7 @@ def _fill_commands(
                 host_name=reading.host_name,
                 class_name=class_name,
                 reason=next(r for r in REASON_PRIORITY if r in reasons),
-                targets=targets,
+                targets=tuple(targets),
                 reading_read_at=reading.read_at,
                 idempotency_key=f"{reading.host_name}|{class_name}|{reading.read_at.isoformat()}",
             )
@@ -441,6 +487,7 @@ def decide_pass_outcome(
     practice_mode: bool,
     commands: tuple[ModelHostDiskEvictRequested, ...],
     outcomes: tuple[ModelHostDiskCommandOutcome, ...],
+    volume_path: str = "/",
 ) -> ModelHostDiskPassOutcome:
     """One host's pass: folders attempted, done and failed, the bytes freed, and whether the pass failed."""
     attempted = sum(len(command.command.targets) for command in commands)
@@ -471,6 +518,7 @@ def decide_pass_outcome(
     )
     return ModelHostDiskPassOutcome(
         host_name=host_name,
+        volume_path=volume_path,
         used_fraction=used_fraction,
         attempted=attempted,
         done=done,
@@ -495,9 +543,13 @@ def decide_run_passes(
             fail_used_fraction=fill.fail_used_fraction,
             practice_mode=run.practice_mode,
             commands=tuple(
-                c for c in run.commands if c.command.host_name == fill.host_name
+                c
+                for c in run.commands
+                if c.command.host_name == fill.host_name
+                and c.command.class_name in fill.class_names
             ),
             outcomes=run.results,
+            volume_path=fill.volume_path,
         )
         passes.append(outcome)
         if outcome.status == "failed":
@@ -506,10 +558,10 @@ def decide_run_passes(
                     host_name=fill.host_name,
                     kind=EnumHostDiskAlarmKind.FULL_AND_NOTHING_FREED,
                     detail=(
-                        f"host {fill.host_name} is {fill.used_fraction:.0%} full, over its mark of "
+                        f"host {fill.host_name} volume {fill.volume_path} is {fill.used_fraction:.0%} full, over its mark of "
                         f"{fill.fail_used_fraction:.0%}, and the pass freed nothing"
                     ),
-                    idempotency_key=f"{fill.host_name}|{EnumHostDiskAlarmKind.FULL_AND_NOTHING_FREED}",
+                    idempotency_key=f"{fill.host_name}|{fill.volume_path}|{EnumHostDiskAlarmKind.FULL_AND_NOTHING_FREED}",
                 )
             )
     update: dict[str, object] = {

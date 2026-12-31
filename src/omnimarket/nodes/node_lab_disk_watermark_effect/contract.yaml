@@ -30,8 +30,10 @@ description: >-
   OMN-28167: when `reading` declares `job_reading`, the reading also names the jobs that ended (a TERMINAL row and no
   open claim) and the job names and tickets with an open claim, read from the ledger, and says for each unheld folder of
   the declared classes whether it holds uncommitted or unpushed own work. An unread ledger names no job and checks no
-  folder, so nothing is taken. The `evict` operation checks every folder of one command again and removes it only when
-  the command is outside practice mode; no timer and no bus subscription calls it.
+  folder, so nothing is taken. Each such class names the declared volume its root lies on. A clone that registers a
+  linked work tree outside its folder counts as not checked. The `evict` operation, HandlerHostDiskEvict as the node
+  package exports it, checks every folder of one command again, a run folder and its context folder as one, and removes
+  only when the command is outside practice mode; no timer and no bus subscription calls it.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark
@@ -41,19 +43,14 @@ output_model:
 handler:
   name: HandlerLabDiskWatermark
   module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
-# OMN-28167: the reading is the node's default handler; the evict operation is its executor, which no topic reaches.
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: read
-      handler:
-        name: HandlerLabDiskWatermark
-        module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
-    - operation: evict
-      handler:
-        name: HandlerHostDiskEvict
-        module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict
-      input_model: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark.ModelHostDiskEvictInput
+# OMN-28167: the reading is the node's default handler (above); `evict` is its executor, which no topic reaches.
+operations:
+  - name: evict
+    description: "Request ModelHostDiskEvictInput, result ModelHostDiskEvictCompleted or ModelHostDiskEvictFailed: one command of whole folders, each checked again before it is removed."
+    handler:
+      module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict
+      name: HandlerHostDiskEvict
+    input_model: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark.ModelHostDiskEvictInput
 entrypoint:
   name: NodeLabDiskWatermarkEffect
   module: omnimarket.nodes.node_lab_disk_watermark_effect.node

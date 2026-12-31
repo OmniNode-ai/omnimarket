@@ -4,11 +4,37 @@
 schema_version: 1.0.0
 ticket_id: OMN-28279
 title: "Each code job publishes its size and result, and results are counted per model and size"
-summary: "A code job now publishes one content-free event before its first model call and one when it ends, and a job whose last needed model call was cut off by time ends as cut off. Counting the events, proposing a limit and the integrated lab run are not in this change."
-delivers: [AC1, AC2]
+summary: "Code jobs publish a planned and an ended event (AC1, AC2, merged). The capability map counts each ended code job once per served model and size band, keeps whether the job's own whole declared suite passed, failed or gave no result, refuses an event that contradicts itself, and serves the newest ended jobs as one list. Proposing a limit and the integrated lab runs are not in this change."
+delivers: [AC3, AC7, AC8]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28279-code-job-size-band:
+      - label: AC3
+        criterion_hash: "07c6acd6e7ddbf808f1163037102fd66c5757d5a7052871f52a34f2278a2bf6f"
+        proposed_by: "lane=q-fw2628279-1611"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-every-delivery:
+      - label: AC3
+        criterion_hash: "07c6acd6e7ddbf808f1163037102fd66c5757d5a7052871f52a34f2278a2bf6f"
+        proposed_by: "lane=q-rsd-codejobstop-0430"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-final-tests:
+      - label: AC7
+        criterion_hash: "523e4c79fb7d00fa1220913e14571659ee9b5beb934b8ca8dfa7afacbb6cf5bb"
+        proposed_by: "lane=q-rsd-codejobtests-2155"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-list-served:
+      - label: AC8
+        criterion_hash: "c1c3718e0cc820d25b6605431797383fbca9ab1be008e77ff5ce476a8bb3cee2"
+        proposed_by: "lane=q-rsd-codejobtests-2155"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
 requirements:
   - id: req-code-job-events
     statement: Every code job leaves two countable events, and a job cut off by time says so.
@@ -17,6 +43,18 @@ requirements:
         statement: "AC1: a code job publishes one event before its first model call and one when it ends, each with its correlation id, and the second with the served model, the size of work, the limit used or \"unknown\", the number of parts and the result of the parent tests; neither event carries a prompt, code or file text -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -k code_job_events -v in omnimarket, failing at the merge base"
       - id: AC2
         statement: "AC2: a job whose model call was cut off by time ends as cut off, never as passed and never as wrong code -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -k code_job_cut_off -v in omnimarket, failing at the merge base"
+  - id: req-code-job-counts
+    statement: Code jobs are counted per served model and size band, once per event.
+    acceptance:
+      - id: AC3
+        statement: "AC3: passed, failed and cut off code jobs are counted per served model and size band in the existing capability map, and the same event read twice changes no count -- falsifier: uv run pytest tests/nodes/node_projection_delegation_capability_map -k code_job_size_band -v in omnimarket, failing at the merge base"
+  - id: req-code-job-final-tests
+    statement: An ended code job says what its own tests said, and the newest jobs are served as one list.
+    acceptance:
+      - id: AC7
+        statement: "AC7: an ended code job says whether its own whole declared suite passed, failed or gave no result on the code it ended with, decided from the last whole suite that still belongs to that code, and an event that contradicts itself is refused, counted and named -- falsifier: `uv run pytest tests/nodes/node_delegated_code_edit_orchestrator tests/nodes/node_projection_delegation_capability_map -q -k code_job_final_tests` fails at the merge base"
+      - id: AC8
+        statement: "AC8: the newest ended code jobs are served as one list, newest first, with model, size band, how they ended and that test result, the same rows at every read, and only the own tenant's -- falsifier: `uv run pytest tests -q -k code_job_list_served` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The event and cut-off cases pass at the pushed head.
@@ -58,4 +96,56 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28279 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -q --no-cov --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-size-band
+    description: "AC3: the capability map writer counts ended code jobs passed, failed and cut off per served model and size band, and a second delivery of one event changes no count. The cases fail at the merge base, where the writer does not subscribe the ended event."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_delegation_capability_map -k code_job_size_band -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-counts-integration-proof
+    description: "At the pushed sha on a lab host, the counting cases pass through the dev lab work runner. The store here is a double; this does not prove the integrated criterion AC5."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28279 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_delegation_capability_map -q --no-cov --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-final-tests
+    description: "AC7: through the real orchestrator the ended event carries passed, failed or no_result from the last whole suite that still belongs to the code; the writer stores it and refuses a contradicting event. The cases fail at the merge base, where the event has no final_tests."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/nodes/node_projection_delegation_capability_map/test_code_job_final_tests_store.py -k code_job_final_tests -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-list-served
+    description: "AC8: the ended code jobs table is one table-backed exposure, newest first by observed_at then correlation id, ranked over the whole table and scoped to one tenant. The cases fail at the merge base, where the exposure is absent. The real-Postgres case of the same file runs in the test suite and is left out here."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_code_job_list_served.py -k "code_job_list_served and not postgres" -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-final-tests-integration-proof
+    description: "At the pushed sha on a lab host, the final-tests and served-list cases pass through the dev lab work runner. The models here are fakes; this does not prove the integrated criterion AC9."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28279 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/test_code_job_list_served.py -q --no-cov -k "not postgres" --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-every-delivery
+    description: "AC3: every ended code job delivered through one writer returns, is published with its backend and releases the producer of its own event loop, also when the publish, a database step or the release fails or hangs. The cases fail on the branch before this item's fix, where the second delivery never returned."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_delegation_capability_map/test_code_job_producer_release.py -k code_job_size_band -q --no-cov -p no:randomly --refuse-skips
         cwd: .

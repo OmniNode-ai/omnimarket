@@ -45,7 +45,12 @@ from omnibase_core.models.delegation.wire import (
 )
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
+from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
@@ -57,6 +62,7 @@ from omnimarket.handlers.delegation_tool_format_control import (
     is_unexpected_tool_format_answer,
     with_no_tools_note,
 )
+from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -71,6 +77,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     describe_model_name_source,
 )
+from omnimarket.handlers.routing.provider_client_headers import client_headers
 from omnimarket.inference.local_byok_credential_adapter import (
     MODEL_CHOSEN_BY_CATALOGUE,
     resolve_local_byok_model_chooser,
@@ -96,6 +103,9 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key,
 )
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
+)
 from omnimarket.models.model_call_correlation import (
     SELF_HOSTED_CORRELATION_HEADER,
     SELF_HOSTED_CORRELATION_QUERY_PARAM,
@@ -105,13 +115,19 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     with_reserved_slot,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    anthropic_messages,
+    transport,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
     INFERENCE_TIMEOUT_LOG_TOKEN,
 )
@@ -123,6 +139,12 @@ from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings impor
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -483,7 +505,9 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
     return {} if charge is None else {"provider_reported_cost_usd": charge}
 
 
-def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
+def _finish_reason_fields(
+    reason: EnumProviderFinishReason, word: str
+) -> dict[str, Any]:
     """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
 
     OMN-27474 AC39: this boundary reads the provider's ``finish_reason`` (to refuse a
@@ -496,6 +520,10 @@ def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
         return {}
     if reason is EnumProviderFinishReason.ABSENT:
         return {}
+    if reason is EnumProviderFinishReason.UNRECOGNISED:
+        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it.
+        logger.warning("unknown end word from a provider: %s", word)
+        return {"finish_reason": word or reason.value}
     return {"finish_reason": reason.value}
 
 
@@ -599,6 +627,95 @@ def _build_messages_and_request_options(
     return messages, provider_request_options
 
 
+def _native_request(
+    intent: ModelInferenceIntent,
+) -> ModelLlmDelegationCallRequest | None:
+    """The call for an address that takes Anthropic's own format only (OMN-26688 AC10).
+
+    The catalogue row of the address says which format it takes. ``None`` is a chat
+    address. The builder, the headers and the reader are those of the local call step,
+    so the cloud and the user's computer send the same.
+    """
+    row = resolve_byok_backend_by_endpoint(intent.base_url.strip())
+    if row is None or row.inference_protocol != "anthropic_messages":
+        return None
+    messages, options = _build_messages_and_request_options(intent)
+    call = str(intent.correlation_id)
+    return ModelLlmDelegationCallRequest(
+        request_id=call,
+        correlation_id=call,
+        causation_id=call,
+        model_id=intent.model,
+        endpoint_ref=row.endpoint_url,
+        inference_protocol=row.inference_protocol,
+        system_prompt="".join(m["content"] for m in messages[:-1]),
+        prompt=messages[-1]["content"],
+        prompt_hash="",
+        max_tokens=intent.max_tokens,
+        temperature=intent.temperature,
+        timeout_seconds=_resolve_effective_timeout(intent),
+        response_format=intent.response_format,
+        provider_request_options=options,
+        extra_headers=intent.extra_headers or {},
+    )
+
+
+def _chat_payload(intent: ModelInferenceIntent, base_url: str) -> dict[str, Any]:
+    """The chat-completions body for ``intent``, with only what this provider takes."""
+    messages, provider_request_options = _build_messages_and_request_options(intent)
+    # OMN-21257: the endpoint's catalogue row names the token-limit field.
+    payload: dict[str, Any] = {
+        "model": intent.model,
+        "messages": messages,
+        token_limit_field_for_endpoint(base_url): intent.max_tokens,
+        "temperature": intent.temperature,
+    }
+    if intent.response_format is not None:
+        payload["response_format"] = intent.response_format
+    payload = with_reserved_slot(
+        _merge_provider_request_options(payload, provider_request_options),
+        endpoint_url=base_url,
+        tenant_id=intent.tenant_id,
+        correlation_id=str(intent.correlation_id),
+    )
+    return PROVIDER_REQUEST_FIELDS.handle(
+        ModelProviderRequestFieldsRequest(
+            endpoint_url=base_url,
+            model_id=intent.model,
+            provider=intent.provider,
+            fields=payload,
+        )
+    ).fields
+
+
+def _native_answer_as_chat(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Anthropic's answer in the chat form this step reads, and where its text was.
+
+    One reader then judges both formats: an error, a cut answer and an empty one are
+    refused as before, with the tokens that were used (OMN-26688 AC10).
+    """
+    content = body.get("content") or [{"type": "text", "text": ""}]
+    reading = anthropic_messages.parse_messages_response({**body, "content": content})
+    if reading is None:
+        return body, "content"
+    end = reading.stop_reason.to_finish_reason()
+    known = end is not EnumProviderFinishReason.UNRECOGNISED
+    finish_reason = end.value if known else body.get("stop_reason")
+    chat = {
+        "id": body.get("id"),
+        "model": reading.served_model,
+        "error": body.get("error"),
+        "choices": [
+            {"message": {"content": reading.content}, "finish_reason": finish_reason}
+        ],
+        "usage": {
+            "prompt_tokens": reading.prompt_tokens,
+            "completion_tokens": reading.output_tokens,
+        },
+    }
+    return chat, reading.source_field
+
+
 def _response_contract_evidence_from_sent_payload(
     intent: ModelInferenceIntent,
     payload: dict[str, Any],
@@ -612,6 +729,8 @@ def _response_contract_evidence_from_sent_payload(
     if not isinstance(instruction, str) or not isinstance(contract_sha256, str):
         raise ValueError("response contract intent declaration is incomplete")
     messages = payload.get("messages")
+    if "system" in payload:  # Anthropic's format has the instruction beside them.
+        messages = [{"content": payload["system"]}]
     content = ""
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         first_message_content = messages[0].get("content")
@@ -1263,6 +1382,14 @@ class HandlerInferenceIntent:
             headers["Authorization"] = f"Bearer {api_key}"
         if intent.extra_headers:
             headers.update(intent.extra_headers)
+        native = _native_request(intent)
+        if native is not None:
+            headers = anthropic_messages.native_headers(native, api_key or None)
+        # OMN-26688 AC10: the workspace of the key is cut from what the provider says, as
+        # the key is, on each address that takes one.
+        row = resolve_byok_backend_by_endpoint(base_url)
+        workspace = row.workspace_header if row is not None else None
+        private = tuple(said for name, said in headers.items() if name == workspace)
 
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
@@ -1277,9 +1404,17 @@ class HandlerInferenceIntent:
         # a key is not probed: its key never goes to a URL the provider's docs did
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
+        # OMN-28737: a customer's own server gets the guarded task only. A key of a few
+        # characters does not count as one here, and this question has no such guard.
+        guarded = CUSTOMER_SERVER_CALL.handle(
+            base_url,
+            tenant_id=intent.tenant_id,
+            api_key_ref=intent.api_key_ref,
+            route=intent.route,
+        )
         served_ids: frozenset[str] | None = None
-        sent_keys = secrets_from_headers(headers)
-        if not sent_keys:
+        sent_keys = secrets_from_headers(headers) + private
+        if not guarded and not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1299,19 +1434,10 @@ class HandlerInferenceIntent:
                 f"{_model_source_attribution(intent.model, base_url)}"
             )
 
-        messages, provider_request_options = _build_messages_and_request_options(intent)
-        # OMN-21257: the endpoint's catalogue row names the token-limit field.
-        payload: dict[str, Any] = {
-            "model": intent.model,
-            "messages": messages,
-            token_limit_field_for_endpoint(base_url): intent.max_tokens,
-            "temperature": intent.temperature,
-        }
-        if intent.response_format is not None:
-            payload["response_format"] = intent.response_format
-        payload = _merge_provider_request_options(
-            payload,
-            provider_request_options,
+        payload = (
+            _chat_payload(intent, base_url)
+            if native is None
+            else anthropic_messages.build_messages_payload(native)
         )
 
         params: dict[str, str] | None = None
@@ -1319,13 +1445,9 @@ class HandlerInferenceIntent:
             correlation_id = str(intent.correlation_id)
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
-
-        payload = with_reserved_slot(
-            payload,
-            endpoint_url=base_url,
-            tenant_id=intent.tenant_id,
-            correlation_id=str(intent.correlation_id),
-        )
+        # OMN-26688 AC15: what the provider's docs ask every client to send, as the
+        # user's own computer sends it. One task is one conversation.
+        headers.update(client_headers(base_url, str(intent.correlation_id)))
 
         ceiling_seconds = _ceiling_seconds_for(intent)
         timeout = _resolve_effective_timeout(intent)
@@ -1350,7 +1472,10 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                **guarded,
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
@@ -1450,6 +1575,9 @@ class HandlerInferenceIntent:
                 keep(_provider_http_error_message(exc, sent_keys)),
             ) from exc
         data: dict[str, Any] = response.json()
+        source_field = "choices[0].message.content"
+        if native is not None:
+            data, source_field = _native_answer_as_chat(data)
 
         # OMN-13408: parse the provider's served ``usage`` block FIRST, before any
         # truncation / empty-content / empty-choices raise. The OpenAI-compatible
@@ -1468,7 +1596,10 @@ class HandlerInferenceIntent:
         # non-retryable marker set carries the second one's exact wording, so
         # reporting the second for the first turns a transient outage into a
         # terminal refusal (live: correlation c1838c39, 2026-09-12T19:11:59Z).
-        provider_error = provider_error_from_body(data)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        provider_error = provider_error_from_body(data) or provider_error_from_body(
+            next(iter(data.get("choices") or ()), None)
+        )
         if provider_error is not None:
             raise InferenceUsageError(
                 # OMN-28736: a server can repeat the key, whatever form it has.
@@ -1490,6 +1621,17 @@ class HandlerInferenceIntent:
 
         choice = choices[0]
         finish_reason = finish_reason_from_choice(choice)
+        broken = finish_reason is EnumProviderFinishReason.ERROR or choice.get("error")
+        if broken or finish_reason is EnumProviderFinishReason.CONTENT_FILTER:
+            raise InferenceUsageError(
+                BROKEN_OFF_MESSAGE if broken else REFUSED_BY_PROVIDER_MESSAGE,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                failure_class=EnumDelegationFailureClass.MODEL_UNAVAILABLE
+                if broken
+                else None,
+            )
         # OMN-18278: the comparison and the refusal message both live in
         # ``omnimarket.inference.provider_finish_reason`` now. This handler and
         # ``HandlerLlmDelegationCall`` are the two effect boundaries that read a
@@ -1508,12 +1650,28 @@ class HandlerInferenceIntent:
 
         content_raw = choice.get("message", {}).get("content")
         if response_contract_evidence is not None and isinstance(content_raw, str):
+            record = ModelDelegationRawResponse.from_provider_content(
+                content_raw, source_field=source_field
+            )
+            # OMN-28794: the reply's own id and model name, never the requested
+            # model, the served list or an id of ours. The installed record
+            # decides what may be added, and an addition is validated again.
+            origin = {
+                name: value
+                for name, value in (
+                    ("provider_response_id", data.get("id")),
+                    ("provider_reported_model", data.get("model")),
+                )
+                if name in ModelDelegationRawResponse.model_fields
+                and isinstance(value, str)
+                and value.strip()
+            }
+            if origin:
+                record = ModelDelegationRawResponse.model_validate(
+                    {**record.model_dump(), **origin}
+                )
             response_contract_evidence = response_contract_evidence.model_copy(
-                update={
-                    "raw_response": ModelDelegationRawResponse.from_provider_content(
-                        content_raw, source_field="choices[0].message.content"
-                    )
-                }
+                update={"raw_response": record}
             )
         content = content_raw.strip() if isinstance(content_raw, str) else ""
         if not content:
@@ -1524,7 +1682,7 @@ class HandlerInferenceIntent:
                 total_tokens=total_tokens,
             )
 
-        response_id: str = data.get("id") or call_id
+        reply_id = data.get("id")
 
         logger.info(
             "HandlerInferenceIntent succeeded: model=%s tokens=%d latency=%dms "
@@ -1544,7 +1702,9 @@ class HandlerInferenceIntent:
             # model says so there); else the live ``/v1/models`` confirmation of
             # the requested id; else unknown (""), never the requested model.
             model_used=_answering_model(data, intent.model, served_ids),
-            llm_call_id=response_id,
+            llm_call_id=(
+                reply_id if isinstance(reply_id, str) and reply_id.strip() else call_id
+            ),
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -1554,7 +1714,12 @@ class HandlerInferenceIntent:
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
             **_reported_charge_fields(data),
-            **_finish_reason_fields(finish_reason),
+            **_finish_reason_fields(
+                finish_reason,
+                scrub_key_values(
+                    SENT_KEY_REMOVAL.cut(str(choice.get("finish_reason")), sent_keys)
+                )[:64],
+            ),
         )
 
 

@@ -26,7 +26,7 @@ description: >
   host and class (naming its reason: age past keep days, class over its cap, host under its floor, each target
   carrying its own) and one alarm per host under its floor, with a stale reading, or with none. Never evicts the
   newest revision of a package or a revision a live lane holds. With the policy's fill rule set, the folder classes it
-  names are decided by how full the volume is: an ended job's folders at any fill, then the oldest others while over the
+  names are decided by how full each volume of the host is, a run folder and its context folder as one: an ended job's folders at any fill, then the oldest others while over the
   start mark, never one in use, with own work or unchecked, kept, or of a job not reported ended. Deterministic in any
   input order.
 input_model:

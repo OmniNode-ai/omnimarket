@@ -81,6 +81,7 @@ class ModelJobReadingSettings(_Frozen):
     git_timeout_seconds: int = Field(gt=0)
     #: Folder names not searched for repositories.
     skip_folder_names: tuple[NonEmptyStr, ...] = ()
+    companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
 
     @model_validator(mode="after")
     def _patterns_name_a_job(self) -> ModelJobReadingSettings:

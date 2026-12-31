@@ -43,7 +43,8 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   the mark the reads run in one order: the admission again, the workflow row
   version, the grant's document with the window row, then one read of the bound
   goal; then only judgments on what was read, by the clock taken after that
-  read, and the request. Two intervals stay open and are measured by test: a
+  read, and the request. The reader of that goal read is opened before these
+  steps and closed after the request has its answer (OMN-28782). Two intervals stay open and are measured by test: a
   grant taken back after the window row read, and a goal or grant changed after
   the goal read, still send that one request. Merged is
   claimed only with the merge commit; anything else is uncertain. What it does
@@ -73,13 +74,21 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import yaml
+from omnibase_infra.runtime.models.model_postgres_pool_config import (
+    ModelPostgresPoolConfig,
+)
+from omnibase_infra.runtime.providers.provider_postgres_pool import ProviderPostgresPool
+from omnibase_infra.runtime.state_io.state_store_adapter import StateStoreAdapter
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.config.settings import get_settings
@@ -114,6 +123,7 @@ from omnimarket.handlers.floor_fill_state_store_postgres import (
     PostgresFloorStateStore,
 )
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
+from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.handlers.pr_landing_window_rules import (
     grant_fit,
     read_window_document,
@@ -155,7 +165,6 @@ from omnimarket.nodes.node_pr_landing_github_effect.handlers.merge_send_rule imp
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     is_command_pending,
-    load_landing_row,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
@@ -188,6 +197,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     ProtocolPrLandingWindowStore,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    CONTRACT_PATH,
     load_contract_config,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
@@ -258,6 +268,11 @@ _FULL_OID = re.compile(r"[0-9a-f]{40}")
 Result = ModelPrLandingGithubCompleted | ModelPrLandingGithubFailed
 # The workflow row of one change: its stored payload and version, or None.
 LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
+
+# Set only around the last goal read: the load whose reader closes after the send.
+_GOAL_LOAD: ContextVar[LoadLanding | None] = ContextVar(
+    "pr_landing_goal_load", default=None
+)
 WindowSettingReader = Callable[[], ModelPrLandingWindowStoredSetting | None]
 
 
@@ -495,6 +510,116 @@ def _merge_commit_of_answer(body: object, pr_number: int) -> str | None:
     commit = pr.get("mergeCommit")
     oid = commit.get("oid") if isinstance(commit, dict) else None
     return oid if isinstance(oid, str) and _FULL_OID.fullmatch(oid) else None
+
+
+def _landing_store() -> tuple[str, dict[str, str]]:
+    """The DSN and the ``state_io`` block that name the orchestrator's row."""
+    with CONTRACT_PATH.open(encoding="utf-8") as stream:
+        source = yaml.load(stream, Loader=YAML_LOADER)["state_io"]
+    if source["database"] != "omnibase_infra":
+        raise ValueError("Unsupported landing state store")
+    # The analytics fallback of get_effective_postgres_dsn cannot own this row.
+    dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
+    if not dsn:
+        raise ValueError("The landing state store is not configured")
+    return dsn, source
+
+
+async def load_landing_row(key: str) -> tuple[str, int] | None:
+    dsn, source = _landing_store()
+    pool = ProviderPostgresPool(ModelPostgresPoolConfig.from_dsn(dsn))
+    adapter = StateStoreAdapter(
+        dsn,
+        table=source["table"],
+        key_column=source["key"],
+        pool_factory=pool.create,
+    )
+    try:
+        return await adapter.load(key)
+    finally:
+        await adapter.close()
+
+
+class _HeldConnection:
+    """The pool the adapter sees: its one connection is already taken.
+
+    Leaving ``acquire`` gives nothing back, so the adapter's ``load`` awaits
+    nothing after the row's answer. An asyncpg pool resets a connection with a
+    database round trip when it is released.
+    """
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[Any]:
+        yield self._connection
+
+
+class HeldLandingRowReader:
+    """``load_landing_row`` with its pool kept open until the caller closes it.
+
+    For the last goal read before a merge request (OMN-28782): ``open`` before
+    the last look, ``load`` once, ``close`` after the request has its answer.
+    """
+
+    def __init__(self) -> None:
+        self._pool: Any = None
+        self._connection: Any = None
+        self._adapter: StateStoreAdapter | None = None
+        self._error: Exception | None = None
+
+    async def open(self) -> None:
+        """Connect now. A failure is kept and raised by ``load``."""
+        try:
+            dsn, source = _landing_store()
+            self._pool = await ProviderPostgresPool(
+                ModelPostgresPoolConfig.from_dsn(dsn)
+            ).create()
+            self._connection = await self._pool.acquire()
+            held = _HeldConnection(self._connection)
+
+            async def already_open() -> Any:
+                return held
+
+            self._adapter = StateStoreAdapter(
+                dsn,
+                table=source["table"],
+                key_column=source["key"],
+                pool_factory=already_open,
+            )
+        except Exception as exc:
+            self._error = exc
+
+    async def load(self, key: str) -> tuple[str, int] | None:
+        if self._error is not None:
+            raise self._error
+        if self._adapter is None:
+            raise ValueError("The landing row reader is not open")
+        return await self._adapter.load(key)
+
+    async def close(self) -> None:
+        """Give the connection back and close the pool; a failure is only logged."""
+        pool, connection = self._pool, self._connection
+        self._pool = self._connection = self._adapter = None
+        if pool is None:
+            return
+        try:
+            if connection is not None:
+                try:
+                    await pool.release(connection)
+                except Exception as exc:
+                    _log_close_failure(exc)
+        finally:
+            try:
+                await pool.close()
+            except Exception as exc:
+                _log_close_failure(exc)
+
+
+def _log_close_failure(exc: Exception) -> None:
+    # The class only: a database diagnostic stays out of the log.
+    _log.warning("the landing row reader did not close: %s", type(exc).__name__)
 
 
 async def _read_goal_row(answers: list[PendingAnswer]) -> PendingRead | None:
@@ -1017,7 +1142,7 @@ class HandlerPrLandingGithubEffect:
 
         async def loaded(key: str) -> tuple[str, int] | None:
             # Every read asks the store, and membership is judged on that row.
-            stored = await self._load_landing(key)
+            stored = await (_GOAL_LOAD.get() or self._load_landing)(key)
             if stored is None:
                 return None
             member = decode_row(stored[0]).window
@@ -1194,52 +1319,72 @@ class HandlerPrLandingGithubEffect:
             )
             raise _RefusedError(refused(command, reasons.MARK_LOST))
 
-        # Cancellation is known unsent only while collecting the final facts.
+        # The reader of the last goal read stays open until the request has its
+        # answer, so no close stands between that read and the send (OMN-28782).
+        # An injected load has nothing to open.
+        goal_reader = (
+            HeldLandingRowReader() if self._load_landing is load_landing_row else None
+        )
         try:
-            await self._last_look(
-                exchange, store, window_key, version + 1, marked, setting, state, guard
-            )
-        except asyncio.CancelledError:
-            _settle_unsent_after_mark(
-                store, window_key, version + 1, execution, "admission_cancelled"
-            )
-            raise
-        except _RefusedError as stop:
-            _settle_unsent_after_mark(
-                store, window_key, version + 1, execution, stop.failed.detail
-            )
-            raise
+            # Cancellation is known unsent only while collecting the final facts.
+            try:
+                if goal_reader is not None:
+                    await goal_reader.open()
+                await self._last_look(
+                    exchange,
+                    store,
+                    window_key,
+                    version + 1,
+                    marked,
+                    setting,
+                    state,
+                    guard,
+                    goal_load=None if goal_reader is None else goal_reader.load,
+                )
+            except asyncio.CancelledError:
+                _settle_unsent_after_mark(
+                    store, window_key, version + 1, execution, "admission_cancelled"
+                )
+                raise
+            except _RefusedError as stop:
+                _settle_unsent_after_mark(
+                    store, window_key, version + 1, execution, stop.failed.detail
+                )
+                raise
 
-        try:
-            commit = await self._send_window_merge(exchange, state)
-        except _RefusedError as stop:
-            # Only the send's own pre-transport floor refusal escapes here.
-            _settle_unsent_after_mark(
-                store, window_key, version + 1, execution, stop.failed.reason.value
+            try:
+                commit = await self._send_window_merge(exchange, state)
+            except _RefusedError as stop:
+                # Only the send's own pre-transport floor refusal escapes here.
+                _settle_unsent_after_mark(
+                    store, window_key, version + 1, execution, stop.failed.reason.value
+                )
+                raise
+            event = (
+                EnumPrLandingWindowEvent.ANSWER_MERGED
+                if commit
+                else EnumPrLandingWindowEvent.ANSWER_UNKNOWN
             )
-            raise
-        event = (
-            EnumPrLandingWindowEvent.ANSWER_MERGED
-            if commit
-            else EnumPrLandingWindowEvent.ANSWER_UNKNOWN
-        )
-        ended = marked.model_copy(
-            update={
-                "state": window_step(marked.state, event),
-                "merge_commit_sha": commit,
-                "reason": None if commit else reasons.OUTCOME_UNCERTAIN.value,
-            }
-        )
-        try:
-            written = store.compare_and_set(
-                window_key, version + 1, version + 2, ended.model_dump_json()
+            ended = marked.model_copy(
+                update={
+                    "state": window_step(marked.state, event),
+                    "merge_commit_sha": commit,
+                    "reason": None if commit else reasons.OUTCOME_UNCERTAIN.value,
+                }
             )
-        except Exception:
-            _log.exception("the window's ending could not be written")
-            written = False
-        if not written or commit is None:
-            raise _RefusedError(refused(command, reasons.OUTCOME_UNCERTAIN))
-        return exchange.completed(pr_state=state)
+            try:
+                written = store.compare_and_set(
+                    window_key, version + 1, version + 2, ended.model_dump_json()
+                )
+            except Exception:
+                _log.exception("the window's ending could not be written")
+                written = False
+            if not written or commit is None:
+                raise _RefusedError(refused(command, reasons.OUTCOME_UNCERTAIN))
+            return exchange.completed(pr_state=state)
+        finally:
+            if goal_reader is not None:
+                await goal_reader.close()
 
     def _end_unsent(
         self,
@@ -1482,6 +1627,8 @@ class HandlerPrLandingGithubEffect:
         setting: ModelPrLandingWindowStoredSetting,
         first: ModelGithubPrMergeStateFact,
         guard: int,
+        *,
+        goal_load: LoadLanding | None,
     ) -> None:
         """Collect the final facts, keeping the first admission and the guarded version."""
         command = exchange.command
@@ -1531,11 +1678,14 @@ class HandlerPrLandingGithubEffect:
         goal_row = None
         goal_unread: str | None = None
         if failure is None and window is None and max_age is not None:
+            token = _GOAL_LOAD.set(goal_load)
             try:
                 goal_row = await _read_goal_row(answers)
             except Exception:
                 _log.exception("the goal cannot be read")
                 goal_unread = unreadable(EnumPrLandingRefusalDetail.READ_FAILED)
+            finally:
+                _GOAL_LOAD.reset(token)
         finished_at = self._clock()
         facts = ModelLastLookFacts(
             admission_refusal=failure.failed.detail if failure else None,

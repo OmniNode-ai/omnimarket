@@ -719,6 +719,7 @@ class HandlerLabDiskWatermark:
             classes, ended, open_jobs = self._read_jobs(
                 row, settings.job_reading, classes
             )
+            classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
         read = ModelHostDiskRead(
             correlation_id=correlation_id,
             host_name=row.name,
@@ -807,6 +808,29 @@ class HandlerLabDiskWatermark:
             for reading in classes
         )
         return checked, found[0], found[1]
+
+    @staticmethod
+    def _on_volumes(
+        row: ModelWatermarkHost,
+        classes: tuple[ModelDiskClassReading, ...],
+        volume_paths: tuple[str, ...],
+    ) -> tuple[ModelDiskClassReading, ...]:
+        """Each class with the declared volume its entries lie on, so the fill rule judges every volume (OMN-28167).
+
+        A root on no declared volume, or on another filesystem than the volume its path falls under, states none.
+        """
+        roots: dict[str, str] = {
+            root.name: str(Path(root.path) / (root.entries_subdir or ""))
+            for root in row.class_roots
+        }
+        placed: list[ModelDiskClassReading] = []
+        for reading in classes:
+            root = roots.get(reading.class_name)
+            volume = None if root is None else volume_for(root, volume_paths)
+            if root and volume is not None and _same_filesystem(root, volume):
+                reading = reading.model_copy(update={"volume_path": volume})
+            placed.append(reading)
+        return tuple(placed)
 
     # OMN-28167: which jobs ended or are open, and which folders hold own work.
     @staticmethod
@@ -923,7 +947,8 @@ class HandlerLabDiskWatermark:
                 ).splitlines()
                 untracked = sum(1 for line in lines if line.startswith("??"))
                 changed = len(lines) - untracked
-            revisions = ["--all"] if common.is_relative_to(folder.resolve()) else []
+            owns_git_data = common.is_relative_to(folder.resolve())
+            revisions = ["--all"] if owns_git_data else []
             try:
                 HandlerLabDiskWatermark._git(
                     repository, timeout, "rev-parse", "--verify", "--quiet", "HEAD"
@@ -948,7 +973,34 @@ class HandlerLabDiskWatermark:
             )
         except (OSError, ValueError, subprocess.SubprocessError):
             return False, 0, 0, 0
+        clear = not (changed or untracked or unpushed)
+        if (
+            clear
+            and owns_git_data
+            and HandlerLabDiskWatermark.has_tree_elsewhere(common, folder)
+        ):
+            return False, 0, 0, 0
         return True, changed, untracked, unpushed
+
+    @staticmethod
+    def has_tree_elsewhere(common: Path, folder: Path) -> bool:
+        """Whether the git directory ``common`` registers a linked work tree that is not inside ``folder``.
+
+        Such a tree's index and HEAD lie in ``common``, so removing the folder would take its staged work, which the
+        walk of the folder never reads. A tree that is gone or a registry that cannot be read counts too.
+        """
+        registry = common / "worktrees"
+        try:
+            if not registry.is_dir():
+                return False
+            for entry in registry.iterdir():
+                named = (entry / "gitdir").read_text(encoding="utf-8").strip()
+                marker = (entry / named).resolve()
+                if not marker.is_file() or not marker.is_relative_to(folder.resolve()):
+                    return True
+        except (OSError, ValueError):
+            return True
+        return False
 
     def jobs(
         self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings

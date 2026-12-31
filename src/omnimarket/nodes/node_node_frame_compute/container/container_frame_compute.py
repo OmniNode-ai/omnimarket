@@ -9,6 +9,8 @@ from typing import Final
 from omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_compute import (
     HandlerNodeFrameCompute,
     import_key,
+    import_table,
+    listed_import_text,
     natural_key,
     stem_text,
 )
@@ -18,4 +20,11 @@ from omnimarket.nodes.node_node_frame_compute.protocols.protocol_frame_compute i
 
 FRAME_COMPUTE: Final[ProtocolFrameCompute] = HandlerNodeFrameCompute()
 
-__all__ = ["FRAME_COMPUTE", "import_key", "natural_key", "stem_text"]
+__all__ = [
+    "FRAME_COMPUTE",
+    "import_key",
+    "import_table",
+    "listed_import_text",
+    "natural_key",
+    "stem_text",
+]

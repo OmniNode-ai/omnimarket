@@ -77,6 +77,19 @@ class HandlerHostDiskEvict:
         return ""
 
     @staticmethod
+    def unit_members(name: str, suffixes: tuple[str, ...]) -> tuple[str, ...]:
+        """The folder names judged as one with ``name``: a run folder and its context folders."""
+        stem = next(
+            (
+                name[: -len(suffix)]
+                for suffix in suffixes
+                if name.endswith(suffix) and len(name) > len(suffix)
+            ),
+            name,
+        )
+        return (stem, *(f"{stem}{suffix}" for suffix in suffixes))
+
+    @staticmethod
     def is_held(path: Path, refs: ProtocolHeldPaths) -> bool:
         """A process works inside the folder or names it; a name that only starts like it also counts."""
         return any(d == path or path in d.parents for d in refs.directories) or any(
@@ -145,16 +158,13 @@ class HandlerHostDiskEvict:
         freed = 0
         notes: list[str] = []
         errors: list[str] = []
-        for target in command.targets:
-            name = target.package
+
+        def refusal(name: str) -> str:
             plain = name not in ("", ".", "..") and "/" not in name
             path = root / name
-            if plain and not os.path.lexists(path):
-                notes.append(f"{name}: already gone")
-                continue
             refs = checks.process_references()
             is_link = plain and path.is_symlink()
-            why = self.folder_refusal(
+            return self.folder_refusal(
                 name=name,
                 is_symlink=is_link,
                 held=refs is None or (plain and self.is_held(path, refs)),
@@ -164,6 +174,38 @@ class HandlerHostDiskEvict:
                 open_names=open_names,
                 owner=checks.job_of(name, settings.job_name_patterns),
             )
+
+        def unit_refusal(name: str) -> str:
+            """The folder's own refusal, else that of a folder judged with it that exists on this host."""
+            why = refusal(name)
+            if why or name in ("", ".", "..") or "/" in name:
+                return why
+            for member in self.unit_members(name, settings.companion_suffixes):
+                if member == name or not os.path.lexists(root / member):
+                    continue
+                if member not in wanted_names:
+                    return f"its companion {member} is not in the command"
+                companion = refusal(member)
+                if companion:
+                    return f"its companion {member}: {companion}"
+            return ""
+
+        def gone(name: str) -> bool:
+            plain = name not in ("", ".", "..") and "/" not in name
+            return plain and not os.path.lexists(root / name)
+
+        wanted_names = frozenset(t.package for t in command.targets)
+        # Every folder is judged before any is removed, so one removal does not change another's judgment.
+        verdicts = [
+            (target, None if gone(target.package) else unit_refusal(target.package))
+            for target in command.targets
+        ]
+        for target, why in verdicts:
+            name = target.package
+            path = root / name
+            if why is None:
+                notes.append(f"{name}: already gone")
+                continue
             if why:
                 notes.append(f"{name}: kept, {why}")
                 continue

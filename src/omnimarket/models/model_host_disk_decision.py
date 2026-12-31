@@ -91,6 +91,7 @@ class ModelHostDiskFillPolicy(_Frozen):
     fail_used_fraction: float = Field(gt=0, lt=1)
     job_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
     keep_name_patterns: tuple[NonEmptyStr, ...] = ()
+    companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
 
     @model_validator(mode="after")
     def _the_rule_is_safe(self) -> Self:
@@ -130,6 +131,8 @@ class ModelHostDiskHostFill(_Frozen):
     """How full one host's volume was when the fill rule was applied to it."""
 
     host_name: NonEmptyStr
+    volume_path: NonEmptyStr
+    class_names: tuple[DiskClassName, ...] = ()
     used_fraction: float = Field(ge=0)
     fail_used_fraction: float = Field(gt=0, lt=1)
 

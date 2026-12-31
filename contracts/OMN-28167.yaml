@@ -185,6 +185,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-every-host-tmp"
+    statement: "Every pool host row of the temp retention declaration ages out the host's /tmp."
+    acceptance:
+      - id: "AC175"
+        statement: "AC175: isolated: every pool host row of the temp retention declaration names the host's /tmp as a temp root, so an entry under it idle past the window is removed by the node on each host -- falsifier: uv run pytest tests/ -q -k temp_retention_every_host_tmp fails when any host row declares only the pytest folder"
   - id: "req-omn28167-one-cleaner-by-fill"
     statement: "The disk cleaner acts by how full the drive is."
     acceptance:
@@ -501,6 +506,28 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-every-host-tmp"
+    description: >-
+      Each shipped host row's own /tmp rule runs over a copy of the folder: an idle entry goes; an entry a live process
+      works in, another user's entry, a lock name and a protected name stay. At the merge base two rows have no
+      /tmp root and the file fails.
+    source: "manual"
+    binds_ac: ["AC175"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_every_host_tmp.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-kept-work"
+    description: >-
+      Real git repositories under a declared temp root: a clean pushed clone is still listed; uncommitted, untracked,
+      unpushed, stashed and unreadable repositories are not, and are named with their reason; so is what the declared
+      keep list holds; a folder taken up by a process or changed before removal stays.
+    source: "manual"
+    binds_ac: ["AC175"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_work.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-cleaner-acts-by-fill"
     description: >-

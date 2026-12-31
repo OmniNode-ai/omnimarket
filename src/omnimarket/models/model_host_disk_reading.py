@@ -82,6 +82,8 @@ class ModelDiskClassReading(_Frozen):
     groups_omitted: int = Field(ge=0, default=0)
     #: Same-user processes that refused a read: an entry one of them holds may not be marked held.
     unreadable_process_count: int = Field(ge=0, default=0)
+    #: The declared volume the class's root lies on; "" when not stated or on no declared volume.
+    volume_path: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class ModelHostDiskVolume(_Frozen):
