@@ -240,6 +240,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -k a_503 -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27629-ac16-models-help"
+    description: "Binds AC16's name to the help of every onex models command, those that a node adds too: none says Local Model. Fails at the merge base, where the help of onex models only still says it."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k no_help_of_onex_models -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27629-ac22"
     description: "Binds AC22: signed in, the command refuses the address and the key of a server that a person runs before the key is read, and still saves a hosted provider's key. Fails at the merge base, which reads and sends them."
     source: "manual"
