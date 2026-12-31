@@ -14,11 +14,21 @@ from omnimarket.delegation.content_grounding import (
     evaluate_numeric_grounding,
     resolve_numeric_grounding_policy,
 )
+from omnimarket.delegation.identifier_grounding import (
+    answer_segment,
+    resolve_identifier_grounding_policy,
+)
+from omnimarket.handlers.counted_items import _counted_noun, _is_one, _singular
+from omnimarket.inference.request_instruction import instruction_text
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
     UNGROUNDED_PREFIX,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelUngroundedIdentifier,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_numeric_grounding import (
+    ModelNumericGroundingPolicy,
+    ModelUngroundedNumber,
 )
 
 
@@ -63,23 +73,135 @@ class HandlerNumbersGrounded:
         )
         if not verdict.evaluated:
             return None, False, ()
+        # OMN-18925: a count of the input's own headings is given, too.
+        ungrounded = tuple(
+            item
+            for item in verdict.ungrounded
+            if not self._headings_prove(content, grounding_source or "", item, policy)
+        )
         rows = tuple(
             ModelUngroundedIdentifier(
                 class_name="number",
                 identifier=item.rendered(),
                 looked_up_as=item.value,
             )
-            for item in verdict.ungrounded
+            for item in ungrounded
         )
         if not rows:
             return None, True, ()
-        rendered = ", ".join(item.rendered() for item in verdict.ungrounded)
+        rendered = ", ".join(item.rendered() for item in ungrounded)
         reason = (
             f"{UNGROUNDED_PREFIX}: {len(rows)} number(s) stated by the response "
             f"occur nowhere in the grounding source and are not marked unverified: "
             f"{rendered}"
         )
         return reason, True, rows
+
+    def _headings_prove(
+        self,
+        content: str,
+        source: str,
+        number: ModelUngroundedNumber,
+        policy: ModelNumericGroundingPolicy,
+    ) -> bool:
+        """Whether the input's headings prove every use of ``number``.
+
+        The input has exactly that many headings at one level, and each place
+        the answer states the number counts them. A request that forbids a
+        derived number is obeyed.
+        """
+        counted = policy.counted_items
+        value = int(number.value) if number.value.isdigit() else 0
+        if not counted.min_items <= value <= counted.max_items:
+            return False
+        request = instruction_text(
+            re.sub(counted.headings.material_block_pattern, " ", source)
+        )
+        if any(
+            re.search(pattern, request, re.IGNORECASE)
+            for pattern in counted.request_forbids_patterns
+        ):
+            return False
+        titles = self._section_titles(source, policy)
+        if len(titles) != value:
+            return False
+        segmented = answer_segment(
+            content,
+            terminator=resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator,
+        )
+        for pattern in policy.excluded_answer_spans:
+            segmented = re.sub(pattern, " ", segmented, flags=re.DOTALL)
+        words = [word for word, held in policy.number_words.items() if held == value]
+        forms = "|".join(map(re.escape, (number.as_written, str(value), *words)))
+        uses = list(
+            re.finditer(
+                rf"(?<![\w.#/:-])(?:{forms})(?!\w|\.\d)", segmented, re.IGNORECASE
+            )
+        )
+        return bool(uses) and all(
+            self._counts_headings(segmented, use.end(), titles, policy) for use in uses
+        )
+
+    def _section_titles(
+        self, source: str, policy: ModelNumericGroundingPolicy
+    ) -> list[str]:
+        """The titles at the shallowest heading level that has enough of them.
+
+        A lone title above the sections is skipped, and so is a "#" comment in
+        a fenced code block.
+        """
+        headings = policy.counted_items.headings
+        by_level: dict[int, list[str]] = {}
+        for match in re.finditer(
+            headings.heading_pattern,
+            re.sub(headings.fence_pattern, "", source),
+            flags=re.MULTILINE,
+        ):
+            by_level.setdefault(len(match["marks"]), []).append(match["title"])
+        for level in sorted(by_level):
+            if len(by_level[level]) >= policy.counted_items.min_items:
+                return by_level[level]
+        return []
+
+    def _counts_headings(
+        self,
+        answer: str,
+        end: int,
+        titles: list[str],
+        policy: ModelNumericGroundingPolicy,
+    ) -> bool:
+        """Whether the number ending at ``end`` counts the ``titles``.
+
+        The counted noun is a word for a heading, or every title names it, or it
+        wraps a word every title names ("handler modules"). A title names a
+        noun as its last word or as its label ("handler_x", "Phase 4").
+        """
+        counted = policy.counted_items
+        noun = _counted_noun(answer, end, counted)
+        if noun is None:
+            return False
+        if noun in counted.headings.nouns:
+            return True
+        names = [noun]
+        if noun in counted.headings.wrapper_nouns:
+            for word in re.findall(r"[^\W\d_]+", answer[end:])[
+                : counted.noun_window_words
+            ]:
+                if _singular(word) == noun:
+                    break
+                names.append(_singular(word) or word.lower())
+        label = re.compile(counted.headings.label_pattern, re.IGNORECASE)
+
+        def _named(title: str, name: str) -> bool:
+            if _is_one(title, name):
+                return True
+            match = label.match(title)
+            if match is None:
+                return False
+            labelled = match["noun"].lower()
+            return name in (labelled, _singular(labelled))
+
+        return any(all(_named(title, name) for title in titles) for name in names)
 
 
 __all__ = ["HandlerNumbersGrounded"]
