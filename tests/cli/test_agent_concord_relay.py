@@ -1215,3 +1215,62 @@ def test_a_failed_pass_whose_clock_stepped_back_carries_no_older_message(
     relay.node.down = False
     relay.node.on_read = lambda: None
     assert clock.run(60).to_concord == ()
+
+
+def test_a_clock_that_recovers_while_the_topic_is_read_carries_no_older_message() -> (
+    None
+):
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+
+    def move(at: int) -> None:
+        clock.at = at
+
+    relay.concord.on_drain = lambda: move(-7200)
+    relay.node.on_read = lambda: move(2)
+    assert clock.run(1).to_concord == ()
+    relay.concord.on_drain = relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_clock_that_steps_back_while_posting_and_recovers_in_the_lookup() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+
+    def step() -> None:
+        clock.at = -7200
+        relay.concord.on_prompt = lambda: None
+        relay.node.on_read = recover
+
+    def recover() -> None:
+        clock.at = 22
+
+    relay.concord.on_prompt = step
+    assert clock.run(21).to_concord == ("evt-1",)
+    relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_message_sent_while_the_clock_recovers_is_not_hidden() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=5)
+    clock.run(10)
+    read = relay.node.read
+
+    def late(query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
+        report = read(query)
+        relay.node.read = read
+        relay.node.hear(f"@{SESSION} two", "evt-2", at=-7200)
+        clock.at = 40
+        return report
+
+    relay.node.read = late
+    clock.run(-7200)
+    assert clock.run(70).to_concord == ("evt-2",)

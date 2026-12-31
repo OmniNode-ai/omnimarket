@@ -503,3 +503,16 @@ def test_a_failed_pass_whose_clock_stepped_back_posts_nothing_twice_or_older(
     relay.run_at(timedelta(minutes=1))
     relay.run_at(timedelta(minutes=2))
     assert relay.posted() == ["evt-1"]
+
+
+def test_a_clock_that_recovers_while_the_topic_is_read_posts_no_older_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _TimedRelay()
+    relay.hear("evt-before-start", timedelta(minutes=-30))
+    relay.run_at(timedelta())
+    _step_back_once(relay, monkeypatch, "room is read", timedelta(hours=-2))
+    _step_back_once(relay, monkeypatch, "topic is read", timedelta(seconds=2))
+    relay.run_at(timedelta(seconds=1))
+    relay.run_at(timedelta(minutes=1))
+    assert relay.posted() == []

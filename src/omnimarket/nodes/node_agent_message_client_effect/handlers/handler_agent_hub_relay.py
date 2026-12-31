@@ -173,7 +173,7 @@ class HandlerAgentHubRelay:
         bus_since = min(old, earliest)
         result = self._read(cfg, bus_since)
         relayed = list(state.relayed_bus_ids)
-        relayed += self._older_ids(result, old, relayed)
+        relayed += self._older_ids(result, bus_since, old, relayed)
         bus_to_room: list[int] = []
         skipped: list[str] = []
         for message in result.messages:
@@ -196,7 +196,9 @@ class HandlerAgentHubRelay:
         if bus_since > earliest:
             # It stepped back since. What was posted is kept first.
             self._checkpoint(after)
-            older = self._older_ids(self._read(cfg, earliest), bus_since, relayed)
+            older = self._older_ids(
+                self._read(cfg, earliest), earliest, bus_since, relayed
+            )
             after = after.model_copy(
                 update={
                     "bus_since": earliest,
@@ -246,10 +248,17 @@ class HandlerAgentHubRelay:
         )
 
     def _older_ids(
-        self, result: ModelAgentMessageReadResult, old: datetime, relayed: list[str]
+        self,
+        result: ModelAgentMessageReadResult,
+        since: datetime,
+        old: datetime,
+        relayed: list[str],
     ) -> list[str]:
         """Messages dated after the clock and before the old cursor: not new, so never posted."""
         at = self._clock()
+        if at >= old:
+            # The clock recovered during the read, so it no longer tells old from new.
+            at = since
         return [
             m.message_id
             for m in result.messages

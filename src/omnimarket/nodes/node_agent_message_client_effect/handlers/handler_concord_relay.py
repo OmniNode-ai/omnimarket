@@ -315,6 +315,7 @@ class HandlerConcordRelay:
         if since > earliest:
             since = earliest
             result = _read(config, runtime, since)
+        came_back = state.bus_since != since
         state = _brought_back(state, since)
         handled = dict(state.handled_bus)
         old = handled.pop(_OLD_POSITION, None)
@@ -323,7 +324,11 @@ class HandlerConcordRelay:
             # messages again: they are recorded as handled, not carried twice. One dated at or before
             # the clock may be new, so it is carried. The clock is read after the topic, so that holds
             # for one sent during the read too.
-            handled = _with_old_ids(handled, result.messages, clock(), old)
+            read_at = clock()
+            if came_back and read_at >= old:
+                # The clock recovered during the read, so it no longer tells old from new.
+                read_at = since
+            handled = _with_old_ids(handled, result.messages, read_at, old)
             state = state.model_copy(update={"handled_bus": dict(handled)})
             checkpoint(state)
         total = state.refused_total
@@ -373,7 +378,7 @@ class HandlerConcordRelay:
         # The next read starts at the lookback before the newest message seen, or at the oldest one
         # still waiting if that is earlier. A message dated ahead of this relay's clock is left out,
         # or it would hide every later one until its date (OMN-28236); it is read again until then.
-        earliest = min(earliest, clock())
+        earliest = min(now, earliest, clock())
         newest = max(
             [since, *(m.sent_at for m in result.messages if m.sent_at <= earliest)]
         )
@@ -386,7 +391,10 @@ class HandlerConcordRelay:
         if since > earliest:
             # It stepped back while the messages were posted.
             again = _read(config, runtime, earliest)
-            handled = _with_old_ids(handled, again.messages, clock(), since)
+            read_at = clock()
+            if read_at >= since:
+                read_at = earliest
+            handled = _with_old_ids(handled, again.messages, read_at, since)
         next_since = min(next_since, earliest)
         state = state.model_copy(
             update={
