@@ -408,8 +408,11 @@ def test_unit_change_installs_an_alarm_again_when_it_was_not_delivered(
             append=lambda row: sent.append(row) or answer,
         )
 
-    assert send("ledger refused") == ["ledger refused"]
-    assert send("") == []
+    first = send("ledger refused")
+    second = send("")
+
+    assert first == ["ledger refused"]
+    assert second == []
     assert len(sent) == 2
 
 
@@ -665,3 +668,92 @@ def test_unit_change_installs_from_their_own_tick_and_an_undelivered_report_fail
     last = json.loads((state / "last-run.json").read_text(encoding="utf-8"))
     assert (done, last["exit_code"]) == (code, code), last["diagnostics"]
     assert any(line.startswith(f"unit sweep {name}:") for line in last["diagnostics"])
+
+
+def test_unit_change_installs_read_the_host_table_before_the_old_unit_file(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = ModelRegistryUnitsRequest(
+        unit=C15,
+        mode="dry-run",
+        home=str(lab.home),
+        registry_root=str(lab.root),
+        host_name="old-host",
+        ledger_host_name="old-ledger-host",
+        ledger_path=str(lab.root / "old-ledger.md"),
+        workspace_config_root=str(lab.root / "config"),
+    )
+    monkeypatch.setattr(host_units.trees, "rerender_request", lambda *_a: old)
+    row = {
+        **lab.row.model_dump(mode="json"),
+        "ledger_path": "$OMNI_HOME/declared-ledger.md",
+    }
+
+    request, differing = host_units.declared_rerender(
+        lab.root,
+        C15,
+        lab.home,
+        UNITS,
+        host_units.declared_inputs(row, HOST, lab.root),
+    )
+
+    assert request.host_name == HOST
+    assert request.ledger_host_name == HOST
+    assert request.ledger_path == str(lab.root / "declared-ledger.md")
+    assert {"host_name", "ledger_host_name", "ledger_path"} <= set(differing)
+
+
+def test_unit_change_installs_alarm_the_same_failure_again_after_a_clean_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    table = tmp_path / "hosts.yaml"
+    name = socket.gethostname()
+    table.write_text(
+        yaml.safe_dump(
+            {"hosts": [{"name": name, "target": name, "roles": ["desired-publisher"]}]}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(table))
+    monkeypatch.setattr(
+        host_units, "read_reach", lambda *_a, **_k: (frozenset({name}), "")
+    )
+    stale = [True]
+
+    def host_answers(
+        argv: Sequence[str], limit: int
+    ) -> subprocess.CompletedProcess[str]:
+        if "install" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "boom")
+        rows = tuple(
+            ModelHostUnitRow(unit=u, state="differs", installable=True)
+            if u == C15 and stale[0]
+            else ModelHostUnitRow(unit=u, state="in_sync")
+            for u in UNITS
+        )
+        read = ModelHostUnitsRead(
+            contract_digest=host_units.contract_digest(TEXT), rows=rows
+        )
+        return subprocess.CompletedProcess(argv, 0, read.model_dump_json(), "")
+
+    monkeypatch.setattr(host_units, "run_bounded", host_answers)
+    sent: list[str] = []
+    monkeypatch.setattr(
+        host_units, "append_friction", lambda **kwargs: sent.append(kwargs["row"])
+    )
+    command = [
+        "--omni-home",
+        str(root),
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--ledger-append-command",
+        "true",
+    ]
+
+    for is_stale in (True, False, True):
+        stale[0] = is_stale
+        host_units_tick.main(command)
+
+    alarms = [row for row in sent if f"| unit={C15} |" in row]
+    assert len(alarms) == 2, f"planted kept-memory: {len(alarms)} alarms"

@@ -2491,6 +2491,19 @@ class _ReconcilePass:
                     f"unread={len(report.unread)}"
                     + (f" missing={len(report.missing)}" if report.missing else "")
                 )
+                undelivered: list[str] = []
+                if repair:
+                    self.install_failures += len(report.failures)
+                    # A clean host is passed on too: it forgets the alarms already sent.
+                    undelivered = send_failure_alarms(
+                        self.root,
+                        report,
+                        units=units,
+                        report_to=policy.report_to,
+                        digest=contract_digest(text),
+                        at=datetime.now(UTC),
+                        append=append,
+                    )
                 if not (report.needs_report or report.missing):
                     continue
                 row_text = message_row(
@@ -2499,16 +2512,6 @@ class _ReconcilePass:
                 if not repair:
                     self.say(f"unit sweep report: {row_text}")
                     continue
-                self.install_failures += len(report.failures)
-                undelivered = send_failure_alarms(
-                    self.root,
-                    report,
-                    units=units,
-                    report_to=policy.report_to,
-                    digest=contract_digest(text),
-                    at=datetime.now(UTC),
-                    append=append,
-                )
                 failed = append(row_text)
                 for why in (*undelivered, *([failed] if failed else [])):
                     self.sweep_fault = True
