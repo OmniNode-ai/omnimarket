@@ -6,12 +6,12 @@ title: >-
   The reading part of the next-step process: it takes each source of one change
   once, reads the head a second time and keeps a failed source as not read
 summary: >-
-  node_rsd_delivery_evidence_effect reads one pull request from the sources that
-  already exist, each once with its time, reads the head again after the last
-  source and records a source that fails as not read, by name. It is bound to the
-  existing read paths. A number or a reader that nothing declares is refused by
-  name. It derives no next step and writes to no change, ticket or setting. This
-  delivers the first criterion only.
+  node_rsd_delivery_evidence_effect reads one pull request through read ports that
+  its caller injects, each source once with its time, reads the head again after
+  the last source and records a source that fails as not read, by name. Binding
+  those ports to live read paths belongs to the second criterion and is not part
+  of this change. It derives no next step and writes to no change, ticket or
+  setting. This delivers the first criterion only.
 delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
