@@ -1,0 +1,298 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Cases of node_work_drive_compute: one state from the rows of a change, and one next step."""
+
+from __future__ import annotations
+
+from itertools import permutations
+
+import pytest
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute import (
+    HandlerWorkDriveCompute,
+)
+from omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute import (
+    EnumChangeState,
+    ModelChangeNow,
+    ModelWorkDriveAnswer,
+    ModelWorkDriveComputeRequest,
+    ModelWorkRow,
+)
+
+pytestmark = pytest.mark.unit
+
+DRAFT_WORDS = frozenset({"done", "partial"})
+HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+NEXT_HEAD = "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567"
+
+
+def row(
+    stamp: str,
+    row_id: str,
+    kind: str = "TERMINAL",
+    lane: str = "build-one",
+    outcome: str | None = "done",
+    head: str | None = HEAD,
+    verdict: str | None = None,
+) -> ModelWorkRow:
+    return ModelWorkRow(
+        stamp=f"2026-12-30T{stamp}Z",
+        row_id=row_id,
+        kind=kind,
+        lane=lane,
+        outcome=outcome,
+        head=head,
+        verdict=verdict,
+    )
+
+
+START = row("18:00:00", "r01", kind="CLAIM", outcome=None, head=None)
+WRITTEN = row("20:22:40", "r02")
+BEAT = row("23:00:00", "r03", kind="STATUS", outcome=None, head=None)
+PICKED = ModelWorkRow(
+    stamp="2026-12-31T03:31:17Z",
+    row_id="r04",
+    kind="CLAIM",
+    lane="read-one",
+    outcome=None,
+    head=None,
+    verdict=None,
+)
+READ = ModelWorkRow(
+    stamp="2026-12-31T04:10:00Z",
+    row_id="r05",
+    kind="TERMINAL",
+    lane="read-one",
+    outcome="done",
+    head=HEAD,
+    verdict="accepted",
+)
+
+
+def now(**changes: object) -> ModelChangeNow:
+    values: dict[str, object] = {
+        "state": EnumChangeState.OPEN,
+        "draft": True,
+        "head": HEAD,
+        "fresh": True,
+        "holds": (),
+    }
+    values.update(changes)
+    return ModelChangeNow.model_validate(values)
+
+
+def ask(
+    rows: tuple[ModelWorkRow, ...],
+    seen: ModelChangeNow | None = None,
+    generation: int = 0,
+    words: frozenset[str] = DRAFT_WORDS,
+) -> ModelWorkDriveAnswer:
+    request = ModelWorkDriveComputeRequest(
+        rows=rows,
+        ended_with_draft=words,
+        now=seen or now(),
+        repository="example-repo",
+        number=41,
+        generation=generation,
+    )
+    return HandlerWorkDriveCompute().handle(request).answer
+
+
+def test_work_drive_state_from_rows_no_end_is_no_head() -> None:
+    reader = ask((START,)).reader
+    assert (reader.needed, reader.reason, reader.head, reader.writer) == (
+        False,
+        "no_head",
+        None,
+        None,
+    )
+
+
+def test_work_drive_state_from_rows_writer_is_named_with_its_row() -> None:
+    reader = ask((START, WRITTEN)).reader
+    assert (reader.needed, reader.reason) == (True, "reader_needed")
+    assert (reader.head, reader.writer, reader.row_id) == (HEAD, "build-one", "r02")
+    assert reader.since == "2026-12-30T20:22:40Z"
+
+
+def test_work_drive_state_from_rows_all_verdicts_is_writer_unseen() -> None:
+    reader = ask((row("20:00:00", "r01", lane="read-one", verdict="accepted"),)).reader
+    assert (reader.needed, reader.reason, reader.head) == (False, "writer_unseen", HEAD)
+    assert (reader.writer, reader.since, reader.row_id) == (None, None, None)
+
+
+def test_work_drive_state_from_rows_reading_with_verdict_is_read() -> None:
+    reader = ask((WRITTEN, READ)).reader
+    assert (reader.needed, reader.reason) == (False, "read")
+
+
+def test_work_drive_state_from_rows_reading_without_verdict_is_unclear() -> None:
+    silent = row("21:00:00", "r03", lane="read-one")
+    reader = ask((WRITTEN, silent)).reader
+    assert (reader.needed, reader.reason) == (False, "reading_unclear")
+
+
+def test_work_drive_state_from_rows_unfinished_writer_is_named() -> None:
+    reader = ask((row("20:22:40", "r02", outcome="failed"),)).reader
+    assert (reader.needed, reader.reason) == (False, "writer_not_finished")
+
+
+def test_work_drive_state_from_rows_claim_after_end_is_claimed() -> None:
+    reader = ask((WRITTEN, PICKED)).reader
+    assert (reader.needed, reader.reason) == (False, "claimed")
+
+
+@pytest.mark.parametrize("stamp", ["20:22:40", "19:00:00"])
+def test_work_drive_state_from_rows_claim_not_later_does_not_count(stamp: str) -> None:
+    claim = row(stamp, "r09", kind="CLAIM", lane="read-one", outcome=None, head=None)
+    assert ask((WRITTEN, claim)).reader.reason == "reader_needed"
+
+
+def test_work_drive_state_from_rows_writer_claim_does_not_count() -> None:
+    again = row("21:00:00", "r03", kind="CLAIM", outcome=None, head=None)
+    assert ask((WRITTEN, again)).reader.reason == "reader_needed"
+
+
+def test_work_drive_state_from_rows_four_orders_give_one_state() -> None:
+    rows = (START, WRITTEN, PICKED, READ)
+    orders = list(permutations(rows))[::7]
+    assert len(orders) >= 4
+    assert {ask(order).model_dump_json() for order in orders} == {
+        ask(rows).model_dump_json()
+    }
+
+
+def test_work_drive_state_from_rows_row_twice_gives_the_same_state() -> None:
+    assert ask((WRITTEN, START, WRITTEN)) == ask((START, WRITTEN))
+
+
+def test_work_drive_state_from_rows_writer_ending_twice_is_the_first_end() -> None:
+    again = row("22:00:00", "r03")
+    reader = ask((again, WRITTEN)).reader
+    assert (reader.reason, reader.row_id) == ("reader_needed", "r02")
+
+
+def test_work_drive_state_from_rows_short_head_is_the_same_revision() -> None:
+    short = row("21:00:00", "r03", lane="read-one", head=HEAD[:7], verdict="refused")
+    assert ask((WRITTEN, short)).reader.reason == "read"
+
+
+def test_work_drive_state_from_rows_reading_before_the_writer_end_counts() -> None:
+    early = row("19:00:00", "r00", lane="read-one", verdict="accepted")
+    reader = ask((early, WRITTEN)).reader
+    assert (reader.reason, reader.writer) == ("read", "build-one")
+
+
+def test_work_drive_state_from_rows_newest_end_is_not_taken_as_writer() -> None:
+    later = row("22:00:00", "r03", lane="read-one")
+    reader = ask((WRITTEN, later)).reader
+    assert (reader.writer, reader.row_id) == ("build-one", "r02")
+
+
+def test_work_drive_state_from_rows_new_head_does_not_keep_the_old_reading() -> None:
+    refused = row("21:00:00", "r03", lane="read-one", verdict="refused")
+    rewritten = row("22:00:00", "r04", lane="build-two", head=NEXT_HEAD)
+    reader = ask((WRITTEN, refused, rewritten)).reader
+    assert (reader.reason, reader.head, reader.writer) == (
+        "reader_needed",
+        NEXT_HEAD,
+        "build-two",
+    )
+
+
+@pytest.mark.parametrize(
+    ("known", "moment", "reason"),
+    [
+        ((START,), "20:00:00", "no_head"),
+        ((START, WRITTEN), "20:22:40", "reader_needed"),
+        ((START, WRITTEN, BEAT), "23:00:00", "reader_needed"),
+        ((START, WRITTEN, BEAT, PICKED), "03:31:17", "claimed"),
+        ((START, WRITTEN, BEAT, PICKED, READ), "04:10:00", "read"),
+    ],
+)
+def test_work_drive_state_from_rows_recorded_case_at_each_moment(
+    known: tuple[ModelWorkRow, ...], moment: str, reason: str
+) -> None:
+    assert ask(known).reader.reason == reason, moment
+
+
+@pytest.mark.parametrize("draft", [True, False, None])
+def test_work_drive_next_step_reader_is_due(draft: bool | None) -> None:
+    step = ask((WRITTEN,), now(draft=draft)).step
+    assert (step.due, step.reason) == (True, "reader_due")
+
+
+def test_work_drive_next_step_not_needed_keeps_the_reason() -> None:
+    answer = ask((WRITTEN, PICKED))
+    assert (answer.step.due, answer.step.reason) == (False, "claimed")
+    assert answer.obligation_id is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"state": None}, {"head": None}, {"holds": None}, {"fresh": False}],
+)
+def test_work_drive_next_step_unread_change_is_not_due(
+    changes: dict[str, object],
+) -> None:
+    step = ask((WRITTEN,), now(**changes)).step
+    assert (step.due, step.reason) == (False, "change_unread")
+
+
+@pytest.mark.parametrize("state", [EnumChangeState.MERGED, EnumChangeState.CLOSED])
+def test_work_drive_next_step_not_open_is_closed(state: EnumChangeState) -> None:
+    assert ask((WRITTEN,), now(state=state)).step.reason == "closed"
+
+
+def test_work_drive_next_step_other_head_has_moved() -> None:
+    assert ask((WRITTEN,), now(head=NEXT_HEAD)).step.reason == "head_moved"
+
+
+def test_work_drive_next_step_short_head_has_not_moved() -> None:
+    assert ask((WRITTEN,), now(head=HEAD[:7])).step.reason == "reader_due"
+
+
+def test_work_drive_next_step_hold_in_force_is_held() -> None:
+    step = ask((WRITTEN,), now(holds=("wait for the owner",))).step
+    assert (step.due, step.reason) == (False, "held")
+
+
+def test_work_drive_next_step_writer_is_never_its_own_reader() -> None:
+    own = row("21:00:00", "r03", verdict="accepted")
+    assert ask((WRITTEN, own)).step.reason == "reader_due"
+
+
+def test_work_drive_next_step_id_is_the_same_for_the_same_facts() -> None:
+    first = ask((START, WRITTEN)).obligation_id
+    assert first is not None
+    assert len(first) == 64
+    assert ask((WRITTEN, START)).obligation_id == first
+    assert ask((START, WRITTEN, START)).obligation_id == first
+    assert ask((START, WRITTEN, BEAT)).obligation_id == first
+
+
+def test_work_drive_next_step_id_holds_no_row_id() -> None:
+    other_row = row("20:22:40", "r77")
+    assert ask((other_row,)).obligation_id == ask((WRITTEN,)).obligation_id
+
+
+def test_work_drive_next_step_id_differs_by_head_and_generation() -> None:
+    first = ask((WRITTEN,)).obligation_id
+    rewritten = row("22:00:00", "r04", head=NEXT_HEAD)
+    assert ask((rewritten,), now(head=NEXT_HEAD)).obligation_id not in (first, None)
+    assert ask((WRITTEN,), generation=1).obligation_id not in (first, None)
+
+
+def test_work_drive_next_step_id_is_fixed_for_fixed_facts() -> None:
+    assert ask((WRITTEN,)).obligation_id == (
+        "714618f9887c151b9bf72b95ea9da977b0dbd2528d780ce4b149edde3cd4b49a"
+    )
+
+
+@pytest.mark.parametrize("head", ["", "a1b2c3"])
+def test_work_drive_state_from_rows_too_short_head_is_refused(head: str) -> None:
+    with pytest.raises(ValidationError):
+        row("20:22:40", "r02", head=head)
+    with pytest.raises(ValidationError):
+        now(head=head)
