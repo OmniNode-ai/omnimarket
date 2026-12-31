@@ -63,6 +63,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_p
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_quota import (
     HandlerHarnessQuota,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_local_quota_record import (
+    HandlerLocalQuotaRecord,
+)
 from omnimarket.nodes.node_projection_provider_quota.handlers import (
     HandlerProjectionProviderQuota,
 )
@@ -422,8 +425,9 @@ async def test_the_refusal_the_provider_really_sends_is_stored(tmp_path: Path) -
         _RENDERED.format(stamp="2099-01-01 00:00:00") + " was the line",
         "API Error: Request rejected (429) \u00b7 [1308][Usage limit reached for 5 hour.]",
         "API Error: Request rejected (429) \u00b7 Usage limit reached",
+        _RENDERED.format(stamp="2099-01-01 00:00:00").replace("[1308]", "[1310]"),
     ],
-    ids=["prose-before", "prose-after", "no-reset", "no-code-no-reset"],
+    ids=["prose-before", "prose-after", "no-reset", "no-code-no-reset", "other-code"],
 )
 async def test_a_429_without_the_whole_refusal_form_stores_no_time(
     tmp_path: Path, text: str
@@ -435,6 +439,17 @@ async def test_a_429_without_the_whole_refusal_form_stores_no_time(
 
     assert lane.store.blocked_until() == []
     assert result.attempts[0].exit_cause == "not_logged_in"
+
+
+async def test_the_printed_refusal_needs_no_request_id(tmp_path: Path) -> None:
+    lane = _Lane(tmp_path)
+    reset = _soon()
+    printed = _RENDERED.format(stamp=_stated(reset))
+    lane.answer(printed[: printed.rindex("[")], is_error=True)
+
+    await lane.request(pin=_FLASH)
+
+    assert lane.store.blocked_until() == [reset]
 
 
 async def test_the_self_run_client_starts_one_plan_model_in_three_requests(
@@ -582,3 +597,87 @@ async def test_an_unrecorded_limit_launches_no_second_plan_model(
 
     assert lane.launches() == [_MODELS[_FLASH], _MODELS[_OTHER]]
     assert _refused(result)[_GLM] == (EnumHarnessRungRefusal.QUOTA_UNREADABLE,)
+
+
+class _Published:
+    def __init__(self) -> None:
+        self.sent: list[ModelProviderQuotaObserved] = []
+
+    def emit(self, observation: ModelProviderQuotaObserved) -> None:
+        self.sent.append(observation)
+
+
+def _observation(reset: datetime, **changes: object) -> ModelProviderQuotaObserved:
+    now = datetime.now(UTC)
+    values: dict[str, object] = {
+        "event_id": uuid4(),
+        "tenant_id": uuid4(),
+        "credential_ref": "fixture.glm",
+        "provider_id": "zai",
+        "model_name": _MODELS[_FLASH],
+        "outcome": "limit_hit",
+        "disposition": "window_exhausted",
+        "block_scope": "provider",
+        "blocked_until": reset,
+        "call_started_at": now,
+        "observed_at": now,
+        "source": EnumProviderQuotaSource.INPROCESS_EFFECT,
+    }
+    values.update(changes)
+    return ModelProviderQuotaObserved.model_validate(values)
+
+
+def _held(path: Path) -> list[datetime]:
+    with sqlite3.connect(path) as db:
+        rows = db.execute("SELECT blocked_until FROM provider_quota_state").fetchall()
+    return [datetime.fromisoformat(value) for (value,) in rows]
+
+
+def test_the_local_record_keeps_the_longest_block_and_one_row(
+    tmp_path: Path, published: list[dict[str, object]]
+) -> None:
+    store = SqliteDatabaseAdapter(tmp_path / "delegation.sqlite")
+    inner = _Published()
+    record = HandlerLocalQuotaRecord(inner=inner, store=lambda: store)
+    later, sooner = _soon() + timedelta(hours=2), _soon()
+    first = _observation(later)
+
+    record.emit(first)
+    record.emit(first)
+    record.emit(_observation(sooner, tenant_id=first.tenant_id))
+
+    assert _held(store.db_path) == [later]
+    assert len(inner.sent) == 3
+
+
+@pytest.mark.parametrize(
+    "condition", ["lane-overlay", "no-sqlite-store", "unreadable-store", "call-ok"]
+)
+def test_the_local_record_publishes_and_records_nothing_when_it_is_not_the_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, condition: str
+) -> None:
+    path = tmp_path / "delegation.sqlite"
+    store: object = SqliteDatabaseAdapter(path)
+    observation = _observation(_soon())
+    monkeypatch.delenv("ONEX_DATABASE_TOPOLOGY_PROFILE", raising=False)
+    if condition == "lane-overlay":
+        monkeypatch.setenv("ONEX_DATABASE_TOPOLOGY_PROFILE", "no-such-profile")
+    elif condition == "no-sqlite-store":
+        store = object()
+    elif condition == "unreadable-store":
+        path.write_bytes(b"this is not a database")
+    else:
+        observation = _observation(
+            _soon(),
+            outcome="call_ok",
+            disposition=None,
+            block_scope=None,
+            blocked_until=None,
+        )
+    inner = _Published()
+
+    HandlerLocalQuotaRecord(inner=inner, store=lambda: store).emit(observation)
+
+    assert inner.sent == [observation]
+    if condition != "unreadable-store":
+        assert not path.exists()
