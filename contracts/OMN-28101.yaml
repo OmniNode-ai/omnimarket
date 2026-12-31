@@ -5,6 +5,7 @@ summary: The cutover pass ended controller_tick_open whenever it read between th
 delivers:
 - AC1
 - AC2
+- AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -87,4 +88,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_pass_limit_omn28101.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28101-long-pod
+  description: The landing passes run one slot after another in one long running process, each limit read from the settings store, a missing one a named refusal, and a planted missed slot named on the next report. These tests pass at the pushed head and fail at the merge base, which has no such mode. In that mode the limit of each pass counts from the start of its own program, so nothing spent before the program starts is charged to it.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_landing_repeat_omn28101.py -q --no-cov -p no:randomly
     cwd: .
