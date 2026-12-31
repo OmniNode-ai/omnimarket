@@ -427,6 +427,17 @@ repos:
         require_serial: true
         stages: [pre-commit]
 
+      # OMN-28842: a default removed from a served workflow's contract is compared with the units that serve it. SYNC
+      # with the CI step "Served workflow settings are declared by their units".
+      - id: served-workflow-blank-settings
+        name: Served workflow settings are declared by their units (OMN-28842)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_served_workflow_blank_settings.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/[^/]+/contract\.yaml|src/omnimarket/nodes/node_host_installer_registry_units/handlers/required_inputs\.py|tests/nodes/node_host_installer_registry_units/test_served_workflow_blank_settings\.py)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
       - id: node-shape-ratchet
         name: Node shape ratchet (OMN-27106)
         language: system
