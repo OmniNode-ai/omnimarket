@@ -13,7 +13,11 @@ sender that is not on the peer list is counted and left in the topic. The read a
 whose sender proof fails (``rejections``); the peer list keeps the relay to registered senders.
 
 The first pass relays nothing: it starts the room cursor at the room's latest message and the topic
-cursor at now, so history is never replayed into either side.
+cursor at now, so that pass replays no history into either side.
+
+A message dated ahead of the relay's clock does not move the topic cursor (OMN-28236). It is read again
+on each pass until its time comes, so its id is kept that long, outside the bound on the other ids. A
+saved cursor ahead of that clock comes back to it, so a clock that is set back can read older messages.
 """
 
 from __future__ import annotations
@@ -100,10 +104,12 @@ class HandlerAgentHubRelay:
         room: ProtocolAgentHubRoom | None = None,
         runtime: AgentMessageRuntime | None = None,
         clock: Callable[[], datetime] = _utc_now,
+        checkpoint: Callable[[ModelAgentHubRelayState], None] = lambda _state: None,
     ) -> None:
         self._room_or_none = room
         self._runtime_or_none = runtime
         self._clock = clock
+        self._checkpoint = checkpoint
 
     @property
     def _room(self) -> ProtocolAgentHubRoom:
@@ -152,8 +158,13 @@ class HandlerAgentHubRelay:
         self, config: ModelAgentHubRelayConfig, state: ModelAgentHubRelayState
     ) -> ModelAgentHubRelayReport:
         cfg = self._checked(config)
+        now = self._clock()
+        if state.bus_since is not None and state.bus_since > now:
+            # Kept before any call: a pass that fails must not leave the cursor ahead of the clock.
+            state = state.model_copy(update={"bus_since": now})
+            self._checkpoint(state)
         room_seq, room_to_bus = self._room_to_bus(cfg, state.room_seq)
-        bus_since = state.bus_since or self._clock()
+        bus_since = state.bus_since or now
         result = self._runtime.read(
             ModelAgentMessageReadRequest(
                 to=cfg.bus_sender,
@@ -166,7 +177,6 @@ class HandlerAgentHubRelay:
         bus_to_room: list[int] = []
         skipped: list[str] = []
         for message in result.messages:
-            bus_since = max(bus_since, message.sent_at)
             if message.message_id in relayed or message.sender == cfg.bus_sender:
                 continue
             if message.sender not in cfg.bus_peers:
@@ -179,17 +189,25 @@ class HandlerAgentHubRelay:
             )
             bus_to_room.append(seq)
             relayed.append(message.message_id)
+        ahead = {m.message_id for m in result.messages if m.sent_at > now}
+        after = ModelAgentHubRelayState(
+            room_seq=max([room_seq, *bus_to_room]),
+            bus_since=max(
+                [bus_since, *(m.sent_at for m in result.messages if m.sent_at <= now)]
+            ),
+            relayed_bus_ids=(
+                *[i for i in relayed if i not in ahead][-_KEEP_IDS:],
+                *[i for i in relayed if i in ahead],
+            ),
+        )
+        self._checkpoint(after)
         return ModelAgentHubRelayReport(
             room_to_bus=tuple(room_to_bus),
             bus_to_room=tuple(bus_to_room),
             skipped_senders=tuple(skipped),
             unverified=result.unverified,
             rejections=len(result.rejections),
-            state=ModelAgentHubRelayState(
-                room_seq=max([room_seq, *bus_to_room]),
-                bus_since=bus_since,
-                relayed_bus_ids=tuple(relayed[-_KEEP_IDS:]),
-            ),
+            state=after,
         )
 
     def _room_to_bus(
