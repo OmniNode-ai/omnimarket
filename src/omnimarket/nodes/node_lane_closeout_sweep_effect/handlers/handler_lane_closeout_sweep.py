@@ -616,17 +616,19 @@ def decide_lane_folder(facts: ModelLaneFolderFacts) -> EnumLaneFolderWord:
         return EnumLaneFolderWord.KEEP
     if not facts.readable:
         return EnumLaneFolderWord.KEEP
-    if facts.live_process_inside is None or facts.live_process_inside:
+    if facts.live_process_inside is not False:
         return EnumLaneFolderWord.KEEP
     if facts.held_by_other:
         return EnumLaneFolderWord.KEEP
     if facts.unsent_ledger_rows:
         return EnumLaneFolderWord.KEEP
-    if facts.secret_file_blocks:
-        return EnumLaneFolderWord.KEEP
     if facts.save_failed:
         return EnumLaneFolderWord.KEEP
-    if facts.too_large_to_save:
+    if facts.secret_in_commits:
+        return EnumLaneFolderWord.KEEP
+    if facts.secret_files > 0 and not facts.secrets_leave_with_folder:
+        return EnumLaneFolderWord.KEEP
+    if facts.save_max_bytes is None or facts.unsaved_bytes > facts.save_max_bytes:
         return EnumLaneFolderWord.KEEP
     if facts.kind in (EnumLaneFolderKind.STANDALONE_CLONE, EnumLaneFolderKind.MISSING):
         return EnumLaneFolderWord.KEEP
@@ -639,21 +641,25 @@ def decide_lane_folder(facts: ModelLaneFolderFacts) -> EnumLaneFolderWord:
             or facts.unsaved_files is None
         ):
             return EnumLaneFolderWord.KEEP
-        has_unsaved_work = (
-            facts.changed > 0
-            or facts.untracked > 0
-            or facts.unpushed > 0
-            or facts.unsaved_files > 0
+        counts: tuple[int, int, int, int] = (
+            facts.changed,
+            facts.untracked,
+            facts.unpushed,
+            facts.unsaved_files,
         )
     elif facts.kind == EnumLaneFolderKind.NO_TREE:
         if facts.unsaved_files is None:
             return EnumLaneFolderWord.KEEP
-        has_unsaved_work = facts.unsaved_files > 0
+        counts_no_tree: tuple[int] = (facts.unsaved_files,)
+        if any(count > 0 for count in counts_no_tree) and not facts.saved_and_read_back:
+            return EnumLaneFolderWord.SAVE_FIRST
+        return EnumLaneFolderWord.REMOVE
     else:
         return EnumLaneFolderWord.KEEP
 
-    if has_unsaved_work and not facts.saved_and_read_back:
+    if any(count > 0 for count in counts) and not facts.saved_and_read_back:
         return EnumLaneFolderWord.SAVE_FIRST
+
     return EnumLaneFolderWord.REMOVE
 
 
@@ -1267,10 +1273,12 @@ class HandlerLaneCloseoutSweep:
             else _inside(cwds, Path(request.path)),
             held_by_other=request.held_by_other,
             unsent_ledger_rows=reading.unsent_rows,
-            secret_file_blocks=reading.secret_in_commits
-            or (reading.secrets > 0 and request.settings.secret_action != "remove"),
+            secret_files=reading.secrets,
+            secret_in_commits=reading.secret_in_commits,
+            secrets_leave_with_folder=request.settings.secret_action == "remove",
             save_failed=False,
-            too_large_to_save=reading.too_large,
+            unsaved_bytes=reading.size,
+            save_max_bytes=request.settings.save_max_bytes,
             changed=reading.changed,
             untracked=reading.untracked,
             unpushed=reading.unpushed,
@@ -1334,8 +1342,12 @@ class HandlerLaneCloseoutSweep:
             (facts.kind is EnumLaneFolderKind.STANDALONE_CLONE, "standalone-clone"),
             (facts.held_by_other, "another-folder-of-the-lane-is-kept"),
             (facts.unsent_ledger_rows, "unsent-ledger-rows"),
-            (facts.secret_file_blocks, "secret-named-file"),
-            (facts.too_large_to_save, "over-the-declared-size"),
+            (facts.secret_in_commits, "secret-named-file"),
+            (
+                facts.secret_files > 0 and not facts.secrets_leave_with_folder,
+                "secret-named-file",
+            ),
+            (reading.too_large, "over-the-declared-size"),
         )
         return next((text for holds, text in named if holds), "not-read")
 

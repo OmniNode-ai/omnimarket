@@ -28,14 +28,21 @@ class ModelLaneFolderFacts(BaseModel):
     unsent_ledger_rows: bool = Field(
         description="A ledger outbox file in the folder holds rows."
     )
-    secret_file_blocks: bool = Field(
-        description="A file that can hold a secret is present and the folder must stay."
+    secret_files: int = Field(
+        ge=0, description="Files in the folder that can hold a secret."
+    )
+    secret_in_commits: bool = Field(
+        description="A commit on no remote touches a file that can hold a secret."
+    )
+    secrets_leave_with_folder: bool = Field(
+        description="The settings say a secret-named file is removed uncopied with its folder; false keeps the folder."
     )
     save_failed: bool = Field(
         description="Saving or reading back was tried and did not give a full copy."
     )
-    too_large_to_save: bool = Field(
-        description="The unsaved work is over the declared size."
+    unsaved_bytes: int = Field(ge=0, description="Bytes that would have to be saved.")
+    save_max_bytes: int | None = Field(
+        ge=1, description="The declared largest saved size; None when not declared."
     )
     changed: int | None = Field(ge=0, description="Changed tracked files of a tree.")
     untracked: int | None = Field(
