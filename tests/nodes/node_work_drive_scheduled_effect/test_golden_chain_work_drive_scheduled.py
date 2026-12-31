@@ -135,11 +135,8 @@ def page(*rows: ModelPrStateRow) -> ModelPrStateProjectionPage:
     return ModelPrStateProjectionPage(topic="t", rows=rows, truncated=False)
 
 
-def node(
-    ledger: InMemoryLedger,
-    seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
-) -> HandlerWorkDriveScheduled:
-    overlay = ModelWorkDriveScheduleOverlay(
+def overlay_declaration() -> ModelWorkDriveScheduleOverlay:
+    return ModelWorkDriveScheduleOverlay(
         job_id="work_drive",
         run_interval_seconds=900,
         grace_seconds=0,
@@ -150,8 +147,16 @@ def node(
             route="command", command_env="UNUSED", timeout_seconds=1, row_limit=1
         ),
     )
+
+
+def node(
+    ledger: InMemoryLedger,
+    seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
+) -> HandlerWorkDriveScheduled:
     return HandlerWorkDriveScheduled(
-        gate=ScheduleGate("node_work_drive_scheduled_effect", declaration=overlay),
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
         row_source=lambda _route, _environ: ledger,
         page_source=lambda _client: Source(seen),
         open_client=lambda _url: Client(),
@@ -264,6 +269,19 @@ def test_work_drive_unread_is_named_refused_state_lists_every_change() -> None:
     event, steps = run(node(InMemoryLedger([end("alpha#7")]), refusal))
     assert [s.reason for s in steps.changes] == ["change_unread"]
     assert "state=projection_unreachable" in event.detail
+
+
+def test_work_drive_unread_is_named_invalid_address_record() -> None:
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        row_source=lambda _route, _environ: InMemoryLedger([end("alpha#7")]),
+        address={},
+    )
+    event, steps = run(handler)
+    assert [s.reason for s in steps.changes] == ["change_unread"]
+    assert "state=projection_address_unread" in event.detail
 
 
 def test_work_drive_unread_is_named_repository_not_declared() -> None:

@@ -26,6 +26,7 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
     SETTINGS_UNLOADABLE_ERRORS,
+    NodeOverlayError,
     NodeOverlayNotFoundError,
 )
 from omnimarket.handlers.schedule_gate import ScheduleGate
@@ -87,6 +88,11 @@ NODE_NAME = "node_work_drive_scheduled_effect"
 # The record of the settings store that already holds the address of the pull request state projection.
 PR_STATE_READ_NODE = "node_pr_state_read_effect"
 
+# A stored address record that is invalid is as unread as one that cannot be loaded.
+_ADDRESS_ERRORS: tuple[type[Exception], ...] = (
+    NodeOverlayError,
+    *SETTINGS_UNLOADABLE_ERRORS,
+)
 _ROW_TYPES = ("CLAIM", "TERMINAL", "HOLD", "RELEASE")
 _PR_CELL = re.compile(
     r"(?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]+)#(?P<number>[1-9][0-9]*)"
@@ -267,7 +273,7 @@ class HandlerWorkDriveScheduled:
                 self._environ,
                 explicit=self._address,
             ).projection_api_url
-        except SETTINGS_UNLOADABLE_ERRORS:
+        except _ADDRESS_ERRORS:
             return ModelPrStateProjectionRefusal(
                 status_code=0, error="projection_address_unread"
             )
