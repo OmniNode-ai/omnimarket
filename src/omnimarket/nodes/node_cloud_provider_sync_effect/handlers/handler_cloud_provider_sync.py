@@ -383,6 +383,8 @@ class CloudProviderSessions:
     ) -> None:
         self._signed_in = signed_in
         self._settings = settings
+        #: How long one onex waits for another that writes to the same small file.
+        self.keep_wait_seconds = settings.keep_wait_seconds
 
     def open(self, environment: str, *, soon: bool = False) -> CloudProviderSession:
         """Raises CloudNotUsableError, with nothing sent, when it may not. ``soon`` gives
@@ -886,12 +888,12 @@ def _read(file: str) -> dict[str, object]:
     return kept if isinstance(kept, dict) else {}
 
 
-def _keep(file: str, name: str, value: object) -> None:
+def _keep(container: ModelONEXContainer, file: str, name: str, value: object) -> None:
     """Write one entry, or remove it with None: the file is replaced whole, for its owner
     only, and by one onex at a time, so that no entry of another window is lost. When that
     fails, onex asks again; what was sent stays sent, so it is no error of the command."""
     turn = user_config_path().parent / f"{file}.lock"
-    wait = ModelCloudProviderSyncSettings.model_validate({}).keep_wait_seconds
+    wait = container.get_service(CloudProviderSessions).keep_wait_seconds
     with contextlib.suppress(OSError), private_append(turn) as handle:
         wait_for_flock(handle, turn, wait)
         kept = {**_read(file), name: value}
@@ -933,9 +935,11 @@ class HandlerCloudKeyAnswers:
         mark = str(_read(_FILE).get(name, ""))
         same = _mark(mark.partition(":")[0], request.key) == mark
         if request.keep:
-            _keep(_FILE, name, _mark(secrets.token_hex(16), request.key))
+            _keep(
+                self._container, _FILE, name, _mark(secrets.token_hex(16), request.key)
+            )
         elif request.drop and same:
-            _keep(_FILE, name, None)
+            _keep(self._container, _FILE, name, None)
         else:
             return ModelCloudKeyAnswered(answered=same)
         return ModelCloudKeyAnswered(answered=request.keep)
@@ -1024,7 +1028,7 @@ class HandlerCloudKeyOffer:
             self._note(offer, "question", keep=True)
             if asked.models:  # both sides have these models now
                 name = [listed.environment, str(listed.team_id), asked.provider]
-                _keep(_ORDERS, json.dumps(name), list(asked.models))
+                _keep(self._container, _ORDERS, json.dumps(name), list(asked.models))
         # A save that surely did nothing says nothing about an earlier one.
         if done or (
             ended.status is EnumCloudSyncStatus.NOT_DONE and not offer.open_save
@@ -1450,7 +1454,7 @@ class HandlerCloudModelOrder:
 
     def agreed(self, order: ModelCloudModelOrder, models: tuple[str, ...]) -> None:
         """Both sides have ``models`` now."""
-        _keep(_ORDERS, self._name(order), list(models))
+        _keep(self._container, _ORDERS, self._name(order), list(models))
 
     @staticmethod
     def _name(order: ModelCloudModelOrder) -> str:

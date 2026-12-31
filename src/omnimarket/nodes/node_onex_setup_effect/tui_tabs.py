@@ -1122,9 +1122,11 @@ class SignedInScreen(ModalScreen[str | None]):
 
 
 class YesNoScreen(ModalScreen[bool]):
-    """A question over the page, at the bottom, answered "no" by default and by Esc."""
+    """A question over the page, at the bottom, answered "no" by default and by Esc. The
+    messages of the app would lie over its text there, so they are not drawn meanwhile."""
 
     CSS = """
+    YesNoScreen Toast { visibility: hidden; }
     YesNoScreen { align: center bottom; background: $background 60%; }
     YesNoScreen > Vertical { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
     YesNoScreen .ask-keys { color: $text-muted; }

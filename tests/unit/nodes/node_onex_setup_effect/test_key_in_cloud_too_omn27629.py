@@ -881,7 +881,8 @@ async def test_the_longest_question_is_whole_on_a_small_screen(
     gateway: _Gateway, tmp_path: Path
 ) -> None:
     """OMN-28737: also after an earlier save without a clear answer, with a key to replace,
-    every sentence and both answers can be read at 80x24."""
+    every sentence and both answers can be read at 80x24. The error of the earlier save
+    stays until Esc: it does not lie over the question, and is there again after it."""
     _sign_in(tmp_path)
     _cloud_key(tmp_path, gateway.url)
     gateway.status, gateway.answer = 503, {}
@@ -900,8 +901,11 @@ async def test_the_longest_question_is_whole_on_a_small_screen(
         ]
         page = app.screen
         assert isinstance(page, ProvidersScreen)
+        await _until(pilot, lambda: bool(sup.toasts(app, "error")))
         page._run(lambda a: a.apply_setup((_choice(),)))
-        await _until(pilot, lambda: _asked(app))
+        await _until(pilot, lambda: _box(app) is not None)
+        # The app draws its messages on a new screen a moment after the screen.
+        await _until(pilot, lambda: bool(sup.toasts(app, "error")))
         box = " ".join(sup.screen_text(app).replace("│", " ").split())
         for sentence in (
             "An earlier try to save this key there ended without a clear answer.",
@@ -913,6 +917,12 @@ async def test_the_longest_question_is_whole_on_a_small_screen(
         ):
             assert sentence in box, box
         await pilot.press("escape")
+        await _until(pilot, lambda: _box(app) is None)
+        await _until(
+            pilot,
+            lambda: any("could not finish" in t for t in sup.toasts(app, "error")),
+        )
+        assert "Failed" in sup.screen_text(app)
         await _done(app, pilot)
 
 

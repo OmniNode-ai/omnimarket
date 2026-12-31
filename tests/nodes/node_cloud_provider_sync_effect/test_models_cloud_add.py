@@ -68,12 +68,19 @@ from omnimarket.inference.local_byok_credential_adapter import (
 from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
     ModelCloudKeyAnswer,
 )
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
+    ModelCloudProviderSyncSettings,
+)
 from omnimarket.models.model_local_byok_credential import LOCAL_CREDENTIAL_TABLE
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
     HandlerCloudKeyAnswers,
+    HandlerCloudModelOrder,
+)
+from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_model_order import (
+    ModelCloudModelOrder,
 )
 from tests.nodes.node_cloud_provider_sync_effect.computer import (
     PLANTED,
@@ -479,6 +486,53 @@ def test_a_window_that_holds_the_answers_stops_no_other_command(
     assert time.monotonic() - began < 60
     assert computer.sent()["dev"] == 0
     assert not (computer.onex.home / ".onex" / "cloud-key-answers.json").exists()
+
+
+def test_the_wait_for_another_window_is_read_before_anything_is_sent(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A26: keeping what was agreed cannot fail because onex is replaced meanwhile."""
+    settings = computer.onex.settings.model_copy(update={"keep_wait_seconds": 0.05})
+    computer.onex.settings = settings
+    container = computer.onex.container()
+    answers = container.get_service(HandlerCloudKeyAnswers)
+    orders = container.get_service(HandlerCloudModelOrder)
+    waits: list[float] = []
+
+    def replaced(*_: object, **__: object) -> object:
+        raise FileNotFoundError("contract.yaml")
+
+    monkeypatch.setattr(
+        handler_cloud_provider_sync,
+        "wait_for_flock",
+        lambda _handle, _path, seconds: waits.append(seconds),
+    )
+    monkeypatch.setattr(ModelCloudProviderSyncSettings, "model_validate", replaced)
+    team = UUID(TEAM_A[0])
+    answers.handle(
+        ModelCloudKeyAnswer(
+            environment="dev",
+            team_id=team,
+            provider="openai",
+            key=SecretStr(PLANTED),
+            keep=True,
+        )
+    )
+    orders.agreed(
+        ModelCloudModelOrder(
+            provider="openai",
+            environment="dev",
+            team_id=team,
+            here=("model-a",),
+            cloud=("model-a",),
+            in_cloud=True,
+            api_key_ref="ref-0",
+            version=1,
+        ),
+        ("model-a",),
+    )
+
+    assert waits == [0.05, 0.05]
 
 
 def test_the_kept_answers_are_private_and_hold_no_key(
