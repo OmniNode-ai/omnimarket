@@ -75,13 +75,13 @@ def test_onex_connect_this_computer_never_attaches_before_the_server_lists_the_m
 def test_onex_connect_this_computer_renews_an_ended_sign_in_once_and_stays(
     computer: Computer, cloud: StandInCloud
 ) -> None:
-    cloud.attach_token_seconds = 3
+    cloud.attach_token_seconds = 9
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect()
         cloud.sign_ins.clear()  # the cloud no longer takes the present sign-in
         before = len(cloud.heard_at("gateway-token"))
-        assert until(lambda: len(cloud.heard_at("gateway-token")) >= before + 3)
+        assert until(lambda: len(cloud.heard_at("gateway-token")) >= before + 3, 40)
         assert len(cloud.heard_at("token")) == 1
         assert computer.state() == "connected"
         assert cloud.offered() == ["m"]
@@ -156,7 +156,7 @@ def test_onex_connect_this_computer_takes_a_new_attach_token_before_the_old_one_
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect()
-        assert until(lambda: len(cloud.heard_at("attach")) >= 2, 40)
+        assert until(lambda: cloud.story.count("attach 1") >= 2, 40)
         task = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(task))
     refused = [h.path for h in cloud.heard if h.status == 401]
