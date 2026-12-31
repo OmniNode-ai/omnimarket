@@ -8,12 +8,13 @@ the graph could not settle is in ``unknowns`` with the reason.
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import tempfile
 import time
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from functools import partial
 from itertools import starmap
 from pathlib import Path
@@ -24,8 +25,10 @@ from omnibase_core.container import ModelONEXContainer
 from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     EnolaFailedError,
     EnolaRefusedError,
+    Fetch,
     copy_commit,
     generate,
+    install_binary,
     lines_in_clone,
     read_text,
     resolve_commit,
@@ -33,10 +36,12 @@ from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
 )
 from omnimarket.nodes.node_enola_graph_effect.handlers.graph_facts import (
     CodeGraph,
+    is_test_path,
     read_graph,
 )
 from omnimarket.nodes.node_enola_graph_effect.handlers.graph_findings import (
     Mention,
+    ReadText,
     absent_uses,
     contract_handlers,
     dispatch_targets,
@@ -50,12 +55,15 @@ from omnimarket.nodes.node_enola_graph_effect.handlers.part_ranges import (
 )
 from omnimarket.nodes.node_enola_graph_effect.handlers.signature_calls import (
     broken_callers,
+    signature_of,
 )
 from omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph import (
+    ModelEnolaCallHint,
     ModelEnolaCoverage,
     ModelEnolaFinding,
     ModelEnolaGraphRequest,
     ModelEnolaGraphResult,
+    ModelEnolaPlace,
     ModelEnolaRepo,
     ModelEnolaSettings,
 )
@@ -95,6 +103,164 @@ def _limited(
         if totals[claim.finding_type] <= limit:
             kept.append(claim)
     return tuple(kept), dict(totals)
+
+
+def install_pinned(
+    settings: ModelEnolaSettings, fetch: Fetch, source: Path | None = None
+) -> Path:
+    """Put the pinned binary in place, under the release the contract pins.
+
+    A release built from a public commit has no wheel: it is never fetched, and
+    the install without a file on the host is refused with the file it wants.
+    """
+    if source is None and settings.release.commit is not None:
+        raise EnolaRefusedError(
+            f"the pinned build is made from public commit {settings.release.commit} "
+            "and no wheel exists for it: give the binary file already on this "
+            "host (install --from-file <path>)"
+        )
+    if source is None and settings.wheel_url is None:
+        raise EnolaRefusedError(
+            "the pinned release is a published wheel and the settings name no "
+            "wheel_url: give the file on this host (install --from-file <path>)"
+        )
+    return install_binary(settings, fetch, source)
+
+
+def _names_in(text: str, name: str, first: int, last: int) -> int | None:
+    """The first line in the range that names ``name``, calling it or not."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name | ast.Attribute):
+            leaf = node.id if isinstance(node, ast.Name) else node.attr
+            if leaf == name and first <= node.lineno <= last:
+                return node.lineno
+    return None
+
+
+def _split_call_hints(
+    graph: CodeGraph, held: str, repo: ModelEnolaRepo
+) -> tuple[CodeGraph, tuple[ModelEnolaCallHint, ...]]:
+    """Take the links of kind calls whose targets are classes out of the uses.
+
+    They are carried as hints instead: a class is only called by constructing
+    it, and the kind of the target comes from the graph's own row, never from
+    text. No use, and so no finding, rests on such a link alone.
+    """
+    hinted: dict[str, set[tuple[str, str, bool]]] = defaultdict(set)
+    sites: list[ModelEnolaCallHint] = []
+    for raw in held.splitlines():
+        if not raw.strip():
+            continue
+        fact: dict[str, Any] = json.loads(raw)
+        name, path = str(fact["name"]), str(fact.get("file") or "")
+        at = int(fact.get("line") or 1)
+        test = str(fact["kind"]) == "test_ref" or is_test_path(path)
+        for relation in fact.get("relations") or ():
+            if relation.get("kind") != "calls" or not relation.get("target_id"):
+                continue
+            target = str(relation["target"])
+            symbol = graph.symbols.get(target)
+            if symbol is None or symbol.kind != "class":
+                continue
+            hinted[target].add((name, path, test))
+            sites.append(
+                ModelEnolaCallHint(
+                    repo=repo.name,
+                    symbol=symbol.short,
+                    caller=name,
+                    file_path=path,
+                    line=at,
+                    note=(
+                        "the graph links this place to the class by a call; a "
+                        "class is only called by constructing it"
+                    ),
+                )
+            )
+    users = {
+        target: tuple(user for user in found if user not in hinted.get(target, set()))
+        for target, found in graph.users.items()
+    }
+    uses = {
+        caller: tuple(t for t in found if t not in hinted)
+        for caller, found in graph.uses.items()
+    }
+    hints = tuple(
+        sorted(
+            sites,
+            key=lambda hint: (hint.symbol, hint.file_path, hint.line, hint.caller),
+        )
+    )
+    return graph._replace(users=users, uses=uses), hints
+
+
+def _hinted_callers(
+    base: CodeGraph,
+    head: CodeGraph,
+    hints: tuple[ModelEnolaCallHint, ...],
+    repo: ModelEnolaRepo,
+    read_base: ReadText,
+    read_head: ReadText,
+) -> Iterator[ModelEnolaFinding]:
+    """A changed constructor whose caller the graph links only by a call hint.
+
+    The caller may only name the class, in an annotation, so the claim comes
+    back unknown with the reason instead of a proven call.
+    """
+    by_target: dict[str, list[ModelEnolaCallHint]] = defaultdict(list)
+    for hint in hints:
+        name = next((n for n, s in head.symbols.items() if s.short == hint.symbol), "")
+        if name:
+            by_target[name].append(hint)
+    for target, found in by_target.items():
+        owner = head.symbols.get(target)
+        init, before = f"{target}.__init__", base.symbols.get(f"{target}.__init__")
+        now = head.symbols.get(init)
+        if owner is None or before is None or now is None:
+            continue
+        if before.body_hash == now.body_hash:
+            continue
+        old_text, new_text = read_base(before.path), read_head(now.path)
+        if old_text is None or new_text is None:
+            continue
+        old, new = signature_of(old_text, before), signature_of(new_text, now)
+        if old is None or new is None or old == new:
+            continue
+        real = {user for user, _, _ in head.users_of(target)}
+        for hint in found:
+            if hint.caller in real:
+                continue
+            text = read_head(hint.file_path)
+            if text is None:
+                continue
+            caller = head.symbols.get(hint.caller)
+            first, last = (caller.line, caller.end_line) if caller else (1, 1 << 30)
+            named = _names_in(text, owner.short, first, last)
+            if named is None:
+                continue
+            yield ModelEnolaFinding(
+                finding_type="SIGNATURE_BREAKS_CALLER",
+                repo=repo.name,
+                file_path=hint.file_path,
+                line=named,
+                symbol=owner.short,
+                detail=(
+                    f"{owner.short} went from {old.text()} to {new.text()}; the graph "
+                    f"links {hint.caller} to the class by a call hint alone"
+                ),
+                evidence=(
+                    ModelEnolaPlace(
+                        path=now.path, line=now.line, note=new.text()[:160]
+                    ),
+                ),
+                unknown_reason=(
+                    "a call hint on a class is not a proven call; the name may "
+                    "only be an annotation"
+                ),
+            )
 
 
 def _receipt(output: Path, settings: ModelEnolaSettings) -> dict[str, Any]:
@@ -150,14 +316,19 @@ class HandlerEnolaGraph:
         )
 
     def _graph(
-        self, settings: ModelEnolaSettings, repo: ModelEnolaRepo, sha: str, work: Path
-    ) -> tuple[Path, CodeGraph, dict[str, Any]]:
+        self,
+        settings: ModelEnolaSettings,
+        repo: ModelEnolaRepo,
+        sha: str,
+        work: Path,
+    ) -> tuple[Path, CodeGraph, tuple[ModelEnolaCallHint, ...], dict[str, Any]]:
         tree = work / sha / repo.name
         copy_commit(repo, sha, tree, settings.limits.timeout_seconds)
         output = generate(settings, tree, work / "home", self._ports.run)
         receipt = _receipt(output, settings)
-        with (output / "facts.jsonl").open(encoding="utf-8") as lines:
-            return tree, read_graph(lines), receipt
+        held = (output / "facts.jsonl").read_text(encoding="utf-8")
+        graph, hints = _split_call_hints(read_graph(held.splitlines()), held, repo)
+        return tree, graph, hints, receipt
 
     def _read(
         self,
@@ -171,7 +342,7 @@ class HandlerEnolaGraph:
         base_sha = None
         if request.base is not None:
             base_sha = resolve_commit(repo, request.base, limits.timeout_seconds)
-        tree, graph, receipt = self._graph(settings, repo, sha, work)
+        tree, graph, hints, receipt = self._graph(settings, repo, sha, work)
         if not graph.symbols:
             raise EnolaFailedError("the graph holds no symbol")
         read = partial(read_text, tree)
@@ -190,10 +361,10 @@ class HandlerEnolaGraph:
             *dispatch_targets(graph, repo),
         ]
         if base_sha is not None:
-            base_tree, base, _ = self._graph(settings, repo, base_sha, work)
-            claims += broken_callers(
-                base, graph, repo, partial(read_text, base_tree), read
-            )
+            base_tree, base, _, _ = self._graph(settings, repo, base_sha, work)
+            read_base = partial(read_text, base_tree)
+            claims += broken_callers(base, graph, repo, read_base, read)
+            claims += _hinted_callers(base, graph, hints, repo, read_base, read)
         findings, totals = _limited(
             (c for c in claims if c.unknown_reason is None), limits.max_findings
         )
@@ -237,5 +408,6 @@ class HandlerEnolaGraph:
             unknown_totals=unknown_totals,
             findings=findings,
             unknowns=unknowns,
+            call_hints=hints,
             part_reading=parts,
         )
