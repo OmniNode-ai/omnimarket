@@ -402,6 +402,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolK3sDatastoreReader,
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
+    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRolloutPodReader,
@@ -754,6 +755,13 @@ _RESTART_SOURCES: dict[
     "runtime": _runtime_restart_sources,
 }
 
+_POD_RESTART_READERS: dict[
+    str, Callable[[tuple[str, ...]], ProtocolPodRestartReader]
+] = {
+    "inmemory": lambda _command: InMemoryPodRestartReader(),
+    "runtime": KubectlPodRestartReader,
+}
+
 
 def build_container_restarts_handler(
     overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
@@ -772,9 +780,7 @@ def build_container_restarts_handler(
         # A cluster API read needs no reader: the handler does it itself.
         pods=None
         if not (cluster := settings.kubernetes) or cluster.cluster_api
-        else InMemoryPodRestartReader()
-        if overlay.bus.backend == "inmemory"
-        else KubectlPodRestartReader(cluster.kubectl_command),
+        else _POD_RESTART_READERS[overlay.bus.backend](cluster.kubectl_command),
     )
 
 
