@@ -354,6 +354,7 @@ def test_the_units_contract_declares_hosts_for_every_lab_host_units() -> None:
         "lane-closeout-sweep-systemd",
         "ledger-host-mirror-systemd",
         "lane-ctx-ledger-dedupe",
+        "host-disk-writers-systemd",
     }
     assert all(units[name]["hosts"] == ["every"] for name in declared)
     assert not declared & policy.protected
