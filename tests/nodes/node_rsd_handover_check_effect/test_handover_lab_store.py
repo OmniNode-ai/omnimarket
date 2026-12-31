@@ -201,3 +201,27 @@ def test_a_declared_store_that_cannot_be_built_is_still_refused(
 
     with pytest.raises(NodeOverlayStoreUnansweredError):
         _request(_worktree(tmp_path, "omnimarket"))
+
+
+def test_a_store_given_by_the_caller_that_does_not_answer_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lab(monkeypatch, None)
+
+    with pytest.raises(NodeOverlayStoreUnansweredError):
+        _request(_worktree(tmp_path, "omnimarket"), _Store(broken=True))
+
+
+def test_a_declared_store_that_does_not_answer_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lab(monkeypatch, None)
+    # The process declares a store that is built and then does not answer.
+    monkeypatch.setattr(
+        declared_source.customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_args, **_kwargs: _Store(broken=True),
+    )
+
+    with pytest.raises(NodeOverlayStoreUnansweredError):
+        _request(_worktree(tmp_path, "omnimarket"))

@@ -311,8 +311,9 @@ dod_evidence:
   - id: dod-omn28559-ac13-lab-store-entry
     description: >-
       A job that names no store takes the lab store's entry, a store given by the caller wins, a store that does not
-      answer is named and never read as empty, and a refused record is CANNOT-CHECK. The three answers on a lab host
-      are read in the pull request; no second worker has checked this criterion yet.
+      answer is named and never read as empty, a given or a declared store that stops answering is refused, and a
+      refused record is CANNOT-CHECK. The three answers on a lab host are read in the pull request; no second worker
+      has checked this criterion yet.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC13]
@@ -322,11 +323,12 @@ dod_evidence:
         cwd: .
   - id: dod-omn28559-lab-store-deploy-head-content
     description: >-
-      Deploy-gate evidence, read from the pushed head on GitHub: the command at the head asks for the lab store.
+      Deploy-gate evidence, read from the pushed head on GitHub: the handler the command reads its settings through
+      asks for the lab store.
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/runtime_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'resolve_declared_or_lane_store' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/handlers/handler_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'resolve_declared_or_lane_store' > /dev/null"
         cwd: .
   - id: dod-omn28559-lab-store-integration-proof
     description: Run the lab store cases at the pushed revision on a lab worker. It binds no criterion.
