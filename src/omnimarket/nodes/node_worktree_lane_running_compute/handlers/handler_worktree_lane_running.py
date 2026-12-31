@@ -88,9 +88,15 @@ class HandlerWorktreeLaneRunning:
                             "unreadable row names the lane",
                         )
         rows: list[_Row] = [r for r in parsed if r is not None]
+        rows_by_lane: dict[str, list[_Row]] = {}
+        for row in rows:
+            lane_name = row.lane
+            if lane_name is None:
+                continue
+            rows_by_lane.setdefault(lane_name, []).append(row)
 
         def by_lane(lane: str) -> list[_Row]:
-            return [r for r in rows if r.lane == lane]
+            return rows_by_lane.get(lane, [])
 
         def latest_claim(lane: str) -> _Row | None:
             claims = [r for r in by_lane(lane) if r.kind == "CLAIM"]
@@ -109,7 +115,9 @@ class HandlerWorktreeLaneRunning:
             return result(EnumWorktreeLaneState.RUNNING, True, "lane has an open claim")
 
         # Rule 5: other open lanes whose latest CLAIM points back
-        for lane in {r.lane for r in rows if r.lane is not None and r.lane != folder}:
+        for lane in rows_by_lane:
+            if lane == folder:
+                continue
             if not is_open(lane):
                 continue
             claim = latest_claim(lane)

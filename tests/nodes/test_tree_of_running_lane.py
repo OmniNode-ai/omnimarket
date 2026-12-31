@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_worktree_lane_running_compute.handlers import (
+    handler_worktree_lane_running as handler_module,
+)
 from omnimarket.nodes.node_worktree_lane_running_compute.handlers.handler_worktree_lane_running import (
     HandlerWorktreeLaneRunning,
 )
@@ -143,3 +146,22 @@ def test_tree_of_running_lane_principal_first_cells_are_read() -> None:
 def test_tree_of_running_lane_unreadable_row_naming_the_lane_keeps() -> None:
     broken = f"CLAIM | lane={LANE} | ticket=OMN-1"
     assert _decide(CLAIM, END, broken) == ("unknown", True)
+
+
+def test_tree_of_running_lane_decision_reads_each_row_lane_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One pass over the rows, however many lanes they name."""
+    original_getter = handler_module._Row.lane.fget
+    reads = 0
+
+    def counted(row: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        return original_getter(row)
+
+    monkeypatch.setattr(handler_module._Row, "lane", property(counted))
+    rows = tuple(_claim(f"q-other-{n}") for n in range(50))
+    result = _decide(*rows)
+    assert result == ("not_a_lane", False)
+    assert reads <= len(rows)
