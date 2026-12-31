@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC45"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +128,11 @@ requirements:
     acceptance:
       - id: "AC44"
         statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac45"
+    statement: "the declared size limit of the content-capture topic reaches the topic that already exists"
+    acceptance:
+      - id: "AC45"
+        statement: "AC45: isolated: the content-capture topic declares retention.bytes, and the topic apply raises a declared topic that already exists to that value, never lowers it and keeps the topic's other overrides -- falsifier: uv run pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_topic_retention_apply_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -451,4 +456,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-topic-retention"
+    description: >-
+      The apply over a broker double that replaces a topic's whole override set on alter, as AlterConfigs does: the
+      declared size of the content-capture topic is raised from the broker default, an equal, larger or unlimited value
+      is not written, other overrides survive, and a refusal raises and names the topic. The pass connects to the broker its creator names.
+    source: "manual"
+    binds_ac: ["AC45"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_topic_retention_apply_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-topic-retention-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the topic apply's test folder runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-retention --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect -q --no-cov -p no:randomly"
         cwd: "."

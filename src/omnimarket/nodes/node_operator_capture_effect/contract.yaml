@@ -88,6 +88,11 @@ consumed_events:
   - event_type: ModelOperatorPromptRecord
     topic: onex.cmd.omniintelligence.content-captured.v1
     description: "Full-content capture records; only the operator_prompt kind is read."
+    # At about 4 GiB per 44 hours, 16 GiB per partition covers the broker's seven-day
+    # retention window. The broker applies whichever limit it reaches first (OMN-28116).
+    topic_config:
+      kafka_config:
+        "retention.bytes": "17179869184"
 # Explicit external producer (contract topic graph closure): the omniclaude
 # content-capture hooks journal the records and the emit daemon's fan-out
 # publishes them through the redact_capture transform.
