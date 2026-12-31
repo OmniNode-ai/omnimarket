@@ -226,10 +226,13 @@ def test_an_unanswered_store_is_a_named_refusal(tmp_path: Path) -> None:
 
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_Down()) == 69
-    assert lab.kept()["refusal"]["detail"].startswith(
-        "NodeOverlayStoreUnansweredError:"
-    )
+    # The pod's runner budget is the first read, so its refusal carries the reason: the store did not answer.
+    detail = lab.kept()["refusal"]["detail"]
+    assert detail.startswith("LimitsUnreadError: LIMITS_UNREAD: record=fill_pod_limits")
+    assert "the settings store did not answer" in detail
+    assert "NodeOverlayStoreUnansweredError" in detail
     assert lab.sent == []
+    assert lab.queue.row("q-1") is None
 
 
 def test_the_contract_holds_no_value_for_the_parallel_limit(tmp_path: Path) -> None:
