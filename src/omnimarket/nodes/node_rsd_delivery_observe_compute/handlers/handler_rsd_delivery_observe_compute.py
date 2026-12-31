@@ -136,6 +136,7 @@ def load_step_table(contract: Mapping[str, Any]) -> ModelStepTable:
         order=order,
         rows={row.word: row for row in rows},
         exception_steps=steps,
+        owner_none_line=contract["owner_none_line"],
     )
     missing = [
         row.exception
@@ -150,7 +151,7 @@ def load_step_table(contract: Mapping[str, Any]) -> ModelStepTable:
 @lru_cache(maxsize=1)
 def step_table() -> ModelStepTable:
     """The table of this node's packaged contract."""
-    keys = ("step_order", "step_words", "named_exceptions")
+    keys = ("step_order", "step_words", "named_exceptions", "owner_none_line")
     return load_step_table(
         {key: packaged_contract_value(_PACKAGE, key) for key in keys}
     )
@@ -168,11 +169,11 @@ def choose_word(
 
 
 def claim_owner(people: ModelPeople) -> str | None:
-    """The one nonblank owner candidate of a claim that was read, else none."""
+    """The one different nonblank owner candidate of a claim that was read, else none."""
     if people.source.state is not ReadingState.read:
         return None
-    candidates = [owner for owner in people.owner_candidates if owner.strip()]
-    return candidates[0] if len(candidates) == 1 else None
+    candidates = {owner for owner in people.owner_candidates if owner.strip()}
+    return candidates.pop() if len(candidates) == 1 else None
 
 
 def render_step(
@@ -197,6 +198,8 @@ def render_step(
             run=named_check.run,
             attempt=named_check.attempt,
         )
+    if row.owner is OwnerSource.claim and owner is None:
+        reason = f"{reason}; {table.owner_none_line}"
     refusal = row.kind is WordKind.refusal
     return ModelNextStep(
         kind=AnswerKind(row.kind.value),
@@ -220,14 +223,17 @@ def identity_word(
     history: ModelHistory,
 ) -> IdentityWord:
     """Take the first that fits. heads_differ: the values of the head readings that were
-    read are not all the same. merge_revision_mismatch: the change is merged and names
-    no merge revision, or is not merged and names one. head_unread: one of the three
-    head readings is not_read or empty. claim_unread: the claim source is not_read.
-    readings_unread: the readings source is not_read. proof_unread: the proof source is
-    not_read. reading_stale: any of the three heads, the claim, the checks, the
-    readings, the proof or the history is marked stale. ticket_not_single: not exactly
-    one nonblank ticket candidate. owner_not_single: not exactly one nonblank owner
-    candidate. writer_missing: no nonblank writer lane. Otherwise passes. An unread
+    read are not all the same. merge_revision_mismatch: the change is merged and
+    names no merge revision, or is not merged and names one. head_unread: one of the
+    three head readings is not_read or empty. claim_unread: the change is open and
+    the claim source is not_read. readings_unread: the change is open and the
+    readings source is not_read. proof_unread: the change is open and the proof
+    source is not_read. reading_stale: a head, the checks or the history is marked
+    stale, or the change is open and the claim, the readings or the proof is marked
+    stale. ticket_not_single: not exactly one nonblank ticket candidate.
+    owner_ambiguous: the change is open and has more than one different nonblank
+    owner candidate. Otherwise passes. A source that was read and holds no value is
+    read: never look at the value of the claim, the readings or the proof. An unread
     checks source or an unread history is no reason here. White space counts as empty
     for every id.
     """
@@ -243,18 +249,20 @@ def state_word(
 ) -> StateWord:
     """An open change: open. Closed without a merge: closed. A merged change: take the
     first that fits. worker_count: not exactly one worker is recorded. worker_unread:
-    the worker's name is blank, its state is not_read, it names no revision, its state
-    says another revision while it names the merge revision, or it names the merge
-    revision while contains_merge is false. The worker has adopted when its revision is
-    the merge revision or contains_merge is true. not_adopted: contains_merge is false.
-    worker_unread also: neither the same revision nor a value in contains_merge.
-    use_unread: the use state is not_read, or adopted_at or expected_job is empty. used:
-    the use state is read and at least one use counts. Otherwise use_missing. A use
-    counts only when all hold: its worker is the recorded worker; its merge revision is
-    the merge revision of the change; its job is the expected job; its outcome
-    qualifies; it was observed later than adopted_at; its attesting lane is not blank
-    and is neither the writer lane nor the name of the worker. White space counts as
-    empty for every id.
+    the worker's name is blank, its state is not_read, it names no revision, its
+    state says another revision while it names the merge revision, or it names the
+    merge revision while contains_merge is false. The worker has adopted when its
+    revision is the merge revision or contains_merge is true. not_adopted:
+    contains_merge is false. worker_unread also: neither the same revision nor a
+    value in contains_merge. use_unread: the use state is not_read, or adopted_at or
+    expected_job is empty, or a use is recorded and no writer lane is. A writer lane
+    is recorded only when the claim source was read, is not stale and names a
+    nonblank writer lane. used: the use state is read and at least one use counts.
+    Otherwise use_missing. A use counts only when all hold: its worker is the
+    recorded worker; its merge revision is the merge revision of the change; its job
+    is the expected job; its outcome qualifies; it was observed later than
+    adopted_at; its attesting lane is not blank and is neither the writer lane nor
+    the name of the worker. White space counts as empty for every id.
     """
     raise RuntimeError(
         "the body of this decision is not written yet: OMN-28849 fills it"
@@ -300,11 +308,13 @@ def readings_word(
     draft: bool,
 ) -> ReadingsWord:
     """Only reader rows at the given head count. Take the first that fits. A row at this
-    head refuses, whoever wrote it: refused_history_unknown if the history is not_read
-    or its repairs are none, otherwise refused. missing: no row at this head accepts
-    from a nonblank lane that is neither the writer nor one of the workers.
-    proof_missing: the proof did not pass, or names another head. held: the change is a
-    draft. Otherwise green. White space counts as empty for every id.
+    head refuses, whoever wrote it: refused_history_unknown if the history is
+    not_read or its repairs are none, otherwise refused. writer_unknown: a row at
+    this head accepts from a nonblank lane that is none of the workers, and no writer
+    lane is recorded: writer is empty. missing: no row at this head accepts from a
+    nonblank lane that is neither the writer nor one of the workers. proof_missing:
+    the proof did not pass, or names another head. held: the change is a draft.
+    Otherwise green. White space counts as empty for every id.
     """
     raise RuntimeError(
         "the body of this decision is not written yet: OMN-28849 fills it"

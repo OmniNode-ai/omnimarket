@@ -36,8 +36,7 @@ class IdentityWord(StrEnum):
     proof_unread = "proof_unread"
     reading_stale = "reading_stale"
     ticket_not_single = "ticket_not_single"
-    owner_not_single = "owner_not_single"
-    writer_missing = "writer_missing"
+    owner_ambiguous = "owner_ambiguous"
     passes = "passes"
 
 
@@ -73,6 +72,7 @@ class ReadingsWord(StrEnum):
 
     refused_history_unknown = "refused_history_unknown"
     refused = "refused"
+    writer_unknown = "writer_unknown"
     missing = "missing"
     proof_missing = "proof_missing"
     held = "held"
@@ -135,3 +135,4 @@ class ModelStepTable(BaseModel):
     order: tuple[StepName, ...]
     rows: dict[str, ModelStepWordRow]
     exception_steps: dict[NamedException, ExceptionStep]
+    owner_none_line: str

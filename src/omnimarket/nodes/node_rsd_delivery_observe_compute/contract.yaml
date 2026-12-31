@@ -78,6 +78,10 @@ named_exceptions:
     draft_held: hold_draft
 # The order the decisions are read in, and the one answer each of their words stands for. The model writes
 # neither: the two adapters of the handler only apply them. A word without a row is refused.
+# Printed with the reason of an answer whose owner comes from the claim and whose claim names none.
+# The owner stays part of the action key. A consumer of the key treats none becoming one name, every
+# other input of the key equal, as the same action taken up; that rule belongs to the consumer.
+owner_none_line: 'owner: none, to be named by the merge owner'
 step_order:
   - identity
   - state
@@ -133,18 +137,12 @@ step_words:
     exception: source_unread
     owner: claim
     reason: 'the title does not name exactly one ticket'
-  - word: owner_not_single
+  - word: owner_ambiguous
     kind: exception
     observations: []
     exception: source_unread
     owner: none
-    reason: 'the claim does not name exactly one owner'
-  - word: writer_missing
-    kind: exception
-    observations: []
-    exception: source_unread
-    owner: claim
-    reason: 'no writer lane is recorded'
+    reason: 'the claim names more than one owner'
   - {word: open, kind: continue}
   - word: closed
     kind: refusal
@@ -246,6 +244,12 @@ step_words:
     exception: reader_refused
     owner: claim
     reason: 'a reader refused this head'
+  - word: writer_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reader accepted this head and no writer lane is recorded'
   - word: missing
     kind: exception
     observations: [reading_missing]
