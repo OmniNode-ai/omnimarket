@@ -67,7 +67,11 @@ def test_the_contract_lists_and_grants_every_topic_the_tick_uses() -> None:
         == topics["stability_refresh_requested"]
     )
     answers = {topics[role] for role in topics if role != "stability_refresh_requested"}
-    assert set(bus["publish_topics"]) == answers
+    # OMN-24070: the request topic is listed for boot provisioning only, and the node never publishes it.
+    request = topics["stability_refresh_requested"]
+    assert set(bus["publish_topics"]) == answers | {request}
+    assert contract["provisioning_only_publish_topics"] == [request]
+    assert request in contract["externally_consumed_topics"]
     rows = contract["broker_acl_grants"][0]["grants"]
     operations = {
         (row["name"], row["operation"])

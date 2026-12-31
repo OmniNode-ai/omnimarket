@@ -47,6 +47,7 @@ GROUP_A: tuple[str, ...] = (
     "node_delegation_events_defect_scan_effect",
     "node_order_advance_effect",
     "node_overlay_drift_effect",
+    "node_stability_lane_refresh_effect",
     "node_stop_escalation_effect",
 )
 
@@ -59,6 +60,11 @@ GROUP_B: tuple[str, ...] = (
     "node_delegation_readiness_verdict_compute",
     "node_delegation_scenario_days_compute",
 )
+
+# Listed by OMN-24070 as serve-style, and routed on the runtime by a later change, so it subscribes its command topic.
+# Two more listed nodes still declare topics that are not provisioned, and are absent here:
+# node_validator_workflow_orchestrator (no declared caller) and node_lab_proof_judge_compute (local transport, empty event_bus).
+ROUTED_SINCE: tuple[str, ...] = ("node_bus_login_exposure_effect",)
 
 
 # The topics each listed contract's event_bus publishes and subscribes, pinned by name: the seam with the boot
@@ -122,9 +128,23 @@ EXPECTED_PUBLISH_TOPICS: dict[str, tuple[str, ...]] = {
     "node_delegation_scenario_days_compute": (
         "onex.evt.omnimarket.delegation-scenario-green-days-computed.v1",
     ),
+    "node_bus_login_exposure_effect": (
+        "onex.evt.omnimarket.bus-login-exposure-probed.v1",
+        "onex.evt.omnimarket.bus-login-exposure-probe-failed.v1",
+    ),
+    "node_stability_lane_refresh_effect": (
+        "onex.cmd.omnimarket.stability-refresh-requested.v1",
+        "onex.evt.omnimarket.stability-refresh-pin-accepted.v1",
+        "onex.evt.omnimarket.stability-refresh-refused.v1",
+        "onex.evt.omnimarket.stability-refresh-completed.v1",
+        "onex.evt.omnimarket.stability-refresh-failed.v1",
+    ),
 }
 
 EXPECTED_SUBSCRIBE_TOPICS: dict[str, tuple[str, ...]] = {
+    "node_bus_login_exposure_effect": (
+        "onex.cmd.omnimarket.bus-login-exposure-probe-requested.v1",
+    ),
     "node_ask_state_compute": ("onex.cmd.omnimarket.ask-state-requested.v1",),
     "node_delegated_test_control_compute": (
         "onex.cmd.omnimarket.delegated-test-control-requested.v1",
@@ -173,7 +193,7 @@ def undeclared_topics(contract: dict[str, Any], provisioned: set[str]) -> list[s
     )
 
 
-@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B)
+@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B + ROUTED_SINCE)
 def test_every_declared_topic_is_boot_provisioned(node_dir: str) -> None:
     contract = yaml.safe_load(
         (NODES / node_dir / "contract.yaml").read_text(encoding="utf-8")
@@ -242,7 +262,7 @@ def test_undeclared_topics_helper_error() -> None:
     assert undeclared_topics(contract, set()) == ["onex.cmd.example.only.v1"]
 
 
-@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B)
+@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B + ROUTED_SINCE)
 def test_every_topic_use_has_a_declared_broker_grant(node_dir: str) -> None:
     """The seam with the permission coverage check (OMN-24005): a topic use the contract lists needs its declared rows."""
     text = (NODES / node_dir / "contract.yaml").read_text(encoding="utf-8")
@@ -278,7 +298,7 @@ def test_the_coverage_check_refuses_a_use_with_no_declared_grant() -> None:
     assert result.uncovered_new_uses == 1
 
 
-@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B)
+@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B + ROUTED_SINCE)
 def test_event_bus_publish_topics_are_the_pinned_set(node_dir: str) -> None:
     contract = yaml.safe_load(
         (NODES / node_dir / "contract.yaml").read_text(encoding="utf-8")
@@ -289,7 +309,7 @@ def test_event_bus_publish_topics_are_the_pinned_set(node_dir: str) -> None:
     assert published == EXPECTED_PUBLISH_TOPICS[node_dir]
 
 
-@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B)
+@pytest.mark.parametrize("node_dir", GROUP_A + GROUP_B + ROUTED_SINCE)
 def test_event_bus_subscribe_topics_are_the_pinned_set(node_dir: str) -> None:
     contract = yaml.safe_load(
         (NODES / node_dir / "contract.yaml").read_text(encoding="utf-8")
