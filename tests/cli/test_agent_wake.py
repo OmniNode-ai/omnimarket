@@ -173,6 +173,7 @@ class Harness:
         self.turn = turn
         self.now = FIXED_NOW
         self.state = ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW)
+        self.handler = HandlerAgentWake()
 
     def run(self) -> ModelAgentWakeReport:
         def keep(state: ModelAgentWakeState) -> None:
@@ -181,7 +182,7 @@ class Harness:
                 state.model_dump_json()
             )
 
-        report = HandlerAgentWake().handle(
+        report = self.handler.handle(
             ModelAgentWakeRequest(config=self.config, state=self.state),
             runtime=make_runtime(self.node),
             turn=self.turn,
@@ -772,3 +773,63 @@ def test_the_apply_script_keeps_the_old_version_and_rollback_restores_it(
     assert (wake / "hermes.yaml").read_text(encoding="utf-8") == "old settings\n"
     assert (wake / "venv" / "marker").read_text(encoding="utf-8") == "old"
     assert not (units / "onex-hermes-turn.socket").exists()
+
+
+class StopsDuringATurn(FakeAgentMessageNode):
+    """Refuses each send with ``refusal`` while it is set: the refusals that come before anything is queued."""
+
+    refusal: EnumAgentMessageRefusal | None = None
+
+    def send(self, message: ModelAgentMessage) -> None:
+        if self.refusal is not None:
+            raise AgentMessageRefusalError(self.refusal, "refused before the queue")
+        super().send(message)
+
+
+_STOPS = [
+    EnumAgentMessageRefusal.MESSAGING_STOPPED,
+    EnumAgentMessageRefusal.STOP_STATE_UNKNOWN,
+]
+
+
+def _stopped_during_a_turn(
+    refusal: EnumAgentMessageRefusal, **settings: object
+) -> tuple[Harness, StopsDuringATurn]:
+    h, node = Harness(_config(**settings), FakeTurn()), StopsDuringATurn()
+    h.node = node
+    node.topic.append(_message(1))
+    node.refusal = refusal
+    return h, node
+
+
+@pytest.mark.parametrize("refusal", _STOPS)
+def test_an_answer_ready_during_a_stop_is_sent_after_the_start_with_no_second_turn(
+    refusal: EnumAgentMessageRefusal,
+) -> None:
+    # One turn is all the hour and the message allow, so a second one could not hide here.
+    h, node = _stopped_during_a_turn(
+        refusal, max_attempts_per_message=1, max_turns_per_hour=1
+    )
+    # More passes than max_consecutive_failures: a stop is no failure, so it raises no alarm.
+    during = [h.run() for _ in range(5)]
+    assert {(r.held, r.stopped, r.failed) for r in during} == {(1, False, ())}
+    assert h.state.consecutive_failures == 0
+    assert "four" not in h.state.model_dump_json()
+
+    node.refusal = None
+    assert h.run().answered == ("id-1",)
+    h.run()
+    assert [a.text for a in h.answers] == ["@claude-code:main four"]
+    assert len(h.turn.prompts) == 1
+
+
+def test_a_waker_restarted_during_a_stop_answers_once_with_a_second_turn() -> None:
+    """The answer is held in memory only: the state file keeps no text."""
+    h, node = _stopped_during_a_turn(EnumAgentMessageRefusal.MESSAGING_STOPPED)
+    h.run()
+    h.handler = HandlerAgentWake()
+    node.refusal = None
+    h.run()
+    h.run()
+    assert len(h.answers) == 1
+    assert len(h.turn.prompts) == 2

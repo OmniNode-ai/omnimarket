@@ -172,7 +172,7 @@ agent_wake:
   max_consecutive_failures: 3       # then the waker stops and sends one alarm
   max_message_chars: 8000
   max_reply_chars: 4000
-  retry_delay_seconds: 30
+  retry_delay_seconds: 30           # also the pause before a send that a stop refused is tried again
   safety_pass_seconds: 300          # a read with no signal, in case a record was missed
   lookback_seconds: 3600
   turn_address: ""                  # unix:<path> or tcp:<host>:<port> of the turn socket
