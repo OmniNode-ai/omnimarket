@@ -481,11 +481,9 @@ def cloud_status(onex_home: Path | None) -> None:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        environment, _ = environment_in_use(onex_home)
-        if environment is not None:
-            # AC7: plain words with the fix, never the store's error code.
-            raise _fail(_needs_a_key(environment)) from exc
-        raise _fail(str(exc)) from exc
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from exc
+    except ValidationError as exc:  # a damaged saved address, which the error quotes
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from None
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
     click.echo("api_key:          stored by reference (not shown)")
@@ -672,6 +670,7 @@ def cloud_delegate(
         budget_source = None
 
     ack = None
+    status = None
     try:
         with transport_factory(
             base_url=resolved_base_url,
@@ -694,7 +693,7 @@ def cloud_delegate(
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except (ModelOnexError, ValidationError) as exc:
         raise _call_failed(
-            exc, resolved_base_url, sends_a_task=True, accepted=ack
+            exc, resolved_base_url, sends_a_task=True, accepted=ack, ended=status
         ) from exc
 
     # Both envelopes bind to the submission before the first byte is written.
