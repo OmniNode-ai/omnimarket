@@ -72,6 +72,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.runner import MessageMeta
 from tests import constants
+from tests.conftest import _CROSS_NODE_MIGRATION_ROLES
 from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.nodes.scratch_identity_postgres import server_or_scratch_dsn
 
@@ -502,6 +503,7 @@ async def _database(
     schema = f"omn28737_{uuid4().hex[:16]}"
     pool = None
     try:
+        await conn.execute(_CROSS_NODE_MIGRATION_ROLES)
         await conn.execute(f"CREATE SCHEMA {schema}")
         await conn.execute(f"SET search_path TO {schema}, public")
         for migration in _MIGRATIONS:
@@ -815,6 +817,17 @@ async def test_f7_the_account_policy_lets_a_list_in_and_its_refusal_is_raised() 
         stored = await _rows(conn)
         assert {r["tenant_id"] for r in stored} == {TENANT, OTHER_TENANT}
 
+        # A sign-out that the policy hides from its row would change nothing, silently.
+        await _apply(runner, _signed_out(NOW + timedelta(seconds=1)))
+        stored = await _rows(conn)
+        assert {r["tenant_id"] for r in stored if r["signed_out_at"]} == {TENANT}
+
+        writer = runner.db_for("tenant_computer_providers", operation="write")
+        seen = await writer.execute(
+            "SELECT tenant_id FROM tenant_computer_providers", tenant=TENANT
+        )
+        assert [r["tenant_id"] for r in seen] == [TENANT]
+
         await conn.execute(
             "ALTER POLICY tenant_isolation ON tenant_computer_providers"
             " WITH CHECK (tenant_id = 'nobody')"
@@ -831,6 +844,7 @@ async def test_f7_the_account_policy_lets_a_list_in_and_its_refusal_is_raised() 
         asyncpg.UndefinedColumnError('column "providers" does not exist'),
         asyncpg.CheckViolationError("a check failed"),
         asyncpg.ConnectionDoesNotExistError("connection was closed"),
+        TimeoutError("no SQLSTATE"),
     ],
     ids=lambda e: type(e).__name__,
 )
@@ -917,3 +931,31 @@ async def test_f17_the_dead_letter_topic_gets_no_word_of_a_refused_event(
         assert await _rows(conn) == []
     assert [data for data, _ in letters] == [{}, {}, {}]
     assert PLANTED_KEY not in json.dumps(letters)
+
+
+async def test_f7_the_dashboard_reads_the_lists_of_one_account_and_writes_none() -> (
+    None
+):
+    async with _database() as (runner, conn):
+        await _apply(runner, _event(NOW), _event(NOW, tenant_id=OTHER_TENANT))
+        schema = await conn.fetchval("SELECT current_schema()")
+        await conn.execute(f"GRANT USAGE ON SCHEMA {schema} TO app_dashboard")
+        read = "SELECT tenant_id FROM tenant_computer_providers"
+        await conn.execute("SET ROLE app_dashboard")
+        try:
+            assert await conn.fetch(read) == []
+            await conn.execute(
+                "SELECT set_config('app.tenant_id', $1, false)", OTHER_TENANT
+            )
+            assert [row["tenant_id"] for row in await conn.fetch(read)] == [
+                OTHER_TENANT
+            ]
+            for write in (
+                "INSERT INTO tenant_computer_providers SELECT * FROM tenant_computer_providers",
+                "UPDATE tenant_computer_providers SET computer_name = 'x'",
+                "DELETE FROM tenant_computer_providers",
+            ):
+                with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                    await conn.execute(write)
+        finally:
+            await conn.execute("RESET ROLE")

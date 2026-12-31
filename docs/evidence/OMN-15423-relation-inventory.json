@@ -12272,7 +12272,9 @@
         "OMNIDASH_ANALYTICS_DB_URL"
       ],
       "foreign_keys": [],
-      "grants": [],
+      "grants": [
+        "SELECT TO app_dashboard"
+      ],
       "indexes": [],
       "internal_tenant_column_transform": null,
       "keys": [

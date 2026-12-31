@@ -22,23 +22,6 @@ handler:
   input_model: omnimarket.models.model_computer_providers.ModelComputerProvidersReportedEvent
   output_model: omnimarket.models.model_computer_providers.ModelComputerProvidersPublished
 
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: publish_computer_providers
-      handler:
-        name: HandlerComputerProvidersPublish
-        module: omnimarket.nodes.node_computer_providers_publish_effect.handlers.handler_computer_providers_publish
-      input_model: omnimarket.models.model_computer_providers.ModelComputerProvidersReportedEvent
-      output_model: omnimarket.models.model_computer_providers.ModelComputerProvidersPublished
-    # Shared: the models of the report check each name with the same rules.
-    - operation: name_model_to_send
-      handler:
-        name: HandlerComputerNames
-        module: omnimarket.handlers.handler_computer_names
-      input_model: omnimarket.models.model_computer_model_name.ModelComputerModelName
-      output_model: omnimarket.models.model_computer_model_name.ModelComputerModelNameToSend
-
 input_model:
   name: ModelComputerProvidersReportedEvent
   module: omnimarket.models.model_computer_providers
@@ -73,6 +56,9 @@ runtime_dispatch:
   on_demand:
     command: "none: onex-api calls the two functions in process"
     owner: OmniNode Platform Team
+
+dependency_ownership:
+  container: "onex-api hands in its event bus. publish_computer_providers and publish_computer_signed_out build one container with the bus and the handler for each call; the shared runtime does not construct this handler."
 
 descriptor:
   node_archetype: effect
