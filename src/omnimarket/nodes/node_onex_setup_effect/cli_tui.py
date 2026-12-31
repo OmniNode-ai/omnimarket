@@ -54,8 +54,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_blocker,
     cloud_failure_line,
     cloud_failure_turns_off,
-    cloud_reason_turns_off,
-    cloud_refusal_line,
+    cloud_run_failure,
     cloud_runs_dir,
     next_task_type,
     run_environment,
@@ -2697,19 +2696,13 @@ class OnexTui(OnexApp):
         response = document.get("response")
         if document.get("status") != "completed" or not response:
             _LOG.warning("cloud task did not finish: %r", document)
-            if cloud_reason_turns_off(document.get("failure_reason")):
+            failure = cloud_run_failure(document, self._cloud_where())
+            if failure.turns_cloud_off:
                 self._cloud = False  # C5: the provider refused the team's key
                 with contextlib.suppress(OSError):
                     save_cloud(False)
                 self._render_status()
-            said = cloud_refusal_line(
-                document.get("failure_code"),
-                self._cloud_where(),
-                document.get("failure_reason"),
-            ) or _say(
-                "cloud_failed",
-                run=_printable(str(document.get("workflow_id") or ""))[:8],
-            )
+            said = _printable(failure.line)
             self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)

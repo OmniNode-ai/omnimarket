@@ -68,16 +68,20 @@ _NOT_SENT: Final[frozenset[str]] = frozenset(
         "UnsupportedProtocol",
     }
 )
-#: The task client's own words for no answer: a 502, 503 or 504. Read from the start of the
-#: text, so words that the gateway sent are never matched.
+#: The numbers that stand for no answer: a proxy's 502, 503 and 504, and those Cloudflare
+#: sends when it cannot reach the gateway, or waits too long for it (520 to 526, 530).
+_NO_ANSWER_NUMBER: Final[str] = "(?:50[234]|52[0-6]|530)"
+#: The task client's own words for no answer. Read from the start of the text, so words that
+#: the gateway sent are never matched.
 _NO_ANSWER_TEXT: Final[re.Pattern[str]] = re.compile(
-    r"the gateway failed to [a-z ]+ with 50[234]\."
+    rf"the gateway failed to [a-z ]+ with {_NO_ANSWER_NUMBER}\."
 )
 #: The same at login, or an answer that is not the gateway's: a web page. These texts start
 #: with the address, and any character can stand in one. Read only for a command that asks:
 #: a wrong match there only says to try again.
 _NO_ANSWER_AT_LOGIN: Final[re.Pattern[str]] = re.compile(
-    r".+?( answered HTTP 50[234];| answered 200 | to verify the stored credential\.)",
+    rf".+?( answered HTTP {_NO_ANSWER_NUMBER};| answered 200 "
+    r"| to verify the stored credential\.)",
     re.DOTALL,
 )
 #: The code that reads, saves or calls a gateway address, and the libraries it uses for it.

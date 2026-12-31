@@ -113,6 +113,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
 from omnimarket.handlers.cli_failure import say
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.container.container_cloud_failure_cause import (
+    CLOUD_FAILURE_CAUSE,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _account_still_needed,
@@ -710,6 +713,10 @@ def cloud_delegate(
     )
     record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
 
+    failure = None
+    if status.status != "completed":
+        failure = CLOUD_FAILURE_CAUSE.of_receipt(receipt, resolved_base_url)
+
     if as_json:
         environment, _ = environment_in_use(onex_home)
         click.echo(
@@ -730,6 +737,8 @@ def cloud_delegate(
                     "failure_code": receipt.terminal_failure_code,
                     # a run with no code is named only by its reason (run 40bb81de)
                     "failure_reason": receipt.terminal_failure_reason,
+                    # what onex makes of the two, for the TUI and Claude Code (AC7)
+                    "failure_cause": None if failure is None else failure.cause.value,
                 }
             )
         )
@@ -749,33 +758,16 @@ def cloud_delegate(
     for line in _rule_evaluation_lines(receipt):
         click.echo(line, err=True)
 
-    if status.status != "completed":
+    if failure is not None:
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        for line in _failure_attribution_lines(receipt):
+        found = _failure_attribution_lines(receipt)
+        known = {o for p in click.get_current_context().command.params for o in p.opts}
+        for line in CLOUD_FAILURE_CAUSE.without_options(found, known):
             click.echo(line, err=True)
 
-        detail = (
-            receipt.terminal_remediation
-            if receipt.terminal_remediation is not None
-            else (
-                "the runtime returned no content"
-                if receipt.result_content is None
-                else "the runtime returned partial content"
-            )
-        )
-        # The remediation arrives already terminated; the two fallback phrases
-        # do not. One sentence either way, never "retry.." and never "content
-        # The receipt".
-        detail = detail.removesuffix(".") + "."
-        named_code = (
-            f" [{receipt.terminal_failure_code}]"
-            if receipt.terminal_failure_code is not None
-            else ""
-        )
-        ended = {"run": workflow_id, "status": status.status, "code": named_code}
-        raise _fail(say("cloud_run_ended", **ended, detail=detail))
+        raise _fail(failure.line)
 
 
 # --------------------------------------------------------------------------

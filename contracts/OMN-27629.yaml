@@ -19,7 +19,7 @@ requirements:
       - id: "AC6"
         statement: "AC6: the onex TUI has a Local or Cloud switch and a task-type picker where a task is sent, shows the cloud answer and its receipt line, and its Cloud panel links to the dashboard of the current environment instead of coming soon (the list of recent runs went with OMN-26620 AC206) -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py -q -k tui_cloud_switch_and_panel in omnimarket"
       - id: "AC7"
-        statement: "AC7: not signed in, wrong environment and gateway not reachable each print one plain sentence with the fix, never an error code; the not signed in line may add one sentence that says why a saved key is not enough -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -q -k 'cloud_error_lines_plain or e17' in omnimarket"
+        statement: "AC7: not signed in, wrong environment and gateway not reachable each print one plain sentence with the fix, never an error code; the not signed in line may add one sentence that says why a saved key is not enough. A cloud task that ran and failed says its cause and what to do, in the onex CLI, the onex TUI and the Claude Code hook; it advises no option that the command does not have, and says send it again only where that can help; if onex does not know the cause, it says so and names the run -- falsifiers: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -q -k 'cloud_error_lines_plain or e17' and uv run pytest tests/unit/cli/test_cloud_failure_causes_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -q -k cloud_failure_cause in omnimarket"
       - id: "AC8"
         statement: "AC8: onex doctor reports the environment, the sign-in, whether a cloud key is saved for that environment, and, for someone who uses the cloud, whether its gateway answers -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py -q in omnimarket"
       - id: "AC12"
@@ -110,6 +110,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -k 'cloud_error_lines_plain or e17' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-failure-cause"
+    description: "Binds AC7: a cloud task that ran and failed says its cause in the CLI, the TUI and the Claude Code hook; the cloud_failure_cause tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cloud_failure_causes_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k cloud_failure_cause -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-doctor-cloud"
     description: "Binds AC8: the doctor_checks_cloud tests pass at the head."
