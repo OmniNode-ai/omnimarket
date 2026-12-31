@@ -4,9 +4,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from datetime import datetime
-from typing import Any, Protocol
+from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+        ModelLaneQueueLine,
+    )
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
@@ -50,6 +55,25 @@ class ProtocolQueueRows(Protocol):
 
 class ProtocolQueuePlaces(Protocol):
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
+
+    def finished_reading_reason(
+        self, document: str, finished: Collection[tuple[str, str]], end_mark: str
+    ) -> str | None: ...
+
+    def lines_in_flight(
+        self,
+        read_line: Callable[[str], ModelLaneQueueLine],
+        rows: Mapping[str, Mapping[str, Any]],
+        placer: str,
+        claimed: Collection[str],
+        now: datetime,
+        *,
+        settle: timedelta,
+        grace: timedelta,
+        done: str,
+        leased: str,
+        refused: str,
+    ) -> list[ModelLaneQueueLine]: ...
 
     def owners(
         self,

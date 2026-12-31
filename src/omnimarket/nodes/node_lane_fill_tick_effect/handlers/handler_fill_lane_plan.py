@@ -44,6 +44,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LaneQueueInputError,
     LedgerRowBatch,
     ModelLaneRows,
+    finished_reading_reason,
     running_holders,
     running_prs,
     running_tickets,
@@ -121,7 +122,7 @@ class HandlerFillLanePlan:
 
     def handle(self, request: ModelLaneFillPlanRequest) -> ModelLaneQueuePlan:
         if request.room:
-            self._hold_waiting(request.lanes.claimed)
+            self._hold_waiting(request.lanes)
         return self._without_unplaceable(self._plan(request.room, request.lanes))
 
     def _plan(self, room: int, lanes: ModelLaneRows) -> ModelLaneQueuePlan:
@@ -130,6 +131,7 @@ class HandlerFillLanePlan:
             placer=self._placer_id,
             room=room,
             claimed=lanes.claimed,
+            finished_readings=lanes.finished_readings,
             crashed=lanes.crashed_after_claim(
                 self._now(), bounds.claim_lookback_seconds
             ),
@@ -149,11 +151,17 @@ class HandlerFillLanePlan:
             runner_refused=lanes.runner_refused,
         )
 
-    def _hold_waiting(self, claimed: frozenset[str]) -> None:
+    def _hold_waiting(self, lanes: ModelLaneRows) -> None:
         rows = self._queue.rows()
         for lane in self._queue.pending(rows):
             document = self._queue.document(lane) or ""
-            if lane in claimed or not declares_test_run(document, self._end_mark):
+            if (
+                lane in lanes.claimed
+                or not declares_test_run(document, self._end_mark)
+                or finished_reading_reason(
+                    document, lanes.finished_readings, self._end_mark
+                )
+            ):
                 continue
             reason = self._held_reason(document)
             stale = str((rows.get(lane) or {}).get("reason", "")).startswith(

@@ -55,11 +55,17 @@ _CASES: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
         {
             "engine": "codex",
             "readings": [
-                {"name": "h101", "rank_free": None},
-                {"name": "h202", "rank_free": 7.19, "mem_avail_gb": 37.3},
+                {"name": "unranked", "rank_free": None, "lane_slots": 1, "lane_cap": 1},
+                {
+                    "name": "ranked",
+                    "rank_free": 7.19,
+                    "mem_avail_gb": 37.3,
+                    "lane_slots": 1,
+                    "lane_cap": 1,
+                },
             ],
         },
-        {"host": "h202", "engine": "codex", "local": False},
+        {"host": "ranked", "engine": "codex", "local": False},
     ),
     (
         # Dispatch-venv drift (OMN-20862): no host only because the hashes differ is a

@@ -10,7 +10,9 @@ so and no later CLAIM exists. It reads nothing and keeps nothing: the caller pas
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_refused_starts import (
     ModelRefusedStarts,
@@ -27,6 +29,37 @@ def _at(stamp: str) -> datetime:
 
 class HandlerRefusedStarts:
     """The newest refused start of each lane, from STATUS rows that carry a ``status`` cell."""
+
+    @staticmethod
+    def _refusal_lines(raw: str, cells: Mapping[str, str]) -> str:
+        """What the runner printed when it refused a line on its host, one statement a line, as a placement's output reads."""
+        said = raw.rsplit(" | ", 1)[-1].split("; ")
+        return "\n".join([*said, f"status={cells['status']} exit={cells['exit']}"])
+
+    def status_digest(
+        self, rows: Sequence[tuple[str, str, str, Mapping[str, str]]]
+    ) -> dict[str, Any]:
+        """Keep the placement outcomes consumed by the next pass in one ledger window."""
+        return {
+            "no_host": [
+                [lane, stamp, cells["reason"]]
+                for lane, stamp, _, cells in rows
+                if cells.get("status") == "no-host" and cells.get("reason")
+            ],
+            "starts": self.handle(
+                ModelRefusedStartsRequest(
+                    rows=[(lane, stamp, raw) for lane, stamp, raw, _ in rows]
+                )
+            ).kept,
+            "runner_refused": [
+                [lane, stamp, int(cells["exit"]), self._refusal_lines(raw, cells)]
+                for lane, stamp, raw, cells in rows
+                if cells.get("status")
+                and cells.get("host") == "none"
+                and cells.get("exit", "").isdigit()
+                and cells["exit"] not in ("0", "75")
+            ],
+        }
 
     def handle(self, request: ModelRefusedStartsRequest) -> ModelRefusedStarts:
         #: (stamp, has a code, status, exit, code) of each lane's newest row, and of its newest exit-75 row.

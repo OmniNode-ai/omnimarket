@@ -82,7 +82,6 @@ def _plan_of(
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
 ) -> lane_queue.ModelLaneQueuePlan:
-    kwargs = {"busy_prs": busy_prs} if busy_prs else {}
     return lane_queue.plan_tick(
         queue,
         placer="run-1",
@@ -101,7 +100,7 @@ def _plan_of(
             max_restarts=1,
         ),
         busy_tickets=busy_tickets,
-        **kwargs,
+        busy_prs=busy_prs,
         places=HandlerQueuePlaces(),
     )
 

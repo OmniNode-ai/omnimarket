@@ -4,17 +4,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from datetime import datetime
+import contextlib
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    _PR,
+    MERGED_REASON_PREFIX,
     named_prs,
     second_lane_prs,
+    unfenced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ALREADY_MET_REASON_PREFIX,
+    COLUMNS,
     NO_TICKET,
+    LaneQueueError,
+    ModelLaneQueueLine,
+    _age,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
@@ -39,11 +49,145 @@ def held_reason(by_pr: bool, holder: str) -> str:
     return f"{reason}: held by {holder}" if holder else reason
 
 
+_FULL_HEAD = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
+_READING_RESULT = re.compile(
+    r"(?:^| \| )(?:(?:second read(?:ing|er)?|reader verdict)\b[^|]*\b"
+    r"(?:accept(?:s|ed)?|refuse[ds]?|proven|done|ended|finished)\b"
+    r"|(?:accepted|refused) at (?:this )?head\b)",
+    re.IGNORECASE,
+)
+_REVIEW_KIND = re.compile(r"(?im)^[ \t]*Lane kind:[ \t]*review-readiness[ \t]*$")
+_REVIEW_HEAD = re.compile(
+    r"\bhead(?:[ \t]*[=:][ \t]*|[ \t]+)([0-9a-f]{40})\b", re.IGNORECASE
+)
+
+
 class HandlerQueuePlaces:
     """Group the ranked leases without letting a reservation compete with a higher rank on its host."""
 
     held_ticket = HELD_TICKET
     held_pr = HELD_PR
+
+    @staticmethod
+    def finished_reading(cells: Mapping[str, str], raw: str) -> tuple[str, str] | None:
+        """The change and full head a TERMINAL says were read, independent of the lane name."""
+        if cells.get("outcome") != "done" or "wants a second reader" in raw.lower():
+            return None
+        pr = cells.get("pr", "").removeprefix("OmniNode-ai/")
+        head = cells.get("head", "")
+        if not _PR.fullmatch(pr) or not _FULL_HEAD.fullmatch(head):
+            return None
+        if (
+            cells.get("kind") == "review-readiness"
+            or cells.get("verdict", "").lower() in {"accepted", "refused"}
+            or _READING_RESULT.search(raw)
+        ):
+            return pr.lower(), head.lower()
+        return None
+
+    @staticmethod
+    def reading_key(pr: str, brief: str) -> tuple[str, str] | None:
+        """Only a reader with one unambiguous change and head may finish without a lease."""
+        clean = "\n".join(
+            line
+            for line in unfenced(brief).splitlines()
+            if not line.lstrip().startswith(">")
+        )
+        second = second_lane_prs(clean)
+        if not second and not _REVIEW_KIND.search(clean):
+            return None
+        prs = set(second).union(named_prs(pr, clean))
+        heads = {head.lower() for head in _REVIEW_HEAD.findall(clean)}
+        if len(prs) != 1 or len(heads) != 1:
+            return None
+        return prs.pop().lower(), heads.pop()
+
+    def finished_reading_reason(
+        self, document: str, finished: Collection[tuple[str, str]], end_mark: str
+    ) -> str | None:
+        """Match only the current brief, excluding a previous attempt's quoted history."""
+        if not finished:
+            return None
+        cells = document.split("\t")
+        if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
+            return None
+        brief = cells[5].replace("\\n", "\n").partition("\n\n" + end_mark)[0]
+        key = self.reading_key(cells[4], brief)
+        if key is None or key not in finished:
+            return None
+        return f"reading-finished: {key[0]} at {key[1]}"
+
+    @staticmethod
+    def _in_flight(
+        row: Mapping[str, Any],
+        placer: str,
+        now: datetime,
+        *,
+        claimed: bool,
+        settle: timedelta,
+        grace: timedelta,
+        done: str,
+        leased: str,
+        refused: str,
+    ) -> bool:
+        """Whether another pass holds this line, or it was sent and its lane may still be on its way to a CLAIM."""
+        state = row.get("state")
+        if state == done:
+            placed = _age(dict(row), "placed_at", now)
+            return (
+                not claimed
+                and placed is not None
+                and placed <= grace
+                and not str(row.get("reason", "")).startswith(
+                    (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+                )
+            )
+        if state == refused:
+            return False
+        started = _age(dict(row), "started_at", now)
+        if started is not None and started < settle:
+            return True
+        until = row.get("expires_at")
+        return (
+            state == leased
+            and row.get("holder") != placer
+            and bool(until)
+            and datetime.fromisoformat(str(until)) > now
+        )
+
+    def lines_in_flight(
+        self,
+        read_line: Callable[[str], ModelLaneQueueLine],
+        rows: Mapping[str, Mapping[str, Any]],
+        placer: str,
+        claimed: Collection[str],
+        now: datetime,
+        *,
+        settle: timedelta,
+        grace: timedelta,
+        done: str,
+        leased: str,
+        refused: str,
+    ) -> list[ModelLaneQueueLine]:
+        """The lines in flight: a second line of their ticket, or a second lane of their pull request, is never sent beside
+        them."""
+        lines: list[ModelLaneQueueLine] = []
+        for lane, row in rows.items():
+            if not self._in_flight(
+                row,
+                placer,
+                now,
+                claimed=lane in claimed,
+                done=done,
+                leased=leased,
+                refused=refused,
+                settle=settle,
+                grace=grace,
+            ):
+                continue
+            with contextlib.suppress(LaneQueueError):
+                lines.append(read_line(lane))
+        return lines
 
     def running_holders(
         self, claims: Iterable[ModelOpenClaim], running: Collection[str]
