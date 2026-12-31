@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operating limits the ticket closer, the local Done gate and the integration publisher read from the settings
-store (OMN-28340).
+"""The operating limits the ticket closer, the local Done gate, the integration publisher and the long running landing
+passes read from the settings store (OMN-28340).
 
 No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
-without theirs; the integration publisher sends a full copy on every pass without its own, and the verifier without its
+without theirs, and the landing passes run nothing without theirs (OMN-28101); the integration publisher sends a full copy on every pass without its own, and the verifier without its
 per-check record keeps the ceiling the record replaces (OMN-25856).
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelSprintCloserRunLimits(BaseModel):
@@ -67,6 +67,36 @@ class ModelDodVerifyCheckLimits(BaseModel):
     check_timeout_s: int = Field(
         ge=1, description="Seconds one dod_verify check command may run."
     )
+
+
+class ModelLandingRepeatLimits(BaseModel):
+    """The settings store record the contract's ``repeat.limits_record`` names. No key has a default."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slot_interval_seconds: int = Field(ge=1, description="The time between two slots.")
+    slot_offset_seconds: int = Field(
+        ge=0,
+        description="Where a slot starts inside its interval, counted from the Unix epoch.",
+    )
+    watcher_facts_limit_seconds: int = Field(
+        ge=1,
+        description="How long the watcher facts pass may run, from the start of its program.",
+    )
+    snapshot_limit_seconds: int = Field(
+        ge=1,
+        description="How long the snapshot pass may run, from the start of its program.",
+    )
+    stop_grace_seconds: int = Field(
+        ge=1,
+        description="How long a pass told to stop may take before it is killed.",
+    )
+
+    @model_validator(mode="after")
+    def _offset_inside_the_interval(self) -> ModelLandingRepeatLimits:
+        if self.slot_offset_seconds >= self.slot_interval_seconds:
+            raise ValueError("slot_offset_seconds must be below slot_interval_seconds")
+        return self
 
 
 class ModelCheckCeilingRequest(BaseModel):

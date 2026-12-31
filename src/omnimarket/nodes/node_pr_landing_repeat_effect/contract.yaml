@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - the landing passes in one long running process (OMN-28101)
+#
+# It is started only as its own program. It subscribes to no topic and no dispatch is routed to it, because it
+# runs until the process is stopped.
+name: "node_pr_landing_repeat_effect"
+contract_name: "node_pr_landing_repeat_effect"
+node_name: "node_pr_landing_repeat_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Runs the declared landing passes in order, each as its own program, once per slot, in one long running
+  process. Each pass's time limit is counted from the start of its program. A slot that never ran is counted
+  and named on the next slot's report. Every limit is read from the settings store; with one missing or
+  invalid nothing runs and the refusal names it.
+runtime_profiles:
+  - effects
+input_model:
+  name: "ModelLandingRepeatRequest"
+  module: "omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat"
+  description: "The evidence directory, and the slot count to stop at."
+output_model:
+  name: "ModelLandingRepeatResult"
+  module: "omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat"
+  description: "The slot count of a run that ended, or the refusal that ran nothing."
+# Read by the lab-surface gate: the node subscribes to no topic, so no runtime consumes or logs it.
+lab_proof_surface:
+  runs_by: command
+  reason: "A long running program started on its own; it subscribes to no topic and no runtime dispatches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+handler:
+  module: "omnimarket.nodes.node_pr_landing_repeat_effect.handlers.handler_landing_repeat"
+  class: "HandlerLandingRepeat"
+  input_model: "omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat.ModelLandingRepeatRequest"
+  output_model: "omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat.ModelLandingRepeatResult"
+# The passes of one slot, in order. Every limit is in the settings store's record named here (OMN-28340); no
+# number is written in this file.
+repeat:
+  limits_record: landing_passes_repeat_limits
+  state_name: landing-snapshot-repeat
+  passes:
+    - name: watcher_facts
+      module: omnimarket.nodes.node_pr_landing_watcher_facts_effect
+      state_name: landing-watcher-facts
+      limit_key: watcher_facts_limit_seconds
+    - name: snapshot_cutover
+      module: omnimarket.nodes.node_pr_landing_snapshot_effect
+      state_name: landing-snapshot-cutover
+      limit_key: snapshot_limit_seconds
+runtime_dispatch:
+  external_trigger: "Started once and left running: python -m omnimarket.nodes.node_pr_landing_repeat_effect --state-dir <dir>."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_pr_landing_repeat_effect --state-dir <dir>
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: effect
+  purity: side_effecting
+  runtime_profiles:
+    - effects
+  idempotent: true
+replay:
+  deterministic: false
+metadata:
+  description: "The landing passes, one slot after another, in one long running process."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-31"
+  tags:
+    - effect
+    - pr-landing
+    - landing-tick
+  related_tickets:
+    - OMN-28101

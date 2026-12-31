@@ -21,22 +21,32 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import yaml
 
+import omnimarket.nodes.node_pr_landing_repeat_effect as node_package
+import omnimarket.nodes.node_pr_landing_snapshot_effect as snapshot_package
 from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
-from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers import (
+from omnimarket.models.model_operating_limits import ModelLandingRepeatLimits
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingValueInvalidError,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from omnimarket.nodes.node_pr_landing_repeat_effect.handlers import (
     handler_landing_repeat,
 )
-from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_landing_repeat import (
+from omnimarket.nodes.node_pr_landing_repeat_effect.handlers.handler_landing_repeat import (
     HandlerLandingRepeat,
 )
-from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_repeat import (
+from omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat import (
     EnumLandingRepeatStatus,
     ModelLandingPassOutcome,
-    ModelLandingRepeatLimits,
     ModelLandingRepeatRequest,
     ModelLandingRepeatResult,
 )
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -50,6 +60,7 @@ LIMITS = {
     "stop_grace_seconds": 5,
 }
 DECLARATION = HandlerLandingRepeat().declaration()
+NODE_DIR = Path(node_package.__file__).parent
 
 
 class Call(NamedTuple):
@@ -345,11 +356,102 @@ def test_the_entry_point_refuses_with_exit_3_and_the_name(
     runner = Runner(BASE)
     lines = _install(monkeypatch, runner, None)
 
-    assert HandlerLandingRepeat.main(["--state-dir", str(tmp_path)]) == 3
+    code = HandlerLandingRepeat.main(["--state-dir", str(tmp_path)])
+
+    assert code == 3
     line = json.loads(lines[-1])
     assert line["status"] == "limits_refused"
     assert "slot_interval_seconds" in line["detail"]
     assert runner.calls == []
+
+
+def test_a_termination_signal_is_a_normal_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = Runner(BASE)
+    lines = _install(monkeypatch, runner)
+
+    def stopped(_self: HandlerLandingRepeat, _seconds: float) -> None:
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(HandlerLandingRepeat, "wait", stopped)
+
+    code = HandlerLandingRepeat.main(["--state-dir", str(tmp_path)])
+
+    assert code == 0
+    assert len(runner.calls) == 2
+    assert "status" in json.loads(lines[-1])
+
+
+def test_an_offset_outside_the_interval_is_refused(tmp_path: Path) -> None:
+    runner = Runner(BASE)
+    result, _ = _run(
+        tmp_path,
+        runner,
+        slots=1,
+        document={**LIMITS, "slot_offset_seconds": 300},
+    )
+
+    assert result.status is EnumLandingRepeatStatus.REFUSED
+    assert runner.calls == []
+
+
+def test_the_contract_routes_no_dispatch_to_the_loop() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    snapshot = (Path(snapshot_package.__file__).parent / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    assert contract["handler"]["class"] == HandlerLandingRepeat.__name__
+    assert "handler_routing" not in contract
+    assert "event_bus" not in contract
+    assert HandlerLandingRepeat.__name__ not in snapshot
+
+
+def test_the_node_package_exports_the_loop() -> None:
+    assert node_package.HandlerLandingRepeat is HandlerLandingRepeat
+    assert "HandlerLandingRepeat" in node_package.__all__
+
+
+def _setting_request(document: dict[str, object]) -> ModelOverlaySettingSetRequest:
+    return ModelOverlaySettingSetRequest.model_validate(
+        {
+            "overlay_id": DECLARATION.limits_record,
+            "key": "document",
+            "value": document,
+            "actor": ACTOR,
+        }
+    )
+
+
+async def test_the_limits_record_is_settable_and_the_first_set_creates_it() -> None:
+    handler, bus, _ = build({})
+
+    await handler.handle(_setting_request(dict(LIMITS)))
+
+    stored = [json.loads(value) for _topic, _key, value in bus.published]
+    record = next(
+        row for row in stored if row.get("overlay_id") == DECLARATION.limits_record
+    )
+    assert record["document"] == LIMITS
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {k: v for k, v in LIMITS.items() if k != "stop_grace_seconds"},
+        {**LIMITS, "snapshot_limit_seconds": 0},
+        {**LIMITS, "slot_offset_seconds": 300},
+    ],
+    ids=["a-key-missing", "a-zero-limit", "offset-outside-the-interval"],
+)
+async def test_a_record_the_loop_could_not_use_is_not_set(
+    document: dict[str, object],
+) -> None:
+    handler, _bus, _ = build({})
+
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(_setting_request(document))
 
 
 def test_the_entry_point_needs_a_state_directory() -> None:

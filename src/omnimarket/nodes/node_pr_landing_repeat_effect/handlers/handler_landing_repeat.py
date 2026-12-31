@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Run the declared landing passes once per slot, in one long running process (OMN-28101).
 
-    python -m omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_landing_repeat --state-dir <dir>
+    python -m omnimarket.nodes.node_pr_landing_repeat_effect --state-dir <dir>
 
 A slot starts at ``slot_offset_seconds`` into every ``slot_interval_seconds``, counted from the Unix
 epoch. The first slot runs at once. A slot that goes by while an earlier one is still running, or while
@@ -35,7 +35,7 @@ from omnimarket.handlers.tick_unit_arguments import (
     HEARTBEAT_FILE,
     write_tick_heartbeat,
 )
-from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_repeat import (
+from omnimarket.nodes.node_pr_landing_repeat_effect.models.model_landing_repeat import (
     EnumLandingRepeatStatus,
     ModelLandingPassOutcome,
     ModelLandingRepeatDeclaration,
@@ -70,7 +70,7 @@ class HandlerLandingRepeat:
     def declaration(self) -> ModelLandingRepeatDeclaration:
         """The ``repeat`` block of this node's contract."""
         text = (
-            files("omnimarket.nodes.node_pr_landing_snapshot_effect") / "contract.yaml"
+            files("omnimarket.nodes.node_pr_landing_repeat_effect") / "contract.yaml"
         ).read_text(encoding="utf-8")
         return ModelLandingRepeatDeclaration.model_validate(
             yaml.safe_load(text)["repeat"]
@@ -182,7 +182,7 @@ class HandlerLandingRepeat:
     @classmethod
     def main(cls, argv: list[str]) -> int:
         parser = argparse.ArgumentParser(
-            prog="handler_landing_repeat",
+            prog="node_pr_landing_repeat_effect",
             description="Run the contract's declared landing passes once per slot",
         )
         parser.add_argument(
@@ -205,6 +205,3 @@ class HandlerLandingRepeat:
 
 
 __all__: list[str] = ["HandlerLandingRepeat"]
-
-if __name__ == "__main__":
-    raise SystemExit(HandlerLandingRepeat.main(sys.argv[1:]))

@@ -1547,6 +1547,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyCheckLimits"
     first_document: {}
     whole_document: true
+  # OMN-28101: the slot and time limits of the long running landing passes. A set replaces the record whole, and the
+  # model needs all its keys; with no record the passes run nothing. No file and no code holds a value.
+  - overlay_id: landing_passes_repeat_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelLandingRepeatLimits"
+    first_document: {}
+    whole_document: true
   # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
   # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
   - overlay_id: integration_publish_limits

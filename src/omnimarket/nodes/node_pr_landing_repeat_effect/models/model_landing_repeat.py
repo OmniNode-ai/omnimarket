@@ -9,35 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-
-class ModelLandingRepeatLimits(BaseModel):
-    """The settings store record the contract's ``repeat.limits_record`` names. No key has a default."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    slot_interval_seconds: int = Field(ge=1, description="The time between two slots.")
-    slot_offset_seconds: int = Field(
-        ge=0,
-        description="Where a slot starts inside its interval, counted from the Unix epoch.",
-    )
-    watcher_facts_limit_seconds: int = Field(
-        ge=1,
-        description="How long the watcher facts pass may run, from the start of its program.",
-    )
-    snapshot_limit_seconds: int = Field(
-        ge=1,
-        description="How long the snapshot pass may run, from the start of its program.",
-    )
-    stop_grace_seconds: int = Field(
-        ge=1,
-        description="How long a pass told to stop may take before it is killed.",
-    )
-
-    @model_validator(mode="after")
-    def _offset_inside_the_interval(self) -> ModelLandingRepeatLimits:
-        if self.slot_offset_seconds >= self.slot_interval_seconds:
-            raise ValueError("slot_offset_seconds must be below slot_interval_seconds")
-        return self
+from omnimarket.models.model_operating_limits import ModelLandingRepeatLimits
 
 
 class ModelLandingRepeatPass(BaseModel):
