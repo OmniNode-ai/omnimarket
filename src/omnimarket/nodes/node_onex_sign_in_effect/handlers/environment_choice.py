@@ -24,6 +24,7 @@ from omnimarket.handlers.adapter_run_environment import (
 
 __all__ = [
     "ENVIRONMENT_FLAGS",
+    "FLAG_OFF_PROD",
     "RUN_ENVIRONMENT_ENV",
     "badge_for",
     "chosen_environment_name",
@@ -36,6 +37,10 @@ ENVIRONMENT_FLAGS: Final[dict[str, str]] = {
     "--staging": "staging",
     "--prod": "prod",
 }
+
+#: What a printed command needs to stay in its environment. Prod needs nothing, and onex
+#: has no flag for an environment that a person's own file names.
+FLAG_OFF_PROD: Final[dict[str, str]] = {"dev": " --dev", "staging": " --staging"}
 
 #: The environment that shows no badge: what customers use.
 _NO_BADGE: Final[str] = "prod"
@@ -76,5 +81,4 @@ def badge_for(environment: str) -> str:
 def sign_in_command(environment: str) -> str:
     """``onex login`` for ``environment``: plain on prod, with its flag off prod, so
     a line read on dev never sends the reader to prod's sign-in (OMN-27629)."""
-    flag = f" --{environment}" if badge_for(environment) else ""
-    return f"onex{flag} login"
+    return f"onex{FLAG_OFF_PROD.get(environment, '')} login"
