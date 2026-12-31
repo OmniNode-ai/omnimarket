@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 
 from omnimarket.handlers import handler_provider_request_fields
+from omnimarket.handlers.routing.provider_client_headers import SESSION_HEADERS
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
@@ -58,6 +59,19 @@ CASES = [
     for asked in record["requests"]
     for place in ("computer", "cloud")
 ]
+#: The cases of each provider: a record that loses one turns red.
+ASKED = {
+    "anthropic": ["plain"],
+    "gemini": ["plain", "opencode-list"],
+    "glm": ["plain", "thinking-off", "only-thinking"],
+    "local": ["plain", "with-vllm-switch"],
+    "openai": ["not-thinking", "thinking", "opencode-list"],
+    "openai_compatible": ["with-vllm-switch", "with-reasoning"],
+    "opencode": ["with-vllm-switch", "thinking", "own-rule"],
+    "opencode-go": ["no-rule", "thinking", "own-rule", "only-thinking"],
+    "openrouter": ["with-vllm-switch", "with-reasoning"],
+    "reflection": ["plain"],
+}
 #: Two rules about temperature for OpenAI's own models, which OpenCode serves too.
 CHANGE_TOGETHER = [["openai", "opencode", "opencode-go"]] * 2
 #: What the HTTP library adds to every request; it says nothing about a provider.
@@ -80,6 +94,7 @@ def _model(provider: str, case: str) -> str:
     """The first model of the receipt that is this case for this provider."""
     openai = RECEIPT["openai"]["models"]
     zen, go = RECEIPT["opencode"]["models"], RECEIPT["opencode-go"]["models"]
+    family = "gpt" if provider == "openai" else "gemini"
     own, other = (go, zen) if provider == "opencode-go" else (zen, go)
     before = [
         (r["model"], r["fields"])
@@ -95,7 +110,19 @@ def _model(provider: str, case: str) -> str:
             m for m in openai if "medium" in openai[m] and m in zen and m in go
         ],
         "not-thinking": [m for m, says in openai.items() if says == "does not reason"],
+        # GLM is asked to stop thinking. One model can, the other is never told to.
         "thinking-off": RECEIPT["glm"]["thinking_can_be_disabled"],
+        "only-thinking": [
+            m
+            for m in RECEIPT["glm"]["thinking_can_only_be_enabled"]
+            if provider == "glm" or m in own
+        ],
+        # The provider's own model that OpenCode's list limits, and the provider does not.
+        "opencode-list": [
+            m
+            for m, no in zen.items()
+            if no and m not in openai and m.startswith(family)
+        ],
         "with-vllm-switch": [m for m, sent in before if "chat_template_kwargs" in sent],
         "with-reasoning": [
             m
@@ -173,7 +200,10 @@ async def _seen(
 
 def test_each_provider_that_onex_offers_has_its_own_record() -> None:
     assert set(EXPECTED) == {p.provider for p in setup_provider_traits().offered()}
-    assert all(record["requests"] for record in EXPECTED.values())
+    assert {
+        provider: [asked["case"] for asked in record["requests"]]
+        for provider, record in EXPECTED.items()
+    } == ASKED
 
 
 def test_the_rules_that_change_several_providers_are_these() -> None:
@@ -183,6 +213,13 @@ def test_the_rules_that_change_several_providers_are_these() -> None:
     named = [sorted(rule.providers) for rule in (*rules.leave_out, *rules.only_to)]
 
     assert [names for names in named if len(names) > 1] == CHANGE_TOGETHER
+    # By the name of the model, for every provider: it is never told to stop thinking.
+    assert len(rules.cannot_stop_thinking) == 1
+    # By the address: the switches of vLLM, for each server on an own network.
+    own_network = [r for r in rules.only_to if r.own_computer_or_network]
+    assert [sorted(rule.providers) for rule in own_network] == [["vllm"]]
+    # By the address: OpenCode and OpenCode Go get the same headers.
+    assert set(SESSION_HEADERS) == {"opencode.ai"}
 
 
 @pytest.mark.parametrize(("provider", "asked", "place"), CASES)

@@ -63,6 +63,69 @@
           ]
         }
       }
+    },
+    {
+      "case": "opencode-list",
+      "computer": {
+        "address": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "headers": {
+          "host": "generativelanguage.googleapis.com",
+          "user-agent": "<library>",
+          "content-type": "application/json",
+          "authorization": "Bearer <key>"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 65536,
+          "temperature": 0.3,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      },
+      "cloud": {
+        "address": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "headers": {
+          "host": "generativelanguage.googleapis.com",
+          "user-agent": "<library>",
+          "authorization": "Bearer <key>",
+          "content-type": "application/json"
+        },
+        "fields": {
+          "model": "<model>",
+          "max_tokens": 4096,
+          "temperature": 0.5,
+          "messages": [
+            "system",
+            "user"
+          ],
+          "system": false,
+          "no_think_line": false
+        },
+        "read": {
+          "failed": false,
+          "text": true,
+          "model": "<model>",
+          "end": "stop",
+          "tokens": [
+            9,
+            5
+          ]
+        }
+      }
     }
   ]
 }
