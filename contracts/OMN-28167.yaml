@@ -190,6 +190,11 @@ requirements:
     acceptance:
       - id: "AC175"
         statement: "AC175: isolated: every pool host row of the temp retention declaration names the host's /tmp as a temp root, so an entry under it idle past the window is removed by the node on each host -- falsifier: uv run pytest tests/ -q -k temp_retention_every_host_tmp fails when any host row declares only the pytest folder"
+  - id: "req-omn28167-empty-env-file"
+    statement: "An empty unreadable environment file keeps no tree, and a failed unit snapshot names the failing file."
+    acceptance:
+      - id: "AC176"
+        statement: "AC176: isolated: an environment file the run user cannot open and that holds zero bytes names no path for the unit snapshot, and a snapshot that fails carries the failing file in the probe error of every tree -- falsifier: uv run pytest tests/ -q -k worktree_reconcile_empty_env_file fails when one such file keeps every tree"
   - id: "req-omn28167-one-cleaner-by-fill"
     statement: "The disk cleaner acts by how full the drive is."
     acceptance:
@@ -528,6 +533,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_work.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-empty-env-file"
+    description: >-
+      A unit reader over a scripted systemctl: a zero byte unreadable file reads through and the merged tree is removed; a
+      non-empty one, a pipe and a file whose size cannot be read still refuse, and every tree's probe error names the file
+      and no content. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC176"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_worktree_reconcile_empty_env_file.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-content-empty-env-file"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's unit reader carries the size check."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/adapter_units.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'if S_ISREG(info.st_mode) and not info.st_size:' > /dev/null"
         cwd: "."
   - id: "dod-omn28167-cleaner-acts-by-fill"
     description: >-
