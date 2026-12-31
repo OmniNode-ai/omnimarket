@@ -93,6 +93,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26688-ten-records
+  description: 'One task to each of the ten providers, from the computer and from the cloud, through the real call step to a server on the same machine. The address, the headers, the fields and the way the answer is read are the ones recorded for that provider, one file for each, so a change for one provider that reaches another turns the other one''s record red. The file and the records do not exist at the merge base, so this item fails there; the behavior that they record is the one of the merge base.'
+  source: manual
+  binds_ac:
+  - AC8
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_ten_providers_isolated_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26688-provider-in-metering
   description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
   source: manual
