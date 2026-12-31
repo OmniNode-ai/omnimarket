@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from omnimarket.models.work_ledger_query import ModelWorkLedgerQueryResult
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch import (
     read_window_rows,
+    window_rows_request,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelLedgerSettings,
@@ -109,7 +110,7 @@ class LedgerQueryRows:
         )
 
     def _kind(self, kind: str, since: str) -> list[str]:
-        request: dict[str, object] = {"query": "rows", "kinds": [kind], "since": since}
+        request = window_rows_request(kind, since)
         return read_window_rows(
             lambda cursor: self._page(kind, request, cursor), self._settings.row_limit
         )

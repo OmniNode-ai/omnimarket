@@ -23,11 +23,12 @@ description: >
   has a next step, keyed by its row id: its owner cell is not ownership, only a live CLAIM naming the row id or the
   item's cause is, a closed or operator-parked row is no item, and its age counts from the node's kind=item row for it.
   A CLAIM no TERMINAL closed counts as live only for the overlay's claim_live_hours. The ledger reads are paged by
-  the overlay's page_size and followed by next_cursor.
+  the overlay's page_size and followed by next_cursor, and
+  of the STATUS rows only those carrying an item= cell are asked for.
   Each item carries its source, first-seen time, revision, accountable
   owner and running lane, read from the node's own state=owned transitions, the owner lane's CLAIM and TERMINAL, and
   any live CLAIM whose cause cell names the item. An item with no running lane past the overlay's bound gets one owner
-  lane per (item, revision, generation): the brief goes through the lane-brief check, only a passing brief goes to the
+  lane per (item, revision, unowned since, generation): the brief goes through the lane-brief check, only a passing brief goes to the
   remote-lane runner with cause=item:<id>, and after the lane started the node appends the state=owned row with the
   revision, the generation and the run id. A TERMINAL of the owner lane ends that binding and leaves the accountable
   owner, so the next pass past the bound gives the next generation's lane. The reading appends FINDING when an item has

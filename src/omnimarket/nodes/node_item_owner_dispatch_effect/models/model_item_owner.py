@@ -85,7 +85,7 @@ class ModelOwnerDue(_Frozen):
     item: ModelItemRecord
     lane: str = Field(min_length=1)
     generation: int = Field(ge=1)
-    #: The reservation key: one owner lane per (item, revision, generation), whatever run or worker asks.
+    #: The reservation key: one owner lane per (item, revision, unowned since, generation), whatever run or worker asks.
     reservation_key: str = Field(min_length=1)
 
 

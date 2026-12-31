@@ -10,9 +10,9 @@ failed is reported and retried by the next pass. Three things keep one lane per 
   item a live CLAIM names has a running lane (the host drift dispatch's covered-cause read);
 * the ledger's own ``state=owned`` transition, appended after the lane started, in place of the host drift
   dispatch's dispatch-record file, so no store sits beside the ledger;
-* the reservation of (item, revision, generation): the owner lane's name is that key's, and on the Temporal path the
-  owner step runs as a child workflow whose id is that key, so a rerun, a second tick or a second worker cannot start
-  it twice (the engine's workflow-id uniqueness, not a lease of ours).
+* the reservation of (item, revision, unowned since, generation): the owner lane's name is that key's, and on the
+  Temporal path the owner step runs as a child workflow whose id is that key, so a rerun, a second tick or a second
+  worker cannot start it twice (the engine's workflow-id uniqueness, not a lease of ours).
 
 The step assigns an owner and nothing else: every item is folded and every skip names a timing or placement fact.
 
@@ -82,6 +82,8 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
 #: A tracker row id is one token holding a digit (``W9859``); a row without one has nothing a lane can name.
 _ROW_ID = re.compile(r"[A-Za-z]+-?\d+[A-Za-z]?")
 _TRACKER_REF = "tracker row "
+#: Every STATUS row the fold reads carries this cell: an owner binding, a first sighting, an operator ask and its close.
+_ITEM_CELL = "item="
 
 
 #: One page of the open CLAIMs: the cursor and the oldest claim stamp that can still be live.
@@ -116,6 +118,15 @@ def read_open_claims(page: Page) -> tuple[str, ...]:
             raise LedgerUnreadableError("incomplete open-claims page")
         claims.extend(e.claim.raw_row or e.claim.text for e in answer.open_claims)
     return tuple(claims)
+
+
+def window_rows_request(kind: str, since: str) -> dict[str, object]:
+    """The rows query of one kind's window. STATUS rows without an ``item=`` cell are never read by the fold and
+    outnumber the row limit many times over, so the query leaves them in the store."""
+    request: dict[str, object] = {"query": "rows", "kinds": [kind], "since": since}
+    if kind == "STATUS":
+        request["term"] = _ITEM_CELL
+    return request
 
 
 def read_window_rows(page: Page, row_limit: int) -> list[str]:
@@ -219,14 +230,21 @@ def _cell(value: str) -> str:
     return " ".join(value.replace("|", " ").split())
 
 
+def _binding_mark(item: ModelItemRecord) -> str:
+    """When this binding's wait began. The generation counts only the owner rows still inside the window, so it
+    starts again once they age out; this stamp only moves forward, so an owner lane's name is not used twice."""
+    return f"{int(moment(item.unowned_since).timestamp()):x}"
+
+
 def owner_lane(
     policy: ModelItemOwnerPolicy, item: ModelItemRecord, generation: int
 ) -> str:
-    return f"{policy.lane_prefix}-{item.item_id.split('-', 1)[1]}-g{generation}"
+    hexed = item.item_id.split("-", 1)[1]
+    return f"{policy.lane_prefix}-{hexed}-{_binding_mark(item)}-g{generation}"
 
 
 def reservation_key(item: ModelItemRecord, generation: int) -> str:
-    return f"{item.item_id}-r{item.revision}-g{generation}"
+    return f"{item.item_id}-r{item.revision}-{_binding_mark(item)}-g{generation}"
 
 
 def plan_owners(
@@ -589,4 +607,5 @@ __all__ = [
     "render_seen_row",
     "reservation_key",
     "tracker_items",
+    "window_rows_request",
 ]

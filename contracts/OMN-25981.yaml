@@ -6,7 +6,7 @@ summary: >-
   operator-capture asks into one typed item each, places exactly one owner lane per item unowned past the
   overlay bound through the lane-brief check and the remote-lane runner, writes the state=owned row onto the
   item, and reads FINDING, UNREAD or OK. It assigns owners only.
-delivers: ["AC6"]
+delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []

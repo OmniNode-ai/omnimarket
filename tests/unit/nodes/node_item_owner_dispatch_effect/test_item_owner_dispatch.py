@@ -377,7 +377,9 @@ def test_a_blocked_owner_lane_leaves_the_accountable_owner_and_the_next_tick_pas
     clock.at = ended + timedelta(minutes=31)
     later = _handler(ledger, clock, placer).handle(ModelItemOwnerRequest(run_id="r3"))
     again = _handler(ledger, clock, placer).handle(ModelItemOwnerRequest(run_id="r3"))
-    assert [p.lane for p in later.placed] == [lane.replace("-g1", "-g2")]
+    assert len(later.placed) == 1
+    assert later.placed[0].lane.endswith("-g2")
+    assert later.placed[0].lane != lane
     assert again.placed == ()
     assert len(placer.placed) == 2
     assert len(_owned_rows(ledger)) == 2
@@ -644,7 +646,9 @@ def test_item_owner_dispatch_tracker_next_step_failed_or_ended_lane_gives_the_ne
     )
     clock.at += timedelta(minutes=31)
     again = _tracker_run(ledger, clock, placer)
-    assert [p.lane for p in again.placed] == [lane.replace("-g1", "-g2")]
+    assert len(again.placed) == 1
+    assert again.placed[0].lane.endswith("-g2")
+    assert again.placed[0].lane != lane
 
 
 def test_item_owner_dispatch_tracker_next_step_dry_run_writes_nothing() -> None:
@@ -976,7 +980,12 @@ def test_item_owner_dispatch_tracker_next_step_rows_read_fits_the_answer_bound()
 ):
     reader = InMemoryWorkLedgerQueryReader(now=lambda: T0)
     rows = [
-        _wide_row("STATUS", f"lane-{n:03d}", T0 - timedelta(seconds=600 - n))
+        _wide_row(
+            "STATUS",
+            f"lane-{n:03d}",
+            T0 - timedelta(seconds=600 - n),
+            text="item=itm-0000000000 | ",
+        )
         for n in range(600)
     ]
     for n, row in enumerate(rows):
@@ -991,6 +1000,63 @@ def test_item_owner_dispatch_tracker_next_step_rows_read_fits_the_answer_bound()
     capped = settings.model_copy(update={"row_limit": 599})
     with pytest.raises(LedgerUnreadableError, match="row limit 599"):
         LedgerQueryRows(capped, Clock(T0), run=run).read()
+
+
+def test_item_owner_dispatch_tracker_next_step_status_read_takes_item_rows_and_fits_the_answer_bound() -> (
+    None
+):
+    reader = InMemoryWorkLedgerQueryReader(now=lambda: T0)
+    rows = [
+        _wide_row(
+            "STATUS",
+            f"lane-{n:03d}",
+            T0 - timedelta(seconds=600 - n),
+            text="items=none | ",
+        )
+        for n in range(600)
+    ]
+    item_rows = [
+        _wide_row(
+            "STATUS",
+            f"item-lane-{n}",
+            T0 - timedelta(seconds=10 - n),
+            text="item=itm-0000000000 | ",
+        )
+        for n in range(2)
+    ]
+    for n, row in enumerate(rows):
+        reader.ingest({"row_id": f"row-{n}", "raw_row": row, "row_type": "STATUS"})
+    for n, row in enumerate(item_rows):
+        reader.ingest({"row_id": f"item-row-{n}", "raw_row": row, "row_type": "STATUS"})
+    sent: list[dict[str, object]] = []
+    node = HandlerWorkLedgerQuery(reader=reader, now=lambda: T0)
+    settings = OVERLAY.ledger.model_copy(update={"kinds": ("STATUS",), "row_limit": 5})
+    result = LedgerQueryRows(
+        settings, Clock(T0), run=_ledger_answers(node, sent)
+    ).read()
+    assert result == tuple(item_rows)
+    assert sent
+    assert {p["term"] for p in sent} == {"item="}
+
+
+def test_item_owner_dispatch_tracker_next_step_aged_out_owner_row_gives_a_new_name() -> (
+    None
+):
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    _tracker_run(ledger, clock, placer)
+    clock.at = T0 + timedelta(minutes=31)
+    first_lane = _tracker_run(ledger, clock, placer).placed[0].lane
+    assert first_lane.endswith("-g1")
+    clock.at = T0 + timedelta(hours=100)
+    ledger.rows[:] = [SESSION]
+    _tracker_run(ledger, clock, placer)
+    clock.at += timedelta(minutes=31)
+    placed = _tracker_run(ledger, clock, placer).placed
+    assert len(placed) == 1
+    assert placed[0].lane.endswith("-g1")
+    assert placed[0].lane != first_lane
 
 
 @pytest.mark.parametrize("live_hours", [2.0, 72.0])
