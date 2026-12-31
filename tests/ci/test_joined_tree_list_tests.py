@@ -93,8 +93,6 @@ def _git(root: Path, *args: str) -> str:
             "user.name=test",
             "-c",
             "user.email=test@example.invalid",
-            "-c",
-            f"core.hooksPath={os.devnull}",
             *args,
         ],
         check=True,
@@ -105,11 +103,15 @@ def _git(root: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
-def _commit(root: Path, files: Mapping[str, str], message: str) -> str:
+def _write_files(root: Path, files: Mapping[str, str]) -> None:
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+
+def _commit(root: Path, files: Mapping[str, str], message: str) -> str:
+    _write_files(root, files)
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", message)
     return _git(root, "rev-parse", "HEAD")
@@ -120,6 +122,7 @@ class _PullRequest:
     """A clone of the pull request's head, whose origin moved its base branch after the clone was made."""
 
     clone: Path
+    origin: Path
     head: str
 
 
@@ -141,7 +144,7 @@ def _pull_request(
     clone = tmp_path / "clone"
     _git(tmp_path, "clone", "-q", "--branch", "change", str(origin), str(clone))
     _commit(origin, base_files, "merged into the base after the head was checked out")
-    return _PullRequest(clone, head)
+    return _PullRequest(clone, origin, head)
 
 
 def _run_step(
@@ -169,31 +172,60 @@ def _join(pr: _PullRequest) -> subprocess.CompletedProcess[str]:
     return _run_step(_JOIN_STEP, pr.clone, {"BASE_REF": "dev", "HEAD_SHA": pr.head})
 
 
-def _list_tests(pr: _PullRequest) -> subprocess.CompletedProcess[str]:
+def _list_tests(checkout: Path) -> subprocess.CompletedProcess[str]:
     return _run_step(
         _RUN_STEP,
-        pr.clone,
+        checkout,
         {
-            "RUNNER_TEMP": str(pr.clone.parent),
+            "RUNNER_TEMP": str(checkout.parent),
             "PYTEST_ADDOPTS": "-p no:cacheprovider",
         },
     )
 
 
-def test_a_planted_list_clash_is_red_on_the_joined_tree_only(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "base_files",
+    [
+        pytest.param({_PLANTED_TEST: _PLANTED_TEST_SOURCE}, id="direct"),
+        pytest.param(
+            {
+                "tests/__init__.py": "",
+                "tests/catalog.py": 'NAME = "item_list.txt"\n',
+                _PLANTED_TEST: "from tests.catalog import NAME\n"
+                + _PLANTED_TEST_SOURCE.replace('"item_list.txt"', "NAME"),
+            },
+            id="imported",
+        ),
+        pytest.param(
+            {
+                "tests/item_records.yaml": "a\n",
+                _PLANTED_TEST: _PLANTED_TEST_SOURCE.replace(
+                    "item_list.txt", "tests/item_records.yaml"
+                ),
+            },
+            id="records",
+        ),
+    ],
+)
+def test_a_planted_list_clash_is_red_on_the_joined_tree_only(
+    tmp_path: Path, base_files: dict[str, str]
+) -> None:
     pr = _pull_request(
         tmp_path,
-        head_files={"items/b": "b\n"},
-        # A green list test that sorts first: every one found is run, not one of them.
-        base_files={
+        head_files={
+            "items/b": "b\n",
+            # A green test sorts first so running only the first file misses the clash.
             "tests/test_a_census.py": "def test_green() -> None:\n    pass\n",
-            _PLANTED_TEST: _PLANTED_TEST_SOURCE,
         },
+        base_files=base_files,
     )
-    assert not (pr.clone / _PLANTED_TEST).exists(), "alone, the head has no list test"
+    assert not (pr.clone / _PLANTED_TEST).exists()
+    for side in (pr.clone, pr.origin):
+        alone = _list_tests(side)
+        assert alone.returncode == 0, alone.stdout + alone.stderr
     joined = _join(pr)
     assert joined.returncode == 0, joined.stderr
-    result = _list_tests(pr)
+    result = _list_tests(pr.clone)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "test_every_item_is_listed" in result.stdout
 
@@ -206,7 +238,7 @@ def test_a_joined_tree_without_a_clash_passes(tmp_path: Path) -> None:
     )
     joined = _join(pr)
     assert joined.returncode == 0, joined.stderr
-    result = _list_tests(pr)
+    result = _list_tests(pr.clone)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -223,7 +255,8 @@ def test_the_job_runs_for_a_pull_request_after_the_long_jobs() -> None:
     """It waits for the suite and the lint, so the base it joins is read near the end of the run."""
     job = _job()
     assert job["name"] == _JOB_NAME
-    assert {"lint", "test"} <= set(job["needs"])
+    assert {"lint", "typecheck", "test"} <= set(job["needs"])
+    assert _JOB_ID in _workflow()["jobs"]["ci-summary"]["needs"]
     assert "!github.event.pull_request.draft" in job["if"]
     assert "continue-on-error" not in job
     for name in (_JOIN_STEP, _RUN_STEP):
@@ -246,7 +279,7 @@ def test_the_selection_fails_when_it_finds_nothing(
 def test_a_tree_with_no_list_test_is_red(tmp_path: Path) -> None:
     pr = _pull_request(tmp_path, head_files={"items/b": "b\n"}, base_files={"x": "x\n"})
     assert _join(pr).returncode == 0
-    result = _list_tests(pr)
+    result = _list_tests(pr.clone)
     assert result.returncode != 0
     assert "passed" not in result.stdout
 
@@ -265,6 +298,7 @@ def test_a_tree_with_no_list_test_is_red(tmp_path: Path) -> None:
         "a/code_limit_list.txt",
         ".onex_ratchets/anything",
         "tests/ci/steps_before.txt",
+        "tests/widgets/other_records.yaml",
     ],
 )
 def test_a_committed_list_file_is_seen(path: str) -> None:
@@ -305,10 +339,7 @@ def test_which_test_files_are_list_tests(tmp_path: Path) -> None:
         "src/test_in_src_ratchet.py": naming,
         "tests/test_data_ratchet.json": "",
     }
-    for name, text in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    _write_files(tmp_path, files)
     assert list_tests(tmp_path, list(files)) == [
         "tests/a/test_by_path.py",
         "tests/test_by_name.py",
@@ -316,6 +347,42 @@ def test_which_test_files_are_list_tests(tmp_path: Path) -> None:
         "tests/test_an_inventory.py",
         "tests/test_a_ratchet.py",
         "tests/test_a_burndown.py",
+    ]
+
+
+def test_only_tracked_readers_of_an_imported_list_are_selected(tmp_path: Path) -> None:
+    files = {
+        "validation/widget_baseline.yaml": "[]",
+        "src/omnimarket/widgets/catalog.py": 'DATA = "validation/widget_baseline.yaml"',
+        "tests/support.py": "from omnimarket.widgets.catalog import DATA",
+        "tests/test_reader.py": "from tests.support import DATA",
+        "tests/widgets/conftest.py": "from tests.support import DATA",
+        "tests/widgets/display_test.py": "def test_display(): pass",
+        "tests/test_unrelated.py": "from omnimarket.widgets import unrelated",
+    }
+    _write_files(tmp_path, files)
+    (tmp_path / "tests/test_untracked.py").write_text(
+        "from tests.support import DATA", encoding="utf-8"
+    )
+    assert list_tests(tmp_path, list(files)) == [
+        "tests/test_reader.py",
+        "tests/widgets/display_test.py",
+    ]
+
+
+def test_generic_test_data_does_not_match_other_directories(tmp_path: Path) -> None:
+    files = {
+        "tests/widgets/overlay.yaml": "[]",
+        "tests/widgets/test_local.py": 'DATA = "overlay.yaml"',
+        "tests/test_by_path.py": 'DATA = "tests/widgets/overlay.yaml"',
+        "tests/test_unrelated.py": 'DATA = "overlay.yaml"',
+        "tests/widgets/test_other_path.py": 'DATA = "other/overlay.yaml"',
+        "tests/conftest.py": 'DATA = "overlay.yaml"',
+    }
+    _write_files(tmp_path, files)
+    assert list_tests(tmp_path, list(files)) == [
+        "tests/widgets/test_local.py",
+        "tests/test_by_path.py",
     ]
 
 
@@ -327,8 +394,10 @@ def test_the_tree_of_this_repository_yields_its_list_tests() -> None:
         "tests/ci/test_lint_split_omn24562.py",
         "tests/ci/test_no_lab_values_in_product_source_omn19184.py",
         "tests/delegation_golden/test_xfail_ratchet_omn19446.py",
+        "tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py",
         "tests/unit/contracts/test_landing_workflow_inventory.py",
         "tests/unit/scripts/test_tenant_schema_retired_omn17887.py",
+        "tests/validators/test_handler_dispatch_entrypoint.py",
     } <= set(found)
 
 

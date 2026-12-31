@@ -780,6 +780,14 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      - id: joined-tree-list-tests
+        name: Joined tree list test selection and gating (OMN-28718)
+        language: system
+        entry: uv run pytest tests/ci/test_joined_tree_list_tests.py -q --no-cov -n 0 -p no:randomly
+        files: ^(tests/ci/(list_test_selection|test_joined_tree_list_tests)\.py|\.github/workflows/ci\.yml|scripts/ci/ci_summary_(gate\.py|rules\.json)|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: queue-run-once-policy
         name: Queue full-suite admission policy (OMN-19998)
         language: system

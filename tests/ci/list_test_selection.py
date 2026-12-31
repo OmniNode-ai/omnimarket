@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Print the list tests of the tree, for the Joined Tree List Tests job (OMN-28718).
 
-A list test is a test file that reads a committed list against the tree. The job takes them from the tree it has
-joined, so nobody writes them down: a test is one when a string in it names a committed list file, or when its own
-name carries census, inventory, ratchet or burndown (for one that reaches its list through an imported module). A
-new list test gets into the job through one of those two.
+A list test reads a committed list against the tree. Find direct readers and tests that reach the list
+through an imported module. Keep the name-based checks for tests that build paths at runtime.
 """
 
 from __future__ import annotations
@@ -13,50 +11,93 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
-# A committed list: a data file whose name says it holds one, anything under the ratchet folder, or a text file kept
-# beside the tests. Contracts, workflows and recorded fixtures are not lists.
+from omnimarket.nodes.node_test_selection_selector_compute.adapters.source_text_file import (
+    SourceTextFile,
+)
+from omnimarket.nodes.node_test_selection_selector_compute.handlers.handler_test_path_resolution import (
+    _importing_tests,
+    dotted_module,
+)
+
+_SOURCE = SourceTextFile()
+
+# Lists kept beside tests can have domain-specific names. Include their data files even
+# when the file name alone does not identify a list. Keep contracts and fixtures out.
 _LIST_FILE = re.compile(
     r"(?:^|/)[^/]*(?:allow_?list|baseline|ceiling|census|inventory|ownership|ratchet|_list)[^/]*\.(?:json|toml|txt|ya?ml)$"
     r"|^\.onex_ratchets/"
-    r"|^tests/(?:[^/]+/)*[^/]+\.txt$"
+    r"|^tests/.*\.txt$"
 )
+_TEST_DATA = re.compile(r"^tests/.*\.(?:json|toml|ya?ml)$")
 _NOT_A_LIST = re.compile(r"(?:^|/)(?:contracts|fixtures)/|^\.github/")
 _LIST_TEST_NAME = re.compile(r"census|inventory|ratchet|burndown")
-_TEST_FILE = re.compile(r"^tests/(?:[^/]+/)*test_[^/]*\.py$")
+_TEST_FILE = re.compile(r"^tests/(?:[^/]+/)*(?:test_[^/]*|[^/]+_test)\.py$")
 
 
 def is_list_file(path: str) -> bool:
-    return bool(_LIST_FILE.search(path)) and not _NOT_A_LIST.search(path)
+    if _NOT_A_LIST.search(path):
+        return False
+    return bool(_LIST_FILE.search(path) or _TEST_DATA.match(path))
+
+
+def _list_literals(path: Path, names: set[str]) -> Iterator[str]:
+    source = path.read_text(encoding="utf-8")
+    if not any(name in source for name in names):
+        return  # Avoid parsing the many modules that never name a list.
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield node.value
 
 
 def list_tests(root: Path, tracked: list[str]) -> list[str]:
-    """The test files among ``tracked`` that read a committed list."""
-    names = {path.rsplit("/", 1)[-1] for path in tracked if is_list_file(path)}
-    found = []
+    """Return tracked test files in git order, including transitive importers."""
+    lists = {path for path in tracked if is_list_file(path)}
+    names = {path.rsplit("/", 1)[-1] for path in lists}
+    # Only distinctive list names match anywhere. A generic name like overlay.yaml
+    # must resolve relative to the reader or the repository root.
+    global_names = {
+        path.rsplit("/", 1)[-1] for path in lists if _LIST_FILE.search(path)
+    }
+
+    direct: set[str] = set()
+    helpers: set[str] = set()
     for path in tracked:
-        if not _TEST_FILE.search(path):
-            continue
-        if _LIST_TEST_NAME.search(path.rsplit("/", 1)[-1]):
-            found.append(path)
-            continue
-        source = (root / path).read_text(encoding="utf-8")
-        if not any(name in source for name in names):
-            continue  # most files; parsing them all takes most of a minute
-        tree = ast.parse(source)
-        if any(
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and node.value.rsplit("/", 1)[-1] in names
-            for node in ast.walk(tree)
+        if not path.endswith(".py") or not path.startswith(
+            ("tests/", "src/omnimarket/")
         ):
-            found.append(path)
-    return found
+            continue
+        parent, _, name = path.rpartition("/")
+        is_test = _TEST_FILE.match(path)
+        if is_test and _LIST_TEST_NAME.search(name):
+            direct.add(path)
+        elif any(
+            value.rsplit("/", 1)[-1] in global_names
+            or value in lists
+            or f"{parent}/{value}" in lists
+            for value in _list_literals(root / path, names)
+        ):
+            if is_test:
+                direct.add(path)
+            else:
+                helpers.add(dotted_module(path))
+
+    # The selection node returns directories for conftest.py and package initializers.
+    # Expand those only against tracked tests, just like individual file results.
+    imported = _importing_tests(helpers, root, _SOURCE) if helpers else set()
+    directories = tuple(path for path in imported if path.endswith("/"))
+    return [
+        path
+        for path in tracked
+        if _TEST_FILE.search(path)
+        and (path in direct or path in imported or path.startswith(directories))
+    ]
 
 
 def tracked_files(root: Path) -> list[str]:
