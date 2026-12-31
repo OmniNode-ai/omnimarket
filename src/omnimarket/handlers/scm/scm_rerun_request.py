@@ -7,7 +7,8 @@ contract-declared rerun topics and waits for the answer: completed for a re-run 
 duplicate, failed for limit_reached, pr_not_read, head_moved or job_not_failed. Any
 principal may ask; the tick answers the request, never the requester's lane.
 
-Exit codes match SCM: 0 completed, 1 failed terminal, 2 usage, 69 bus unavailable,
+An inactive tick (NO_ACTING_TICK) or unread wait (LIMITS_UNREAD) refuses before publication.
+Exit codes match SCM: 0 completed, 1 refused or failed terminal, 2 usage, 69 bus unavailable,
 75 no terminal (unknown outcome; read before retrying).
 """
 
@@ -19,11 +20,9 @@ import re
 import sys
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from importlib import resources
 from uuid import uuid4
 
 import click
-import yaml
 from omnibase_infra.errors import InfraConnectionError
 from pydantic import ValidationError
 
@@ -36,25 +35,16 @@ from omnimarket.models.model_operating_limits import ModelScmRerunRequestLimits
 from omnimarket.models.pr_landing_rerun_request.model_landing_rerun_request import (
     ModelLandingRerunRequest,
 )
-from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
+from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.nodes.node_pr_landing_tick_orchestrator import (
+    NodePrLandingTickOrchestrator,
+)
+
+load_rerun_request_topics = NodePrLandingTickOrchestrator.load_rerun_request_topics
 
 _TARGET = re.compile(
     r"^(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<number>[1-9][0-9]*)$"
 )
-
-
-def load_rerun_request_topics() -> ModelScmTopics:
-    contract = yaml.safe_load(
-        resources.files("omnimarket.nodes.node_pr_landing_tick_orchestrator")
-        .joinpath("contract.yaml")
-        .read_text()
-    )
-    rerun = contract["rerun_request"]
-    return ModelScmTopics(
-        command=rerun["command_topic"],
-        success=rerun["completed_topic"],
-        failure=rerun["failed_topic"],
-    )
 
 
 def rerun_request_command(
@@ -96,6 +86,12 @@ def rerun_request_command(
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
+        topics = load_rerun_request_topics()
+        refusal = NodePrLandingTickOrchestrator.rerun_request_refusal(
+            match["repo"], topics.command
+        )
+        if refusal:
+            raise click.ClickException(f"NO_ACTING_TICK: {refusal}")
         try:
             limits = read_limits(
                 "scm_rerun_request_limits", ModelScmRerunRequestLimits, own_reader=True
@@ -106,7 +102,7 @@ def rerun_request_command(
         async def call() -> ModelScmTerminal:
             async with open_bus(bus_opts) as opened:
                 return await ScmBusCaller(opened).call_topics(
-                    topics=load_rerun_request_topics(),
+                    topics=topics,
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=limits.timeout_s if timeout_s is None else timeout_s,

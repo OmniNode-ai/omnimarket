@@ -19,6 +19,7 @@ import contextlib
 import json
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,6 +46,10 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.handler_pr_land
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_ports import (
     InMemoryTickPublisher,
+    InMemoryTickWriter,
+)
+from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_sources import (
+    load_tick_overlay,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_orchestrator import (
     EnumTickMode,
@@ -75,6 +80,25 @@ def _rerun_limits_record(operating_limits_store: LimitsStore) -> None:
     operating_limits_store.records[RECORD] = {"timeout_s": 723.5}
 
 
+@pytest.fixture(autouse=True)
+def tick_overlay(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Use the tick's own overlay validation without reading a live deployment."""
+    overlay: dict[str, object] = {
+        "backend": "inmemory",
+        "max_snapshots": 1,
+        "floor_piece": 9,
+        "act_enabled": True,
+        "github_mode": "enforce",
+        "cutover_repository": TARGET.partition("#")[0],
+        "rerun_requests": {"max_reruns_per_head": 2},
+    }
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_sources.load_tick_overlay",
+        partial(load_tick_overlay, explicit=overlay),
+    )
+    return overlay
+
+
 @dataclass
 class Message:
     value: bytes
@@ -86,12 +110,16 @@ class TickBus:
     """Answers each command the way the unit does: through the orchestrator handler, un-enveloped."""
 
     def __init__(self, limit: int | None) -> None:
+        self.opens = 0
         self.callbacks: dict[str, object] = {}
         self.commands: list[ModelLandingRerunRequest] = []
         # one handler for the bus's life: its ledger is what makes the second request a duplicate
         self.publisher = InMemoryTickPublisher()
         self.handler = HandlerPrLandingTickOrchestrator(
-            publisher=self.publisher, rerun_limit=limit
+            publisher=self.publisher,
+            writer=InMemoryTickWriter(),
+            act_enabled=True,
+            rerun_limit=limit,
         )
 
     async def subscribe(
@@ -119,7 +147,7 @@ class TickBus:
         self.handler.handle(
             ModelTickRequest(
                 correlation_id=command.correlation_id,
-                mode=EnumTickMode.OBSERVE,
+                mode=EnumTickMode.ACT,
                 facts=SNAP.facts,
                 recorded_decision=SNAP.decision,
                 fair_share=SNAP.fair_share,
@@ -141,6 +169,7 @@ def _invoke(
 ):
     @contextlib.asynccontextmanager
     async def opened(_opts):
+        bus.opens += 1
         yield bus
 
     command = rerun_request_command(opened, lambda *_: head)
@@ -185,6 +214,7 @@ def test_golden_chain_a_failed_job_is_answered_rerun_on_the_completed_topic(
     assert answer["failed"] is False
     assert answer["receipt"]["terminal_topic"] == rerun_topics()[0]
     assert answer["payload"]["verdict"] == "rerun"
+    assert answer["payload"]["written"] is True
     assert answer["payload"]["requester"] == "lane-a"
     assert answer["payload"]["reason"] == "runner outage"
     assert bus.commands[0].pr == TARGET
@@ -233,6 +263,57 @@ def test_error_chain_a_stray_stderr_line_does_not_change_the_answer(
     assert json.loads(result.stdout)["payload"]["verdict"] == "limit_reached"
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("act_enabled", False, "observe"),
+        ("github_mode", None, "unreadable"),
+        ("github_mode", "dry_run", "dry_run"),
+        ("cutover_repository", "example/other", "repository"),
+        ("rerun_requests", None, "rerun_requests"),
+        (
+            "rerun_requests",
+            {"max_reruns_per_head": 1, "request_topic": "different"},
+            "topic",
+        ),
+    ],
+)
+def test_rerun_wait_from_store_refuses_before_opening_bus_without_an_acting_tick(
+    monkeypatch: pytest.MonkeyPatch,
+    tick_overlay: dict[str, object],
+    field: str,
+    value: object,
+    reason: str,
+) -> None:
+    tick_overlay[field] = value
+    bus = TickBus(limit=2)
+
+    result = _invoke(monkeypatch, bus, JOBS[0], "--timeout-s", "12.5")
+
+    assert result.exit_code == 1, result.output
+    assert "NO_ACTING_TICK" in result.output
+    assert reason in result.output
+    assert bus.opens == 0
+    assert bus.commands == []
+
+
+def test_rerun_wait_from_store_observe_only_precedes_an_unset_wait(
+    monkeypatch: pytest.MonkeyPatch,
+    tick_overlay: dict[str, object],
+    operating_limits_store: LimitsStore,
+) -> None:
+    tick_overlay["act_enabled"] = False
+    operating_limits_store.records.pop(RECORD)
+    bus = TickBus(limit=2)
+
+    result = _invoke(monkeypatch, bus, JOBS[0])
+
+    assert result.exit_code == 1, result.output
+    assert "NO_ACTING_TICK" in result.output
+    assert "observe" in result.output
+    assert bus.opens == 0
+
+
 def test_rerun_wait_from_store_forwards_the_stored_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,7 +335,9 @@ def test_rerun_wait_from_store_forwards_the_stored_timeout(
                 actor=ACTOR,
             )
             asyncio.run(setter.handle(request))
-            result = _invoke(monkeypatch, TickBus(limit=2), JOBS[0])
+            bus = TickBus(limit=2)
+            result = _invoke(monkeypatch, bus, JOBS[0])
+            assert bus.opens == 1
             assert result.exit_code == 0, result.output
             reader.assert_called_with(own_reader=True)
             assert call.await_args.kwargs["timeout_s"] == seconds

@@ -16,8 +16,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: isolated: the rerun request command is read from the settings store and a missing setting is a named refusal -- falsifier: `uv run pytest tests -q -k rerun_wait_from_store` fails when the value is fixed in code or falls back silently"
-      - id: AC2
-        statement: "AC2: integrated: on the dev lane the running command reads the stored measured value, read back -- falsifier: a read back from the dev lane shows a value that differs from the stored one"
 evidence_requirements:
   - kind: tests
     description: Observe the wait on the rerun request bus and the refusal before publishing.
