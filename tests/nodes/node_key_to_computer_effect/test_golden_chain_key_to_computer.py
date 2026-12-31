@@ -78,7 +78,8 @@ async def test_a_key_goes_from_the_start_in_onex_to_the_computer_once(
         "provider": PROVIDER,
         "request": request_id,
     }
-    assert computer.open(sent.json()["sealed_key"], **bound) == PLANTED
+    opened = computer.open(sent.json()["sealed_key"], **bound)
+    assert opened == PLANTED
     assert again.status_code == 409
     assert again.json()["detail"]["code"] == "KEY_SEND_USED"
     assert len(host.key_reads) == 1
