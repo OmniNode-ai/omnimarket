@@ -7,6 +7,8 @@
     onex cloud delegate "<prompt>" --task-type summarization
     onex cloud receipt <workflow-id>
     onex cloud status
+    onex cloud connect [SERVER] [--model M]
+    onex cloud disconnect
     onex cloud logout
 
 HOW THIS COMMAND REACHES THE CLI — AND WHY IT LIVES IN THIS REPO
@@ -144,8 +146,22 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
 )
+from omnimarket.nodes.node_own_computer_connect_effect.handlers import (
+    handler_own_computer_state as own_state,
+)
+from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+    HandlerOwnComputerCli,
+)
 
 __all__ = ["cloud_group"]
+
+_OWN_COMPUTER = HandlerOwnComputerCli()
+_ONEX_HOME = click.option(
+    "--onex-home",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Override the ~/.onex root.",
+)
 
 
 def _public_task_classes() -> frozenset[str]:
@@ -382,12 +398,7 @@ def cloud_group() -> None:  # stub-ok
         "gateway, because both commands now write one block."
     ),
 )
-@click.option(
-    "--onex-home",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Override the ~/.onex root (test use).",
-)
+@_ONEX_HOME
 def cloud_login(
     base_url: str | None,
     api_key_stdin: bool,
@@ -457,18 +468,15 @@ def cloud_login(
 
 
 @cloud_group.command("status")
-@click.option(
-    "--onex-home",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Override the ~/.onex root.",
-)
+@_ONEX_HOME
 def cloud_status(onex_home: Path | None) -> None:
     """Print which key is configured, without printing the key.
 
     This is the command a customer pastes into a support thread, so it prints
-    identity and endpoints only.
+    identity and endpoints only. It also says whether this computer is connected
+    to answer cloud tasks (onex cloud connect).
     """
+    _OWN_COMPUTER.show_state(_onex_root(onex_home))
     try:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
@@ -483,13 +491,11 @@ def cloud_status(onex_home: Path | None) -> None:
     click.echo("api_key:          stored by reference (not shown)")
 
 
+_OWN_COMPUTER.add_to(cloud_group)
+
+
 @cloud_group.command("logout")
-@click.option(
-    "--onex-home",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Override the ~/.onex root.",
-)
+@_ONEX_HOME
 def cloud_logout(onex_home: Path | None) -> None:
     """Remove the stored API key and the config block that references it."""
     try:
@@ -556,12 +562,7 @@ def cloud_logout(onex_home: Path | None) -> None:
         "option that takes the key as a value."
     ),
 )
-@click.option(
-    "--onex-home",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Override the ~/.onex root.",
-)
+@_ONEX_HOME
 @click.option(
     "--timeout",
     type=click.IntRange(min=1),
@@ -712,10 +713,13 @@ def cloud_delegate(
         receipt=receipt,
     )
     record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
+    plain = own_state.told_plainly(
+        receipt
+    )  # OMN-28703: no code of a person's own computer
 
     failure = None
     if status.status != "completed":
-        failure = CLOUD_FAILURE_CAUSE.of_receipt(receipt, resolved_base_url)
+        failure = CLOUD_FAILURE_CAUSE.of_receipt(receipt, resolved_base_url, plain)
 
     if as_json:
         environment, _ = environment_in_use(onex_home)
@@ -733,10 +737,11 @@ def cloud_delegate(
                     "run_dir": str(written["receipt"].parent),
                     "environment": environment.name if environment else None,
                     "dashboard": environment.dashboard if environment else None,
-                    "remediation": receipt.terminal_remediation,
+                    "remediation": plain.terminal_remediation,
                     "failure_code": receipt.terminal_failure_code,
                     # a run with no code is named only by its reason (run 40bb81de)
-                    "failure_reason": receipt.terminal_failure_reason,
+                    "failure_reason": plain.terminal_failure_reason,
+                    "own_computer_away": plain.own_machine_away,
                     # what onex makes of the two, for the TUI and Claude Code (AC7)
                     "failure_cause": None if failure is None else failure.cause.value,
                 }
@@ -755,14 +760,17 @@ def cloud_delegate(
 
     # OMN-18295: which declared quality rules were applied and what each one
     # decided, on a completed run as well as a failed one.
-    for line in _rule_evaluation_lines(receipt):
+    for line in _rule_evaluation_lines(plain):
         click.echo(line, err=True)
+    if plain.own_machine_away is not None:
+        click.echo(plain.own_machine_away, err=True)
 
     if failure is not None:
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        found = _failure_attribution_lines(receipt)
+        # A task that needed the person's own computer is told in one sentence, below.
+        found = _failure_attribution_lines(receipt) if plain is receipt else ()
         known = {o for p in click.get_current_context().command.params for o in p.opts}
         for line in CLOUD_FAILURE_CAUSE.without_options(found, known):
             click.echo(line, err=True)
@@ -799,12 +807,7 @@ def cloud_delegate(
     envvar="ONEX_API_KEY_FILE",
     help="Path to a 0600 file holding the onxk_ key, for CI and non-interactive use.",
 )
-@click.option(
-    "--onex-home",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Override the ~/.onex root.",
-)
+@_ONEX_HOME
 @click.option(
     "--runner-identity",
     "runner_identity",
@@ -876,3 +879,4 @@ def cloud_receipt(
     click.echo(f" receipt: {written['receipt']}", err=True)
     record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     _echo_model(receipt)
+    _OWN_COMPUTER.say_own_computer(receipt)

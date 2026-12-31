@@ -31,7 +31,9 @@ own functions, so no test uses a value that is never sent. What can go wrong:
 19. a cause that only a newer onex knows stops the TUI or the hook, or is guessed from the
     code beside it, so that the hook runs the task on this computer;
 20. a team whose own server has no public address is told to add a provider key, or a
-    team without a key is told about a server; or the hook does not run the task here.
+    team without a key is told about a server; or the hook does not run the task here;
+21. a task for the person's own connected computer (OMN-28703) loses its one sentence, or
+    onex says beside it that it does not know why, or shows the runtime's code.
 """
 
 from __future__ import annotations
@@ -65,6 +67,7 @@ from omnimarket.handlers.routing.customer_key_terminus import (
     EnumDelegationSurface,
     ModelCustomerKeyRefusal,
 )
+from omnimarket.models import model_own_machine as own_machine
 from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
     CUSTOMER_MODEL_LIST,
 )
@@ -564,7 +567,9 @@ def test_cloud_failure_cause_json_gets_one_field_and_loses_none(
         "remediation",
         "failure_code",
         "failure_reason",
+        "own_computer_away",
     }
+    assert document["own_computer_away"] is None
     assert document["failure_code"] == receipt.terminal_failure_code
     assert document["failure_reason"] == receipt.terminal_failure_reason
 
@@ -651,6 +656,39 @@ def test_cloud_failure_cause_your_own_server_on_a_gateway_of_your_own(
     result = _failed(tmp_path, failed_receipt(sent, "SYNTHETIC_DRAFT"), *typed)
     assert _last(result) == f"Error: {expected(OWN_SERVER, '', RUN)}"
     assert "own.example.test" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("code", "sentence"),
+    [
+        (
+            own_machine.ERROR_OFFLINE,
+            "Your connected computer was away, so its model did not answer this task.",
+        ),
+        (
+            own_machine.ERROR_SILENT_PAST_LIMIT,
+            "Your connected computer did not answer this task in time.",
+        ),
+        (
+            own_machine.ERROR_FAILED,
+            "Your connected computer gave no usable answer to this task.",
+        ),
+        (
+            own_machine.ERROR_TENANT,
+            "The cloud did not accept your connected computer for this task. "
+            "Connect it again.",
+        ),
+    ],
+)
+def test_cloud_failure_cause_your_own_computer_keeps_its_one_sentence(
+    code: str, sentence: str, tmp_path: Path
+) -> None:
+    """21: that sentence and the run, once, and neither a second cause nor the code."""
+    result = _failed(tmp_path, failed_receipt({"failure_reason": code}))
+    assert _last(result) == f"Error: {sentence} (run {RUN})"
+    assert " ".join(result.output.split()).count(sentence) == 1
+    assert "does not know why" not in result.output
+    assert "own-machine" not in result.output
 
 
 @pytest.mark.parametrize("ending", ON_YOUR_GATEWAY)

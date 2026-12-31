@@ -132,11 +132,18 @@ class HandlerCloudFailureCause:
         )
 
     def of_receipt(
-        self, receipt: ModelCloudDelegationReceipt, gateway: str
+        self,
+        receipt: ModelCloudDelegationReceipt,
+        gateway: str,
+        shown: ModelCloudDelegationReceipt,
     ) -> ModelCloudFailureCause:
-        """The same for the receipt that ``onex cloud delegate`` just got and printed."""
+        """The same for the receipt that ``onex cloud delegate`` just got and printed.
+
+        ``shown`` is that receipt in the words for a person. Where it has another
+        remediation, the task needed the person's own connected computer (OMN-28703), and
+        that sentence is the line."""
         ours = _named_by_gateway(gateway)
-        return self.handle(
+        found = self.handle(
             ModelCloudFailureCauseRequest(
                 where=_where(ours) if ours else say("cloud_where_own"),
                 run=str(receipt.workflow_id),
@@ -147,6 +154,11 @@ class HandlerCloudFailureCause:
                 own_gateway=not ours,
             )
         )
+        if shown.terminal_remediation == receipt.terminal_remediation:
+            return found
+        run = say("cloud_failed_run", run=str(receipt.workflow_id)[:8])
+        line = f"{shown.terminal_remediation} {run}"
+        return found.model_copy(update={"line": line})
 
     def of_document(
         self, document: Mapping[str, object], where: str

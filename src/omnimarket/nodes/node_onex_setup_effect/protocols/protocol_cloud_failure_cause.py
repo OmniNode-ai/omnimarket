@@ -25,7 +25,10 @@ class ProtocolCloudFailureCause(Protocol):
     ) -> ModelCloudFailureCause: ...
 
     def of_receipt(
-        self, receipt: ModelCloudDelegationReceipt, gateway: str
+        self,
+        receipt: ModelCloudDelegationReceipt,
+        gateway: str,
+        shown: ModelCloudDelegationReceipt,
     ) -> ModelCloudFailureCause: ...
 
     def of_document(

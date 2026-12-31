@@ -1087,6 +1087,20 @@ class HandlerInferenceIntent:
     handle/handle_async, never __call__).
     """
 
+    #: The longest call in seconds, when the caller states it. None reads the overlay. A person's
+    #: own computer has no overlay and no settings store, so its caller states it (OMN-28703).
+    stated_ceiling_s: float | None = None
+
+    def _ceiling_seconds(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _ceiling_seconds_for(intent)
+        return self.stated_ceiling_s
+
+    def _effective_timeout(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _resolve_effective_timeout(intent)
+        return max(1.0, min(self.stated_ceiling_s, float(intent.timeout_seconds)))
+
     async def handle_async(
         self, intent: ModelInferenceIntent
     ) -> ModelInferenceResponseData:
@@ -1319,7 +1333,7 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        limit = self._effective_timeout(intent)
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1332,7 +1346,7 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if self._effective_timeout(retry) > remaining:
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1449,8 +1463,8 @@ class HandlerInferenceIntent:
         # user's own computer sends it. One task is one conversation.
         headers.update(client_headers(base_url, str(intent.correlation_id)))
 
-        ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        ceiling_seconds = self._ceiling_seconds(intent)
+        timeout = self._effective_timeout(intent)
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
