@@ -34,6 +34,7 @@ sync ones and the ones of the cloud. "Guard" was right before and must stay righ
  23 the second event names no accepted call         it counts as free
  24 an unpriced call, then a harness run            its saving stays in the delegation record
  25 a run dearer than the comparison                it books a saving
+ 26 an earlier 0 has a price, then a house tier     the run record forgets it, the savings record not
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_backend_by_endpoint,
     resolve_byok_backend_by_id,
 )
+from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -88,6 +90,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
+    ModelTaskDelegatedEvent,
+    _canonical_result_to_task_delegated_payload,
+    _measure_actual_cost,
 )
 from omnimarket.nodes.node_projection_savings.handlers.handler_projection_savings import (
     HandlerProjectionSavings,
@@ -217,6 +222,8 @@ class Run:
     second_knows: bool = True
     charged: bool = False
     change: Callable[[dict[str, Any]], None] = lambda _event: None
+    #: What the run record names as the source of the cost, when a case is about it.
+    source: str | None = None
 
 
 def _no_tier(event: dict[str, Any]) -> None:
@@ -237,6 +244,11 @@ def _no_accepted_call(event: dict[str, Any]) -> None:
         for entry in event["escalation_history"]
         if entry["acceptance_decision"] != "accept"
     ]
+
+
+def _no_backend(event: dict[str, Any]) -> None:
+    """The routing decision of the run names no backend, or an older sender left it out."""
+    event["backend_id"] = None
 
 
 def _says_zero(event: dict[str, Any]) -> None:
@@ -302,7 +314,54 @@ RUNS = {
     "22 two paid calls on a key in a free tier": Run(
         (replace(LISTED, tier=_FREE_TIER),) * 2, 2 * _listed_cost(), second_knows=False
     ),
+    "22 a key in a free tier, the event names no backend": Run(
+        (replace(BEAM, tier=_FREE_TIER),), None, change=_no_backend
+    ),
+    "22 a priced key in a free tier, the event names no backend": Run(
+        (replace(LISTED, tier=_FREE_TIER),), _listed_cost(), change=_no_backend
+    ),
+    "22 a free model in a free tier, the event names no backend": Run(
+        (replace(FREE, tier=_FREE_TIER),),
+        0.0,
+        change=_no_backend,
+        source="free_local",
+    ),
+    "22 a key in a free tier, no record names a backend": Run(
+        (replace(BEAM, tier=_FREE_TIER, backend=None),), None
+    ),
+    "22 a priced key in a free tier, no record names a backend": Run(
+        (replace(LISTED, tier=_FREE_TIER, backend=None),), _listed_cost()
+    ),
+    "22 a free model in a free tier, no record names a backend": Run(
+        (replace(FREE, tier=_FREE_TIER, backend=None),), 0.0, source="free_local"
+    ),
+    "22 an earlier key in a free tier without a backend, then a free model": Run(
+        (replace(BEAM, tier=_FREE_TIER, backend=None), FREE), None
+    ),
+    "22 an earlier priced key in a free tier without a backend, then the house": Run(
+        (replace(LISTED, tier=_FREE_TIER, backend=None), HOUSE),
+        _listed_cost(),
+        second_knows=False,
+    ),
+    "22 a free tier of the house at the address of a key provider": Run(
+        (replace(UNPRICED, tier=_FREE_TIER, backend="a-house-backend"),),
+        0.0,
+        source="free_local",
+    ),
     "24 an unpriced call, then a harness run": Run((UNPRICED, HARNESS), None),
+    "26 a zero with a price, then the house's own tier": Run(
+        (replace(LISTED, says_zero=True), HOUSE), _listed_cost(), second_knows=False
+    ),
+    "26 a zero in a paid tier, then the house's own tier": Run(
+        (replace(PAID_HOUSE, says_zero=True), HOUSE),
+        _paid_house_cost(),
+        second_knows=False,
+    ),
+    "26 a zero with a price, then a paid tier of the house": Run(
+        (replace(LISTED, says_zero=True), PAID_HOUSE),
+        _listed_cost() + _paid_house_cost(),
+        second_knows=False,
+    ),
 }
 
 
@@ -330,6 +389,7 @@ def _entry(call: Call, *, accepted: bool) -> dict[str, Any]:
         tier_name=call.tier,
         model_used=call.model,
         backend_ref=call.backend,
+        host=endpoint_host(call.endpoint),  # as _with_provider_facts stamps it
         quality_score=1.0 if accepted else 0.0,
         prompt_tokens=prompt,
         completion_tokens=completion,
@@ -511,7 +571,7 @@ def _comparison(calls: int) -> float:
 def test_the_two_records_say_what_the_run_cost(
     run: Run, order: tuple[str, ...], write: Callable[..., Records]
 ) -> None:
-    """Cases 1 to 11, 14 to 16, 18 to 22, and 24."""
+    """Cases 1 to 11, 14 to 16, 18 to 22, 24, and 26."""
     first = _first_event(run)
     events = {FIRST: first, SECOND: _second_event(first)}
     records = write([(topic, events[topic]) for topic in order])
@@ -528,11 +588,33 @@ def test_the_two_records_say_what_the_run_cost(
     saving = _comparison(sum(call.answered for call in run.calls)) - cost
     assert saving > 0
     assert float(row["cost_usd"]) == pytest.approx(cost, abs=1e-9)
+    if run.source is not None and FIRST in order:
+        assert row["cost_measurement_source"] == run.source
     (saved,) = records.savings
     assert float(saved["local_cost_usd"]) == pytest.approx(cost, abs=1e-6)
     assert records.saving == pytest.approx(saving, abs=2e-6)
     assert float(row["cost_savings_usd"]) == pytest.approx(
         saving if SECOND in order else 0, abs=2e-6
+    )
+
+
+@pytest.mark.parametrize("name", [name for name in RUNS if name.startswith("26 ")])
+def test_an_event_with_a_comparison_price_counts_the_earlier_calls(name: str) -> None:
+    """The conversion of the first event drops the comparison price, so no writer above
+    comes here. An event that carries it does."""
+    run = RUNS[name]
+    calls = len(run.calls)
+    compared = build_premium_counterfactual(
+        prompt_tokens=TOKENS[0] * calls, completion_tokens=TOKENS[1] * calls
+    )
+    assert compared is not None
+    payload = _canonical_result_to_task_delegated_payload(_first_event(run))
+    payload["premium_counterfactual"] = compared.model_dump(mode="json")
+    cost = _measure_actual_cost(ModelTaskDelegatedEvent.model_validate(payload))
+    assert run.cost is not None
+    assert cost.cost_usd == pytest.approx(run.cost, abs=1e-9)
+    assert cost.cost_savings_usd == pytest.approx(
+        _comparison(calls) - run.cost, abs=2e-6
     )
 
 

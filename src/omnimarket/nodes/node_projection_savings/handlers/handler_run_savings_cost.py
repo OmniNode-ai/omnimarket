@@ -13,15 +13,19 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Final, Protocol
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.handlers.model_catalog import models_dev_price_with_read_time
 from omnimarket.handlers.routing.byok_provider_backends import (
+    ModelByokProviderBackend,
     byok_model_price_with_source,
+    load_byok_plan_catalog,
     resolve_byok_backend_by_endpoint,
     resolve_byok_backend_by_id,
 )
+from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendKind,
 )
@@ -77,6 +81,7 @@ class ModelRunCall(BaseModel):
     tier: str = ""
     backend_id: str = ""
     endpoint_url: str = ""
+    host: str = ""
     model: str = ""
     tokens: tuple[int, int] | None = None
 
@@ -93,12 +98,18 @@ class ModelRunSavingsCost(BaseModel):
     """The cost of the run, ``None`` when it is unknown, and how it is known.
 
     ``source`` is empty when every amount is the one that the event stated.
+    ``earlier_unstated_usd`` is what the price list knows for the calls before the last
+    one and the first event did not state. ``last_on_unnamed_key`` is True when the last
+    call names no backend, its tier is declared free, and its address is one of a provider
+    that bills a key.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     cost_usd: Decimal | None
     source: str = ""
+    earlier_unstated_usd: Decimal = Decimal(0)
+    last_on_unnamed_key: bool = False
 
 
 class HandlerRunSavingsCost:
@@ -131,10 +142,22 @@ class HandlerRunSavingsCost:
             tier=tier,
             backend_id=route if route == OWN_MACHINE_ROUTE else backend_id or "",
             endpoint_url=endpoint_url or "",
+            host=endpoint_host(endpoint_url or "") or "",
             model=model,
             tokens=tokens,
         )
-        return _sum((*earlier, last), price_of_call or _price_of_call)
+        price = price_of_call or _price_of_call
+        run = _sum((*earlier, last), price)
+        known = _sum(earlier, price).cost_usd
+        if run.cost_usd is None or known is None:
+            return run
+        stated_before = sum((call.stated_usd for call in earlier), Decimal(0))
+        return run.model_copy(
+            update={
+                "earlier_unstated_usd": (known - stated_before).quantize(_PLACES),
+                "last_on_unnamed_key": bool(_providers_of_unnamed_key(last)),
+            }
+        )
 
     def of_second_event(
         self,
@@ -159,6 +182,7 @@ class HandlerRunSavingsCost:
             measured=measured,
             tier=deciding.tier if deciding else "",
             backend_id=deciding.backend_id if deciding else "",
+            host=(deciding.host if deciding else None) or "",
             model=(deciding.model_id if deciding else "") or event.model_name or "",
             tokens=(event.metrics.input_tokens, event.metrics.output_tokens),
         )
@@ -288,6 +312,7 @@ def _earlier_calls(history: Iterable[object]) -> tuple[ModelRunCall, ...]:
                 backend_id=str(
                     entry.get("backend_ref") or entry.get("backend_id") or ""
                 ),
+                host=str(entry.get("host") or ""),
                 model=str(entry.get("model_used") or entry.get("model_id") or ""),
                 tokens=(
                     (
@@ -325,6 +350,19 @@ def _cost_of(
     ):
         # The provider bills the customer's key, whatever the tier is declared to cost.
         return _price_list_cost(call, price_of_call), METERED
+    if providers := _providers_of_unnamed_key(call):
+        # A free tier does not say that the provider is free.
+        costs = {
+            _price_list_cost(
+                call.model_copy(
+                    update={"backend_id": "", "endpoint_url": provider.endpoint_url}
+                ),
+                price_of_call,
+            )
+            for provider in providers
+        }
+        cost = costs.pop() if len(costs) == 1 else None
+        return cost, FREE_LOCAL if cost == 0 else METERED
     prompt, completion = call.tokens or (0, 0)
     house = recompute_actual_cost_and_savings(
         tier_name=call.tier,
@@ -336,6 +374,44 @@ def _cost_of(
     if source == UNPRICED or (source == METERED and not prompt + completion):
         return None, source
     return Decimal(str(house.cash_cost_usd)), source
+
+
+def _providers_of_unnamed_key(
+    call: ModelRunCall,
+) -> tuple[ModelByokProviderBackend, ...]:
+    """Who can have billed a call that names no backend, in a tier that is declared free.
+
+    An attempt has no address, only the host. More than one provider can stand there.
+    """
+    if not call.tier or _names_a_backend(call.backend_id):
+        return ()
+    tier = recompute_actual_cost_and_savings(
+        tier_name=call.tier,
+        prompt_tokens=0,
+        completion_tokens=0,
+        premium_counterfactual=None,
+    )
+    if tier.cost_measurement_source != FREE_LOCAL:
+        return ()
+    exact = resolve_byok_backend_by_endpoint(call.endpoint_url)
+    if exact is not None:
+        return (exact,)
+    return tuple(
+        row
+        for row in load_byok_plan_catalog().values()
+        if call.host
+        and row.customer_routable
+        and endpoint_host(row.endpoint_url) == call.host
+    )
+
+
+def _names_a_backend(backend_id: str) -> bool:
+    """An older sender writes the id of the routing decision, a UUID, instead."""
+    try:
+        UUID(backend_id)
+    except ValueError:
+        return bool(backend_id)
+    return False
 
 
 def _price_list_cost(call: ModelRunCall, price_of_call: PriceOfCall) -> Decimal | None:

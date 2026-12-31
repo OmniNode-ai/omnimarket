@@ -412,6 +412,9 @@ async def test_real_postgres_harness_saving_keeps_counterfactual(
         ("4 a really free model", True),
         ("19 a paid answer without a status, then a free one", True),
         ("20 an unpriced answer without a status, then a free one", False),
+        ("22 a key in a free tier, no record names a backend", False),
+        ("22 a priced key in a free tier, no record names a backend", True),
+        ("26 a zero with a price, then the house's own tier", True),
     ],
 )
 async def test_real_postgres_a_run_of_unknown_cost_books_no_saving(

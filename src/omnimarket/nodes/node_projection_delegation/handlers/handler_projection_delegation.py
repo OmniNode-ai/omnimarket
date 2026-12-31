@@ -2064,6 +2064,8 @@ def _measure_actual_cost(
             cost_measurement_source=event.cost_measurement_source,
         )
 
+    # What an earlier call cost although it stated 0. The savings record counts it too.
+    unstated_usd = 0.0
     if event.quality_gate_passed and not _is_harness_tier(event.cost_tier_name):
         # OMN-26688 AC17: every answered call is asked, not only the last one. The
         # customer's own machine costs nothing at a provider.
@@ -2083,10 +2085,12 @@ def _measure_actual_cost(
             return ModelActualCostProjection(
                 cost_tier_name=event.cost_tier_name, cost_measurement_source=run.source
             )
+        unstated_usd = float(run.earlier_unstated_usd)
         source = run.source or ("metered" if run.cost_usd > 0 else "")
         if source and (
             event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
             or resolve_byok_backend_by_id(event.backend_id) is not None
+            or run.last_on_unnamed_key
         ):
             return ModelActualCostProjection(
                 cost_usd=float(run.cost_usd),
@@ -2200,7 +2204,7 @@ def _measure_actual_cost(
         # No auditable counterfactual baseline on the failure path, so there is no
         # honest saving to report — never quote ``counterfactual - 0``.
         return ModelActualCostProjection(
-            cost_usd=total_cost_usd,
+            cost_usd=total_cost_usd + unstated_usd,
             cost_savings_usd=0.0,
             headroom_consumed_usd=measurement.headroom_consumed_usd,
             cost_tier_type=measurement.cost_tier_type,
@@ -2215,6 +2219,7 @@ def _measure_actual_cost(
     # the real total cost (and honest saving = counterfactual - total), instead of
     # zeroing to the free final tier.
     prior_attempt_cost_usd = _sum_escalation_attempt_costs(event.escalation_history)
+    prior_attempt_cost_usd += unstated_usd
     total_cost_usd = measurement.cash_cost_usd + prior_attempt_cost_usd
     total_savings_usd = measurement.cost_savings_usd - prior_attempt_cost_usd
     return ModelActualCostProjection(
