@@ -833,3 +833,118 @@ def test_a_waker_restarted_during_a_stop_answers_once_with_a_second_turn() -> No
     h.run()
     assert len(h.answers) == 1
     assert len(h.turn.prompts) == 2
+
+
+@pytest.mark.parametrize("refusal", _STOPS)
+def test_an_alarm_refused_during_a_stop_is_sent_once_after_the_start(
+    refusal: EnumAgentMessageRefusal,
+) -> None:
+    """A waker that reports itself stopped exits and stays down, so it must not do that with the alarm unsent."""
+    h, node = _stopped_during_a_turn(refusal, max_consecutive_failures=1)
+    h.turn = FakeTurn(fail=1)
+    during = [h.run() for _ in range(3)]
+    assert [(r.stopped, r.alarm_sent) for r in during] == [(False, False)] * 3
+    assert {r.retry_after_seconds for r in during} == {h.config.retry_delay_seconds}
+
+    node.refusal = None
+    after = h.run()
+    assert (after.stopped, after.alarm_sent) == (True, True)
+    [alarm] = h.answers
+    assert alarm.kind is EnumAgentMessageKind.NOTICE
+    assert "after 1 consecutive failures, last cause turn_failed" in alarm.text
+    # It answered nothing in between: the failures had ended it.
+    assert len(h.turn.prompts) == 1
+
+
+def test_an_answer_and_an_alarm_the_broker_refuses_are_failures_and_not_repeated() -> (
+    None
+):
+    """Only a stop is waited out: what the broker refused may be queued already, and a second send doubles it."""
+    refused: list[EnumAgentMessageKind] = []
+
+    class Refusing(StopsDuringATurn):
+        def send(self, message: ModelAgentMessage) -> None:
+            refused.append(message.kind)
+            super().send(message)
+
+    h, node = Harness(_config(max_consecutive_failures=1), FakeTurn()), Refusing()
+    h.node = node
+    node.topic.append(_message(1))
+    node.refusal = EnumAgentMessageRefusal.BROKER_REFUSED
+    first, second = h.run(), h.run()
+    assert [f.cause for f in first.failed] == ["send_broker_refused"]
+    assert (first.stopped, second.stopped) == (True, True)
+    assert refused == [EnumAgentMessageKind.ANSWER, EnumAgentMessageKind.NOTICE]
+
+
+def test_the_running_waker_keeps_an_answer_and_pauses_during_a_stop_of_many_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The service loop over many refused reads: it does not end, it pauses before each, and it keeps the answer."""
+    refused_reads = 12
+
+    class LongStop(StopsDuringATurn):
+        def read(self, query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
+            if self.refusal is not None:
+                if self.reads > refused_reads:
+                    self.refusal = None
+                else:
+                    self.reads += 1
+                    raise AgentMessageRefusalError(self.refusal, "stopped")
+            return super().read(query)
+
+    node = LongStop()
+    node.topic.append(_message(1))
+
+    class StopComes(FakeTurn):
+        def run(self, prompt: str) -> str:
+            node.refusal = EnumAgentMessageRefusal.MESSAGING_STOPPED
+            return super().run(prompt)
+
+    turn = StopComes()
+    open_bus = positional_opener(open_lab_run_bus)
+
+    @contextlib.asynccontextmanager
+    async def in_memory(**_: object) -> AsyncIterator[ProtocolUngroupedLabRunBus]:
+        async with open_bus("inmemory", None, None, None) as bus:
+            yield require_ungrouped(bus)
+
+    pauses: list[float] = []
+    sleep = asyncio.sleep
+
+    async def recorded(delay: float, *args: object) -> None:
+        pauses.append(delay)
+        await sleep(0)
+
+    config = _config(state_file=str(tmp_path / "state.json"), retry_delay_seconds=0.01)
+    runtime_agent_wake.write_state(
+        tmp_path / "state.json",
+        ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW),
+    )
+    monkeypatch.setattr(runtime_agent_wake, "open_lab_run_bus", in_memory)
+    monkeypatch.setattr(
+        runtime_agent_wake, "bus_runtime", lambda _settings: make_runtime(node)
+    )
+    monkeypatch.setattr(runtime_agent_wake, "AgentTurnSocket", lambda *_, **__: turn)
+    monkeypatch.setattr(runtime_agent_wake.asyncio, "sleep", recorded)
+
+    async def scenario() -> None:
+        serving = asyncio.create_task(
+            runtime_agent_wake.serve(
+                config, handler=HandlerAgentWake(), workspace_root=None
+            )
+        )
+        async with asyncio.timeout(30):
+            while not (node.sends or serving.done()):
+                await sleep(0.01)
+        assert not serving.done()
+        serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+
+    asyncio.run(scenario())
+    assert len(turn.prompts) == 1
+    assert [m.text for m in node.topic if m.sender == "hermes"] == [
+        "@claude-code:main four"
+    ]
+    assert [p for p in pauses if p] == [0.01 * 2**i for i in range(refused_reads)]

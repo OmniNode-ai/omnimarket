@@ -41,7 +41,7 @@ requirements:
       - id: AC12
         statement: "AC12: a relay pass during a stop saves no new read position, and after the start every waiting message is carried once, by both relays, within their existing limits: the agent hub relay reads the newest 200 topic messages, the Concord relay carries 30 an hour each way and refuses a topic message over that. A relay first started during a stop saves where it starts, which passes over no waiting message -- falsifier: a message inside those limits is missing or doubled after a stop"
       - id: AC14
-        statement: "AC14: a stop, or a store that cannot be read, while an agent is working on an answer is a wait for the waker: the message is not marked done, no failure is counted, and after the start the message is answered once. The answer is held in memory only, so a waker restarted during the stop runs that turn a second time and still sends one answer -- falsifier: the message is marked done, a failure is counted, or the answer is missing or doubled after the start"
+        statement: "AC14: a stop, or a store that cannot be read, while an agent is working on an answer is a wait for the waker: the message is not marked done, no failure is counted, and after the start the message is answered once. The answer is held in memory only, so a waker restarted during the stop runs that turn a second time and still sends one answer. Failures of its own still end the waker, and an alarm that the stop refused is sent after the start -- falsifier: the message is marked done, a failure is counted, the answer is missing or doubled after the start, or the waker ends with its alarm refused by the stop"
 evidence_requirements:
   - kind: tests
     description: The relay cases pass at the pushed head.

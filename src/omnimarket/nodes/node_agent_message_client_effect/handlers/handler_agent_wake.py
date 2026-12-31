@@ -13,7 +13,8 @@ A message whose sender did not verify starts no turn, whatever ``accept_legacy``
 The answer goes to the sender, in the sender's thread; only the alarm goes to ``reply_to``.
 While agent messages are stopped, or nothing says they are not, a send is refused before anything is queued. That is no
 failure: the message waits and its answer is held in memory, so the start sends it with no second turn. A waker
-restarted in between has lost the answer and runs the turn again.
+restarted in between has lost the answer and runs the turn again. An alarm waits too: the waker answers nothing
+more, and it ends only after the start took the alarm.
 """
 
 from __future__ import annotations
@@ -138,6 +139,8 @@ class HandlerAgentWake:
     def __init__(self) -> None:
         #: Message id to an answer that a stop kept back. Never written down: the state holds no text.
         self._unsent: dict[str, str] = {}
+        #: The thread of an alarm that a stop kept back.
+        self._alarm_thread: str | None = None
 
     def handle(
         self,
@@ -151,7 +154,16 @@ class HandlerAgentWake:
         config, state = request.config, request.state
         _check_settings(config)
         if state.stopped_reason:
-            return ModelAgentWakeReport(stopped=True, state=state)
+            alarm_sent = self._alarm_thread is not None and self._alarm(
+                config, state, runtime, self._alarm_thread
+            )
+            waits = self._alarm_thread is not None
+            return ModelAgentWakeReport(
+                stopped=not waits,
+                alarm_sent=alarm_sent,
+                retry_after_seconds=config.retry_delay_seconds if waits else None,
+                state=state,
+            )
         if state.started_at is None:
             now = clock()
             state = state.model_copy(update={"started_at": now, "since": now})
@@ -351,8 +363,10 @@ class HandlerAgentWake:
             if state.consecutive_failures >= config.max_consecutive_failures:
                 state = state.model_copy(update={"stopped_reason": cause})
                 checkpoint(state)
-                stopped = True
                 alarm_sent = self._alarm(config, state, runtime, message.thread)
+                stopped = self._alarm_thread is None
+                if not stopped:
+                    retry_after = config.retry_delay_seconds
             else:
                 retry_after = config.retry_delay_seconds
             rest = pending[index + 1 if final else index :]
@@ -414,8 +428,11 @@ class HandlerAgentWake:
                     sender=config.agent_name,
                 )
             )
-        except AgentMessageRefusalError:
+        except AgentMessageRefusalError as exc:
+            waits = f"send_{exc.code.value}" in _NOTHING_QUEUED
+            self._alarm_thread = failing_thread if waits else None
             return False
+        self._alarm_thread = None
         return True
 
 

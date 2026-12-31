@@ -180,7 +180,8 @@ limits it always has. The Agent Hub relay takes the newest 200 topic messages of
 wait the older ones are not carried. The Concord relay carries 30 messages an hour each way
 (`max_messages_per_hour`): a Concord message over that waits, a topic message over it is refused
 `rate_limited` and not posted later. The waker (below) holds an answer that is ready while
-messages are stopped and sends it after the start; a waker restarted in between runs that turn again.
+messages are stopped and sends it after the start; a waker restarted in between runs that turn again. A
+waker that failures end during a stop answers nothing more and ends after the start, when its alarm is sent.
 
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
