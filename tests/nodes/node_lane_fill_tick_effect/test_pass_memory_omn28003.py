@@ -145,18 +145,19 @@ def _cgroup(root: Path, *, limit: str, used_mib: int, file_mib: int = 0) -> Path
 def test_runners_that_fit_counts_the_memory_left_without_the_file_cache(
     tmp_path: Path,
 ) -> None:
-    def fit(name: str, **kept: Any) -> int | None:
+    def fit(name: str, **kept: Any) -> int:
         return runners_that_fit(
             ModelPassMemorySettings(
                 runner_mib=260,
                 reserve_mib=768,
+                max_runners=15,
                 cgroup_dir=str(_cgroup(tmp_path / name, **kept)),
             )
         )
 
     assert fit("pod", limit=str(4096 * MIB), used_mib=900, file_mib=600) == 11
     assert fit("full", limit=str(4096 * MIB), used_mib=4000) == 0
-    assert fit("unbounded", limit="max", used_mib=900) is None
+    assert fit("unbounded", limit="max", used_mib=900) == 15
 
 
 def test_a_pass_places_no_more_runners_than_its_memory_holds(
@@ -167,8 +168,8 @@ def test_a_pass_places_no_more_runners_than_its_memory_holds(
     monkeypatch.setattr(
         runtime_fill_tick,
         "pass_memory_settings",
-        lambda: ModelPassMemorySettings(
-            runner_mib=260, reserve_mib=768, cgroup_dir=str(cgroup)
+        lambda _store: ModelPassMemorySettings(
+            runner_mib=260, reserve_mib=768, max_runners=15, cgroup_dir=str(cgroup)
         ),
     )
     assert _run(lab) == 0
