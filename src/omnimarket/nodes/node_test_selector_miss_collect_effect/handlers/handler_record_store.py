@@ -23,6 +23,9 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record import (
     ModelPublishedAttributionRecord,
 )
+from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve import (
+    ModelRecordKept,
+)
 from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_miss_collect import (
     ModelCollectServeOverlay,
 )
@@ -39,9 +42,9 @@ class HandlerFileRecordStore:
     def __init__(self, container: ModelONEXContainer) -> None:
         self._serve = container.get_service(ModelCollectServeOverlay)
 
-    def handle(self, request: ModelPublishedAttributionRecord) -> bool:
-        """Keep the night's row: True only for the call that created it."""
-        return self.upsert_pending(request)
+    def handle(self, request: ModelPublishedAttributionRecord) -> ModelRecordKept:
+        """Keep the night's row."""
+        return ModelRecordKept(created=self.upsert_pending(request))
 
     @contextmanager
     def _locked(self) -> Iterator[dict[str, Any]]:

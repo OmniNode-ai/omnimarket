@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -74,3 +74,19 @@ class ModelCollectServeEvidence(BaseModel):
     exit_code: int
     statuses: tuple[str, ...] = ()
     correlation_ids: tuple[str, ...] = ()
+
+
+class ModelRecordKept(BaseModel):
+    """Whether this call created the night's row."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    created: bool
+
+
+class ModelCheckRunHeld(BaseModel):
+    """Whether the check run was written by this call or was already there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: Literal["created", "exists"]

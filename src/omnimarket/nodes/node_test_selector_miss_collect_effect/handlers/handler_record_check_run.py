@@ -34,6 +34,7 @@ from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attrib
     ModelRecordCheckRun,
 )
 from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve import (
+    ModelCheckRunHeld,
     ModelEnsureCheckRun,
     ModelRecordWriteRoute,
 )
@@ -59,9 +60,9 @@ class HandlerRecordCheckRun:
     def ensure_check_run(
         self, repo: str, check_run: ModelRecordCheckRun
     ) -> Literal["created", "exists"]:
-        return self.handle(ModelEnsureCheckRun(repo=repo, check_run=check_run))
+        return self.handle(ModelEnsureCheckRun(repo=repo, check_run=check_run)).outcome
 
-    def handle(self, request: ModelEnsureCheckRun) -> Literal["created", "exists"]:
+    def handle(self, request: ModelEnsureCheckRun) -> ModelCheckRunHeld:
         repo, check_run = request.repo, request.check_run
         try:
             found = self._reader.read(
@@ -77,7 +78,7 @@ class HandlerRecordCheckRun:
         if not isinstance(found, ModelCommitCheckRunsResult):
             raise GatewayWriteError("the check run read answered another result")
         if found.check_runs:
-            return "exists"
+            return ModelCheckRunHeld(outcome="exists")
         write = ModelRepoWriteRequest.model_validate(
             {
                 "correlation_id": uuid.uuid4(),
@@ -106,7 +107,7 @@ class HandlerRecordCheckRun:
             raise GatewayWriteError(
                 f"check_run_create answered {body.get('outcome') or body.get('status')}"
             )
-        return "created"
+        return ModelCheckRunHeld(outcome="created")
 
     async def _send(
         self, write: ModelRepoWriteRequest

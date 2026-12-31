@@ -59,13 +59,13 @@ cli_handlers:
       name: HandlerFileRecordStore
       module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_store
     input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record.ModelPublishedAttributionRecord
-    output_model: builtins.bool
+    output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelRecordKept
   - operation: ensure_record_check_run
     handler:
       name: HandlerRecordCheckRun
       module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_check_run
     input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelEnsureCheckRun
-    output_model: builtins.str
+    output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelCheckRunHeld
 
 handler:
   module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_collect_nightly
