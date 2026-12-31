@@ -1319,6 +1319,16 @@ type ModelsDevPriceLookup = Callable[
 ]
 
 
+@lru_cache  # it takes no argument, so it holds one answer
+def _registry_models() -> Any:
+    """The shipped model registry, read once: a menu asks for each of its models."""
+    from omnimarket.models.delegation.llm_cost_routing import (
+        ModelLlmModelRegistryLoader,
+    )
+
+    return ModelLlmModelRegistryLoader().load().models.values()
+
+
 def byok_model_price_with_source(
     backend_id: str | None,
     endpoint_url: str | None,
@@ -1344,11 +1354,7 @@ def byok_model_price_with_source(
     provider = byok_backend_provider(backend_id)
     if provider is None:
         return None
-    from omnimarket.models.delegation.llm_cost_routing import (
-        ModelLlmModelRegistryLoader,
-    )
-
-    for profile in ModelLlmModelRegistryLoader().load().models.values():
+    for profile in _registry_models():
         if profile.provider == provider and profile.model_name == model_name:
             return (
                 (profile.pricing_per_1m_input, profile.pricing_per_1m_output),
@@ -1361,7 +1367,7 @@ def byok_model_price_with_source(
     # priced from models.dev, read live (a copy older than its configured age is
     # read again and never prices a call); still None when it states none.
     result = models_dev_price(provider, model_name)
-    return None if result is None else (result[0], "models.dev", result[1])
+    return result and (result[0], "models.dev", result[1])
 
 
 def byok_model_price_per_1m(
@@ -1382,7 +1388,7 @@ def byok_model_price_per_1m(
     result = byok_model_price_with_source(
         backend_id, endpoint_url, model_name, models_dev_price=models_dev_price
     )
-    return None if result is None else result[0]
+    return result and result[0]
 
 
 def byok_limit_counter_key(

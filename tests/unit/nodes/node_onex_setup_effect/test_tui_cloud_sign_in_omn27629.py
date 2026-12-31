@@ -335,7 +335,7 @@ async def test_e15_a_rejected_key_says_so_in_plain_words_and_goes_local(
     _ready(tmp_path)
     err = (
         "Error: DEV did not accept your cloud key: run onex --dev cloud login "
-        "--api-key-stdin and paste a new one from your OmniNode dashboard.\n"
+        "--api-key-stdin and paste a new one from https://dev.app.omninode.ai/app/api-keys.\n"
     )
     runner = _Runner([], code=1, captured="", errors=err)
     app = _app(runner)

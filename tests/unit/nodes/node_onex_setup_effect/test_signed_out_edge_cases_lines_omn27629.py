@@ -261,8 +261,8 @@ def _server_refuses_the_long_lived(world: _World) -> None:
         sign_in_cli._refreshed(world.store, service, ended)
 
 
-def _others_can_read_it(world: _World) -> None:
-    os.chmod(world.store.credentials_path, 0o640)
+def _damage_the_file(world: _World) -> None:
+    world.store.credentials_path.write_text("not json")
 
 
 def _switch_to_nobody(world: _World) -> None:
@@ -273,7 +273,7 @@ def _switch_to_nobody(world: _World) -> None:
     "ends",
     [
         _World.server_ends_the_sign_in,
-        _others_can_read_it,
+        _damage_the_file,
         _switch_to_nobody,
     ],
     ids=["server_short", "unreadable", "switch"],
