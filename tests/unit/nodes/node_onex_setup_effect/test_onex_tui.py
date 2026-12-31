@@ -1087,9 +1087,9 @@ async def test_the_table_says_when_a_provider_list_has_expired(
 ) -> None:
     """OMN-23413, operator decision 23413-AC4-SHOWEXPIRED (2026-11-22): once the
     24-hour provider list has expired the table says so (AC4: a stale catalogue
-    fails visibly), and while it is fresh it says nothing; models.dev still
-    fills the facts after expiry (23413-G10-FALLBACK). The words are the
-    configured ones (model_table.listing_expired, AC27)."""
+    fails visibly), and while it is fresh it says nothing. The list's own facts
+    still count after that (OMN-26688 AC20); the Details window has its date. The
+    words are the configured ones (model_table.listing_expired, AC27)."""
     import os
 
     from textual.widgets import DataTable
@@ -1146,7 +1146,7 @@ async def test_the_table_says_when_a_provider_list_has_expired(
 
     os.utime(model_catalog._listing_path("openrouter", tmp_path), (0, 0))
     expired = await shown_row()
-    assert "262k" in expired  # models.dev fills the facts
+    assert "16k" in expired  # OMN-26688 AC20: the provider's own list still counts
     assert configured in expired, (
         f"the table shows no {configured!r} marker after the provider list "
         f"expired: {expired}"

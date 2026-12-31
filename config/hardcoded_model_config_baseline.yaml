@@ -11624,9 +11624,6 @@ entries:
     content_sha1: a094de091dfe90bfb9731aff13e05280c5f954be
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_cloud_mode.py
     family: F
-    content_sha1: a094de091dfe90bfb9731aff13e05280c5f954be
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_cloud_mode.py
-    family: F
     content_sha1: a8328633c4f22cabe7afb8ba19286d69f75afbda
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_config_page.py
     family: A

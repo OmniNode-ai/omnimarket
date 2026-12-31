@@ -1530,6 +1530,22 @@ settable_settings:
     path: registry_call_timeout_seconds
     document_model: "omnimarket.models.image_labels.model_image_labels:ModelImageLabelsReadSettings"
     first_document: {}
+  # The fill pod reads all three runner limits together before leasing any queue line.
+  - overlay_id: fill_pod_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelFillPodLimits"
+    first_document: {}
+    whole_document: true
+  # OMN-28828: how long the rerun request command waits for the landing workflow to answer.
+  - overlay_id: scm_rerun_request_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelScmRerunRequestLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
   # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
   - overlay_id: sprint_closer_limits

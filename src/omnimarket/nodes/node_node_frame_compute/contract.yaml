@@ -74,6 +74,10 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_layout"
       class: "HandlerNodeFrameLayout"
+  frame_join:
+    handler:
+      module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join"
+      class: "HandlerNodeFrameJoin"
 descriptor:
   node_archetype: compute
   purity: pure

@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Final
 
-__all__ = ["EnumCloudSyncStatus", "EnumCloudSyncWhy"]
+__all__ = ["CLOUD_ANSWERS", "EnumCloudSyncStatus", "EnumCloudSyncWhy"]
 
 
 class EnumCloudSyncStatus(StrEnum):
@@ -29,18 +30,33 @@ class EnumCloudSyncWhy(StrEnum):
     SIGNED_OUT = "signed_out"
     NO_CLOUD_KEY = "no_cloud_key"
     OTHER_ENVIRONMENT = "other_environment"
-    #: No yes, or a yes to another key, provider, team or environment, or the account's key is not
+    #: No yes, or a yes to another key, provider, account or environment, or the account's key is not
     #: the one the question named, or the key of this yes was removed since: ask again.
     NO_YES = "no_yes"
     NO_KEY = "no_key"
     #: The cloud cannot reach an address on this computer.
     NEEDS_ADDRESS = "needs_address"
+    #: The cloud does not say whose cloud key this is, so nobody could say yes to an account.
+    ACCOUNT_NOT_TOLD = "account_not_told"
     # The cloud's answer.
     CLOUD_KEY_REFUSED = "cloud_key_refused"
     CLOUD_PROBLEM = "cloud_problem"
+    #: Nothing came back at all.
     NO_ANSWER = "no_answer"
     #: This environment's server does not have the route yet.
     NOT_THERE_YET = "not_there_yet"
     REFUSED = "refused"
     CHANGED_ELSEWHERE = "changed_elsewhere"
     GONE = "gone"
+
+
+#: The cloud gave these answers to the key itself, or to the list read just before it.
+CLOUD_ANSWERS: Final = frozenset(
+    {
+        EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
+        EnumCloudSyncWhy.CLOUD_PROBLEM,
+        EnumCloudSyncWhy.NO_ANSWER,
+        EnumCloudSyncWhy.NOT_THERE_YET,
+        EnumCloudSyncWhy.REFUSED,
+    }
+)

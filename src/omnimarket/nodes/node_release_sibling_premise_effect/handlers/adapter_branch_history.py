@@ -29,7 +29,8 @@ class GitBranchHistory:
         self._run = run
         self._timeout = timeout
 
-    def _git(self, clone: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+    def _git(self, clone_dir: str, *args: str) -> str:
+        clone = str(expand_clone_dir(clone_dir))
         try:
             done: subprocess.CompletedProcess[str] = self._run(
                 ["git", "-C", clone, *args],
@@ -47,12 +48,10 @@ class GitBranchHistory:
                 EnumSiblingPremiseReadFailure.CLONE_UNREADABLE,
                 f"git {' '.join(args)} failed: {done.stderr.strip()[-300:]}",
             )
-        return done
+        return done.stdout.strip()
 
     def head(self, clone_dir: str, branch: str) -> str:
-        clone = str(expand_clone_dir(clone_dir))
-        done = self._git(clone, ["rev-parse", branch])
-        sha = done.stdout.strip()
+        sha = self._git(clone_dir, "rev-parse", branch)
         if not _SHA.match(sha):
             raise SiblingPremiseReadError(
                 EnumSiblingPremiseReadFailure.CLONE_UNREADABLE, f"bad head {sha!r}"
@@ -62,18 +61,26 @@ class GitBranchHistory:
     def first_parent_walk(
         self, clone_dir: str, branch: str, limit: int
     ) -> tuple[str, ...]:
-        clone = str(expand_clone_dir(clone_dir))
-        done = self._git(
-            clone, ["rev-list", "--first-parent", "--max-count", str(limit), branch]
+        commits = self._git(
+            clone_dir, "rev-list", "--first-parent", "--max-count", str(limit), branch
         )
-        return tuple(sha for sha in done.stdout.split() if _SHA.match(sha))
+        return tuple(sha for sha in commits.split() if _SHA.match(sha))
 
     def commit_time(self, clone_dir: str, sha: str) -> datetime:
-        clone = str(expand_clone_dir(clone_dir))
-        done = self._git(clone, ["show", "-s", "--format=%cI", sha])
-        return datetime.fromisoformat(done.stdout.strip())
+        return datetime.fromisoformat(
+            self._git(clone_dir, "show", "-s", "--format=%cI", sha)
+        )
 
     def descendants(self, clone_dir: str, branch: str, sha: str) -> tuple[str, ...]:
-        clone = str(expand_clone_dir(clone_dir))
-        done = self._git(clone, ["rev-list", "--first-parent", f"{sha}..{branch}"])
-        return tuple(sha2 for sha2 in done.stdout.split() if _SHA.match(sha2))
+        # Find descendants through every parent. Restricting this search to
+        # first parents would lose commits behind a merged side branch's tip.
+        tip = self.head(clone_dir, branch)
+        commits = self._git(clone_dir, "rev-list", "--ancestry-path", f"{sha}..{tip}")
+        descendants = set(commits.split())
+        if not descendants:
+            return ()
+
+        # Once a first parent lacks the revision, all its ancestors do too.
+        # The number of descendants therefore bounds the prefix we need.
+        mainline = self.first_parent_walk(clone_dir, tip, len(descendants))
+        return tuple(commit for commit in mainline if commit in descendants)

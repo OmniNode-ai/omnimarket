@@ -19,6 +19,7 @@ from threading import Lock
 from typing import Any
 
 import pytest
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.lane_settlement import ModelLaneSettlement, ModelOpenClaim
@@ -41,7 +42,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
 )
-from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
+from tests.helpers.operating_limits import FILL_POD_LIMITS, QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -54,28 +55,24 @@ def _line(lane: str, ticket: int) -> str:
 
 
 def _limits(
-    document: dict[str, object] | None,
+    document: Mapping[str, JsonType] | None,
     *,
     room: Mapping[str, object] | None = QUEUE_ROOM_LIMITS,
 ) -> InMemoryOverlayStore:
     store = InMemoryOverlayStore()
-    if room is not None:
+    for overlay, record in (
+        ("lane_queue_room_limits", room),
+        ("lane_queue_limits", document),
+        ("fill_pod_limits", FILL_POD_LIMITS),
+    ):
+        if record is None:
+            continue
         asyncio.run(
             store.write_version(
                 {
-                    "overlay_id": "lane_queue_room_limits",
+                    "overlay_id": overlay,
                     "loaded_at": T0.isoformat(),
-                    "document": dict(room),
-                }
-            )
-        )
-    if document is not None:
-        asyncio.run(
-            store.write_version(
-                {
-                    "overlay_id": "lane_queue_limits",
-                    "loaded_at": T0.isoformat(),
-                    "document": document,
+                    "document": dict(record),
                 }
             )
         )
@@ -211,7 +208,7 @@ def test_the_parallel_limit_is_the_settings_stores(
     ],
 )
 def test_an_unread_limit_is_a_named_refusal_and_leases_nothing(
-    tmp_path: Path, document: dict[str, object] | None, named: str
+    tmp_path: Path, document: Mapping[str, JsonType] | None, named: str
 ) -> None:
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_limits(document)) == 69

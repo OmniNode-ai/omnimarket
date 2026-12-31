@@ -80,6 +80,11 @@ DELEGATION_SAVINGS_VIEW_STEPS = (
         "sqlite/delegation_savings_view_recorded_price.sql",
         "priced a run at its stored cost when it recorded where its price came from",
     ),
+    (
+        "omn26688_delegation_savings_other_model_answered",
+        "sqlite/delegation_savings_view_other_model_answered.sql",
+        "left a run unpriced when another model than the one asked answered it",
+    ),
 )
 
 

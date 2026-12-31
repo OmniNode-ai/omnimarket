@@ -27,11 +27,23 @@ Amendment 18, an answer that is lost after the key may have left this computer:
   L3  a connection that was never made is called a lost answer
   L4  a refusal with a reason, or a 4xx without one, is called a lost answer
   L5  onex sends the key a second time by itself
+
+Amendment 20, the cloud answers 503, which it also does after it stored the key:
+
+  C1  with the server's reason, it is called "nothing was stored"
+  C2  without a usable reason, the same
+  C3  the person reads that the gateway did not answer
+  C6  a refusal, such as 401 or 422, is called "may or may not be saved" (A6 to A9)
+  C7  so is a 500 with a reason (L4), or a connection that was never made (L3)
+  C8  onex sends the key a second time by itself
+  C9  the server repeats the key in its reason, and it is printed or logged
+      (for the page: test_key_in_cloud_too_omn27629.py, K26)
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -261,13 +273,39 @@ def test_l1_l3_l5_only_an_open_connection_can_lose_an_answer(
     assert len(tries) == 1
 
 
-@pytest.mark.parametrize("status", [500, 503])
-def test_l4_a_server_that_says_why_has_answered(
-    cloud: OnexApiStandIn, status: int
+UNFINISHED = (
+    "Error: the gateway could not finish saving the key, so it may or may not be "
+    "saved. Look at Provider API Keys on the web before you run this again."
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"detail": "failed to register inference credential"}',
+        '{"detail": {"message": "failed to register inference credential"}}',
+        f'{{"detail": "{_VALUE} was not registered"}}',
+        '{"detail": null}',
+        "<html>Service unavailable</html>",
+        "",
+    ],
+    ids=["reason", "message", "echoes_the_key", "no_reason", "web_page", "empty"],
+)
+def test_c1_c2_c3_c8_c9_a_503_says_that_the_key_may_be_saved(
+    cloud: OnexApiStandIn, body: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """onex-api says so when it could not store a key, and stores nothing then."""
+    caplog.set_level(logging.DEBUG)
+    cloud.instead = Response(body, status_code=503)
+    result = _register()
+    assert result.exit_code == 1
+    assert result.output.strip() == UNFINISHED
+    assert len(cloud.arrived) == 1
+    assert _VALUE not in caplog.text
+
+
+def test_l4_a_server_that_says_why_has_answered(cloud: OnexApiStandIn) -> None:
     cloud.instead = JSONResponse(
-        {"detail": "failed to register inference credential"}, status_code=status
+        {"detail": "failed to register inference credential"}, status_code=500
     )
     assert _register().output.strip() == (
         "Error: the gateway refused the key: failed to register inference "

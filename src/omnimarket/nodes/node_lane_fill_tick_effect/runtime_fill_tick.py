@@ -641,7 +641,6 @@ def main(
             "omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick",
             *given,
         )
-    memory = pass_memory_settings()
     try:
         if store is None:
             from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
@@ -652,8 +651,9 @@ def main(
         queue = HandlerFloorFillWorkQueue(
             store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
         )
-        # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
+        # Read both the queue and resident runner limits before leasing any work.
         config = with_store_limits(config, env, limits_store)
+        memory = pass_memory_settings(limits_store)
         batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
@@ -751,7 +751,7 @@ def main(
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),
             stage=stage_writer(memory, clock),
-            runner_fit=lambda: runners_that_fit(memory),
+            runner_fit=partial(runners_that_fit, memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
             queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
