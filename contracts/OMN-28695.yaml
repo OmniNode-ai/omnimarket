@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28695
+title: "The daily disk verdict of one judged day is stored once, also when the answer of the first try is lost"
+summary: >-
+  The request id and the row's time of a judged disk day are made from the ledger scope, the lane, the ticket and the
+  day, the publisher's outbox sends a request whose id is marked as fixed (UUID version 8) as asked and answers every
+  other id as before, and each try leaves one journal line. AC4, the reading on the running lab after a merge, stays
+  open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28695-stored-once:
+      - label: AC1
+        criterion_hash: "sha256:c996db1569df7e3033a8708e36130183c95e9400ba37ea74b76b0235c7c6088b"
+        proposed_by: "lane=q-doublefix-1815"
+        accepted_by: "lane=q-doublereader2-0410"
+        accepted_at: "2026-12-29T04:21:02Z"
+    dod-omn28695-try-logged:
+      - label: AC3
+        criterion_hash: "sha256:2f20ef14b30f28d731f740c1edabdb41498a088a3885f833a333eaf4f9c78563"
+        proposed_by: "lane=q-doublefix-1815"
+        accepted_by: "lane=q-doublereader2-0410"
+        accepted_at: "2026-12-29T04:21:02Z"
+    dod-omn28695-fixed-id:
+      - label: AC2
+        criterion_hash: "sha256:44d4a64e6bc2a6d28b5700fe52ec3f95387ef4fcdb2c639848ec5023effb4f88"
+        proposed_by: "lane=q-doublefix-1815"
+        accepted_by: "lane=q-doublejoinreader-1730"
+        accepted_at: "2026-12-29T18:10:00Z"
+    dod-omn28695-other-ids-unchanged:
+      - label: AC2
+        criterion_hash: "sha256:44d4a64e6bc2a6d28b5700fe52ec3f95387ef4fcdb2c639848ec5023effb4f88"
+        proposed_by: "lane=q-doublefix-1815"
+        accepted_by: "lane=q-doublejoinreader-1730"
+        accepted_at: "2026-12-29T18:10:00Z"
+requirements:
+  - id: req-omn28695-one-row-per-day
+    statement: One judged disk day is one ledger row.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one judged day has one request id and one time, both made from the ledger scope, the lane, the ticket and the day, so a second try after a stored row whose answer was lost is answered as a duplicate by the append step and one row stands"
+      - id: AC2
+        statement: "AC2: a request whose caller marks its id as fixed (UUID version 8) leaves the outbox as the caller made it, neither replaced by an earlier attempt nor taken for one, and every other request is retried as before"
+      - id: AC3
+        statement: "AC3: each try of the daily verdict leaves one line with the day, the id asked, the id answered, the raw answer and the stored sequence, and an ordinary notice goes out only after an accepted row"
+evidence_requirements:
+  - kind: tests
+    description: Run the disk day publication tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28695-stored-once
+    description: AC1, through the handler, the append command, its outbox and the append step on an in-memory store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k disk_day_stored_once
+        cwd: .
+  - id: dod-omn28695-fixed-id
+    description: AC2, through the handler, the append command, its outbox and the append step on an in-memory store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k fixed_request_id_is_sent_as_asked
+        cwd: .
+  - id: dod-omn28695-other-ids-unchanged
+    description: >-
+      AC2, the marked id is sent as asked while random and version 5 ids are retried as before, through the three
+      callers that send a version 5 id again with a newer stamp.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k 'fixed_request_id_is_sent_as_asked or other_request_ids'
+        cwd: .
+  - id: dod-omn28695-try-logged
+    description: AC3, through the handler, the append command, its outbox and the append step on an in-memory store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k disk_day_try_is_logged
+        cwd: .
+  - id: dod-omn28695-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      day's identity rule the judging host runs.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def disk_day_identity(' > /dev/null"
+        cwd: .
+  - id: dod-omn28695-integration-proof
+    description: Run the disk day publication tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28695 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

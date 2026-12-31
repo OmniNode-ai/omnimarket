@@ -22,6 +22,7 @@ sent, because their cause can have gone.
 
 A retry of a row whose first attempt got no answer (queued, or timed out) reuses that attempt's request id
 and rows, so the serve answers ``duplicate`` instead of appending or acknowledging the row a second time.
+A request whose caller marked its id as fixed (``FIXED_REQUEST_ID_VERSION``) is the exception: sent as asked.
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
+)
+from omnimarket.models.work_ledger_append.model_work_ledger_append import (
+    FIXED_REQUEST_ID_VERSION,
 )
 
 logger = logging.getLogger(__name__)
@@ -148,8 +152,6 @@ def pending(state_dir: Path) -> list[tuple[Path, ModelWorkLedgerAppendRequest]]:
     """Queued requests, oldest first. An unreadable file is left out and left alone."""
     directory = outbox_dir(state_dir)
     found: list[tuple[Path, ModelWorkLedgerAppendRequest]] = []
-    if not directory.is_dir():
-        return found
     for path in sorted(directory.glob("*.json")):
         try:
             found.append(
@@ -357,7 +359,12 @@ def first_attempt(
 
     The entry stays until ``settle`` is called with an answer, so a timeout (exit 75) or a queued append
     is retried under its original request id and rows.
+
+    A request with a fixed id is neither replaced by an earlier attempt nor recorded as one: its id and rows are
+    the same at every try, so the append step knows a repeat by them.
     """
+    if request.request_id.version == FIXED_REQUEST_ID_VERSION:
+        return request
     directory = outbox_dir(state_dir) / ATTEMPTS_DIRNAME
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{_attempt_key(request)}.json"
@@ -382,8 +389,6 @@ def first_attempt(
 def settle(state_dir: Path, request_id: UUID) -> None:
     """Forget an answered attempt: accepted, duplicate or refused ends the row's retries."""
     directory = outbox_dir(state_dir) / ATTEMPTS_DIRNAME
-    if not directory.is_dir():
-        return
     for path in directory.glob("*.json"):
         try:
             recorded = ModelWorkLedgerAppendRequest.model_validate_json(

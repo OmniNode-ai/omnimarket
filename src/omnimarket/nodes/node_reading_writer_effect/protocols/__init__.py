@@ -51,6 +51,8 @@ class ModelAppendOutcome(BaseModel):
     receiver_text: str | None = Field(default=None, max_length=2000)
     captured_text: str = ""
     ended: Literal["exit", "time_limit", "not_started"] | None = None
+    #: What the append command printed, its JSON receipt included, as received; empty when no answer came.
+    receipt: str = ""
 
     @property
     def ok(self) -> bool:

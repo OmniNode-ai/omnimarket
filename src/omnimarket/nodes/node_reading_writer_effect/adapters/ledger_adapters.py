@@ -229,6 +229,10 @@ def read_queries(
     return tuple(source.read(query) for query in queries)
 
 
+def _wire_stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime(_STAMP_TEXT_FMT)
+
+
 def wire_correlation_id(correlation_id: str) -> str:
     """The form a run's correlation id takes on the read command's wire: the reader's request type is a UUID.
 
@@ -274,8 +278,8 @@ class CommandLedgerRowSource:
         """One window's rows; a window the read node refuses for its answer bound is read as two halves (OMN-27086)."""
         request: dict[str, object] = {
             "query": "rows",
-            "since": query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "until": query.until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "since": _wire_stamp(query.since),
+            "until": _wire_stamp(query.until),
             "kinds": [query.row_type],
             "limit": self._limit,
         }
@@ -345,8 +349,7 @@ def _halves(
     until = query.until.astimezone(UTC).replace(microsecond=0)
     if (until - since) < timedelta(seconds=2):
         return None
-    mid = since + (until - since) / 2
-    mid = mid.replace(microsecond=0)
+    mid = (since + (until - since) / 2).replace(microsecond=0)
     return (
         query.model_copy(update={"until": mid}),
         query.model_copy(update={"since": mid}),
@@ -371,9 +374,7 @@ def _windows(
 
 def _window_refused(query: ModelLedgerQuery) -> str:
     """The typed error for a window the read node refuses for its answer bound at the smallest size the source cuts."""
-    since = query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    until = query.until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return f"read-window-over-answer-bound:{since}/{until}"
+    return f"read-window-over-answer-bound:{_wire_stamp(query.since)}/{_wire_stamp(query.until)}"
 
 
 def _merge_reads(reads: Sequence[ModelLedgerRead]) -> ModelLedgerRead:
@@ -496,14 +497,16 @@ class CommandLedgerAppender:
                 stdout=getattr(exc, "stdout", None),
                 stderr=getattr(exc, "stderr", None),
             )
+            printed = ""
         else:
+            printed = done.stdout
             run = ModelAppendRun(
                 returncode=done.returncode,
                 stdout=done.stdout,
                 stderr=done.stderr,
                 ended="exit",
             )
-        return _APPEND_OUTCOME.handle(run)
+        return _APPEND_OUTCOME.handle(run).model_copy(update={"receipt": printed})
 
 
 def _required_env(name: str, environ: Mapping[str, str]) -> str:
@@ -552,8 +555,9 @@ def _file_row_source(
 ) -> ProtocolLedgerRowSource:
     env = os.environ if environ is None else environ
     live = Path(_required_env(route.path_env, env))
-    archive = live.parent / route.archive_subdir if route.archive_subdir else None
-    return FileLedgerRowSource(live, archive)
+    return FileLedgerRowSource(
+        live, live.parent / route.archive_subdir if route.archive_subdir else None
+    )
 
 
 @build_row_source.register

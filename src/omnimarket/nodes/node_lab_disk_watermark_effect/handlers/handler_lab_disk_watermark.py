@@ -5,16 +5,20 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shlex
 import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
+from pydantic import ValidationError
 
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
@@ -30,12 +34,16 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_snapshot_overlay,
 )
+from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
     FailureReason,
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
+)
+from omnimarket.models.work_ledger_append.model_work_ledger_append import (
+    FIXED_REQUEST_ID_VERSION,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
@@ -75,12 +83,16 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports im
     ProtocolHostDiskPublisher,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
+    STAMP_FORMAT,
     InodeUsage,
     build_appender,
     inode_usage,
     load_inode_alarm,
     raise_alarms,
     read_inodes,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_disk_day import (
+    ModelDiskDayReceipt,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
@@ -101,8 +113,14 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelWatermarkVolume,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelAppendOutcome,
     ProtocolReadingAppender,
 )
+
+_LOG = logging.getLogger(__name__)
+#: OMN-28695: the namespace of a judged day's request id. It holds no setting.
+_DISK_DAY_IDS = uuid.uuid5(uuid.NAMESPACE_URL, "onex:omnimarket:lab-disk-day")
+_DELIVERY_UNKNOWN = "disk-day notice delivery unknown day=%s, reconcile by hand: %s"
 
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
@@ -133,6 +151,88 @@ class _AlarmRoute(NamedTuple):
 
 #: Opens the alert channel for posts that may take this many seconds; None posts nothing.
 OpenChannel = Callable[[float], ProtocolAlarmChannel | None]
+
+
+def ledger_scope(append_command: str) -> str:
+    """The ledger an append command writes to: the bus lane and workspace root it is started with."""
+    options = dict(pairwise(shlex.split(append_command)))
+    return f"bus-lane={options.get('--bus-lane', '')} omnibase-path={options.get('--omnibase-path', '')}"
+
+
+def disk_day_identity(
+    scope: str, lane: str, ticket: str, day: str, settle_minutes: int
+) -> tuple[str, str]:
+    """The request id and the row's time of one judged day: every try of the day gets the same two."""
+    derived = uuid.uuid5(
+        _DISK_DAY_IDS, json.dumps([scope, lane, ticket, "disk-day", day])
+    ).int
+    # The same id, carrying the version that has the outbox send it as asked.
+    request_id = uuid.UUID(
+        int=derived & ~(0xF << 76) | (FIXED_REQUEST_ID_VERSION << 76)
+    )
+    settled = datetime.strptime(day, "%Y-%m-%d") + timedelta(
+        days=1, minutes=settle_minutes
+    )
+    return str(request_id), settled.strftime(STAMP_FORMAT)
+
+
+def _receipt(printed: str) -> ModelDiskDayReceipt:
+    """The receipt on the last printed line; every cell unknown when no receipt was printed."""
+    lines = printed.strip().splitlines() or [""]
+    try:
+        return ModelDiskDayReceipt.model_validate_json(lines[-1])
+    except ValidationError:
+        return ModelDiskDayReceipt()
+
+
+class _DiskDayPublication:
+    """The day verdict's two ports for one judged day (OMN-28695).
+
+    The row goes out under the day's own id and time whatever the try, so a try after a stored row is answered as a
+    duplicate. Each try leaves one journal line. The notice goes out only for a row this try stored.
+    """
+
+    def __init__(
+        self,
+        day: str,
+        identity: tuple[str, str],
+        appender: ProtocolReadingAppender,
+        channel: ProtocolAlarmChannel | None,
+    ) -> None:
+        self._day = day
+        self._request_id, self._stamp = identity
+        self._appender = appender
+        self._channel = channel
+        self._status = ""
+
+    def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
+        row = self._stamp + rows[rows.index(" | ") :]
+        outcome = self._appender.append(row, self._request_id)
+        self._status = outcome.status
+        receipt = _receipt(outcome.receipt)
+        _LOG.warning(
+            "disk-day try day=%s asked=%s answered=%s reused=%s raw=%s seq=%s outcome=%s detail=%r",
+            self._day,
+            self._request_id,
+            receipt.request_id,
+            receipt.reused_request_id,
+            receipt.status,
+            receipt.ledger_seq,
+            outcome.status,
+            outcome.message,
+        )
+        return outcome
+
+    def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
+        if self._channel is None or self._status != "accepted":
+            sent = ModelAlarmSendReceipt(
+                delivered=False, failure="the row was stored by an earlier try"
+            )
+        else:
+            sent = self._channel.send(category=category, text=text)
+        if not sent.delivered:
+            _LOG.warning(_DELIVERY_UNKNOWN, self._day, sent.failure)
+        return sent
 
 
 def disk_usage(path: str) -> Usage:
@@ -653,6 +753,21 @@ class HandlerLabDiskWatermark:
         dead = (unit.unit for unit in reading.dead_cleanup_units)
         note_day(day_file(reading_file), now, reading, dead, runs, rules)
         if row.day_verdict is not None:
+            appender, channel = route.appender, route.channel
+            if appender is not None:
+                day = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+                identity = disk_day_identity(
+                    ledger_scope(
+                        self.environ.get(route.declared.ledger_append_command_env, "")
+                    ),
+                    route.declared.lane,
+                    row.day_verdict.ticket,
+                    day,
+                    rules.settle_minutes,
+                )
+                publication = _DiskDayPublication(day, identity, appender, channel)
+                appender = publication
+                channel = publication if channel else None
             run_day_verdict(
                 row.day_verdict,
                 route.declared.lane,
@@ -662,8 +777,8 @@ class HandlerLabDiskWatermark:
                 state_file=reading_file.with_name(
                     f"{reading_file.name}.day-verdicts.json"
                 ),
-                appender=route.appender,
-                channel=route.channel,
+                appender=appender,
+                channel=channel,
             )
 
     def _host_disk(

@@ -61,4 +61,21 @@ class ModelDiskDayVerdict(BaseModel):
         return not self.reasons
 
 
-__all__ = ["ModelDiskDay", "ModelDiskDayRules", "ModelDiskDayVerdict", "ModelDiskDays"]
+class ModelDiskDayReceipt(BaseModel):
+    """The cells of the append command's printed receipt that a day verdict's journal line reports (OMN-28695)."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    status: str | None = None
+    request_id: str | None = None
+    reused_request_id: str | None = None
+    ledger_seq: int | None = None
+
+
+__all__ = [
+    "ModelDiskDay",
+    "ModelDiskDayReceipt",
+    "ModelDiskDayRules",
+    "ModelDiskDayVerdict",
+    "ModelDiskDays",
+]
