@@ -149,12 +149,14 @@ def test_onex_connect_this_computer_asks_the_model_once_for_a_task_that_comes_tw
 def test_onex_connect_this_computer_takes_a_new_attach_token_before_the_old_one_ends(
     computer: Computer, cloud: StandInCloud
 ) -> None:
-    cloud.attach_token_seconds = 3
-    cloud.session_seconds = 4
+    # Renewed after 6 of 9 seconds. The session is attached again after 12, so in between only the
+    # renewal keeps the heartbeats and pulls from using an ended token.
+    cloud.attach_token_seconds = 9
+    cloud.session_seconds = 20
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect()
-        assert until(lambda: len(cloud.heard_at("gateway-token")) >= 6)
+        assert until(lambda: len(cloud.heard_at("attach")) >= 2, 40)
         task = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(task))
     refused = [h.path for h in cloud.heard if h.status == 401]
