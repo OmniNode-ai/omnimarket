@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Read a page of open runs or look up one earlier pass by key.
 
-EFFECT, Definition-B. A page request returns open runs. A continuation gets one stored row. Exemplar:
+EFFECT, Definition-B. A page request returns open runs. A continuation gets one stored row. Each request has
+its own handler class, so that each ``handle()`` declares one request model: that is how the runtime knows to
+hand a handler on a ``db_io`` contract the typed request. Exemplar:
 ``node_function_generation_test_effect`` (stored setting, injected outside call).
 
 The stored run state is the authority on what is open; the reducer's list of open runs is only a shortcut.
@@ -141,17 +143,53 @@ class HandlerFunctionGenerationOpenRunRead:
             [], ModelFunctionGenerationOpenRunsOverlay | None
         ] = load_search_settings,
         reader: PageReader = read_page,
-        run_reader: RunReader = read_run,
     ) -> None:
         self._settings = settings
         self._reader = reader
+
+    async def handle(
+        self, request: ModelGenerationPageDue
+    ) -> ModelGenerationOpenRunsFound:
+        setting = self._settings()
+        if setting is None:
+            reason = "the stored settings of the open run search are unread"
+            logger.warning("%s: no run is looked for", reason)
+            return ModelGenerationOpenRunsFound(
+                after=request.after, next_after=request.after, unread=reason
+            )
+        rows = await self._reader(
+            setting.database_url_secret_ref, request.after, setting.page_size
+        )
+        return ModelGenerationOpenRunsFound(
+            after=request.after,
+            next_after=rows[-1].job_key if len(rows) == setting.page_size else "",
+            run_ids=tuple(
+                UUID(r.run_id) for r in rows if r.state == _OPEN and r.run_id
+            ),
+        )
+
+
+class HandlerFunctionGenerationEarlierRunRead:
+    """EFFECT: look up one earlier run by key and say why when it cannot be handed on."""
+
+    handler_type: Literal["node_handler"] = "node_handler"
+    handler_category: Literal["effect"] = "effect"
+
+    def __init__(
+        self,
+        *,
+        settings: Callable[
+            [], ModelFunctionGenerationOpenRunsOverlay | None
+        ] = load_search_settings,
+        run_reader: RunReader = read_run,
+    ) -> None:
+        self._settings = settings
         self._run_reader = run_reader
 
-    async def _earlier(
-        self,
-        request: ModelGenerationEarlierRunDue,
-        setting: ModelFunctionGenerationOpenRunsOverlay | None,
+    async def handle(
+        self, request: ModelGenerationEarlierRunDue
     ) -> GenerationEarlierRunFound:
+        setting = self._settings()
         key = job_key_of(request.earlier_run_id)
         unread = ""
         row = None
@@ -183,33 +221,11 @@ class HandlerFunctionGenerationOpenRunRead:
             unread=unread,
         )
 
-    async def handle(
-        self, request: ModelGenerationPageDue | ModelGenerationEarlierRunDue
-    ) -> ModelGenerationOpenRunsFound | GenerationEarlierRunFound:
-        setting = self._settings()
-        if isinstance(request, ModelGenerationEarlierRunDue):
-            return await self._earlier(request, setting)
-        if setting is None:
-            reason = "the stored settings of the open run search are unread"
-            logger.warning("%s: no run is looked for", reason)
-            return ModelGenerationOpenRunsFound(
-                after=request.after, next_after=request.after, unread=reason
-            )
-        rows = await self._reader(
-            setting.database_url_secret_ref, request.after, setting.page_size
-        )
-        return ModelGenerationOpenRunsFound(
-            after=request.after,
-            next_after=rows[-1].job_key if len(rows) == setting.page_size else "",
-            run_ids=tuple(
-                UUID(r.run_id) for r in rows if r.state == _OPEN and r.run_id
-            ),
-        )
-
 
 __all__ = [
     "NODE_NAME",
     "PAGE_SQL",
+    "HandlerFunctionGenerationEarlierRunRead",
     "HandlerFunctionGenerationOpenRunRead",
     "StoredRunKey",
     "load_search_settings",

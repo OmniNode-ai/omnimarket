@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC176: an unreadable environment file of zero bytes names no path for the unit snapshot, and a
+  snapshot that fails names the failing file in the probe error of every tree.
+delivers: ["AC176"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,16 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-every-host-tmp"
+    statement: "Every pool host row of the temp retention declaration ages out the host's /tmp."
+    acceptance:
+      - id: "AC175"
+        statement: "AC175: isolated: every pool host row of the temp retention declaration names the host's /tmp as a temp root, so an entry under it idle past the window is removed by the node on each host -- falsifier: uv run pytest tests/ -q -k temp_retention_every_host_tmp fails when any host row declares only the pytest folder"
+  - id: "req-omn28167-empty-env-file"
+    statement: "An empty unreadable environment file keeps no tree, and a failed unit snapshot names the failing file."
+    acceptance:
+      - id: "AC176"
+        statement: "AC176: isolated: an environment file the run user cannot open and that holds zero bytes names no path for the unit snapshot, and a snapshot that fails carries the failing file in the probe error of every tree -- falsifier: uv run pytest tests/ -q -k worktree_reconcile_empty_env_file fails when one such file keeps every tree"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +506,44 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-every-host-tmp"
+    description: >-
+      Each shipped host row's own /tmp rule runs over a copy of the folder: an idle entry goes; an entry a live process
+      works in, another user's entry, a lock name and a protected name stay. At the merge base two rows have no
+      /tmp root and the file fails.
+    source: "manual"
+    binds_ac: ["AC175"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_every_host_tmp.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-kept-work"
+    description: >-
+      Real git repositories under a declared temp root: a clean pushed clone is still listed; uncommitted, untracked,
+      unpushed, stashed and unreadable repositories are not, and are named with their reason; so is what the declared
+      keep list holds; a folder taken up by a process or changed before removal stays.
+    source: "manual"
+    binds_ac: ["AC175"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_work.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-empty-env-file"
+    description: >-
+      A unit reader over a scripted systemctl: a zero byte unreadable file reads through and the merged tree is removed; a
+      non-empty one, a pipe and a file whose size cannot be read still refuse, and every tree's probe error names the file
+      and no content. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC176"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_worktree_reconcile_empty_env_file.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-content-empty-env-file"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's unit reader carries the size check."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/adapter_units.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'if S_ISREG(info.st_mode) and not info.st_size:' > /dev/null"
         cwd: "."

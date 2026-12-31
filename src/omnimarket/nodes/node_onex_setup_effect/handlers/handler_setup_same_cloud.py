@@ -18,6 +18,10 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 )
 from pydantic import SecretStr
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+    setup_provider_traits,
+)
+
 __all__ = ["HandlerSetupSameCloud"]
 
 
@@ -34,11 +38,15 @@ class HandlerSetupSameCloud:
         store_choice: str,
         expected: tuple[str, str] | None,
         tenant: str | None = None,
+        own_server: tuple[str | None, str | None] = (None, None),
     ) -> tuple[str, SecretStr, Any] | None:
         """The signed-in gateway that gets the key, as ``read`` finds it; None for the
         bus, which ``--host`` and ``--store central`` keep to.
         ``refuse`` ends the command for a ``provider`` that onex does not offer: first,
         so that the person hears that reason and not one about the sign-in.
+
+        A server that a person runs stays with onex (AC22): the cloud gets no key of one,
+        and no ``own_server``, its address and its name, not even an empty one.
 
         With ``expected``, a gateway address and a team, any other one is refused. So is
         a ``tenant`` that is not the signed-in one: the gateway is not told the name and
@@ -47,6 +55,14 @@ class HandlerSetupSameCloud:
         too."""
         refuse(f"llm.{provider}.api_key")
         signed_in = read() if host is None and store_choice == "local" else None
+        if signed_in is not None and (
+            own_server != (None, None)
+            or setup_provider_traits().needs_url(provider.strip().lower())
+        ):
+            raise click.ClickException(
+                "The cloud does not take your own server's address. Use this server "
+                "from onex. Nothing was stored."
+            )
         if expected is None and (tenant is None or signed_in is None):
             return signed_in
         try:

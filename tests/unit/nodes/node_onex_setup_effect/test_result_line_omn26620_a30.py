@@ -21,6 +21,10 @@ Amended 2026-12-29 (OMN-26620 AC251): the tokens stay at 80 columns.
       name is shortened; or the place is cut to keep them.
   R8  a zero that the answer marks as not measured is drawn as $0.0000.
 
+Amended 2026-12-30 (OMN-26688 AC3): the amount need not be zero.
+  R13 a cost worked out at the price of another model than the one that answered is marked
+      as not measured, and is drawn as an amount or with a saving.
+
 Amended 2026-12-29 (OMN-26620 AC251): where the tokens have no room, the line says the
 cost and the place in short words instead of leaving the tokens out.
   R9  a finished Cloud task shows no tokens at 80 columns, though the cloud counted them.
@@ -247,6 +251,8 @@ async def test_ac251_a_cloud_task_shows_its_tokens(
 class _Unmeasured(_Models):
     """onex whose answer says that nobody measured its cost."""
 
+    cost = 0.0
+
     async def capture(
         self, argv: tuple[str, ...], stdin: object = None
     ) -> tuple[int, str, str]:
@@ -255,7 +261,7 @@ class _Unmeasured(_Models):
             document = json.loads(out)
             document["result"]["metrics"] = {
                 "total_tokens": 285,
-                "cost_usd": 0.0,
+                "cost_usd": self.cost,
                 "cost_measured": False,
                 "cost_savings_usd": 0.0006,
             }
@@ -264,14 +270,17 @@ class _Unmeasured(_Models):
 
 
 @pytest.mark.usefixtures("models")
+@pytest.mark.parametrize("cost", [0.0, 0.0132])
 @pytest.mark.parametrize(
     ("size", "words"), [(SMALL, "cost not measured"), (LARGE, "not measured")]
 )
-async def test_ac199_a_zero_that_nobody_measured_is_no_amount(
-    size: tuple[int, int], words: str
+async def test_ac199_a_cost_that_nobody_measured_is_no_amount(
+    size: tuple[int, int], words: str, cost: float
 ) -> None:
-    """R8: from the answer of a run to the screen, as a line and as a card."""
-    app = _app(_Unmeasured())
+    """R8, R13: from the answer of a run to the screen, as a line and as a card."""
+    onex = _Unmeasured()
+    onex.cost = cost
+    app = _app(onex)
     async with app.run_test(size=size) as pilot:
         await sup.settle(pilot)
         await pilot.press(*"hello", "enter")

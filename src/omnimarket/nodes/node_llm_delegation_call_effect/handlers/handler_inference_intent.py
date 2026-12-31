@@ -115,6 +115,9 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
@@ -1401,9 +1404,17 @@ class HandlerInferenceIntent:
         # a key is not probed: its key never goes to a URL the provider's docs did
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
+        # OMN-28737: a customer's own server gets the guarded task only. A key of a few
+        # characters does not count as one here, and this question has no such guard.
+        guarded = CUSTOMER_SERVER_CALL.handle(
+            base_url,
+            tenant_id=intent.tenant_id,
+            api_key_ref=intent.api_key_ref,
+            route=intent.route,
+        )
         served_ids: frozenset[str] | None = None
         sent_keys = secrets_from_headers(headers) + private
-        if not sent_keys:
+        if not guarded and not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1461,7 +1472,10 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                **guarded,
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
@@ -1636,12 +1650,28 @@ class HandlerInferenceIntent:
 
         content_raw = choice.get("message", {}).get("content")
         if response_contract_evidence is not None and isinstance(content_raw, str):
+            record = ModelDelegationRawResponse.from_provider_content(
+                content_raw, source_field=source_field
+            )
+            # OMN-28794: the reply's own id and model name, never the requested
+            # model, the served list or an id of ours. The installed record
+            # decides what may be added, and an addition is validated again.
+            origin = {
+                name: value
+                for name, value in (
+                    ("provider_response_id", data.get("id")),
+                    ("provider_reported_model", data.get("model")),
+                )
+                if name in ModelDelegationRawResponse.model_fields
+                and isinstance(value, str)
+                and value.strip()
+            }
+            if origin:
+                record = ModelDelegationRawResponse.model_validate(
+                    {**record.model_dump(), **origin}
+                )
             response_contract_evidence = response_contract_evidence.model_copy(
-                update={
-                    "raw_response": ModelDelegationRawResponse.from_provider_content(
-                        content_raw, source_field=source_field
-                    )
-                }
+                update={"raw_response": record}
             )
         content = content_raw.strip() if isinstance(content_raw, str) else ""
         if not content:
@@ -1652,7 +1682,7 @@ class HandlerInferenceIntent:
                 total_tokens=total_tokens,
             )
 
-        response_id: str = data.get("id") or call_id
+        reply_id = data.get("id")
 
         logger.info(
             "HandlerInferenceIntent succeeded: model=%s tokens=%d latency=%dms "
@@ -1672,7 +1702,9 @@ class HandlerInferenceIntent:
             # model says so there); else the live ``/v1/models`` confirmation of
             # the requested id; else unknown (""), never the requested model.
             model_used=_answering_model(data, intent.model, served_ids),
-            llm_call_id=response_id,
+            llm_call_id=(
+                reply_id if isinstance(reply_id, str) and reply_id.strip() else call_id
+            ),
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
