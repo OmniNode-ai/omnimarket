@@ -58,6 +58,9 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerRowRecord,
 )
+from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
+    ModelWorkLedgerRefusal,
+)
 from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
     resolve_retirements,
 )
@@ -1762,6 +1765,46 @@ def read_job_rows(
     return ModelWorkLedgerQueryResult.model_validate(body), next(iter(logins), "")
 
 
+def _read_all_job_rows(
+    request: ModelWorkLedgerQueryRequest, *, bus_lane: str, timeout_s: float
+) -> tuple[ModelWorkLedgerQueryResult, str]:
+    """The rows of one query, in parts when one answer cannot hold them.
+
+    The first part has the size the refusal suggests; a part still too large is asked smaller.
+    A refused or failed part names no next part, so it ends the read and the answer keeps its
+    refusal or error: the caller reads no list from it.
+    """
+
+    def read(
+        query: ModelWorkLedgerQueryRequest,
+    ) -> tuple[ModelWorkLedgerQueryResult, str]:
+        return read_job_rows(
+            query, bus_lane=bus_lane, timeout_s=clamp_to_budget(timeout_s)
+        )
+
+    result, login = read(request)
+    if not isinstance(result.refusal, ModelWorkLedgerRefusal):
+        return result, login
+    size = result.refusal.suggested_limit or 1
+    rows: list[ModelWorkLedgerRowRecord] = []
+    cursor: str | None = None
+    while True:
+        part, login = read(
+            request.model_copy(
+                update={"correlation_id": uuid4(), "page_size": size, "cursor": cursor}
+            )
+        )
+        if isinstance(part.refusal, ModelWorkLedgerRefusal) and size > 1:
+            size = min(size // 2, part.refusal.suggested_limit or size)
+            continue
+        rows.extend(part.rows)
+        if part.next_cursor is None:
+            return part.model_copy(update={"rows": tuple(rows)}), login
+        if part.next_cursor == cursor:
+            raise RuntimeError("the query node answered the same part again")
+        cursor = part.next_cursor
+
+
 def _cell(row: str, key: str) -> str | None:
     """The value of one cell of a row, by the shared row parser."""
     return next(
@@ -1873,7 +1916,8 @@ def _given_list(
     with the CLAIM's ``pr=`` cell.
 
     The read asks only for the rows that name the job's lane: a ticket's whole set outgrows one
-    answer. A cut-off answer that holds the job's CLAIM still gives the list.
+    answer. Where those rows outgrow one answer too, they are read in parts. A cut-off answer
+    that holds the job's CLAIM still gives the list.
     """
     record = request.job_record
     if record is None or not record.lane:
@@ -1887,10 +1931,10 @@ def _given_list(
         term=lane,
     )
     try:
-        result, login = read_job_rows(
+        result, login = _read_all_job_rows(
             query,
             bus_lane=request.ticket_bus_lane,
-            timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
+            timeout_s=request.ticket_read_timeout_s,
         )
     except Exception as exc:
         raise _ReadNotDoneError(
