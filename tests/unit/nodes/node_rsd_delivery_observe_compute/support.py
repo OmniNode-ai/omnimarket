@@ -10,6 +10,7 @@ its amendments before any decision body existed.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from omnimarket.models.rsd_delivery.model_evidence_after_merge import (
     ModelAfterMerge,
@@ -60,6 +61,10 @@ WRITER = "lane-writer"
 OWNER = "lane-owner"
 READER = "lane-reader"
 WORKER = "worker-run"
+JOB = "job-7"
+
+#: A builder argument left out: the field is filled with what a source that read it would hold.
+DERIVED: Any = object()
 
 
 def read(
@@ -129,6 +134,9 @@ def failing(
     source_name: str | None = "checks-page",
     digest_kind: str | None = "junit",
     red_outcome: str | None = "FAILED_CALL",
+    job: str | None = "check-job",
+    facts_job: str | None = DERIVED,
+    facts_head: str | None = DERIVED,
 ) -> ModelFailingCheck:
     return ModelFailingCheck(
         name=name,
@@ -139,6 +147,9 @@ def failing(
         cause_source=source_name,
         digest_kind=digest_kind,
         red_outcome=red_outcome,
+        job=job,
+        facts_job=job if facts_job is DERIVED else facts_job,
+        facts_head=head if facts_head is DERIVED else facts_head,
     )
 
 
@@ -203,19 +214,26 @@ def worker(
     state: WorkerRevisionState = WorkerRevisionState.read,
     revision: str | None = MERGE,
     at: datetime = LATER,
+    contains_merge: bool | None = DERIVED,
+    adopted_at: datetime | None = DERIVED,
 ) -> ModelWorkerRevision:
     return ModelWorkerRevision(
         worker=worker_name,
         state=state,
         revision=revision,
         observed_at=at,
+        # OLD_HEAD is the one invented revision that does not contain the merge.
+        contains_merge=(None if revision is None else revision != OLD_HEAD)
+        if contains_merge is DERIVED
+        else contains_merge,
+        adopted_at=at if adopted_at is DERIVED else adopted_at,
     )
 
 
 def use(
     worker_name: str = WORKER,
     merge: str = MERGE,
-    job: str = "job-7",
+    job: str = JOB,
     at: datetime = EVEN_LATER,
     attested_by: str = READER,
     outcome: UseOutcome = UseOutcome.qualifies,
@@ -234,11 +252,13 @@ def after_merge(
     workers=(),
     use_state: UseReading = UseReading.none_yet,
     uses=(),
+    expected_job: str | None = JOB,
 ) -> ModelAfterMerge:
     return ModelAfterMerge(
         workers=tuple(workers),
         use_state=use_state,
         uses=tuple(uses),
+        expected_job=expected_job,
     )
 
 
