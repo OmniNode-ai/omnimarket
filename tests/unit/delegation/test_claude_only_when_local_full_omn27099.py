@@ -104,7 +104,9 @@ def _dispatch(task_type: str, **over: Any) -> dict[str, Any]:
         (_snapshot(_load(waiting=0, running=0, house_places=None)), False),
         (_snapshot(_load(waiting=0, running=None, house_places=None)), False),
         (_snapshot(_load(waiting=None, running=None, house_places=None)), False),
-        (_snapshot(_load(waiting=0, running=1, house_places=None)), True),
+        (_snapshot(_load(waiting=0, running=1, house_places=None)), False),
+        (_snapshot(_load(waiting=0, running=4, house_places=None)), False),
+        (_snapshot(_load(waiting=1, running=4, house_places=None)), True),
         (_snapshot(_load(waiting=1, running=0, house_places=None)), True),
         (
             _snapshot(
@@ -124,6 +126,13 @@ def _dispatch(task_type: str, **over: Any) -> dict[str, Any]:
             _snapshot(
                 _load("local-a", waiting=0, running=2, house_places=2),
                 _load("local-b", waiting=0, running=1, house_places=None),
+            ),
+            False,
+        ),
+        (
+            _snapshot(
+                _load("local-a", waiting=0, running=2, house_places=2),
+                _load("local-b", waiting=1, running=1, house_places=None),
             ),
             True,
         ),

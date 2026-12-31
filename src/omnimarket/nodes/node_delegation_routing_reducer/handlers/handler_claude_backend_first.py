@@ -60,7 +60,10 @@ _CARRIED = frozenset(
 
 
 def no_local_place_free(snapshot: ModelEndpointLoadSnapshot | None) -> bool:
-    """True only when a readable load exists and no readable load has a free place."""
+    """True only when a readable load exists and no readable load may have a free place.
+
+    A server whose place count is unknown may have one until a request waits on it.
+    """
     if snapshot is None:
         return False
     readable = [load for load in snapshot.loads if load.readable]
@@ -70,7 +73,7 @@ def no_local_place_free(snapshot: ModelEndpointLoadSnapshot | None) -> bool:
         if load.house_places is not None:
             if not load.full:
                 return False
-        elif not load.running and not load.waiting:
+        elif not load.waiting:
             return False
     return True
 
