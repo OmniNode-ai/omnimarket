@@ -175,7 +175,7 @@ def test_f1_f10_what_may_not_go_up_is_refused_and_not_repeated(
 
 _NOT_A_NAME = (
     "/srv/models/qwen.gguf",
-    "/Users/user/x.gguf",
+    "/root/x.gguf",
     "home/alice/models/qwen.gguf",
     "~/models/qwen.gguf",
     "./qwen.gguf",
