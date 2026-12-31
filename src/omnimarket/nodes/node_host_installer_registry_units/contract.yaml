@@ -3988,6 +3988,7 @@ units:
       - /usr/bin/python3.13
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_worker
+    serves_workers_of: omnimarket.nodes.node_temporal_health_alarm_effect
     entry_file: src/omnimarket/nodes/node_temporal_health_alarm_effect/runtime_temporal_worker.py
     probe_argv: ["--probe"]
     project_path_override:
@@ -4017,6 +4018,8 @@ units:
       # The closer's Linear read and write nodes resolve the dev bus lane from config/lab/ci_bus_lanes.yaml under this root.
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # The closer reads projections and makes ticket calls on this bus lane; no default is relied on.
+      ONEX_SPRINT_CLOSER_BUS_LANE: dev
     # The unit names no ledger file (OMN-26329): no worker queue's node reads a ledger path, so the unit asks for none; the
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
     environment_inputs:
@@ -4090,6 +4093,8 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_AGENT_MESSAGE_BUS_LANE: dev
     environment_file: .config/onex/agent-message-relay.env
+    # These are held in the host-owned environment_file.
+    host_file_inputs: [ONEX_AGENT_HUB_URL, ONEX_AGENT_HUB_TOKEN_FILE, ONEX_AGENT_HUB_BUS_TO, ONEX_AGENT_HUB_THREAD]
     evidence_file: .local/state/omni/agent-message-relay/last-run.json
     state_directory: .onex_state/agent-message-relay
   # The machine principal grant audit of the dev lane's issuer (OMN-21622), a systemd timer in place of the never-installed hand unit.
