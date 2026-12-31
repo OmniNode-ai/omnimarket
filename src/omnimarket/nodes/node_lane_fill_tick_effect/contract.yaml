@@ -118,13 +118,10 @@ pass_budget:
   # room (ceiling less running, never more than max_parallel), so a wave may pass the floor and never the ceiling (OMN-19998).
   lease_factor: 1000
 
-# The pod's memory (OMN-28003 AC12). Each placement starts a runner that stays in the pod following its lane. Measured
-# 2026-12-24: a runner process held 238 to 262 MiB of private memory (one 354), and a pass placing up to 12 at once took the
-# pod to 2277 MiB of its 4Gi; earlier passes were OOMKilled. The floor step read on a lab host peaked at 265 MiB with a git
-# child of 232 MiB. A pass starts no more runners than (limit less working set less reserve_mib) / runner_mib.
+# Each placement leaves a runner in the pod. The fill_pod_limits record supplies runner_mib,
+# reserve_mib and max_runners at pass start. The cgroup reports the deployed limit and working set.
 pass_memory:
-  runner_mib: 260
-  reserve_mib: 768
+  limits_overlay: fill_pod_limits
   cgroup_dir: /sys/fs/cgroup
 
 # The floor step runs as its own process (AC12): this is its data limit, so a backfill that outgrows it fails alone.
@@ -243,10 +240,9 @@ floor_decision:
 timeouts:
   git_s: 120
 
-# OMN-28066: CPU and memory of the containers of the lab fill-tick CronJob, which names this node.
-# node_runtime_resources_render_compute writes these into the manifest; the settings store's runtime_resources record
-# overrides them per environment. Quantities are those the CronJob ran with; the fill-tick need is the measured
-# container peak of 451 MiB on a lab host (2026-12-21).
+# The fill-tick container declares a measured memory need without a default limit.
+# The renderer requires runtime_resources.<environment>.node_lane_fill_tick_effect.fill-tick.limits.memory.
+# The need is the measured container peak on a lab host (2026-12-21).
 runtime_resources:
   containers:
     prepare:
@@ -254,7 +250,7 @@ runtime_resources:
       limits: {cpu: 1000m, memory: 1Gi}
     fill-tick:
       requests: {cpu: 100m, memory: 1Gi}
-      limits: {cpu: 1000m, memory: 4Gi}
+      limits: {cpu: 1000m}
       need: {memory: 451Mi}
 
 topics:

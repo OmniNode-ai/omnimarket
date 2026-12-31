@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operating limits the ticket closer, the local Done gate and the integration publisher read from the settings
+"""The fill pod, ticket closer, local Done gate and integration publisher read operating limits from the settings
 store (OMN-28340).
 
 No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
@@ -11,6 +11,22 @@ per-check record keeps the ceiling the record replaces (OMN-25856).
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ModelFillPodLimits(BaseModel):
+    """The fill pod's resident runner budget in the ``fill_pod_limits`` record."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    runner_mib: int = Field(
+        gt=0, description="Private memory per placement runner in MiB."
+    )
+    reserve_mib: int = Field(
+        ge=0, description="MiB reserved for the pass and its floor step."
+    )
+    max_runners: int = Field(
+        gt=0, description="Runners the pod can hold across all placement waves."
+    )
 
 
 class ModelSprintCloserRunLimits(BaseModel):
@@ -103,6 +119,7 @@ __all__ = [
     "ModelCheckCeilingRequest",
     "ModelDodVerifyCheckLimits",
     "ModelDodVerifyGateLimits",
+    "ModelFillPodLimits",
     "ModelIntegrationPublishLimits",
     "ModelSprintCloserRunLimits",
 ]
