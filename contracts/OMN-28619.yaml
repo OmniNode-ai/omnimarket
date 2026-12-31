@@ -5,9 +5,10 @@ ticket_id: OMN-28619
 title: "The function loop names the failed requirement in a repair and never sends the same question twice"
 summary: >-
   A repair question names its failed check and linked requirements, the run row keeps what was asked, one failure is
-  asked twice at most, and the test effect hands on typed observations. The integrated runtime proof (AC5) is not
-  bound here and stays open.
-delivers: [AC1, AC2, AC3, AC4, AC6, AC7]
+  asked twice at most, and the test effect hands on typed observations. A later change gives each request of the
+  open-run read its own handler class, so the runtime hands each the typed model (AC8). The integrated runtime proof
+  (AC5) is not bound here and stays open.
+delivers: [AC8]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -27,6 +28,8 @@ requirements:
         statement: "AC6: (replaces \"is never followed by an identical question\" of AC3) for one failing check on one function with unchanged contract part, callees, check code and evidence there is one first question and exactly one independent second one, reserved in the store before it is sent; an added rejected answer, a time, a path or an attempt number never renews that allowance, and a changed evidence has the saved answer checked again without a call before a new one opens -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k one_redraw_per_question` fails at the merge base"
       - id: AC7
         statement: "AC7: the test step hands on, for each failed case, the case, the expected and the received value and the class of the error as typed fields taken before any text is formatted, and a failure without them says so and is never filled by reading the text -- falsifier: `uv run pytest tests/nodes -q -k typed_observation_of_a_failed_case` fails at the merge base"
+      - id: AC8
+        statement: "AC8: isolated: each handle() of the function generation open-run read takes exactly one request model, and the runtime selector of the pinned infra hands it that typed model on function-generation-page-due.v1 -- falsifier: a test that drives the pinned selector with that request gets a plain dict in the handler"
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -90,6 +93,33 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k typed_observation_of_a_failed_case
         cwd: .
+  - id: dod-omn28619-typed-reader-request
+    description: >-
+      AC8. The real contract is wired by the pinned runtime and each routed request reaches its handler as its model.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_golden_chain_function_generation_open_run_read.py -q --no-cov -n 0 -p no:randomly -k the_runtime_hands_each_request
+        cwd: .
+  - id: dod-omn28619-deploy-reader-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      earlier-run handler class.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_function_generation_open_run_read_effect/handlers/handler_function_generation_open_run_read.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep '^class HandlerFunctionGenerationEarlierRunRead' > /dev/null"
+        cwd: .
+  - id: dod-omn28619-reader-integration-proof
+    description: Run the open-run read tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-reader-proof-28619 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_golden_chain_function_generation_open_run_read.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
   - id: dod-omn28619-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -107,3 +137,11 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28619 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28619-typed-reader-request:
+      - label: AC8
+        criterion_hash: "a2a24a47009dea6e417d91cf9976c0b09ab08a5a516bffe80695fad7c5dd4335"
+        proposed_by: "lane=q-dueclass28619-0712"
+        accepted_by: "lane=q-rsd-dueclassread-1955r3"
+        accepted_at: "2026-12-30T21:28:47Z"
