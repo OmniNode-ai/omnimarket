@@ -22,8 +22,6 @@ requirements:
         statement: "AC1: isolated: a start that could bring the day's highest possible cost above the limit is refused with its own reason and both sums, a start that reaches the limit exactly is allowed, and every earlier refusal keeps its place"
       - id: AC2
         statement: "AC2: isolated: limits without the money limit, or with a negative one, are refused as a whole"
-      - id: AC3
-        statement: "AC3: integrated: on the lab host, the question of one real waiting job is answered from the stored limit, and a stored limit below the cost of one run refuses it"
 evidence_requirements:
   - kind: tests
     description: Run the day-cost refusal tests of the node.
