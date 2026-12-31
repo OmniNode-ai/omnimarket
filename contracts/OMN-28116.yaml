@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC53"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +128,11 @@ requirements:
     acceptance:
       - id: "AC44"
         statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac53"
+    statement: "The event writer marks test delegations synthetic before storing or publishing them."
+    acceptance:
+      - id: "AC53"
+        statement: "AC53: isolated: a delegation run whose provider is a test double, or that starts inside a test, never reaches the live record topic without the traffic class synthetic -- falsifier: `uv run pytest tests -q -k standin_run_is_synthetic` fails when such a run is published without the class"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -451,4 +456,23 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac53-synthetic-delegation"
+    description: >-
+      Inspect completed and failed records at the publish adapter and in the spool. A stand-in outside a test and a
+      regular provider inside a test each produce synthetic traffic. Ordinary runs keep their declared class.
+    source: "manual"
+    binds_ac: ["AC53"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac53-integration-proof"
+    description: "Run the isolated delegation publication checks on a lab host at the pushed revision."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac53 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -p no:randomly"
         cwd: "."

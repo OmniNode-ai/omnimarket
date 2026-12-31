@@ -53,13 +53,11 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
-from omnibase_core.enums.enum_delegation_traffic_class import (
-    EnumDelegationTrafficClass,
-)
 from omnibase_core.models.bootstrap.model_environment_bootstrap import (
     ModelEnvironmentBootstrap,
 )
@@ -74,6 +72,9 @@ from omnibase_infra.handlers.kafka_permanent_failure import (
 from omnimarket.nodes.contract_topics import (
     codex_topic,
     lab_alarm_delivery_requested_topic,
+)
+from omnimarket.nodes.node_event_emit_effect.container.container_event_emit_effect import (
+    READ_TEST_RUN_PROVENANCE,
 )
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     apply_transform,
@@ -90,6 +91,9 @@ from omnimarket.nodes.node_event_emit_effect.models.model_emit_request import (
 )
 from omnimarket.nodes.node_event_emit_effect.models.model_emit_result import (
     ModelEmitResult,
+)
+from omnimarket.nodes.node_event_emit_effect.models.model_test_run_provenance_policy import (
+    ModelTestRunProvenancePolicy,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.enum_publish_outcome import (
     EnumPublishOutcome,
@@ -160,11 +164,6 @@ _LOOP_HANDOFF_MARGIN_SECONDS = 1.0  # extra slack given to the background-loop
 # unset" -- see _build_default_adapter().
 _SPOOL_ONLY_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_ONLY"
 _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-
-# OMN-18925: declared in contract.yaml's test_run_provenance block.
-_TEST_RUN_SIGNALS = ("PYTEST_CURRENT_TEST", "ONEX_TEST_CONTEXT")
-_TEST_RUN_TERMINALS = ("delegate_skill_completed", "delegate_skill_failed")
-_TEST_RUN_SURFACE = "test_run"
 
 # OMN-28158: what the handler calls its refusal of a test run, and what it reads
 # to make it. pytest sets the first two, and a child process inherits them.
@@ -564,6 +563,32 @@ def _default_spool_dir() -> tuple[Path, bool]:
     return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
 
 
+@cache
+def _test_run_policy() -> tuple[ModelTestRunProvenancePolicy, frozenset[str]]:
+    """Resolve the two contracts once, leaving process signals per request."""
+    policy = ModelTestRunProvenancePolicy.model_validate(READ_TEST_RUN_PROVENANCE())
+    return policy, frozenset(codex_topic(key) for key in policy.terminals)
+
+
+def _has_test_double(
+    payload: dict[str, object], policy: ModelTestRunProvenancePolicy
+) -> bool:
+    """A later attempt can change the terminal's provider and model."""
+    identities = [payload.get("provider"), payload.get("model_name")]
+    attempts = payload.get("attempts")
+    if isinstance(attempts, list):
+        for attempt in attempts:
+            if isinstance(attempt, dict):
+                identities.extend(
+                    attempt.get(key)
+                    for key in ("backend_id", "model_id", "provider_id")
+                )
+    return any(
+        isinstance(value, str) and policy.test_double_identity.search(value)
+        for value in identities
+    )
+
+
 def _runs_under_pytest_with_no_spool_folder() -> bool:
     """Whether pytest started this process, or one above it, and no folder is set.
 
@@ -850,36 +875,32 @@ class HandlerEventEmitEffect:
     def _test_run_request(
         request: ModelEmitRequest, targets: tuple[ResolvedTopic, ...]
     ) -> ModelEmitRequest:
-        """Declare a delegation terminal that a test run sends as synthetic (OMN-18925).
-
-        pytest sets its variable for every test, with or without the repository's
-        conftest, and a subprocess inherits it. An imported pytest module is not a
-        signal: the runtime imports pytest (OMN-17427). The mark is set before the
-        event is spooled, so a later drain sends it marked. A declared organic,
-        shadow or synthetic class is kept.
-        """
+        """Mark test traffic before a different process can drain the spool."""
         payload = request.payload
-        signals = ModelEnvironmentBootstrap.capture_process_environment(
-            declared_keys=_TEST_RUN_SIGNALS
-        ).environment
-        if not (
-            isinstance(payload, dict)
-            and any((signals.optional(n) or "").strip() for n in _TEST_RUN_SIGNALS)
-            and {target.topic for target in targets}
-            & {codex_topic(key) for key in _TEST_RUN_TERMINALS}
+        policy, terminals = _test_run_policy()
+        if not isinstance(payload, dict) or not any(
+            target.topic in terminals for target in targets
         ):
+            return request
+        signals = ModelEnvironmentBootstrap.capture_process_environment(
+            declared_keys=policy.environment_signals
+        ).environment
+        in_test = any(
+            (signals.optional(name) or "").strip()
+            for name in policy.environment_signals
+        )
+        if not in_test and not _has_test_double(payload, policy):
             return request
         declared = payload.get("provenance")
         if not isinstance(declared, dict):
-            declared = {"source": _TEST_RUN_SURFACE}
-        unclassified = EnumDelegationTrafficClass.UNCLASSIFIED.value
-        if declared.get("traffic_class", unclassified) != unclassified:
-            return request
+            declared = {}
         marked = ModelDelegationProvenance.model_validate(
             {
+                "source": policy.source_surface,
                 **declared,
-                "traffic_class": EnumDelegationTrafficClass.SYNTHETIC,
-                "source_surface": declared.get("source_surface") or _TEST_RUN_SURFACE,
+                "traffic_class": policy.traffic_class,
+                "source_surface": declared.get("source_surface")
+                or policy.source_surface,
             }
         )
         return request.model_copy(
