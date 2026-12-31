@@ -1234,6 +1234,8 @@ def _fact_gate_command(root: Path, base: str) -> list[str] | None:
     if not (root / _FACT_GATE_ENTRY).is_file():
         return None
     return [
+        "env",
+        f"PYTHONPATH={root / 'src'}",
         sys.executable,
         "-m",
         _FACT_GATE_MODULE,
@@ -1308,14 +1310,14 @@ def _criteria_without_example(
 ) -> tuple[str, ...]:
     """Return delivered labels not named by any complete boundary example."""
     named = {
-        example.criterion.strip()
+        _spell(example.criterion)
         for example in examples
         if example.criterion.strip()
         and example.caller.strip()
         and example.input.strip()
         and example.observed_answer.strip()
     }
-    return tuple(label for label in delivered if label.strip() not in named)
+    return tuple(label for label in delivered if _spell(label) not in named)
 
 
 def _judge_gate_runs(
@@ -1785,19 +1787,38 @@ class HandlerRsdHandoverCheck:
         else:
             gates.append((_UNIMPORTED_NAME, unimported))
         runs: list[tuple[str, int, str]] = []
-        for name, argv in gates:
-            started = time.monotonic()
-            code, output = runner.run(argv, f"gate {name}")
-            runs.append((name, code, runner.tail(output)))
-            said = "green" if code == 0 else f"exited {code}"
-            notes.append(f"{name}: {said} in {time.monotonic() - started:.1f}s")
-        reds, could_not = _judge_gate_runs(runs)
+        try:
+            for name, argv in gates:
+                started = time.monotonic()
+                code, output = runner.run(argv, f"gate {name}")
+                runs.append((name, code, output))
+                said = "green" if code == 0 else f"exited {code}"
+                notes.append(f"{name}: {said} in {time.monotonic() - started:.1f}s")
+        except TimeLimitError:
+            reds, _ = _judge_gate_runs(runs)
+            if reds:
+                notes += [f"red: {name}" for name, _ in reds]
+                raise NotReadyError(
+                    reds[0][0],
+                    "\n".join(runner.tail(tail) for _, tail in reds),
+                ) from None
+            raise
+        reds, _ = _judge_gate_runs(runs)
         # Every red is named in a note, so the second is never hidden behind the first.
         notes += [f"red: {name}" for name, _ in reds]
         if reds:
-            raise NotReadyError(reds[0][0], "\n".join(tail for _, tail in reds))
+            raise NotReadyError(
+                reds[0][0],
+                "\n".join(runner.tail(tail) for _, tail in reds),
+            )
         # A gate that could not run ends the check as CANNOT-CHECK, after the other parts.
-        uncompleted += could_not
+        # The texts shown stay short: cut each could-not-run output with the tail so
+        # that the whole output has been judged.
+        uncompleted += [
+            f"the {name} could not run: exited {code}: {runner.tail(output)}"
+            for name, code, output in runs
+            if code != 0
+        ]
 
     def _boundary_examples(
         self,

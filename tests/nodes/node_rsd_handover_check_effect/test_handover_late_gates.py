@@ -286,6 +286,8 @@ def test_handover_asks_the_two_gates_by_their_documented_commands(
     )
     fact = handler_module._fact_gate_command(marked, "abc123")
     assert fact == [
+        "env",
+        f"PYTHONPATH={marked / 'src'}",
         sys.executable,
         "-m",
         "omnimarket.nodes.node_deployment_fact_gate_effect",
