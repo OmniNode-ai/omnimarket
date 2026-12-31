@@ -509,6 +509,14 @@ settable_settings:
     path: max_list_age_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
     first_document: {}
+  # OMN-25590: how long a host waits for the answer to one queue row it sends over the bus. With no record the row is
+  # refused by name and reported as not stored.
+  - overlay_id: node_floor_fill_queue_rows_effect
+    loader_asserted: false
+    key: answer_timeout_seconds
+    path: answer_timeout_seconds
+    document_model: "omnimarket.models.floor_fill_queue_rows:ModelFloorFillQueueRowsSendSettings"
+    first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs

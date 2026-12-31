@@ -42,6 +42,7 @@ from omnimarket.lab_work.bus import _bytes, _subscribe, _uuid_or_none
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
+from omnimarket.models.floor_fill_queue_rows import ModelFloorFillQueueRowsRequest
 from omnimarket.models.topic_provision.model_writer_topics_template import (
     ModelWriterTopicsTemplate,
 )
@@ -720,40 +721,39 @@ class WorkLedgerAppendCaller:
 
         return on_message
 
-    async def append(
-        self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float = 60.0
-    ) -> ModelWorkLedgerAppendReceipt:
+    async def exchange(
+        self,
+        request: ModelWorkLedgerAppendRequest | ModelFloorFillQueueRowsRequest,
+        key: str,
+        timeout_s: float,
+    ) -> tuple[str, dict[str, object]]:
+        """Publish ``request`` on the command topic; the terminal naming its envelope, as ``(topic, envelope)``."""
         await self.start()
         envelope = ModelEventEnvelope[dict[str, object]](
             payload=request.model_dump(mode="json"),
             correlation_id=request.request_id,
             event_type=event_type_for(self._command_topic),
         )
-        future: asyncio.Future[tuple[str, dict[str, object]]] = (
+        self._pending[envelope.envelope_id] = future = (
             asyncio.get_running_loop().create_future()
         )
-        self._pending[envelope.envelope_id] = future
         try:
-            await self._bus.publish(
-                self._command_topic,
-                request.ledger_id.encode("utf-8"),
-                _bytes(envelope),
-            )
-            topic, raw = await asyncio.wait_for(future, timeout=timeout_s)
+            await self._bus.publish(self._command_topic, key.encode(), _bytes(envelope))
+            return await asyncio.wait_for(future, timeout=timeout_s)
         finally:
             self._pending.pop(envelope.envelope_id, None)
+
+    async def append(
+        self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float = 60.0
+    ) -> ModelWorkLedgerAppendReceipt:
+        topic, raw = await self.exchange(request, request.ledger_id, timeout_s)
         payload = raw.get("payload")
         if topic == self._topics.failure or not isinstance(payload, dict):
-            message = (
-                str(payload.get("error_message", ""))
-                if isinstance(payload, dict)
-                else "no payload"
-            )
-            host = (
-                str(payload.get("ledger_host", "")) if isinstance(payload, dict) else ""
-            )
+            detail = payload if isinstance(payload, dict) else {}
             return error_receipt(
-                request, f"ledger host failure terminal: {message}", host
+                request,
+                f"ledger host failure terminal: {detail.get('error_message', 'no payload')}",
+                str(detail.get("ledger_host", "")),
             )
         try:
             return ModelWorkLedgerAppendReceipt.model_validate(payload)
