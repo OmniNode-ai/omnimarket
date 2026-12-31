@@ -24,13 +24,17 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import yaml
 from click.testing import CliRunner
+from omnibase_core.enums.enum_delegation_output_shape import (
+    EnumDelegationOutputShape,
+)
 from omnibase_core.models.delegation.wire import (
+    ModelDelegationContractEvidence,
     ModelDelegationRawResponse,
     ModelInferenceIntent,
     ModelInferenceResponseData,
@@ -71,10 +75,15 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_COMPLETED_V2,
     TOPIC_ID_DELEGATION_FAILED_ROUTED_V2,
+    TOPIC_ID_INFERENCE_REQUEST,
     TOPIC_ID_QUALITY_GATE_REQUEST,
+    TOPIC_ID_ROUTING_REQUEST,
 )
 from omnimarket.nodes.node_delegation_orchestrator.dispatchers.dispatcher_quality_gate_result import (
     DispatcherQualityGateResult,
+)
+from omnimarket.nodes.node_delegation_orchestrator.handlers import (
+    handler_delegation_workflow as hw,
 )
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
@@ -87,6 +96,9 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent i
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -1360,3 +1372,207 @@ async def test_receipt_names_answer_origin_second_try_never_sent_keeps_first_rep
     assert response.status == "failed"
     assert calls == [200], calls
     _assert_record_is_of(response, raw, _PROVIDER_ID, _PROVIDER_MODEL)
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 G2: a failed answer carries the origin of the reply it came from,
+# or no record at all. Two replies, the second with no deliverable text; the
+# boundary way out of each leg must not pair the first reply's retained draft
+# with the second reply's record.
+# ---------------------------------------------------------------------------
+
+_FIRST_DRAFT = ' \n{"label":"first"}\n '
+_SECOND_MUSING = "the second reply mused at length and returned no JSON at all"
+
+
+def _workflow_evidence(raw: str) -> ModelDelegationContractEvidence:
+    """One reply's contract record, as the inference leg folds it."""
+    encoded = raw.encode("utf-8")
+    return ModelDelegationContractEvidence(
+        conveyed=True,
+        validated=False,
+        output_shape=EnumDelegationOutputShape.JSON,
+        contract_sha256="a" * 64,
+        channel="messages[0].content",
+        raw_response=ModelDelegationRawResponse(
+            text=raw,
+            sha256=hashlib.sha256(encoded).hexdigest(),
+            utf8_bytes=len(encoded),
+            source_field="choices[0].message.content",
+        ),
+    )
+
+
+def _boundary_route(correlation_id: UUID) -> ModelRoutingDecision:
+    return ModelRoutingDecision(
+        correlation_id=correlation_id,
+        task_type="document",
+        selected_model=_ALIAS,
+        selected_backend_id=uuid4(),
+        selected_backend_ref=_BACKEND,
+        endpoint_url=_ENDPOINT,
+        cost_tier="low",
+        tier_name="local",
+        max_context_tokens=65536,
+        max_tokens=4096,
+        system_prompt="Return only JSON.",
+        rationale="Synthetic offline test.",
+    )
+
+
+def _boundary_failure(cid: UUID, origin_topic: str) -> ModelBoundaryFailureTerminal:
+    return ModelBoundaryFailureTerminal(
+        correlation_id=cid,
+        failure_class="ProtocolConfigurationError",
+        failure_code="FIXTURE_BOUNDARY",
+        retryable=False,
+        failure_reason="the leg's consume boundary failed",
+        origin_topic=origin_topic,
+    )
+
+
+def _workflow_through_silent_second_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[HandlerDelegationWorkflow, UUID]:
+    """Reply 1 answered and the gate refused it; reply 2 folded with no text.
+
+    The second reply carried prose with no schema-conforming JSON, so the
+    deliverable extraction withheld the caller's output and the workflow folded
+    an empty ``inference_content`` beside the second reply's own contract
+    record. The only text the run could still hand back is the first reply's
+    retained draft.
+    """
+    monkeypatch.setattr(hw, "is_free_tier", lambda tier: tier == "local")
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 9)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_a, **_k: None)
+    monkeypatch.setattr(hw, "lead_backend_refs", lambda: frozenset({_BACKEND}))
+    producer = HandlerDelegationWorkflow(workflows={})
+    cid = uuid4()
+    producer.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Label the venue using the JSON schema.",
+            task_type="document",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+            response_contract=_SCHEMA,
+            tenant_id="fixture-tenant",
+        )
+    )
+    producer.handle_routing_decision(_boundary_route(cid))
+    producer.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=_FIRST_DRAFT,
+            model_used=_ALIAS,
+            latency_ms=42,
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            response_contract_evidence=_workflow_evidence(_FIRST_DRAFT),
+        )
+    )
+    (routing,) = [
+        event
+        for event in producer.handle_gate_result(
+            ModelQualityGateResult(
+                correlation_id=cid,
+                passed=False,
+                quality_score=0.4,
+                failure_reasons=("WEAK_OUTPUT: the label is thin",),
+                fallback_recommended=True,
+            )
+        )
+        if isinstance(event, ModelRoutingIntent)
+    ]
+    assert routing is not None
+    producer.handle_routing_decision(_boundary_route(cid))
+    producer.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=_SECOND_MUSING,
+            model_used=_ALIAS,
+            latency_ms=43,
+            prompt_tokens=11,
+            completion_tokens=6,
+            total_tokens=17,
+            response_contract_evidence=_workflow_evidence(_SECOND_MUSING),
+        )
+    )
+    return producer, cid
+
+
+def _refuse_the_silent_reply(producer: HandlerDelegationWorkflow, cid: UUID) -> None:
+    """The gate refuses the second reply and the run waits for a new decision."""
+    intents = producer.handle_gate_result(
+        ModelQualityGateResult(
+            correlation_id=cid,
+            passed=False,
+            quality_score=0.0,
+            failure_reasons=("WEAK_OUTPUT: nothing to grade",),
+            fallback_recommended=True,
+        )
+    )
+    routing = [event for event in intents if isinstance(event, ModelRoutingIntent)]
+    assert [type(event).__name__ for event in routing] == ["ModelRoutingIntent"], [
+        type(event).__name__ for event in intents
+    ]
+
+
+def _boundary_terminal_of(
+    producer: HandlerDelegationWorkflow, cid: UUID, origin_topic: str
+) -> ModelDelegationFailed:
+    events = producer.handle_boundary_failure_terminal(
+        _boundary_failure(cid, origin_topic)
+    )
+    (terminal,) = [
+        event for event in events if isinstance(event, ModelDelegationFailed)
+    ]
+    return terminal
+
+
+def test_receipt_names_answer_origin_boundary_gate_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate leg dies after the silent second reply folded (OMN-28794).
+
+    The terminal hands back the first reply's retained draft, so it carries no
+    record: the only record the workflow holds is the second reply's, and
+    content and record belong to one reply or there is no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_QUALITY_GATE_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None
+
+
+def test_receipt_names_answer_origin_boundary_routing_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing leg dies waiting for the round-three decision (OMN-28794).
+
+    The run has folded a silent second reply and refused it, so it waits for a
+    fresh routing decision while holding the first reply's draft and the second
+    reply's record. The terminal keeps the draft and carries no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    _refuse_the_silent_reply(producer, cid)
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_ROUTING_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None
+
+
+def test_receipt_names_answer_origin_boundary_inference_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The inference leg dies waiting for the round-three call (OMN-28794).
+
+    The round-three decision is in hand and the run waits for its inference
+    response, holding the first reply's draft and the second reply's record.
+    The terminal keeps the draft and carries no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    _refuse_the_silent_reply(producer, cid)
+    producer.handle_routing_decision(_boundary_route(cid))
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_INFERENCE_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None
