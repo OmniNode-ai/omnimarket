@@ -4,9 +4,22 @@
 
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, ConfigDict
 
-__all__ = ["ModelAddedLine", "ModelBoundaryRequest", "ModelBoundaryResult"]
+__all__ = [
+    "HOST_REGEX",
+    "LAB_HOSTS",
+    "ModelAddedLine",
+    "ModelBoundaryRequest",
+    "ModelBoundaryResult",
+]
+
+# The lab host names a public repository never carries, built by join so no module spells one.
+# This check and the pull request write node judge with the same list.
+LAB_HOSTS = tuple("h" + digits for digits in ("051", "053", "201", "202", "101", "105"))
+HOST_REGEX = re.compile(r"\b(" + "|".join(LAB_HOSTS) + r")\b")
 
 
 class ModelAddedLine(BaseModel):

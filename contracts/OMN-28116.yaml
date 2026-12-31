@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-28116"
-title: "A fill-tick pass leases only what it can still start before the job's deadline"
+title: "The pull request write node refuses a closing line over open criteria and a host name in a public repository"
 summary: >-
-  The CronJob counts activeDeadlineSeconds from the job's start; the pass counted 540 s from its own, about 115 s later,
-  and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
-  stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
-  submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+  A body closes a ticket only when the change delivers every unticked criterion of it, and a public repository's title and
+  body name no lab host. pr_create, and a pr_edit that writes a title or a body, refuse the other forms with the reason
+  before anything is written. Refs is always accepted.
+delivers: ["AC54"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +127,11 @@ requirements:
     acceptance:
       - id: "AC44"
         statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac54"
+    statement: "the pull request write node refuses a closing line over open criteria and a host name in a public repository"
+    acceptance:
+      - id: "AC54"
+        statement: "AC54: isolated: the pull request write node opens or edits no body that closes a ticket while a criterion of it is unticked and not delivered by the change, and publishes no title or body of a public repository that names a lab host; each refusal names its reason, and a body with Refs and no host name is published -- falsifier: `uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_pr_body_rules_omn28116.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -451,4 +455,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac54-pr-body-rules"
+    description: >-
+      On the node's recorded transport, a closing body over an open criterion and a host name in a public repository are
+      refused before any write on create and on edit, and the allowed forms are written. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC54"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_pr_body_rules_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac54-integration-proof"
+    description: >-
+      At the pushed sha, the same file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac54 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_pr_body_rules_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
