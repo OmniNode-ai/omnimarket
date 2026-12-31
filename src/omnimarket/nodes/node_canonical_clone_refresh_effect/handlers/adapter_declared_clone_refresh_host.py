@@ -58,6 +58,9 @@ from omnimarket.nodes.node_canonical_clone_refresh_effect.models.model_declared_
     ModelDeclaredCloneRefreshRequest,
     ModelDeclaredCloneTopics,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    clone_refresh_timeout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +221,7 @@ async def run_declared_refresh(
     multiple=True,
     help="Refresh only this host's declared clone (repeatable); default every declaring host.",
 )
-@click.option("--wait-seconds", default=600.0, show_default=True, type=float)
+@click.option("--wait-seconds", default=clone_refresh_timeout, type=float)
 def declared_command(
     omnibase_path: Path | None,
     bus: BusKind,

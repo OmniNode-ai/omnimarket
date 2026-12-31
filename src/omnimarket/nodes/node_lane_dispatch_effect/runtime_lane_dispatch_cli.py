@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -31,6 +30,7 @@ from omnibase_infra.event_bus.lane_client_transport_binding import (
     bind_lane_client_transport,
 )
 
+from .handlers.handler_lane_dispatch import dispatch_timeout
 from .models.model_lane_dispatch_effect import (
     ModelLaneDispatchRequest,
     ModelLaneDispatchResult,
@@ -43,12 +43,7 @@ CONTRACT = Path(__file__).with_name("contract.yaml")
 def dispatch(request: ModelLaneDispatchRequest) -> ModelLaneDispatchResult:
     """The CLI invokes the declared node, never a handler side path."""
     overlay = load_dispatch_overlay()
-    try:
-        raw = json.loads(request.record_json)
-    except ValueError:
-        # Malformed single-record input still reaches the node's typed refusal.
-        raw = None
-    item_count = len(raw) if isinstance(raw, list) else 1
+    timeout_s = dispatch_timeout(request.record_json, overlay.command_timeout_s)
     backends: dict[str, str] = {"event_bus": overlay.event_bus}
     binding: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
     if overlay.kafka_bootstrap:
@@ -65,10 +60,7 @@ def dispatch(request: ModelLaneDispatchRequest) -> ModelLaneDispatchResult:
             workflow_path=CONTRACT,
             input_path=input_path,
             state_root=Path(scratch) / "runtime",
-            # Each item can spend one checker budget and two runner budgets
-            # (setup plus placement). A batch must not lose earlier outcomes
-            # to the single-record runtime deadline.
-            timeout=max(600, item_count * overlay.command_timeout_s * 3 + 60),
+            timeout=timeout_s,
             backend_overrides=backends,
         )
         outcome = runtime.run()

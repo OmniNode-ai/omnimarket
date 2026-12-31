@@ -7,13 +7,16 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from omnibase_core.runtime.runtime_local import RuntimeLocal
+
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 from .models import (
     ModelPatchApplyDispatchRequest,
@@ -24,14 +27,14 @@ CONTRACT = Path(__file__).resolve().parent / "contract.yaml"
 
 
 def dispatch(request: ModelPatchApplyDispatchRequest) -> ModelPatchApplyDispatchResult:
-    with tempfile.TemporaryDirectory(prefix="patch-apply-dispatch-") as scratch:
-        input_path = Path(scratch) / "request.json"
-        input_path.write_text(request.model_dump_json())
+    with Limits.runtime_input(
+        request, "patch_dispatch_command_limits", "patch-apply-dispatch-"
+    ) as (input_path, timeout_s):
         runtime = RuntimeLocal(
             workflow_path=CONTRACT,
             input_path=input_path,
-            state_root=Path(scratch) / "runtime",
-            timeout=600,
+            state_root=input_path.parent / "runtime",
+            timeout=timeout_s,
         )
         outcome = runtime.run()
     if outcome is not EnumWorkflowResult.COMPLETED:

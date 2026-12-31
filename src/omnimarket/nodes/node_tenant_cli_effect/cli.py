@@ -32,6 +32,9 @@ from uuid import UUID
 import click
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    cli_refusal,
+)
 from omnimarket.nodes.node_tenant_cli_effect.handlers.handler_tenant_create import (
     HandlerTenantCreate,
 )
@@ -63,6 +66,7 @@ class TenantHandlers:
     key_revoke: HandlerTenantKeyRevoke
 
 
+@cli_refusal()
 def build_handlers(wait_seconds: int | None = None) -> TenantHandlers:
     """The handlers over the real bus, overlay files and dev secret store."""
     from omnimarket.nodes.node_tenant_cli_effect.adapter_bus_dispatch import (
@@ -120,8 +124,7 @@ def _usage(error: ValidationError) -> click.UsageError:
 @click.option(
     "--wait-seconds",
     type=click.IntRange(min=1),
-    default=None,
-    help="How long to wait for the node's answer; the node's contract declares the default.",
+    help="Seconds to wait for the node's answer. Defaults to the stored tenant command limit.",
 )
 @click.pass_context
 def tenant_group(ctx: click.Context, wait_seconds: int | None) -> None:

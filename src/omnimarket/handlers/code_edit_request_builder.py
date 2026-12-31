@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Build the delegated code edit request from command line values (OMN-23930).
 
-A limit the caller leaves out is taken from the node's overlay, else from the
-request model's own default. Checks declared in a ticket contract come before
-the checks given on the command line.
+Checks declared in a ticket contract come before command line checks. A check
+without an explicit timeout uses the operating limit at execution time.
 """
 
 from __future__ import annotations
@@ -103,12 +102,6 @@ def build_code_edit_request(
     fields = ModelDelegatedCodeEditRequest.model_fields
     if max_turns is None:
         max_turns = overlay.max_turns if overlay else fields["max_turns"].default
-    if check_timeout_s is None:
-        check_timeout_s = (
-            overlay.check_timeout_seconds
-            if overlay
-            else ModelDeclaredCheck.model_fields["timeout_seconds"].default
-        )
     max_no_change = (
         overlay.max_no_change_finishes
         if overlay

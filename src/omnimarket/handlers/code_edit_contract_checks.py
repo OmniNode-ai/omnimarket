@@ -20,7 +20,7 @@ from omnimarket.models.model_delegated_code_edit import ModelDeclaredCheck
 
 
 def declared_checks_from_contract(
-    contract_path: Path, timeout_seconds: int
+    contract_path: Path, timeout_seconds: int | None
 ) -> tuple[ModelDeclaredCheck, ...]:
     """The ticket's declared checks from its contract file.
 

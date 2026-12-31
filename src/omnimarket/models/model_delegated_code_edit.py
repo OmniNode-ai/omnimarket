@@ -31,6 +31,8 @@ from omnimarket.models.model_code_job import ModelCodeInterface
 
 #: The tool_use rubric's turn budget (delegation_class_rubrics.v1.yaml).
 MAX_TURNS_CEILING = 100
+#: Validation shared by the request and its stored default.
+CheckDuration = Annotated[int, Field(ge=1, le=1800)]
 #: Actions one turn may carry.
 MAX_ACTIONS_PER_TURN = 12
 #: Files one bulk replacement may target.
@@ -122,7 +124,9 @@ class ModelDeclaredCheck(BaseModel):
 
     name: str
     argv: tuple[str, ...] = Field(..., min_length=1)
-    timeout_seconds: int = Field(default=300, ge=1, le=1800)
+    timeout_seconds: CheckDuration | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     targets: tuple[str, ...] = Field(
         default=(),
         description="Test targets this check runs (tests/...), so the tool_use "
@@ -389,6 +393,7 @@ __all__ = [
     "MAX_WRITE_BYTES",
     "VIEW_WINDOW_LINES",
     "WRITING_TOOLS",
+    "CheckDuration",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
     "ModelCheckResult",

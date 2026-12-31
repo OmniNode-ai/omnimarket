@@ -138,6 +138,12 @@ from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_io i
     ModelRepoWriteRequest,
 )
 from omnimarket.nodes.node_lane_github_budget_effect import track_gateway_dispatch
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    cli_refusal,
+)
 
 EXIT_FAILED: Final[int] = 1
 EXIT_USAGE: Final[int] = 2
@@ -672,9 +678,9 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
 
     @_with_bus_options
     @click.argument("target")
-    @click.option("--run-id", type=int, default=None, help="run-view, run-download.")
-    @click.option("--job-id", type=int, default=None, help="job-log.")
-    @click.option("--artifact-id", type=int, default=None, help="run-download.")
+    @click.option("--run-id", type=int, help="run-view, run-download.")
+    @click.option("--job-id", type=int, help="job-log.")
+    @click.option("--artifact-id", type=int, help="run-download.")
     @click.option(
         "--branch",
         default=None,
@@ -685,12 +691,10 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
         default=None,
         help="run-list: runs of this head; pr-heads; commit-check-runs; commit-statuses.",
     )
-    @click.option(
-        "--check-name", default=None, help="commit-check-runs: runs of this name."
-    )
-    @click.option("--workflow", default=None, help="run-list: a workflow file or id.")
-    @click.option("--event", default=None, help="run-list: the triggering event.")
-    @click.option("--status", default=None, help="run-list: the run status.")
+    @click.option("--check-name", help="commit-check-runs: runs of this name.")
+    @click.option("--workflow", help="run-list: a workflow file or id.")
+    @click.option("--event", help="run-list: the triggering event.")
+    @click.option("--status", help="run-list: the run status.")
     @click.option("--limit", type=int, default=None)
     @click.option("--tail-bytes", type=int, default=None, help="job-log.")
     @click.option(
@@ -720,14 +724,14 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
         default=None,
         help=f"The repository's canonical clone (default ${CLONE_ROOT_ENV}/<repo>).",
     )
-    @click.option("--timeout-s", type=float, default=60.0, show_default=True)
+    @click.option("--timeout-s", type=float)
     @click.option("--dispatch-receipt", type=click.Path(path_type=Path), hidden=True)
     def command(
         target: str,
         source: str,
         watcher_state: str | None,
         clone: str | None,
-        timeout_s: float,
+        timeout_s: float | None,
         dispatch_receipt: Path | None,
         **fields: object,
     ) -> None:
@@ -743,17 +747,18 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
         if spec.local_read is not None and source != "bus":
             watcher = watcher_state or default_watcher_state_path()
             clone_path = clone or default_clone_path(repo)
-            local = HandlerScmLocalState().handle(
-                ModelScmLocalReadRequest(
-                    read=spec.local_read,
-                    repo=repo,
-                    pr_number=number,
-                    watcher_state_path=str(watcher) if watcher else None,
-                    clone_path=str(clone_path) if clone_path else None,
-                    branch=_optional_str(fields.get("branch")),
-                    head_sha=_optional_str(fields.get("head_sha")),
+            with cli_refusal():
+                local = HandlerScmLocalState().handle(
+                    ModelScmLocalReadRequest(
+                        read=spec.local_read,
+                        repo=repo,
+                        pr_number=number,
+                        watcher_state_path=str(watcher) if watcher else None,
+                        clone_path=str(clone_path) if clone_path else None,
+                        branch=_optional_str(fields.get("branch")),
+                        head_sha=_optional_str(fields.get("head_sha")),
+                    )
                 )
-            )
             if local.answered and local.source is not None:
                 sys.exit(
                     _emit(
@@ -846,7 +851,7 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
                 request,
                 correlation_id,
                 bus_opts,
-                timeout_s,
+                Limits.scm_read(timeout_s),
                 dispatch_receipt,
             )
         )
@@ -925,7 +930,8 @@ def _local_command(spec: ModelScmLocalVerb) -> click.Command:
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
-        local = _local_read(request)
+        with cli_refusal():
+            local = _local_read(request)
         if not local.answered or local.source is None:
             click.echo(
                 f"local: {local.unanswered_reason} ({spec.verb} has no bus or "
@@ -1254,7 +1260,7 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
         idempotency_key: str | None,
         dry_run: bool,
         watcher_state: str | None,
-        timeout_s: float,
+        timeout_s: float | None,
         **fields: object,
     ) -> None:
         repo, number = _target(target, pr=pr_scoped)
@@ -1276,6 +1282,7 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                 raise click.UsageError(f"--input {item!r} is not KEY=VALUE")
             inputs[key] = value
         replaces = _replaces_given(fields.pop("replaces", ()))
+        timeout_s, duplicate_timeout_s = Limits.scm_write(timeout_s)
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
             refused = with_slow_note(
@@ -1287,7 +1294,9 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                     body=body,
                     lane=lane,
                     watcher_state=watcher_state,
-                    open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
+                    open_prs_source=gateway_open_prs_source(
+                        bus_opts, duplicate_timeout_s
+                    ),
                     replaces=replaces,
                 ),
                 verb=spec.verb,
@@ -1381,9 +1390,7 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
     decorated: Callable[..., None] = command
     for name in reversed(_WRITE_OPTIONS[spec.operation]):
         decorated = _OPTION_DECORATORS[name](decorated)
-    decorated = click.option(
-        "--timeout-s", type=float, default=60.0, show_default=True
-    )(decorated)
+    decorated = click.option("--timeout-s", type=float)(decorated)
     decorated = click.option(
         "--watcher-state",
         type=click.Path(dir_okay=False),

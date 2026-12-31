@@ -59,6 +59,7 @@ from omnimarket.handlers.code_edit_request_builder import (
     request_from_file,
     request_from_receipt,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     EnumCodeEditStatus,
     HandlerDelegatedCodeEditOrchestrator,
@@ -107,12 +108,16 @@ def parse_check(spec: str) -> ModelDeclaredCheck:
         raise click.BadParameter(str(exc), param_hint="--check") from exc
 
 
-def _resolve_onex(onex_path: Path | None, omnibase_path: Path | None) -> Path:
+def resolve_onex(
+    onex_path: Path | None,
+    omnibase_path: Path | None,
+    which: Callable[[str], str | None],
+) -> Path:
     if onex_path is not None:
         return onex_path
     if omnibase_path is not None:
         return omnibase_path / "omnibase_infra" / "scripts" / "onex"
-    discovered = shutil.which("onex")
+    discovered = which("onex")
     if discovered is None:
         raise click.ClickException(
             "--onex was not given and the onex executable was not found on PATH"
@@ -130,26 +135,22 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
     "--resume",
     "resume_id",
     type=click.UUID,
-    default=None,
     help="Resume a delegate_failed loop from its receipt.",
 )
 @click.option(
     "--request",
     "request_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="A ModelDelegatedCodeEditRequest JSON file, instead of the flags below.",
 )
 @click.option(
     "--worktree",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    default=None,
     help="The git worktree to edit.",
 )
 @click.option(
     "--task-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="The task text.",
 )
 @click.option(
@@ -167,7 +168,6 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
     "--file-list",
     "file_list_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="A text file naming the task's files, one worktree-relative path per "
     "line (blank lines and lines starting with # are skipped). replace_in_files "
     "then reaches only these files; a glob narrows the list, never widens it.",
@@ -189,7 +189,6 @@ def code_edit_group() -> None:  # stub-ok: a click group, subcommands added belo
 @click.option(
     "--ticket-contract",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=None,
     help="The ticket's contract file; its test_passes checks are declared checks.",
 )
 @click.option(
@@ -315,23 +314,23 @@ def run_command(
         pin = announced_delegate_pin(backend_id)
     except DelegatePinUnresolvedError as exc:
         raise click.ClickException(f"cannot pin turns: {exc}") from exc
-    ports = DelegatedCodeEditPorts(
-        onex=_resolve_onex(onex_path, omnibase_path),
-        state_root=state_root.resolve(),
-        delegate_flags=(
-            IN_PROCESS_DELEGATE_FLAGS
-            if delegate_in_process
-            else deployed_lane_delegate_flags(delegate_lane)
-        ),
-        run_delegate=delegate_runner(),
-        max_tokens=max_tokens,
-        pin=pin,
-    )
     try:
+        ports = DelegatedCodeEditPorts(
+            onex=resolve_onex(onex_path, omnibase_path, shutil.which),
+            state_root=state_root.resolve(),
+            delegate_flags=(
+                IN_PROCESS_DELEGATE_FLAGS
+                if delegate_in_process
+                else deployed_lane_delegate_flags(delegate_lane)
+            ),
+            run_delegate=delegate_runner(),
+            max_tokens=max_tokens,
+            pin=pin,
+        )
         result = HandlerDelegatedCodeEditOrchestrator(ports).run(
             request, resume=resume_id is not None
         )
-    except (LoopReceiptExistsError, ResumeRefusedError) as exc:
+    except (LimitsUnreadError, LoopReceiptExistsError, ResumeRefusedError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(result.model_dump(mode="json"), separators=(",", ":")))
     if result.status != EnumCodeEditStatus.ACCEPTED:

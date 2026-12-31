@@ -22,10 +22,9 @@ from types import FrameType
 
 import click
 
-#: The same limit the shell hook set for one delegation.
-_DEFAULT_TIMEOUT_S = 240.0
-#: How long the whole hook may run beyond the delegation's own limit.
-GRACE_SECONDS = 30.0
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.models.model_operating_limits import ModelDelegationHookLimits
+
 _KILL_SWITCHES = ("OMNICLAUDE_HOOKS_DISABLED", "PRE_TOOL_DELEGATION_DISABLED")
 
 
@@ -34,7 +33,7 @@ class _TimeLimit(BaseException):
 
 
 def _expire(_signum: int, _frame: FrameType | None) -> None:
-    raise _TimeLimit
+    raise _TimeLimit("time_limit")
 
 
 def _log(line: str) -> None:
@@ -45,10 +44,6 @@ def _log(line: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", errors="backslashreplace") as log:
             log.write(f"[{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}] [hook] {line}\n")
-
-
-def _limit() -> float:
-    return float(os.environ.get("ONEX_HOOK_DELEGATE_TIMEOUT_S") or _DEFAULT_TIMEOUT_S)
 
 
 def _answer(payload: str, limit: float) -> Callable[[], None]:
@@ -85,9 +80,9 @@ def delegation_hook_command() -> None:
     try:
         # The limit starts before stdin is read: an input pipe left open must
         # not hold the prompt past it.
-        limit = _limit()
+        limits = read_limits("delegation_hook_limits", ModelDelegationHookLimits)
         signal.signal(signal.SIGALRM, _expire)
-        signal.setitimer(signal.ITIMER_REAL, limit + GRACE_SECONDS)
+        signal.setitimer(signal.ITIMER_REAL, limits.timeout_s + limits.grace_s)
         payload = sys.stdin.read()
         # The run of `onex delegate` starts from the home folder with a clean
         # import path, as it did from the shell hook.
@@ -101,9 +96,9 @@ def delegation_hook_command() -> None:
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            send = _answer(payload, limit)
-    except _TimeLimit:
-        _log("pass time_limit")
+            send = _answer(payload, limits.timeout_s)
+    except (LimitsUnreadError, _TimeLimit) as exc:
+        _log(f"pass {exc}")
     except Exception as error:  # the type only: a message can quote the prompt
         _log(f"pass error:{type(error).__name__}")
     finally:

@@ -67,3 +67,9 @@ overlay:
 metadata:
   transport_type: kafka
   ticket: OMN-22478
+
+# Commands read the declared store at invocation, before publishing their own request.
+command_limits:
+  handler:
+    module: omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_command_limits
+    class: HandlerCommandLimits

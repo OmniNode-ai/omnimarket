@@ -42,6 +42,13 @@ descriptor:
   purity: effectful
   idempotent: true
   timeout_ms: 300000
+lab_proof_surface:
+  runs_by: command
+  reason: "The host unit runs the declared clone refresh on a lab host."
+  substitute_proof:
+    how: "Run the declared refresh command and verify its terminal for the requested host."
+    host_classes: [lab]
+
 runtime_dispatch:
   subscribe_topic: "onex.evt.omnimarket.repo-merged.v1"
   # The declared-clone refresh runs from the host installer registry's declared-clone-refresh unit, one tick per interval.

@@ -20,7 +20,6 @@ from shutil import get_terminal_size
 from typing import Any
 
 import click
-import yaml
 from click.core import ParameterSource
 from omnibase_core.cli.cli_user_config import user_config_path
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -30,7 +29,9 @@ from pydantic import SecretStr
 from omnimarket.handlers.cli_failure import fail
 from omnimarket.handlers.handler_endpoint_catalog import HandlerEndpointCatalog
 from omnimarket.handlers.handler_endpoint_probe import HandlerModelProbe
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.handlers.routing import byok_provider_backends
+from omnimarket.models.model_operating_limits import ModelCommandTimeoutSeconds
 from omnimarket.nodes.node_onex_setup_effect.cli_choices import (
     ask_choices,
     stored_key_for_unchanged_provider,
@@ -63,6 +64,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    cli_refusal,
 )
 
 discover_models = HandlerEndpointCatalog().discover
@@ -115,11 +119,13 @@ NODE_NAME = "node_onex_setup_effect"
 def _run_through_runtime(request: ModelOnexSetupRequest) -> ModelOnexSetupResult:
     """Publish the walk's command on the local runtime and read its terminal result.
 
-    The contract names the topic and the time the walk may take (``descriptor.timeout_ms``).
+    The contract names the topic. The settings store supplies the command deadline.
     """
     contract_path = Path(str(resources.files(NODE_PACKAGE) / "contract.yaml"))
-    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
-    timeout_s = int(contract["descriptor"]["timeout_ms"]) // 1000
+    with cli_refusal():
+        timeout_s = read_limits(
+            "setup_command_limits", ModelCommandTimeoutSeconds
+        ).timeout_s
     token = park_key(request.key) if request.key is not None else None
     payload = request.model_dump(mode="json", exclude={"key"})
     payload["key_handoff"] = token

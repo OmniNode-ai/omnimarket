@@ -33,6 +33,9 @@ from omnimarket.models.model_pr_duplicate_guard import (
     ModelPrDuplicateSnapshotRequest,
     validate_replaces,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_pr_duplicate_guard_compute.handlers.handler_pr_duplicate_guard import (
     HandlerPrDuplicateGuard,
 )
@@ -215,8 +218,7 @@ def _replaces(raw: tuple[str, ...]) -> tuple[str, ...]:
 @click.option(
     "--timeout-s",
     type=float,
-    default=60.0,
-    show_default=True,
+    default=Limits.duplicate,
     help="How long the gateway read of the open pull requests may wait for its answer "
     "(read only when the host has no fresh PR watcher state).",
 )

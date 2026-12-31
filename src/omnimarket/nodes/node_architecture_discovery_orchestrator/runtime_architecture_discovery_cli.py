@@ -9,16 +9,16 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import yaml
 from omnibase_core.cli.cli_run_node import publish_and_poll
 
 from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.models.model_operating_limits import ModelCommandTimeoutSeconds
 
-from .handlers.handler_architecture_discovery import load_contract
-from .models.model_discovery_request import ModelDiscoveryRequest
+from .handlers.handler_architecture_discovery import discovery_request, load_contract
 from .models.model_discovery_result import ModelDiscoveryResult
 
 NODE = "node_architecture_discovery_orchestrator"
@@ -38,32 +38,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--write-state", action="store_true")
     parser.add_argument("--profiles", default="[]", help="JSON profile array")
     parser.add_argument("--fence", action="append", default=[])
-    parser.add_argument("--timeout", type=int, default=5490)
+    parser.add_argument("--timeout", type=int)
     args = parser.parse_args(argv)
     if not args.workspace:
         parser.error("--workspace or ONEX_ARCHITECTURE_DISCOVERY_WORKSPACE is required")
     if not args.overlay:
         parser.error("--overlay or ONEX_ARCHITECTURE_DISCOVERY_OVERLAY is required")
     try:
+        if args.timeout is None:
+            args.timeout = read_limits(
+                "architecture_discovery_command_limits", ModelCommandTimeoutSeconds
+            ).timeout_s
         broker = resolve_dialable_broker(NODE)
-    except NodeBrokerResolutionError as exc:
+    except (LimitsUnreadError, NodeBrokerResolutionError) as exc:
         parser.error(str(exc))
-    overlay = yaml.safe_load(Path(args.overlay).read_text(encoding="utf-8"))
-    if isinstance(overlay, dict):
-        # The broker declaration is read from the node's contract overlay by the resolver; the
-        # request's overlay holds only the operator-private facts the node takes from its caller.
-        overlay.pop("event_bus", None)
-    request = ModelDiscoveryRequest(
-        date=args.date,
-        workspace_path=args.workspace,
-        write_state=args.write_state,
-        profiles=json.loads(args.profiles),
-        fences=args.fence,
-        overlay=overlay,
+    request = discovery_request(
+        Path(args.overlay).read_text(encoding="utf-8"),
+        args.date,
+        args.workspace,
+        args.write_state,
+        args.profiles,
+        args.fence,
     )
     contract = load_contract()
-    payload = request.model_dump(mode="json", by_alias=True)
-    payload.pop("correlation_id")
+    payload = request.model_dump(mode="json", by_alias=True, exclude={"correlation_id"})
     response = publish_and_poll(
         node_id=NODE,
         payload=payload,

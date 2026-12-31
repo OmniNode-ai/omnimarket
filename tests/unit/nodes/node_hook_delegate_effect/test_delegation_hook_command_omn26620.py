@@ -46,6 +46,7 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     ModelDelegateCliRun,
 )
 from omnimarket.projection import sqlite_database
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
@@ -242,12 +243,17 @@ def test_what_is_not_a_prompt_is_left_alone(delegate: _Delegate, stdin: str) -> 
 
 
 def test_a_run_past_the_limit_is_given_up(
-    delegate: _Delegate, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    operating_limits_store: LimitsStore,
+    delegate: _Delegate,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """C8."""
     delegate.delay = 5.0
-    monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", "0.2")
-    monkeypatch.setattr(cli_claude_hook, "GRACE_SECONDS", 0.2)
+    operating_limits_store.records["delegation_hook_limits"] = {
+        "timeout_s": 0.2,
+        "grace_s": 0.2,
+    }
     started = time.monotonic()
     assert _run(_payload()).stdout == ""
     assert time.monotonic() - started < 4
@@ -380,7 +386,8 @@ def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
     """C8: the limit covers reading the event."""
     code = (
         "from omnimarket.nodes.node_hook_delegate_effect import cli_claude_hook as c\n"
-        "c.GRACE_SECONDS = 0.5\n"
+        "from omnimarket.models.model_operating_limits import ModelDelegationHookLimits\n"
+        "c.read_limits = lambda *_: ModelDelegationHookLimits(timeout_s=0.1, grace_s=0.5)\n"
         "c.delegation_hook_command()\n"
     )
     process = subprocess.Popen(
@@ -389,7 +396,6 @@ def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=tmp_path,
-        env={**os.environ, "ONEX_HOOK_DELEGATE_TIMEOUT_S": "0.1"},
     )
     assert process.stdin
     assert process.stdout

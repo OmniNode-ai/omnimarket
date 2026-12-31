@@ -14,11 +14,13 @@ import contextlib
 import json
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
+import click
 from pydantic import JsonValue
 
+from omnimarket.handlers.bus_connect.errors import LabRunBusError
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -57,7 +59,10 @@ from ..models import (
 from ..protocols.protocol_ungrouped_bus import require_ungrouped
 
 if TYPE_CHECKING:
-    from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
+    from omnimarket.delegated_test_loop.lab_run_bus import (
+        ProtocolBusMessage,
+        ProtocolLabRunBus,
+    )
     from omnimarket.lab_work.bus import LabWorkCaller
 
 WAIT_SETTING_RECORD = "lab_unit_wait_limits"
@@ -77,6 +82,35 @@ _SAID = {
     ),
     EnumLabUnitWaitSay.PLACEMENT: "{placement}",
 }
+
+
+def run_bus_command[T](command: Coroutine[Any, Any, T]) -> T:
+    """Present a bus error using the command's usual error channel."""
+    try:
+        return asyncio.run(command)
+    except LabRunBusError as exc:
+        raise click.ClickException(f"bus: {exc}") from exc
+
+
+def terminal_listener(
+    pending: dict[uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]],
+    topic: str,
+) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
+    """Resolve only a pending command's first correlated terminal."""
+
+    async def on_message(message: ProtocolBusMessage) -> None:
+        try:
+            raw = json.loads(message.value)
+            if not isinstance(raw, dict):
+                return
+            parent = uuid.UUID(str(raw.get("parent_envelope_id")))
+        except ValueError:
+            return
+        future = pending.get(parent)
+        if future is not None and not future.done():
+            future.set_result((topic, raw))
+
+    return on_message
 
 
 class _HeardBus:

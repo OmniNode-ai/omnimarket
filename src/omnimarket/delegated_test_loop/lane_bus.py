@@ -39,13 +39,16 @@ from omnimarket.handlers.bus_connect.policy import (
     load_connect_policy,
 )
 from omnimarket.handlers.container.container_inmemory import bind_infra_event_bus
+from omnimarket.models.model_operating_limits import ModelTestLoopCommandLimits
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_push_validation_effect import (
     ModelFocusedTestRunReceipt,
     ModelFocusedTestRunRequest,
 )
 
 BusKind = Literal["kafka", "inmemory"]
-_READY_TIMEOUT_SECONDS = 120
 
 
 def bound_lane_principal() -> str:
@@ -107,10 +110,10 @@ async def open_lab_run_bus(
     bootstrap = target.bootstrap_servers if target is not None else kafka_bootstrap
     if not bootstrap:
         raise LabRunBusError("no broker address was resolved")
-    declared_in = target.declared_in if target is not None else None
-    lane_id = target.lane if target is not None else None
     # OMN-26027: each address starts inside the declared deadline, the lane's declared second
     # address is tried after it, and a failure is a typed BusConnectError (a LabRunBusError).
+    declared_in = getattr(target, "declared_in", None)
+    lane_id = getattr(target, "lane", None)
     policy = load_connect_policy(declared_in, lane_id)
     with environment_login.environment_login_scope(transport is None):
         async with open_kafka_bus(
@@ -140,11 +143,12 @@ class LabRunBridge:
         ],
         *,
         host_handler: ProtocolFocusedRunHandler | None = None,
-        wait_slack_seconds: int = 900,
+        wait_slack_seconds: int | None = None,
+        limits: ModelTestLoopCommandLimits | None = None,
     ) -> None:
         self._open_bus = open_bus
         self._host_handler = host_handler
-        self._slack = wait_slack_seconds
+        self._limits, self._slack = Limits.bridge(limits, wait_slack_seconds)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._client: FocusedRunBusCaller | None = None
         self._stop: asyncio.Event | None = None
@@ -156,26 +160,22 @@ class LabRunBridge:
 
     def __enter__(self) -> LabRunBridge:
         self._thread.start()
-        if not self._ready.wait(_READY_TIMEOUT_SECONDS):
-            raise LabRunBusError(
-                f"the bus was not ready within {_READY_TIMEOUT_SECONDS}s"
-            )
-        if self._error is not None:
-            raise LabRunBusError(
-                f"{type(self._error).__name__}: {self._error}"
-            ) from self._error
+        Limits.wait_for_bridge(self._ready, self._limits.ready_s)
+        if (error := self._error) is not None:
+            raise LabRunBusError(f"{type(error).__name__}: {error}") from error
         return self
 
     def __exit__(self, *exc: object) -> None:
         if self._loop is not None and self._stop is not None:
             self._loop.call_soon_threadsafe(self._stop.set)
-        self._thread.join(timeout=60)
+        self._thread.join(timeout=self._limits.shutdown_s)
 
     def run(self, request: ModelFocusedTestRunRequest) -> ModelFocusedTestRunReceipt:
         if self._loop is None or self._client is None:
             raise LabRunBusError("the bridge is not open")
-        future = asyncio.run_coroutine_threadsafe(self._client.run(request), self._loop)
-        return future.result()
+        return asyncio.run_coroutine_threadsafe(
+            self._client.run(request), self._loop
+        ).result()
 
     def _thread_main(self) -> None:
         try:

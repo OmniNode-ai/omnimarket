@@ -1599,9 +1599,6 @@ entries:
   - path: src/omnimarket/cli/cli_test_loop.py
     family: O
     content_sha1: e6b4b7c2fdf12987cca0658af1b69f61801ec67c
-  - path: src/omnimarket/cli/commands/trace.py
-    family: O
-    content_sha1: 469dd9e1c9d38fca68209ad80099f7cf82324c0b
   - path: src/omnimarket/cli/market.py
     family: F
     content_sha1: 23a652e914bfa891b38ae6b4ab55e940ab5ab45f
@@ -3626,19 +3623,10 @@ entries:
     content_sha1: ff50fba6c31d8ef53937289b263ee12a2cf6c765
   - path: src/omnimarket/delegated_code_edit/loop_ports.py
     family: O
-    content_sha1: 38d2b7c964b563bd5574a5d6d454f51eeb25c594
-  - path: src/omnimarket/delegated_code_edit/loop_ports.py
-    family: O
-    content_sha1: 38d2b7c964b563bd5574a5d6d454f51eeb25c594
-  - path: src/omnimarket/delegated_code_edit/loop_ports.py
-    family: O
     content_sha1: 552b58008783ac05aa9ebe33a053e78f8831ab10
   - path: src/omnimarket/delegated_code_edit/loop_ports.py
     family: O
     content_sha1: 777fd8e7789dd7d6ef11f0893c0d92204a727b6f
-  - path: src/omnimarket/delegated_code_edit/loop_ports.py
-    family: O
-    content_sha1: 914dd583f7afe2b40405f7341581281bc405491d
   - path: src/omnimarket/delegated_code_edit/loop_ports.py
     family: O
     content_sha1: ee6319ececdeb016762ef7445d3bf7ff5774b34c
@@ -3648,27 +3636,12 @@ entries:
   - path: src/omnimarket/delegated_test_loop/lab_run_bus.py
     family: O
     content_sha1: 4e222acf8178193408fe3c874818b3fd65058f23
-  - path: src/omnimarket/delegated_test_loop/lab_run_bus.py
-    family: O
-    content_sha1: f24907a2a6dfe56b4dd5bcff9c0c125c43fc1151
   - path: src/omnimarket/delegated_test_loop/lane_bus.py
     family: F
     content_sha1: 0b1341a039faa53d018b43b37bfc0c152e0393e6
-  - path: src/omnimarket/delegated_test_loop/lane_bus.py
-    family: O
-    content_sha1: 0a3852d093cf939ea48720613e0175bb9145534c
-  - path: src/omnimarket/delegated_test_loop/lane_bus.py
-    family: O
-    content_sha1: 7b00d6d002ba7c8f1028d8e700d0178ffacbd901
-  - path: src/omnimarket/delegated_test_loop/lane_bus.py
-    family: O
-    content_sha1: f24907a2a6dfe56b4dd5bcff9c0c125c43fc1151
   - path: src/omnimarket/delegated_test_loop/loop_ports.py
     family: O
     content_sha1: 0e7ba35a4344773d7d7d8e53fa7433df03862b17
-  - path: src/omnimarket/delegated_test_loop/loop_ports.py
-    family: O
-    content_sha1: 914dd583f7afe2b40405f7341581281bc405491d
   - path: src/omnimarket/delegated_test_loop/must_fail_local_tree_run.py
     family: O
     content_sha1: 34972d1985bcaca2d5a6c7d1a95bb997dd136dec
@@ -3870,9 +3843,6 @@ entries:
   - path: src/omnimarket/handlers/alarm_post_policy_source.py
     family: O
     content_sha1: 8c18c88d3e61ee3ae94f3a333d4488a7ddc036b3
-  - path: src/omnimarket/handlers/bus_binding/cli.py
-    family: O
-    content_sha1: 720275f7f862b15ae7ff6f9cc103bd9d28d917ba
   - path: src/omnimarket/handlers/bus_binding/exception_actor.py
     family: O
     content_sha1: 448f79fec1d48cb6ba33885631421715999dd9b7
@@ -4293,18 +4263,9 @@ entries:
   - path: src/omnimarket/handlers/scm/handler_scm_local_git.py
     family: O
     content_sha1: d43e47a415831c9cd2708feb07e292970fcd9bc2
-  - path: src/omnimarket/handlers/scm/handler_scm_local_git.py
-    family: O
-    content_sha1: f6c5ca9b2805f3bd01da49919034a1f9ae074f5c
-  - path: src/omnimarket/handlers/scm/handler_scm_local_state.py
-    family: O
-    content_sha1: 216d7b5eba37d4cda5aa9565f59dc8f3c26aee0d
   - path: src/omnimarket/handlers/scm/handler_scm_local_state.py
     family: O
     content_sha1: 315cc2b61893a384cf11387aef53d08395335563
-  - path: src/omnimarket/handlers/scm/handler_scm_local_state.py
-    family: O
-    content_sha1: 8eb1008ac1d04b1e59c05f0a337006f5f2468e57
   - path: src/omnimarket/handlers/scm/scm_branch_checkout.py
     family: O
     content_sha1: 340516ce8f79a4f95f9358394ee6eacadd72d80b
@@ -4314,9 +4275,6 @@ entries:
   - path: src/omnimarket/handlers/scm/scm_cli.py
     family: O
     content_sha1: c925c6e00a6022594bac9d824fb106bdfc41bcc1
-  - path: src/omnimarket/handlers/scm/scm_gateway_open_prs.py
-    family: O
-    content_sha1: b05cbf27ca3a0b954fad5f9321d99849d6f84569
   - path: src/omnimarket/handlers/scm/scm_gateway_open_prs.py
     family: O
     content_sha1: d9ac900a928d16f42c2c506cc744dd1b9cae8275
@@ -4380,9 +4338,6 @@ entries:
   - path: src/omnimarket/lab_work/bus.py
     family: O
     content_sha1: 85e7c8836e8339e0dc99aa78770ee5b270fbd00d
-  - path: src/omnimarket/lab_work/bus.py
-    family: O
-    content_sha1: 8973eb86907a1d3d1b4bc438f13cd675e3fcc1e5
   - path: src/omnimarket/lab_work/bus.py
     family: O
     content_sha1: acebe132fe74650cfc9ee668301c21beb5cc372c
@@ -4860,9 +4815,6 @@ entries:
   - path: src/omnimarket/models/model_delegated_code_edit.py
     family: O
     content_sha1: 27a41878128475a7a38ccb7e5a5cac07a1894b70
-  - path: src/omnimarket/models/model_delegated_code_edit.py
-    family: O
-    content_sha1: 3587ded8ff6f6502daf44b2d8faa6e33bcf118da
   - path: src/omnimarket/models/model_delegated_code_edit.py
     family: O
     content_sha1: 45ed51d542c9fd41f9b0fdb185889384929aa99d
@@ -7193,9 +7145,6 @@ entries:
     content_sha1: 9eaa83e20813754530500e51ec01943288171520
   - path: src/omnimarket/nodes/node_delegated_test_loop_orchestrator/models/model_delegated_test_loop.py
     family: O
-    content_sha1: ae52af54414d4ca59e14602e7b3296f81695a95b
-  - path: src/omnimarket/nodes/node_delegated_test_loop_orchestrator/models/model_delegated_test_loop.py
-    family: O
     content_sha1: c6c30be6bb34918d70523dd8a363efd78c0a40fe
   - path: src/omnimarket/nodes/node_delegated_test_prompt_compute/models/model_delegated_test_prompt.py
     family: O
@@ -8874,12 +8823,6 @@ entries:
   - path: src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py
     family: F
     content_sha1: 790b1275e350fb65b6c13f09e5796a573412fac7
-  - path: src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py
-    family: O
-    content_sha1: 51fccc548d28ac9c89665aaf8ce16c1d480c2ddb
-  - path: src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py
-    family: O
-    content_sha1: 8d78c5d719bf1cf484a847464e899b0aed18279a
   - path: src/omnimarket/nodes/node_hook_delegate_effect/handlers/cloud_route.py
     family: O
     content_sha1: 55c8a9392720fdd7e30ba6f77f0a2e03d2102462
@@ -9132,9 +9075,6 @@ entries:
   - path: src/omnimarket/nodes/node_host_installer_registry_units/handlers/serve_front_unit.py
     family: A
     content_sha1: 611eb042874f3f7f6e6fb3df0ad9c7b9db0ea99a
-  - path: src/omnimarket/nodes/node_host_installer_registry_units/runtime_registry_units_cli.py
-    family: O
-    content_sha1: 55eef37db7f3053a7cb5e2d1c0a7cf03f855fcda
   - path: src/omnimarket/nodes/node_host_installer_serve_units/handlers/handler_serve_units.py
     family: F
     content_sha1: 48c6218a462cd66fa2827f6e1782bfefb0891b13
@@ -9318,9 +9258,6 @@ entries:
   - path: src/omnimarket/nodes/node_hourly_tick_effect/handlers/ledger_tick_store.py
     family: O
     content_sha1: d6bf5533d9673c9551d14a63c2d8951119eee3f6
-  - path: src/omnimarket/nodes/node_hourly_tick_effect/runtime_hourly_tick_cli.py
-    family: O
-    content_sha1: 38d2b7c964b563bd5574a5d6d454f51eeb25c594
   - path: src/omnimarket/nodes/node_house_routing_overlay_effect/models/model_house_routing_overlay.py
     family: E
     content_sha1: a9bac30000d9d0d5ecffc8ae8a582d1a90500e2b
@@ -9549,12 +9486,6 @@ entries:
   - path: src/omnimarket/nodes/node_integration_sweep_orchestrator/handlers/surface_probes.py
     family: O
     content_sha1: e9253adb3315a67f7b88965c0eafa8c35aede1a6
-  - path: src/omnimarket/nodes/node_integration_test_runner/models/model_test_runner_request.py
-    family: O
-    content_sha1: 9f0b01517ceb61c3afc873dbb02de0cd14776a3a
-  - path: src/omnimarket/nodes/node_integration_test_runner/pytest_runner.py
-    family: O
-    content_sha1: 8231ec3288fbe343a0d6d3b87f8b3dfe16af80d9
   - path: src/omnimarket/nodes/node_intent_event_consumer_effect/handler_intent_event_consumer.py
     family: O
     content_sha1: f36e72185ee59d7e1441ad4c105508bf91604784
@@ -11666,15 +11597,6 @@ entries:
     content_sha1: 14480620d518022e114c5c76eab9665850a813ce
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py
     family: O
-    content_sha1: 27bbd98283229f139a9abfbe51bc19f0c249de6a
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py
-    family: O
-    content_sha1: 4ed8ddd26b81a7098c2665ba7f7c2a0811ebd598
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py
-    family: O
-    content_sha1: 890e170b823eaf777e0ce83d8ff8d7275cbd18eb
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py
-    family: O
     content_sha1: 91ebcda78ef303a2f4bd05311a2ee7c39cc163a5
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py
     family: O
@@ -12126,9 +12048,6 @@ entries:
   - path: src/omnimarket/nodes/node_patch_apply_dispatch_effect/models/model_patch_apply_dispatch_request.py
     family: O
     content_sha1: 90e3c9bc69d1ceeb988802a4c51e1a097fb324cc
-  - path: src/omnimarket/nodes/node_patch_apply_dispatch_effect/runtime_patch_apply_dispatch_cli.py
-    family: O
-    content_sha1: 55eef37db7f3053a7cb5e2d1c0a7cf03f855fcda
   - path: src/omnimarket/nodes/node_pattern_b_broker/models/model_broker_envelope.py
     family: O
     content_sha1: 6980929d97e253f951f9a6a673fc4e6682941bfd
@@ -12747,15 +12666,6 @@ entries:
   - path: src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_detect_dev_head_red.py
     family: O
     content_sha1: df73c65db4ba94fb6e4a8a44c208b8c15208efe9
-  - path: src/omnimarket/nodes/node_pr_state_read_effect/cli.py
-    family: O
-    content_sha1: 68a6146e72db66e5f56b3027f4a90e7687199962
-  - path: src/omnimarket/nodes/node_pr_state_read_effect/cli.py
-    family: O
-    content_sha1: f41c73fbf04d165c7f210db0c40685a67779034c
-  - path: src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_page_source.py
-    family: O
-    content_sha1: 2f84783ca3bc00ffe12ead161507cfc7d970b423
   - path: src/omnimarket/nodes/node_pr_state_read_effect/policy.py
     family: F
     content_sha1: fe7610962baf2449d0431e0e261f071118630a89
@@ -14271,9 +14181,6 @@ entries:
   - path: src/omnimarket/nodes/node_silent_failure_alarm_effect/models/model_silent_failure_alarm_options.py
     family: T
     content_sha1: 3584ee968d1b394af61d72c8fbd4366eb28f4d09
-  - path: src/omnimarket/nodes/node_silent_failure_alarm_effect/runtime_silent_failure_alarm.py
-    family: O
-    content_sha1: c9f9db3fb71aadb5ca1099e43a7f9a545378f3dc
   - path: src/omnimarket/nodes/node_skill_functional_audit_compute/handlers/handler_skill_functional_audit_compute.py
     family: O
     content_sha1: 0569955c25914e2b84c62f27f31382340b653428
@@ -15855,9 +15762,6 @@ entries:
   - path: src/omnimarket/work_ledger_bus/bus.py
     family: O
     content_sha1: bee6da19840b91eea8c5e10778a0ee404d404272
-  - path: src/omnimarket/work_ledger_bus/bus.py
-    family: O
-    content_sha1: c8f693aaa8c9f076d78f2ab992a47de53d3c9c02
   - path: tests/chains/delegation/_builders.py
     family: M
     content_sha1: 668762d4d114e813d0e5109978e163ba78399a3a

@@ -9,9 +9,13 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from omnibase_core.runtime.runtime_local import RuntimeLocal
+
+from omnimarket.handlers.operating_limits import LimitsUnreadError
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 from .models import (
     ModelSilentFailureAlarmOptions,
@@ -54,16 +58,16 @@ def main(argv: list[str] | None = None) -> int:
         ):
             parser.error("--omni-home differs from the server configuration")
         # RuntimeLocal publishes the request and its typed terminal even for a local timer.
-        with TemporaryDirectory(prefix="silent-failure-alarm-") as scratch:
-            input_path = Path(scratch) / "request.json"
-            input_path.write_text(request.model_dump_json())
+        with Limits.runtime_input(
+            request, "silent_alarm_command_limits", "silent-failure-alarm-"
+        ) as (input_path, timeout_s):
             runtime = RuntimeLocal(
                 Path(__file__).with_name("contract.yaml"),
                 input_path=input_path,
-                state_root=Path(scratch) / "runtime",
+                state_root=input_path.parent / "runtime",
                 run_id=request.request_id,
                 backend_overrides={"event_bus": "inmemory"},
-                timeout=900,
+                timeout=timeout_s,
                 host_handlers=True,
             )
             runtime.run()
@@ -88,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         for warning in result.warnings:
             sys.stderr.write(warning + "\n")
         return result.exit_code
+    except LimitsUnreadError as exc:
+        parser.error(str(exc))
     finally:
         if args.config is not None:
             if previous is None:

@@ -31,6 +31,9 @@ from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.nodes.node_mcp_adapter_generate_compute.models.model_mcp_adapter_generate_request import (
     ModelMcpAdapterGenerateRequest,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    mcp_timeout,
+)
 
 EXIT_REFUSED = 1
 EXIT_BUS = 69
@@ -142,8 +145,7 @@ def _generate_command() -> click.Command:
         ),
         click.option(
             "--timeout-s",
-            default=30.0,
-            show_default=True,
+            default=mcp_timeout,
             type=click.FloatRange(min=0.1),
         ),
     ):

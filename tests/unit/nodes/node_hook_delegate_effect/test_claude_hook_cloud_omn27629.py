@@ -42,6 +42,7 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     ModelDelegateCliRun,
 )
 from omnimarket.projection import sqlite_database
+from tests.helpers.operating_limits import LimitsStore
 from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
     _STAGING_GATEWAY,
     _cloud_key,
@@ -299,23 +300,25 @@ def test_c4_a_cloud_run_that_failed_says_its_run_and_does_not_run_here(
 
 @pytest.mark.parametrize("limit", [None, "120"])
 def test_p4_a_cloud_run_of_up_to_the_delegation_limit_is_waited_for(
-    onex: _Onex, home: Path, monkeypatch: pytest.MonkeyPatch, limit: str | None
+    onex: _Onex, home: Path, operating_limits_store: LimitsStore, limit: str | None
 ) -> None:
     """OMN-21261 AC9: a delegated run lasting up to the limit (240 s) is answered.
 
     Seen 2026-12-19: the cloud route waited 20 s less than the delegation's limit
     (220 s of 240), so a cloud run of 221-240 s was cut off. The wait is now the
     limit itself; the onex process is stopped inside the hook's own grace, so the
-    hook still answers before its alarm (limit + GRACE_SECONDS) and Claude Code's.
+    hook still answers before its alarm (limit + grace) and Claude Code's.
     """
-    from omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook import (
-        _DEFAULT_TIMEOUT_S,
-        GRACE_SECONDS,
-    )
+    from tests.helpers.operating_limits import HOOK_LIMITS
+
+    grace = HOOK_LIMITS["grace_s"]
 
     if limit is not None:
-        monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", limit)
-    expected = float(limit) if limit is not None else _DEFAULT_TIMEOUT_S
+        operating_limits_store.records["delegation_hook_limits"] = {
+            **HOOK_LIMITS,
+            "timeout_s": float(limit),
+        }
+    expected = float(limit) if limit is not None else HOOK_LIMITS["timeout_s"]
     _ready(home)
     _cloud_saved(True)
     _ask()
@@ -324,9 +327,9 @@ def test_p4_a_cloud_run_of_up_to_the_delegation_limit_is_waited_for(
     wait = int(call[call.index("--timeout") + 1])
     assert wait == int(expected), f"the cloud waits {wait} s of a {expected} s limit"
     assert cap > wait, "the onex process is stopped before its own wait ends"
-    assert cap <= expected + GRACE_SECONDS - 10, (
+    assert cap <= expected + grace - 10, (
         f"the onex process may run {cap} s, leaving the hook under 10 s to answer"
-        f" before its alarm at {expected + GRACE_SECONDS} s"
+        f" before its alarm at {expected + grace} s"
     )
 
 

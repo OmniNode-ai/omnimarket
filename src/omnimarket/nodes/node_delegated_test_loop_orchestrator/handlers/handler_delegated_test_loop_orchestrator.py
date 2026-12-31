@@ -114,6 +114,16 @@ class _TerminalError(Exception):
         self.last = last
 
 
+def parse_loop_request(
+    text: str, timeout_seconds: int
+) -> ModelDelegatedTestLoopRequest:
+    """Apply the measured wall time only to requests that omitted it."""
+    payload = json.loads(text)
+    if isinstance(payload, dict):
+        payload.setdefault("timeout_seconds", timeout_seconds)
+    return ModelDelegatedTestLoopRequest.model_validate(payload)
+
+
 class HandlerDelegatedTestLoopOrchestrator:
     """ORCHESTRATOR: sequences the loop's children through injected ports."""
 

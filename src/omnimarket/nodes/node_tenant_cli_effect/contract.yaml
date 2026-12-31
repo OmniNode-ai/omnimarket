@@ -49,8 +49,6 @@ descriptor:
   purity: effectful
   runtime_profiles: []
   idempotent: false
-  # The wait for one node answer, in milliseconds; `onex tenant --wait-seconds` overrides it.
-  timeout_ms: 30000
 
 # The command line builds the handlers in process, so the runtime dispatches none; the default handler binds the node to
 # its contract. The other handlers take required ports at construction and are not envelope-shaped, so they are not routed.

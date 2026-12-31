@@ -46,7 +46,7 @@ def loop_limit_options[F: Callable[..., object]](command: F) -> F:
             "--check-timeout-s",
             type=click.IntRange(1, 1800),
             default=None,
-            help="The check time limit in seconds; omitted, the node's overlay decides, else the request model's default.",
+            help="Seconds for a ticket contract check. Defaults to the stored check limit.",
         ),
         click.option(
             "--max-turns",

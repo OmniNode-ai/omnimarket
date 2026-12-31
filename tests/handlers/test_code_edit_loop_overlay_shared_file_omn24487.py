@@ -97,13 +97,8 @@ def test_invalid_event_bus_refuses(
     assert "event_bus" in str(caught.value)
 
 
-def test_deployed_limits_equal_the_request_defaults() -> None:
-    """Seam with the overlays repository: its file carries the loop's own defaults, so behaviour is unchanged.
-
-    overlays/node_delegated_code_edit_orchestrator/overlay.yaml (overlays repository, OMN-24487) names max_turns 20,
-    check_timeout_seconds 300 and max_no_change_finishes 2. They are the defaults the loop used with no overlay file:
-    when a default moves, this fails and names the overlay value to move with it.
-    """
+def test_request_keeps_loop_counts_and_defers_the_check_timeout() -> None:
+    """Shared files retain their counts. The execution port resolves an omitted timeout."""
     from omnimarket.models.model_delegated_code_edit import (
         ModelDeclaredCheck,
         ModelDelegatedCodeEditRequest,
@@ -113,4 +108,12 @@ def test_deployed_limits_equal_the_request_defaults() -> None:
     request_fields = ModelDelegatedCodeEditRequest.model_fields
     assert request_fields["max_turns"].default == 20
     assert request_fields["max_no_change_finishes"].default == 2
-    assert ModelDeclaredCheck.model_fields["timeout_seconds"].default == 300
+    check = ModelDeclaredCheck(name="example", argv=("pytest",))
+    assert check.timeout_seconds is None
+    assert "timeout_seconds" not in check.model_dump()
+    assert (
+        ModelDeclaredCheck(
+            name="example", argv=("pytest",), timeout_seconds=300
+        ).timeout_seconds
+        == 300
+    )

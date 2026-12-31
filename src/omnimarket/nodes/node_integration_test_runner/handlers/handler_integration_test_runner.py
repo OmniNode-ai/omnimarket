@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelCommandTimeoutSeconds
 from omnimarket.nodes.node_integration_test_runner.discovery import (
     discover_node_test_modules,
 )
@@ -55,6 +57,11 @@ class HandlerIntegrationTestRunner:
                 overall_status=EnumTestRunStatus.PASS,
             )
 
+        timeout_s = request.timeout_per_node_s
+        if not request.dry_run and timeout_s is None:
+            timeout_s = read_limits(
+                "integration_test_command_limits", ModelCommandTimeoutSeconds
+            ).timeout_s
         node_results: list[ModelNodeTestResult] = []
         discovery_errors: list[str] = []
 
@@ -69,7 +76,7 @@ class HandlerIntegrationTestRunner:
                     mapping=mapping,
                     profile=request.profile,
                     dry_run=request.dry_run,
-                    timeout_s=request.timeout_per_node_s,
+                    timeout_s=timeout_s,
                 )
             except Exception as exc:
                 logger.exception(

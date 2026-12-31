@@ -185,6 +185,7 @@ def _request(**overrides: object) -> ModelDelegatedTestLoopRequest:
         "prefix_ref": PREFIX,
         "criterion": "publish inside a running loop refuses with a typed error",
         "target_path": "src/omnimarket/projection/snapshot_publisher.py",
+        "timeout_seconds": 300,
         "test_path": "tests/unit/projection/test_dtl_generated_0f1e2d3c.py",
     }
     values.update(overrides)

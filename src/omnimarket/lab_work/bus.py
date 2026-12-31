@@ -56,6 +56,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect import (
     HandlerLabPlaceAdmissionEffect,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+    terminal_listener,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
@@ -64,6 +67,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     WorkKind,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.protocols.protocol_lab_work_handlers import (
     ProtocolAdvertiseHandler,
     ProtocolWorkHandler,
@@ -468,7 +474,7 @@ class LabWorkCaller:
         bus: ProtocolLabRunBus,
         *,
         topics: ModelLabWorkTopics | None = None,
-        wait_slack_seconds: int = 300,
+        wait_slack_seconds: int | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         placer: handlers.HandlerLabPoolPlace | None = None,
     ) -> None:
@@ -495,8 +501,12 @@ class LabWorkCaller:
         topics, subscribe = self._topics, self._bus.subscribe_ungrouped
         self._unsubscribes += [
             await subscribe(topics.capacity, self._on_ad),
-            await subscribe(topics.success, self._terminal(topics.success)),
-            await subscribe(topics.failure, self._terminal(topics.failure)),
+            await subscribe(
+                topics.success, terminal_listener(self._pending, topics.success)
+            ),
+            await subscribe(
+                topics.failure, terminal_listener(self._pending, topics.failure)
+            ),
         ]
 
     async def stop(self) -> None:
@@ -533,24 +543,10 @@ class LabWorkCaller:
             models.ModelLabPoolPlaceRequest.model_validate({**stated, **heard})
         )
 
-    def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
-        async def on_message(message: ProtocolBusMessage) -> None:
-            try:
-                raw = json.loads(message.value)
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return
-            if not isinstance(raw, dict):
-                return
-            parent = _uuid_or_none(raw.get("parent_envelope_id"))
-            future = self._pending.get(parent) if parent else None
-            if future is not None and not future.done():
-                future.set_result((topic, raw))
-
-        return on_message
-
     async def dispatch(
         self, request: ModelLabWorkUnitRequest
     ) -> ModelLabWorkUnitReceipt:
+        wait = Limits.lab_wait(request.timeout_seconds, self._slack)
         # exclude_none: an unset optional field (code_draft on an ordinary unit) stays off the wire, so a pool host still
         # running a request model from before the field existed (extra="forbid") accepts the unit. OMN-19998: h106 and h201
         # refused every J2 canary unit with "code_draft: Extra inputs are not permitted" while the caller sent null.
@@ -563,7 +559,6 @@ class LabWorkCaller:
             asyncio.get_running_loop().create_future()
         )
         self._pending[envelope.envelope_id] = future
-        wait = request.timeout_seconds + self._slack
         try:
             await self._bus.publish(
                 self._topics.command,

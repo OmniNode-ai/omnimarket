@@ -20,11 +20,13 @@ from typing import Literal, Protocol
 from pydantic import ValidationError
 
 from omnimarket.enums.enum_lab_job import EnumLabJobKind
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.models.lab_job.model_lab_job_spec import ModelLabJobSpec
 from omnimarket.models.lane_dispatch.model_lane_dispatch import (
     ModelLaneDispatchRecord,
     ModelLaneDispatchSpec,
 )
+from omnimarket.models.model_operating_limits import ModelLaneDispatchCommandLimits
 
 from ..models.model_lane_dispatch_effect import (
     ModelLaneDispatchItemResult,
@@ -33,6 +35,20 @@ from ..models.model_lane_dispatch_effect import (
     ModelLaneDispatchResult,
 )
 from ..overlay import load_dispatch_overlay
+
+
+def dispatch_timeout(record_json: str, command_timeout_s: int) -> int:
+    """Budget each batch item, leaving input validation to the dispatch handler."""
+    limits = read_limits("lane_dispatch_command_limits", ModelLaneDispatchCommandLimits)
+    try:
+        raw = json.loads(record_json)
+    except ValueError:
+        raw = None
+    count = len(raw) if isinstance(raw, list) else 1
+    return max(
+        limits.minimum_s,
+        count * command_timeout_s * limits.calls_per_item + limits.overhead_s,
+    )
 
 
 class ProtocolLaneDispatchCommand(Protocol):

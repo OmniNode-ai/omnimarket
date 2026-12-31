@@ -8,12 +8,12 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from omnibase_core.runtime.runtime_local import RuntimeLocal
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick import (
     build_record_request,
     prepared_result_path,
@@ -21,6 +21,9 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick impor
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
     ModelHourlyTickResult,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
 )
 
 CONTRACT = Path(__file__).resolve().parent / "contract.yaml"
@@ -30,15 +33,15 @@ def dispatch(
     request: ModelHourlyTickRequest, state_root: Path
 ) -> ModelHourlyTickResult:
     """Execute the real handler via contract topic wiring, preserving runtime evidence."""
-    state_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="hourly-tick-") as scratch:
-        input_path = Path(scratch) / "request.json"
-        input_path.write_text(request.model_dump_json())
+    with Limits.runtime_input(
+        request, "hourly_tick_command_limits", "hourly-tick-"
+    ) as (input_path, timeout_s):
+        state_root.mkdir(parents=True, exist_ok=True)
         runtime = RuntimeLocal(
             workflow_path=CONTRACT,
             state_root=state_root,
             input_path=input_path,
-            timeout=60,
+            timeout=timeout_s,
         )
         outcome = runtime.run()
     if outcome is not EnumWorkflowResult.COMPLETED:
@@ -182,7 +185,10 @@ def main(argv: list[str] | None = None) -> int:
         / str(request.correlation_id)
         / request.operation
     )
-    result = dispatch(request, evidence)
+    try:
+        result = dispatch(request, evidence)
+    except LimitsUnreadError as exc:
+        parser.error(str(exc))
     if request.operation == "prepare" and request.fire_id and not request.dry_run:
         keep_prepared_result(root, request.fire_id, result)
     if args.then:
@@ -190,10 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write("hourly-tick: dry run: no model started\n")
             return 0
         return start_model(result, args.then)
-    sys.stdout.write(
-        json.dumps(result.model_dump(mode="json", by_alias=True), separators=(",", ":"))
-        + "\n"
-    )
+    sys.stdout.write(result.model_dump_json(by_alias=True) + "\n")
     return 0
 
 

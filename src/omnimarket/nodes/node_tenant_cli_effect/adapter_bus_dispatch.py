@@ -8,9 +8,6 @@ of a node resolves it; no flag or environment variable names a broker. The bus i
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import yaml
 from omnibase_core.cli.cli_run_node import publish_and_poll
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
@@ -19,17 +16,16 @@ from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
 )
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelCommandTimeoutSeconds
 from omnimarket.nodes.node_tenant_cli_effect.ports.protocol_tenant_cli import (
     TenantBusUnavailableError,
 )
 
-_CONTRACT_PATH = Path(__file__).resolve().parent / "contract.yaml"
-
 
 def default_wait_seconds() -> int:
-    """The wait for an answer, from this node's contract (``descriptor.timeout_ms``)."""
-    raw = yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))
-    return max(1, int(raw["descriptor"]["timeout_ms"]) // 1000)
+    """Read this command's wait from the settings store."""
+    return read_limits("tenant_command_limits", ModelCommandTimeoutSeconds).timeout_s
 
 
 _TOPIC_METADATA_PREFIX = "Kafka topic metadata unavailable for "
@@ -55,7 +51,9 @@ class BusTenantDispatch:
     """One command per call on the lane the target node's overlay declares."""
 
     def __init__(self, *, wait_seconds: int | None = None) -> None:
-        self._wait_seconds = wait_seconds or default_wait_seconds()
+        self._wait_seconds = (
+            default_wait_seconds() if wait_seconds is None else wait_seconds
+        )
 
     def lane(self, node_id: str) -> str | None:
         try:

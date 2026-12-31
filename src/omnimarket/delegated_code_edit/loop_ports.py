@@ -31,6 +31,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
@@ -51,7 +52,9 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
 )
 from omnimarket.handlers import delegate_retry_cause as retry_causes
 from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
+from omnimarket.models.model_operating_limits import ModelCodeEditCommandLimits
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     DelegatePinViolationError,
     LoopReceiptExistsError,
@@ -85,7 +88,6 @@ from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
     ModelWorkspaceFile,
 )
 
-_DELEGATE_TIMEOUT_SECONDS = 900
 PRE_RUN_SCHEMA = "delegated-code-edit-pre-run.v1"
 _MAX_MANIFEST_FILES = 50_000
 _MAX_COUNTED_BYTES = 1_000_000
@@ -141,30 +143,14 @@ def resolve_delegate_pin(backend_id: str) -> ModelDelegatePin:
     )
 
 
-def _git_env() -> dict[str, str]:
-    """The environment without inherited git location variables: a GIT_DIR from
-    a calling hook would otherwise redirect every git call to the wrong repo."""
-    return scrub_git_location_env(os.environ)
-
-
 def _check_env() -> dict[str, str]:
     """A check's environment: no git location variables, and no VIRTUAL_ENV of
     the process running the loop, so the worktree's own project environment is
     the one a check uses."""
-    env = _git_env()
+    env = scrub_git_location_env()
     env.pop("VIRTUAL_ENV", None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
-
-
-def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=_DELEGATE_TIMEOUT_SECONDS,
-        check=False,
-    )
 
 
 def _bytes_or_empty(path: Path) -> bytes:
@@ -209,7 +195,15 @@ class DelegatedCodeEditPorts:
         self._delegate_flags = delegate_flags
         self._queue_demoted = False
         self._pin = pin
-        self._run_delegate = run_delegate or _run_subprocess
+        self._limits = read_limits(
+            "code_edit_command_limits", ModelCodeEditCommandLimits
+        )
+        self._run_delegate = run_delegate or partial(
+            subprocess.run,
+            capture_output=True,
+            text=True,
+            timeout=self._limits.delegate_s,
+        )
         self._max_tokens = max_tokens
 
     # -- receipt --------------------------------------------------------------
@@ -336,16 +330,19 @@ class DelegatedCodeEditPorts:
             raise WorkspacePathError(f"{rel} is inside .git")
         return candidate
 
+    def _list_files(self, root: Path) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"],
+            capture_output=True,
+            env=scrub_git_location_env(),
+            timeout=self._limits.git_s,
+        )
+
     def workspace_files(
         self, request: ModelDelegatedCodeEditRequest
     ) -> tuple[tuple[str, int], ...]:
         root = self._root(request)
-        listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"],
-            capture_output=True,
-            env=_git_env(),
-            check=False,
-        )
+        listed = self._list_files(root)
         if listed.returncode != 0:
             raise WorkspacePathError(
                 f"{root} is not a git worktree: {listed.stderr.decode()[-200:]}"
@@ -389,13 +386,7 @@ class DelegatedCodeEditPorts:
         if target.exists() or tail == "/":
             return WorkspacePathError(message)
         root = self._root(request)
-        listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z"],
-            capture_output=True,
-            env=_git_env(),
-            check=False,
-            timeout=60,
-        )
+        listed = self._list_files(root)
         found: set[str] = set()
         for raw in listed.stdout.split(b"\0")[:_MAX_MANIFEST_FILES]:
             parts = raw.decode("utf-8", "replace").split("/")
@@ -451,10 +442,10 @@ class DelegatedCodeEditPorts:
                 str(target.relative_to(root) or "."),
             ],
             capture_output=True,
-            env=_git_env(),
+            env=scrub_git_location_env(),
             text=True,
             check=False,
-            timeout=60,
+            timeout=self._limits.git_s,
         )
         if found.returncode == 1:
             return "no matches"
@@ -478,7 +469,7 @@ class DelegatedCodeEditPorts:
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
         """Tracked changes against HEAD, then each untracked file as an addition."""
-        return read_worktree_diff(self._root(request), _git_env())
+        return read_worktree_diff(self._root(request), scrub_git_location_env())
 
     # -- checks ---------------------------------------------------------------
 
@@ -493,7 +484,9 @@ class DelegatedCodeEditPorts:
                 cwd=root,
                 capture_output=True,
                 text=True,
-                timeout=check.timeout_seconds,
+                timeout=check.timeout_seconds
+                if check.timeout_seconds is not None
+                else self._limits.check_s,
                 check=False,
                 env=_check_env(),
             )
@@ -611,12 +604,12 @@ class DelegatedCodeEditPorts:
     def _delegate_attempt(self, argv: list[str]) -> tuple[ModelTurnReply, str]:
         try:
             result = self._run_delegate(argv)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             return (
                 ModelTurnReply(
                     run_id="",
                     ok=False,
-                    invalid_reason=f"onex delegate ran past {_DELEGATE_TIMEOUT_SECONDS} s",
+                    invalid_reason=f"onex delegate ran past {exc.timeout} s",
                     cut_off=True,
                 ),
                 "timed out",

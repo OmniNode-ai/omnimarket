@@ -51,7 +51,13 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendRequest,
     ModelWorkLedgerTerminalRefused,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+    terminal_listener,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
     AppendStageTimes,
 )
@@ -697,7 +703,9 @@ class WorkLedgerAppendCaller:
         # from one group per append).
         for topic in (self._topics.success, self._topics.failure):
             self._unsubscribes.append(
-                await self._bus.subscribe_ungrouped(topic, self._terminal(topic))
+                await self._bus.subscribe_ungrouped(
+                    topic, terminal_listener(self._pending, topic)
+                )
             )
 
     async def stop(self) -> None:
@@ -705,24 +713,10 @@ class WorkLedgerAppendCaller:
             await unsubscribe()
         self._unsubscribes.clear()
 
-    def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
-        async def on_message(message: ProtocolBusMessage) -> None:
-            try:
-                raw = json.loads(message.value)
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return
-            if not isinstance(raw, dict):
-                return
-            parent = _uuid_or_none(raw.get("parent_envelope_id"))
-            future = self._pending.get(parent) if parent is not None else None
-            if future is not None and not future.done():
-                future.set_result((topic, raw))
-
-        return on_message
-
     async def append(
-        self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float = 60.0
+        self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float | None = None
     ) -> ModelWorkLedgerAppendReceipt:
+        timeout_s = Limits.ledger_append(timeout_s)
         await self.start()
         envelope = ModelEventEnvelope[dict[str, object]](
             payload=request.model_dump(mode="json"),
