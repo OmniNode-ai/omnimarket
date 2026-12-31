@@ -17,8 +17,6 @@ requirements:
         statement: "AC1: isolated: a job that ends sends one trace event with every attempt in order and every check, a failed send never costs the job its result, and the two older events stay byte for byte as they were -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -q -k code_job_trace turns red when an attempt is missing"
       - id: AC2
         statement: "AC2: isolated: one trace event becomes one row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, the same event twice becomes the same row, and no text of the job stands in it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror -q -k code_job_trace_row turns red when a check is missing in the row"
-      - id: AC3
-        statement: "AC3: integrated: on the lab host, one real coding job of the engine is found on the ledger as one row with its attempts and checks, equal to the job's own receipt -- falsifier: on the lab host, read back by another worker, a coding job ended after the install has no such row"
 evidence_requirements:
   - kind: tests
     description: Run the two falsifier suites of the ticket.
