@@ -150,6 +150,12 @@ description: >
   Unschedulable for longer than the overlay's bound, subject <namespace>/<deployment>, naming the resource reported short;
   the episode ends when a later read finds the pod placed. A pod list that cannot be read is INDETERMINATE, never OK.
 
+  The firing-alerts condition (HandlerFiringAlerts, verb firing-alerts, OMN-23934) reads the alerting rules of the overlay's
+  Prometheus (GET /api/v1/rules?type=alert) and is the receiver of the rules the overlay names: ALARM, one subject per
+  <rule>/<label=value,...> of each firing series, posted to the alerts channel, and the episode ends when the series stops
+  firing. A pending series and a rule the overlay does not name reach nobody. A read that fails, a named rule Prometheus does
+  not hold and a named rule it has not evaluated cleanly are INDETERMINATE, never OK, and clear nothing under that rule.
+
   The deployment-not-ready condition (HandlerDeploymentNotReady, verb deployment-not-ready, OMN-28596) lists the Deployments
   of every namespace the overlay names. It is ALARM, one subject per <namespace>/<deployment>, when a Deployment has had fewer
   ready copies than it wants for longer than max_not_ready_seconds of the settings store's record
@@ -277,6 +283,10 @@ cli_handlers:
     handler:
       name: HandlerRolloutNoRoom
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room
+  - operation: firing_alerts
+    handler:
+      name: HandlerFiringAlerts
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_firing_alerts
   - operation: deployment_not_ready
     handler:
       name: HandlerDeploymentNotReady
@@ -434,6 +444,10 @@ topics:
   rollout_no_room_run_started: onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
   rollout_no_room_run_completed: onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
   rollout_no_room_run_failed: onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
+  firing_alerts_requested: onex.cmd.omnimarket.lab-alarm-firing-alerts-requested.v1
+  firing_alerts_run_started: onex.evt.omnimarket.lab-alarm-firing-alerts-started.v1
+  firing_alerts_run_completed: onex.evt.omnimarket.lab-alarm-firing-alerts-completed.v1
+  firing_alerts_run_failed: onex.evt.omnimarket.lab-alarm-firing-alerts-failed.v1
   deployment_not_ready_requested: onex.cmd.omnimarket.lab-alarm-deployment-not-ready-requested.v1
   deployment_not_ready_run_started: onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   deployment_not_ready_run_completed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
@@ -497,6 +511,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
   - onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
   - onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
+  - onex.evt.omnimarket.lab-alarm-firing-alerts-started.v1
+  - onex.evt.omnimarket.lab-alarm-firing-alerts-completed.v1
+  - onex.evt.omnimarket.lab-alarm-firing-alerts-failed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
@@ -561,6 +578,13 @@ metadata:
 
 # The severity router is the delivery port the conditions hand their verdicts to; it is built by the CLI with the delivery
 # it wraps, so it is bound here by module and has no cli operation or handler_routing entry of its own.
+# The reader of the firing-alerts condition has no cli operation of its own; it is bound here by module.
+firing_alert_rules_binding:
+  handler:
+    name: HandlerFiringAlertRules
+    module: omnimarket.nodes.node_lab_alarm.handlers.handler_firing_alert_rules
+
+# The severity router's binding.
 alarm_route_binding:
   handler:
     name: HandlerAlarmSeverityRoute
@@ -590,6 +614,10 @@ endpoints:
     path: /projection/{exposure}
     method: GET
     description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+  prometheus_alert_rules:
+    path: /api/v1/rules
+    method: GET
+    description: "Read-only: the alerting rules and their firing series of the overlay's Prometheus (firing-alerts)."
 
 # The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
 # decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
@@ -649,6 +677,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
   - {condition: rollout_no_room, severity: page, review_name: "none (a rollout that finds no room on any node)", basis: default, posts_via: router, operation: rollout_no_room,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_rollout_no_room.py:1}
+  - {condition: firing_alerts, severity: page, review_name: "none (a lab host alert rule firing, the load above cores among them)", basis: default, posts_via: router, operation: firing_alerts,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_firing_alerts.py:1}
   - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,

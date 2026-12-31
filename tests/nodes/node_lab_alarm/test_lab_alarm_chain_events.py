@@ -328,6 +328,7 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "k3s_datastore",
                 "node_unreachable",
                 "rollout_no_room",
+                "firing_alerts",
                 "deployment_not_ready",
                 "host_down",
                 "house_route_drift",

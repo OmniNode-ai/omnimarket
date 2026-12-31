@@ -187,6 +187,12 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     load_topics as failed_jobs_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_firing_alert_rules import (
+    HandlerFiringAlertRules,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_firing_alerts import (
+    run_tick as run_firing_alerts_tick,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered import (
     HandlerHandoffRefusalUnanswered,
 )
@@ -2149,6 +2155,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "container-restarts-probe",
     "failed-jobs",
     "failed-jobs-probe",
+    "firing-alerts",
+    "firing-alerts-probe",
     "db-standby",
     "db-standby-probe",
     "k3s-datastore",
@@ -2184,6 +2192,8 @@ _NO_FAULT_VERBS: tuple[str, ...] = (
     "dev-image-stale-probe",
     "failed-jobs",
     "failed-jobs-probe",
+    "firing-alerts",
+    "firing-alerts-probe",
     "db-standby",
     "db-standby-probe",
     "k3s-datastore",
@@ -2271,6 +2281,17 @@ def run_condition_verb(
 ) -> int:
     """Dispatch a condition verb to its run_* function."""
     base = verb.replace("-probe", "")
+    runner = _OVERLAY_VERBS.get(base)
+    if runner is not None:
+        return runner(verb, overlay=overlay)
+    if base == "firing-alerts":
+        return run_firing_alerts_tick(
+            verb,
+            overlay.firing_alerts,
+            HandlerFiringAlertRules(),
+            _delivery_for(overlay),
+            sys.stdout.write,
+        )
     if base == "lane-drift" or base == "container-unhealthy":
         return run_lane_census(verb, EnumLaneCensusFault(fault_value), overlay=overlay)
     if base == "lab-pass-receipt":
@@ -2281,14 +2302,6 @@ def run_condition_verb(
         return run_stale_indeterminate(
             verb, EnumStaleIndeterminateFault(fault_value), overlay=overlay
         )
-    if base == "dev-image-stale":
-        return run_onex_dev_image_stale(verb, overlay=overlay)
-    if base == "hygiene-last-run-stale":
-        return run_hygiene_last_run_stale(verb, overlay=overlay)
-    if base == "delegation-queue-wait":
-        return run_delegation_queue_wait(verb, overlay=overlay)
-    if base == "failed-jobs":
-        return run_failed_jobs(verb, overlay=overlay)
     if base == "db-standby":
         return journal_exit(
             verb,
@@ -2299,8 +2312,6 @@ def run_condition_verb(
             ),
             overlay=overlay,
         )
-    if base == "k3s-datastore":
-        return run_k3s_datastore(verb, overlay=overlay)
     if base == "dlq-depth":
         transport = dlq_transport_for(overlay.bus, lane_client_kwargs)
         dlq_depth = HandlerDlqDepth(
@@ -2316,20 +2327,6 @@ def run_condition_verb(
             run_delegation_consumer_live(verb, overlay=overlay),
             overlay=overlay,
         )
-    if base == "node-unreachable":
-        return run_node_unreachable(verb, overlay=overlay)
-    if base == "rollout-no-room":
-        return run_rollout_no_room(verb, overlay=overlay)
-    if base == "deployment-not-ready":
-        return run_deployment_not_ready(verb, overlay=overlay)
-    if base == "host-down":
-        return run_host_down(verb, overlay=overlay)
-    if base == "handoff-refusal-unanswered":
-        return run_handoff_refusal_unanswered(verb, overlay=overlay)
-    if base == "house-route-drift":
-        return run_house_route_drift(verb, overlay=overlay)
-    if base == "idle-runner-waiting-job":
-        return run_idle_runner_waiting_job(verb, overlay=overlay)
     if base == "loaded-code-sha":
         return run_loaded_code_sha(overlay=overlay)
     if base == "container-restarts":
@@ -2515,3 +2512,20 @@ def journal_exit(
     except RunRecordUnwritableError:
         return 4
     return exit_code
+
+
+#: The verbs whose whole dispatch is their own function over the overlay.
+_OVERLAY_VERBS: dict[str, Callable[..., int]] = {
+    "dev-image-stale": run_onex_dev_image_stale,
+    "hygiene-last-run-stale": run_hygiene_last_run_stale,
+    "delegation-queue-wait": run_delegation_queue_wait,
+    "failed-jobs": run_failed_jobs,
+    "k3s-datastore": run_k3s_datastore,
+    "node-unreachable": run_node_unreachable,
+    "rollout-no-room": run_rollout_no_room,
+    "deployment-not-ready": run_deployment_not_ready,
+    "host-down": run_host_down,
+    "handoff-refusal-unanswered": run_handoff_refusal_unanswered,
+    "house-route-drift": run_house_route_drift,
+    "idle-runner-waiting-job": run_idle_runner_waiting_job,
+}

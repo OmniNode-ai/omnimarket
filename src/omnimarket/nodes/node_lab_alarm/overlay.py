@@ -199,6 +199,7 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "firing-alerts",
     "db-standby",
     "k3s-datastore",
     "node-unreachable",
@@ -444,6 +445,22 @@ class ModelRolloutNoRoomSettings(BaseModel):
     #: A rollout's pod unschedulable for longer than this alarms.
     unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelFiringAlertsSettings(BaseModel):
+    """The firing-alerts condition (OMN-23934): which Prometheus is read and which of its alert rules reach a person.
+
+    No value has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The base URL of the Prometheus whose alerting rules are read.
+    prometheus_url: str = Field(min_length=1)
+    #: The alert rules whose firing series are delivered; a named rule Prometheus does not hold is INDETERMINATE.
+    alert_names: tuple[str, ...] = Field(min_length=1)
+    #: The bound on the one read.
     timeout_seconds: float = Field(gt=0)
 
 
@@ -897,6 +914,8 @@ class ModelLabAlarmOverlay(BaseModel):
     container_restarts: ModelContainerRestartsSettings | None = None
     #: Read by the failed-jobs verbs alone; absent, the other verbs run and these refuse it themselves.
     failed_jobs: ModelFailedJobsSettings | None = None
+    #: Read by the firing-alerts verbs alone; absent, the other verbs run and these refuse it themselves.
+    firing_alerts: ModelFiringAlertsSettings | None = None
     #: Read by the k3s-datastore verbs alone; absent, the other verbs run and these refuse it themselves.
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -1014,6 +1033,7 @@ __all__ = [
     "ModelEffectsHeldSettings",
     "ModelEscalationSettings",
     "ModelFailedJobsSettings",
+    "ModelFiringAlertsSettings",
     "ModelGroupDerivation",
     "ModelHandoffRefusalUnansweredSettings",
     "ModelHostDownAlarmSettings",

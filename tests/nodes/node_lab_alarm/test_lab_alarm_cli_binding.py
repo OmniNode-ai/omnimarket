@@ -47,6 +47,7 @@ _OPERATIONS = {
     "dlq_depth",
     "node_unreachable",
     "rollout_no_room",
+    "firing_alerts",
     "deployment_not_ready",
     "host_down",
     "delegation_consumer_live",
