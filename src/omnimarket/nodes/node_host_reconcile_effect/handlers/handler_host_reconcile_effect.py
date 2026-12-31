@@ -662,6 +662,8 @@ class _ReconcilePass:
             (Path(__file__).parent.parent / "contract.yaml").read_text()
         )
         self.receipt_schema = str(contract["metadata"]["receipt_schema"])
+        self.mirror_root = Path(contract["lab_mirrors"]["directory"]).expanduser()
+        self.mirror_lock_suffix = contract["lab_mirrors"]["ensure_lock_suffix"]
         self.evaluator = evaluator
         self.facts: list[ModelSurfaceFact] = []
         self.deadline = time.monotonic() + request.run_timeout_s
@@ -1236,6 +1238,125 @@ class _ReconcilePass:
             self._clone_lock_policy = load_clone_lock_policy()
         return self._clone_lock_policy
 
+    def reconcile_lab_mirrors(self) -> None:
+        """Check each bare cache under the same sibling flock as lab-run ensure."""
+        for mirror in sorted(self.mirror_root.glob("*.git")):
+            if mirror.is_symlink() or not (mirror / "HEAD").is_file():
+                continue
+            surface = f"mirror:{mirror.stem}"
+            lock = mirror.with_suffix(self.mirror_lock_suffix)
+            try:
+                # A check never creates a lock or proceeds without one. Never
+                # follow a lock link or truncate a concurrent writer's file.
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                if self.request.mode == "repair":
+                    flags |= os.O_CREAT
+                with os.fdopen(os.open(lock, flags, 0o666)) as handle:
+                    wait_for_flock(
+                        handle,
+                        lock,
+                        min(
+                            self.request.step_timeout_s,
+                            self.deadline - time.monotonic(),
+                        ),
+                    )
+                    self._check_lab_mirror(mirror, surface)
+            except ReconcileStopError as exc:
+                self.facts.append(
+                    ModelSurfaceIndeterminateFact(surface=surface, detail=exc.detail)
+                )
+                raise
+            except OSError as exc:
+                self.facts.append(
+                    ModelSurfaceIndeterminateFact(
+                        surface=surface,
+                        detail=f"cannot check under {lock.name}: {exc.strerror or type(exc).__name__}",
+                    )
+                )
+
+    def _check_lab_mirror(self, mirror: Path, surface: str) -> None:
+        """Read back connectivity even after a successful fetch. Local refs can be unique."""
+        bare = self.git(
+            mirror, "--git-dir=.", "rev-parse", "--is-bare-repository", owner=True
+        )
+        if bare == "false":
+            return
+        if bare != "true":
+            self.facts.append(
+                ModelSurfaceIndeterminateFact(
+                    surface=surface, detail="git could not identify the bare repository"
+                )
+            )
+            return
+        fsck = [
+            "git",
+            "-C",
+            str(mirror),
+            "fsck",
+            "--connectivity-only",
+            "--no-dangling",
+            "--no-progress",
+        ]
+        if not self.command(fsck, owner=True, discard_stdout=True).returncode:
+            self.movement(surface, "connected", "connected", "connected")
+            return
+
+        reason = "git fsck failed in check mode"
+        if self.request.mode == "repair":
+            # Source-only refspecs: fetch every branch and tag without applying
+            # the mirror's ref map or pruning locally pushed refs. Stream the
+            # list on stdin so a large advertisement cannot exceed ARG_MAX.
+            refs = self.git(
+                mirror, "ls-remote", "--refs", "--heads", "--tags", "origin", owner=True
+            )
+            reason = "git fsck failed and no origin branches or tags were readable"
+            if refs:
+                fetch = self._fetch_objects(
+                    mirror,
+                    "--refetch",
+                    "--stdin",
+                    "origin",
+                    input_text="".join(
+                        line.partition("\t")[2] + "\n" for line in refs.splitlines()
+                    ),
+                )
+                if not self.command(fsck, owner=True, discard_stdout=True).returncode:
+                    self.movement(surface, "disconnected", "connected", "connected")
+                    return
+                reason = (
+                    f"git fsck still failed after refetch exited {fetch.returncode}"
+                )
+        self.facts.append(ModelSurfaceUnhealthyFact(surface=surface, reason=reason))
+
+    def _fetch_objects(
+        self, clone: Path, *args: str, input_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Fetch named sources without moving refs or running maintenance."""
+        return self.command(
+            [
+                "git",
+                "-C",
+                str(clone),
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "fetch.writeCommitGraph=false",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-prune",
+                "--no-prune-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--refmap=",
+                *args,
+            ],
+            owner=True,
+            input_text=input_text,
+        )
+
     def restore_cut_history(self, listed: list[str]) -> None:
         """Make each listed clone whose history was cut short whole again (OMN-18984).
 
@@ -1288,33 +1409,7 @@ class _ReconcilePass:
             if not marker.is_file():
                 return
             cut = _cut(marker)
-            # The source is named and the ref map is empty, so no ref moves, whatever
-            # the clone's own settings map or prune.
-            fetch = self.command(
-                [
-                    "git",
-                    "-C",
-                    str(clone),
-                    "-c",
-                    "gc.auto=0",
-                    "-c",
-                    "maintenance.auto=false",
-                    "-c",
-                    "fetch.writeCommitGraph=false",
-                    "fetch",
-                    "--quiet",
-                    "--unshallow",
-                    "--no-tags",
-                    "--no-prune",
-                    "--no-prune-tags",
-                    "--no-recurse-submodules",
-                    "--no-write-fetch-head",
-                    "--refmap=",
-                    "origin",
-                    "HEAD",
-                ],
-                owner=True,
-            )
+            fetch = self._fetch_objects(clone, "--unshallow", "origin", "HEAD")
             still_cut = marker.exists()
             whole = (
                 not still_cut
@@ -1403,6 +1498,7 @@ class _ReconcilePass:
     def clones(self, repos: list[str]) -> None:
         self.plan_owner(repos)
         self.restore_cut_history(repos)
+        self.reconcile_lab_mirrors()
 
         def fetch() -> dict[str, str]:
             unrefreshed: dict[str, str] = {}
