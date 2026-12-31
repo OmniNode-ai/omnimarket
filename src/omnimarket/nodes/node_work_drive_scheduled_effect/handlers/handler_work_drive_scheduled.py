@@ -18,7 +18,6 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-import httpx
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
@@ -79,6 +78,9 @@ from omnimarket.nodes.node_work_drive_scheduled_effect.models import (
     ModelWorkDriveScheduleOverlay,
     ModelWorkDriveStep,
     ModelWorkDriveSteps,
+)
+from omnimarket.nodes.node_work_drive_scheduled_effect.protocols.protocol_projection_client import (
+    ProtocolProjectionClient,
 )
 from omnimarket.nodes.node_work_drive_scheduled_effect.protocols.protocol_work_drive_compute import (
     ProtocolWorkDriveCompute,
@@ -244,8 +246,8 @@ class HandlerWorkDriveScheduled:
         *,
         gate: ScheduleGate | None = None,
         row_source: Callable[..., ProtocolLedgerRowSource] = build_row_source,
-        page_source: Callable[[httpx.Client], ProtocolPrStatePageSource] = PAGE_SOURCE,
-        open_client: Callable[[str], httpx.Client] = OPEN_CLIENT,
+        page_source: Callable[..., ProtocolPrStatePageSource] = PAGE_SOURCE,
+        open_client: Callable[[str], ProtocolProjectionClient] = OPEN_CLIENT,
         compute: ProtocolWorkDriveCompute = WORK_DRIVE_COMPUTE,
         refusals: ScheduledOverlayRefusalLatch | None = None,
         address: Mapping[str, str] | None = None,
