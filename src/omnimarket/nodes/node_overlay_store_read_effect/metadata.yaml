@@ -19,6 +19,7 @@ dependencies:
   - "omnibase_core>=0.39.0"
   - "omnibase_spi>=0.23.14"
   - "pyyaml>=6.0"
+  - "click>=8.1.0"
   - "pydantic>=2.0"
 tags: [effect, overlay, configuration]
 pack: "data"
