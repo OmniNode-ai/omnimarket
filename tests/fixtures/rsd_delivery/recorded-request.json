@@ -1,0 +1,62 @@
+{
+  "delivery": {
+    "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
+    "repo": "OmniNode-ai/omnimarket",
+    "pr": 9723,
+    "ticket": "OMN-28768",
+    "head_sha": "934546cc65dd574ce262a4cb52d9df85b0e19870",
+    "command_prefix": [
+      "env",
+      "PYTHONDONTWRITEBYTECODE=1",
+      "uv",
+      "run"
+    ],
+    "independent_reader": "Codex",
+    "events": [
+      {
+        "subject": "OmniNode-ai/omnimarket#9723/OMN-28768",
+        "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
+        "event_id": "actions-52748615751-124215",
+        "parent": null,
+        "kind": "check_pending",
+        "head_sha": "934546cc65dd574ce262a4cb52d9df85b0e19870",
+        "observed_at": "2026-12-30T07:42:15-05:00",
+        "actor": "GitHub Actions",
+        "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751",
+        "reason": "GitHub reported this run in progress on the current PR head. No new failure was established."
+      },
+      {
+        "subject": "OmniNode-ai/omnimarket#9723/OMN-28768",
+        "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
+        "event_id": "actions-52748615751-124910",
+        "parent": "actions-52748615751-124215",
+        "kind": "check_pending",
+        "head_sha": "934546cc65dd574ce262a4cb52d9df85b0e19870",
+        "observed_at": "2026-12-30T07:49:10-05:00",
+        "actor": "GitHub Actions",
+        "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751",
+        "reason": "29 of 30 required checks passed. The failed summary belongs to draft run 52744012552. Replacement run 52748615751 is still in progress."
+      },
+      {
+        "subject": "OmniNode-ai/omnimarket#9723/OMN-28768",
+        "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
+        "event_id": "actions-52748615751-125237",
+        "parent": "actions-52748615751-124910",
+        "kind": "check_red",
+        "head_sha": "934546cc65dd574ce262a4cb52d9df85b0e19870",
+        "observed_at": "2026-12-30T07:52:37-05:00",
+        "actor": "GitHub Actions",
+        "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751",
+        "reason": "Run 52748615751 failed. The Settings help test could not find #saccount on two attempts. Four test selection cases measured 95.69\u201395.72 against a limit of 51.0.",
+        "failed_check": "CI Summary"
+      }
+    ],
+    "evidence_mode": "observation"
+  },
+  "owners": {
+    "ci_owner": "Claude",
+    "repair_owner": "Claude",
+    "merge_owner": "Landing controller",
+    "rollout_owner": "Claude"
+  }
+}

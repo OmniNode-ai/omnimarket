@@ -1,0 +1,43 @@
+{
+  "delivery": {
+    "ticket": "EX-1",
+    "repo": "example/factory",
+    "pr": 1,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+    "command_prefix": [
+      "env",
+      "EXAMPLE=1",
+      "uv",
+      "run"
+    ],
+    "independent_reader": "reader",
+    "events": [
+      {
+        "subject": "example/factory#1/EX-1",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "event_id": "demo-1",
+        "parent": null,
+        "kind": "check_red",
+        "observed_at": "2026-01-01T00:00:00Z",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "actor": "ci",
+        "source": "fixture://synthetic/1",
+        "reason": "Lint failed",
+        "failed_check": "Lint"
+      }
+    ],
+    "evidence_mode": "simulation"
+  },
+  "owners": {
+    "ci_owner": "ci",
+    "repair_owner": "Claude",
+    "merge_owner": "land",
+    "rollout_owner": "rollout"
+  },
+  "work": {
+    "actor": "Claude",
+    "lab_hold": true,
+    "assignments": []
+  }
+}
