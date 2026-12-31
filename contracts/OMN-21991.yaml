@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-21991
 title: 'Compaction scorer: recall, contradiction, mention and precision from recordings'
 summary: node_compaction_score_compute is a pure compute node that scores S1 (decisions dropped, with ABSENT and CONTRADICTED counted apart and UNAVAILABLE kept in the denominator), the mention reading of S2 and the deterministic families of S4 (false and stale memories) from recorded answers, the compacted context and the pinned ledger prefix. The ground-truth item shape is defined in the node's own models. The fold never reads the arm label. It declares no topic and performs no I/O. The lab readback on recorded transcripts is owed; no lab host checked holds them.
+delivers:
+- AC2
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
