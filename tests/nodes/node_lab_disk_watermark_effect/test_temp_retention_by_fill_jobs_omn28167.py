@@ -275,6 +275,16 @@ def test_temp_retention_by_fill_a_file_without_a_repository_is_not_known(
     assert _reader(_Rows()).own_work(folder, _settings()) is None
 
 
+def test_temp_retention_by_fill_own_work_of_real_repositories_ignores_loose_files(
+    tmp_path: Path,
+) -> None:
+    pushed = tmp_path / "pushed"
+    _pushed_repo(pushed / "repo", tmp_path / "remotes")
+    (pushed / "beside").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(pushed, _settings()) is False
+    assert own_work_verdict(True, ((True, 0, 0, 0),), loose_files=True) is False
+
+
 def test_temp_retention_by_fill_a_file_two_levels_down_is_not_known(
     tmp_path: Path,
 ) -> None:
