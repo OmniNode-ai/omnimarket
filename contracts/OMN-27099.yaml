@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC21]
+delivers: [AC63]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -52,6 +52,11 @@ requirements:
     acceptance:
       - id: AC21
         statement: "AC21: isolated: a test unit whose named test files have more recorded seconds than its time limit can cover is refused before it starts, and the refusal states the recorded seconds and the limit -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect -q -k unit_refused_when_recorded_time_exceeds_limit fails at the merge base and passes on the change"
+  - id: req-omn27099-gateway-refusal-reason
+    statement: The review gateway names the reason in its reply when the upstream review call is refused or fails.
+    acceptance:
+      - id: AC63
+        statement: "AC63: isolated: the review gateway names the reason in its reply when the upstream review call is refused or fails: api_request_refused when the provider API refuses the request itself (an HTTP 4xx other than 408 or 429 that is not a key failure), credit_exhausted when every key is billed out, and gateway_upstream_failed when the call fails for another cause that is not about the key -- falsifier: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_gateway_typed_reason.py -q --no-cov -n 0 fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.
@@ -212,4 +217,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27099 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_recorded_time_limit_omn27099.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27099-gateway-refusal-reason
+    description: "AC63: a provider refusal of the request answers reason api_request_refused, every key billed out answers credit_exhausted, and another failure not about the key answers gateway_upstream_failed. Fails at the merge base, where a refusal answers gateway_upstream_failed."
+    source: manual
+    binds_ac: [AC63]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_gateway_typed_reason.py -q --no-cov -n 0
         cwd: .
