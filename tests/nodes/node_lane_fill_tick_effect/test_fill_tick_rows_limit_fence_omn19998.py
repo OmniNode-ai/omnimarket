@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -40,6 +41,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -51,8 +53,22 @@ def _line(lane: str, ticket: int) -> str:
     return f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t-\tfix {lane}{FIT.format(n=ticket)}\tsonnet\n"
 
 
-def _limits(document: dict[str, object] | None) -> InMemoryOverlayStore:
+def _limits(
+    document: dict[str, object] | None,
+    *,
+    room: Mapping[str, object] | None = QUEUE_ROOM_LIMITS,
+) -> InMemoryOverlayStore:
     store = InMemoryOverlayStore()
+    if room is not None:
+        asyncio.run(
+            store.write_version(
+                {
+                    "overlay_id": "lane_queue_room_limits",
+                    "loaded_at": T0.isoformat(),
+                    "document": dict(room),
+                }
+            )
+        )
     if document is not None:
         asyncio.run(
             store.write_version(

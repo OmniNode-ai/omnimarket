@@ -21,6 +21,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -95,16 +96,8 @@ def test_ack_loop_the_queue_remembers_the_stale_ack_between_ticks() -> None:
             "> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
         )
     )
-    bounds = lane_queue.ModelLaneQueueBounds(
-        max_parallel=1,
-        max_attempts=4,
-        max_stop_answers_in_a_row=3,
-        pool_host="lab",
-        shortfall_percent=25,
-        settle_seconds=900,
-        claim_grace_seconds=900,
-        claim_lookback_seconds=10800,
-        max_restarts=1,
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+        {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1}
     )
     answers = iter([ASKS, STALE, ASKS])
     sent: list[bool] = []

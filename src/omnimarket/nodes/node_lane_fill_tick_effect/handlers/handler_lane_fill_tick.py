@@ -22,6 +22,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     LaneQueueError,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueRoomLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
     ModelLaneRows,
@@ -172,11 +175,10 @@ class HandlerLaneFillTick:
         plan: ProtocolLanePlanner,
         launch: ProtocolLaneLauncher,
         now: datetime,
-        lookback_seconds: int,
+        room_limits: ModelLaneQueueRoomLimits,
         clock: Callable[[], datetime],
         last_start: datetime,
         wave_size: int,
-        lease_factor: int,
         placement_seconds: int,
         read_p0: Callable[[], Sequence[str]],
         keep_floor: ProtocolFloorKeeper,
@@ -197,11 +199,10 @@ class HandlerLaneFillTick:
         self._plan = plan
         self._launch = launch
         self._now = now
-        self._lookback_seconds = lookback_seconds
+        self._room_limits = room_limits
         self._clock = clock
         self._last_start = last_start
         self._wave_size = wave_size
-        self._lease_factor = lease_factor
         self._placement_seconds = placement_seconds
         self._read_p0 = read_p0
         self._keep_floor = keep_floor
@@ -227,7 +228,7 @@ class HandlerLaneFillTick:
         if self._queue_low_seconds is None:
             return None
         # The lane rows reach no further back than the lookback, so a longer time would count short.
-        seconds = min(self._queue_low_seconds, self._lookback_seconds)
+        seconds = min(self._queue_low_seconds, self._room_limits.claim_lookback_seconds)
         since = self._now - timedelta(seconds=seconds)
         placements = placed + _placed_since(lanes, since, self._not_workers)
         stored = self._read_stored()
@@ -307,11 +308,12 @@ class HandlerLaneFillTick:
         if settings.max_running_lanes < max_lanes:
             ceiling_source = EnumLaneBoundSource.STORE
 
-        # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
-        until = self._now + timedelta(minutes=1)
+        # Include rows stamped by a host whose clock runs fast.
+        until = self._now + timedelta(seconds=self._room_limits.clock_skew_seconds)
         try:
             lanes = self._read_lanes(
-                until - timedelta(seconds=self._lookback_seconds), until
+                until - timedelta(seconds=self._room_limits.claim_lookback_seconds),
+                until,
             )
             record.done("lane-rows-read")
             # The hosts' processes are the count: a CLAIM says a lane was sent, never that it still runs (OMN-26673).
@@ -383,10 +385,15 @@ class HandlerLaneFillTick:
                 late = f"no placement can start: the pod's memory holds no runner, with {room} under the floor"
             room, width = min(room, fit), min(width, fit)
         # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
-        lease = room * self._lease_factor
+        lease = room * self._room_limits.lease_factor
 
+        # Report exactly the numeric record used by this pass, without a second store read.
+        values = self._room_limits.model_dump_json(
+            include=set(ModelLaneQueueRoomLimits.model_fields)
+        )
         self._stage(
             f"placement-start room={room} fit={'unbounded' if fit is None else fit}"
+            f" lane_queue_room_limits={values}"
         )
         try:
             # The plan's ticket fence reads the running lanes the hosts report, as the count does.

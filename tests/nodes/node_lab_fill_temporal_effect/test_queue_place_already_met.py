@@ -51,6 +51,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
     ModelLaneQueueLimits,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import _Lab, _settings
 
 pytestmark = pytest.mark.unit
@@ -65,16 +66,8 @@ BRIEF = (
     f"> - [ ] AC1: a -- falsifier: `{FALSIFIER}`\nproves: AC1"
 )
 SPLIT_ON = contract_default_settings().model_copy(update={"split_enabled": True})
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 
 

@@ -10,10 +10,16 @@ import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from pathlib import Path
 
 import pytest
+import yaml
 
+from omnimarket.handlers import operating_limits
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     LEASE_PREFIX,
     HandlerFloorFillWorkQueue,
@@ -38,13 +44,33 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     judge,
     repaired,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
+    model_lane_queue_limits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_pass_memory import (
+    ModelPassMemorySettings,
+)
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS, LimitsStore
 from tests.nodes.node_lab_fill_temporal_effect.recorded_door_refusals import (
     DECLARED_SITE_OVERLAPS,
     NESTED_TITLES,
     RESENDS,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_fill_tick_rows_limit_fence_omn19998 import (
+    T0 as TICK_TIME,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_fill_tick_rows_limit_fence_omn19998 import (
+    _limits,
+    _line,
+    _Pass,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_pass_memory_omn28003 import (
+    MIB,
+    _cgroup,
 )
 
 pytestmark = pytest.mark.unit
@@ -70,33 +96,37 @@ LOADABLE = "".join(
     "\t".join([*c[:5], c[5] + "\\nRead at: 2026-12-14T19:00:00Z", *c[6:]]) + "\n"
     for c in (row.split("\t") for row in QUEUE.splitlines() if row and row[0] != "#")
 )
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    fill.with_store_limits(
+        fill.load_queue_config("."),
+        {},
+        _limits({"max_parallel": 2}, room={**QUEUE_ROOM_LIMITS, "max_attempts": 3}),
+    )["bounds"]
 )
 
 
 class _Lab:
     """The shared queue, a clock and the lanes that claimed: what outlives any one worker."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, queue_text: str = QUEUE, **room: int) -> None:
+        self.bounds = BOUNDS
+        if room:
+            store = _limits({"max_parallel": 1}, room={**QUEUE_ROOM_LIMITS, **room})
+            config = fill.with_store_limits(fill.load_queue_config("."), {}, store)
+            self.bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+                config["bounds"]
+            )
         self.now = T0
         self.start_by = T0 + timedelta(days=1)
         self.claimed: set[str] = set()
         self.sent: list[str] = []
+        self.store = InMemoryFloorStateStore()
         self.queue = HandlerFloorFillWorkQueue(
-            store=InMemoryFloorStateStore(),
+            store=self.store,
             now=lambda: self.now,
             lease_ttl_seconds=600,
         )
-        self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
+        self.queue.enqueue_documents(lane_queue.read_lines(queue_text))
 
     def plan(self, run: str, room: int = 6) -> lane_queue.ModelLaneQueuePlan:
         return lane_queue.plan_tick(
@@ -105,7 +135,7 @@ class _Lab:
             room=room,
             claimed=self.claimed,
             now=self.now,
-            bounds=BOUNDS,
+            bounds=self.bounds,
             places=HandlerQueuePlaces(),
         )
 
@@ -124,7 +154,7 @@ class _Lab:
             plan,
             self.queue,
             place or good,
-            BOUNDS,
+            self.bounds,
             start_by=self.start_by,
             now=lambda: self.now,
         )
@@ -424,7 +454,7 @@ def _reader(tmp_path: Path, rows: list[dict[str, str]], *, truncated: bool) -> s
 
 
 def test_a_lane_read_that_is_not_whole_refuses_the_pass(tmp_path: Path) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     command = _reader(tmp_path, [], truncated=True)
     with pytest.raises(fill.LaneQueueInputError, match="truncated=True"):
         fill.lane_rows(cfg, T0, T0 + timedelta(hours=1), {cfg["command_env"]: command})
@@ -444,7 +474,7 @@ def test_a_lane_read_that_is_not_whole_refuses_the_pass(tmp_path: Path) -> None:
 def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     remote = cfg["remote_lane_cell"]
     rows = [
         _row("CLAIM", "q-x", remote),
@@ -482,11 +512,285 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     assert plan.leased == 1
 
 
+def test_queue_room_from_store_recounts_a_claim_on_the_next_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LimitsStore()
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
+    marker = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+        "lane_rows"
+    ]["remote_lane_cell"]
+    claim = _ledger_row(
+        "CLAIM", "q-running", datetime.now(UTC) - timedelta(minutes=5), marker
+    )
+    for life, skew, expected in [(120, 0, 6), (400, 0, 5), (400, 200, 6)]:
+        store.records["lane_queue_room_limits"] = {
+            **QUEUE_ROOM_LIMITS,
+            "running_life_seconds": life,
+            "clock_skew_seconds": skew,
+        }
+        plan, _ = _plan_after(tmp_path, capsys, [claim])
+        assert plan.room == expected
+
+
+@pytest.mark.parametrize("key", QUEUE_ROOM_LIMITS)
+def test_queue_room_from_store_requires_each_key_before_leasing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    store = LimitsStore()
+    record = dict(QUEUE_ROOM_LIMITS)
+    del record[key]
+    store.records["lane_queue_room_limits"] = record
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
+    lab = _Lab()
+    lab.queue.put_document(
+        fill.SETTINGS_KEY,
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=2,
+            runner="/runner.py",
+            place_flags=("--flag",),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json(),
+    )
+    assert (
+        _run(
+            ["queue-plan", "--registry-root", str(tmp_path)],
+            lab.store,
+            {fill.ENV_STEP_KEY: "run-1/plan"},
+        )
+        == fill.EXIT_INPUT_UNAVAILABLE
+    )
+    assert (
+        f"LIMITS_UNREAD: record=lane_queue_room_limits keys={key}:"
+        in capsys.readouterr().err
+    )
+    assert lab.queue.held_by("run-1") == ()
+
+
+def test_queue_room_from_store_uses_the_record_for_every_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LimitsStore()
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
+    declared = yaml.safe_load(fill.CONTRACT.read_text())["lane_queue"]
+    assert declared["bounds"] == {"pool_host": "lab"}
+    assert "running_life_seconds" not in declared["lane_rows"]
+    assert "lease_factor" not in load_packaged_contract_section(
+        "node_lane_fill_tick_effect", "pass_budget"
+    )
+    settings = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_overlay_setting_set_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    (spec,) = (
+        entry
+        for entry in settings["settable_settings"]
+        if entry["overlay_id"] == declared["room_limits_overlay"]
+    )
+    assert spec["whole_document"]
+    assert spec["first_document"] == {}
+    model = model_lane_queue_limits.ModelLaneQueueRoomLimits
+    assert spec["document_model"] == f"{model.__module__}:{model.__name__}"
+    config = fill.load_queue_config(str(tmp_path))
+    for change in (1, 2):
+        changed = {key: value + change for key, value in QUEUE_ROOM_LIMITS.items()}
+        store.records["lane_queue_room_limits"] = changed
+        loaded = fill.with_store_limits(config, {})
+        bounds = lane_queue.ModelLaneQueueBounds.model_validate(loaded["bounds"])
+        assert bounds.model_dump(include=set(changed)) == changed
+        assert (
+            loaded["lane_rows"]["running_life_seconds"]
+            == changed["running_life_seconds"]
+        )
+
+
+def test_queue_room_from_store_launch_refuses_an_unanswered_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab()
+    plan = lab.plan("run-1", room=1)
+    store = LimitsStore()
+    store.records["lane_queue_room_limits"] = TimeoutError()
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
+    assert (
+        _run(["queue-place", "--registry-root", str(tmp_path)], lab.store, {})
+        == fill.EXIT_INPUT_UNAVAILABLE
+    )
+    error = capsys.readouterr().err
+    assert "LIMITS_UNREAD: record=lane_queue_room_limits" in error
+    assert "NodeOverlayStoreUnansweredError" in error
+    assert lab.queue.held_by(plan.placer) == plan.take
+    assert not (lab.queue.row("q-a") or {}).get("started_at")
+
+
+@pytest.mark.parametrize(("stops", "percent", "short"), [(1, 33, False), (2, 34, True)])
+def test_queue_room_from_store_stops_and_reports_a_shortfall_at_the_stored_thresholds(
+    stops: int, percent: int, short: bool
+) -> None:
+    lab = _Lab(max_stop_answers_in_a_row=stops, shortfall_percent=percent)
+    calls: list[str] = []
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        calls.append(line.lane)
+        return (0, "PLACED") if len(calls) == 1 else (75, "NOT-PLACED exit=75")
+
+    result = lane_queue.launch_tick(
+        lab.plan("run-1", room=3),
+        lab.queue,
+        place,
+        lab.bounds,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    assert len(calls) == 1 + stops
+    assert result.placed == 1
+    assert bool(result.shortfall) is short
+
+
+@pytest.mark.parametrize(("attempts", "expected"), [(1, "refuse"), (2, "release")])
+def test_queue_room_from_store_counts_failed_sends(
+    attempts: int, expected: str
+) -> None:
+    lab = _Lab(max_attempts=attempts)
+    assert lab.launch(lab.plan("run-1", room=1), lambda _: (70, "NOT-PLACED")) == {
+        "q-a": expected
+    }
+
+
+@pytest.mark.parametrize(("settle", "retaken"), [(700, True), (800, False)])
+def test_queue_room_from_store_counts_an_unsettled_start(
+    settle: int, retaken: bool
+) -> None:
+    lab = _Lab(settle_seconds=settle)
+    assert lab.launch(lab.plan("run-1", room=1), lambda _: None) == {"q-a": "unsettled"}
+    lab.now += timedelta(seconds=750)
+    assert ("q-a" in lab.plan("run-2").take) is retaken
+
+
+@pytest.mark.parametrize(
+    ("grace", "restarts", "taken", "gave_up"),
+    [(601, 0, False, False), (599, 0, False, True), (599, 1, True, False)],
+)
+def test_queue_room_from_store_observes_claim_grace_and_restart_count(
+    grace: int, restarts: int, taken: bool, gave_up: bool
+) -> None:
+    lab = _Lab(claim_grace_seconds=grace, max_restarts=restarts)
+    lab.launch(lab.plan("run-1", room=1), lambda _: (0, "PLACED"))
+    lab.now += timedelta(seconds=600)
+    plan = lab.plan("run-2")
+    assert ("q-a" in plan.take) is taken
+    assert ("q-a" in plan.gave_up) is gave_up
+
+
+@pytest.mark.parametrize(("threshold", "delay"), [(1, 90), (1, 120), (2, 90)])
+def test_queue_room_from_store_delays_at_the_host_refusal_count(
+    threshold: int, delay: int
+) -> None:
+    lab = _Lab(
+        queue_text=_line("q-a", 1),
+        max_host_state_ends=threshold,
+        host_state_delay_seconds=delay,
+    )
+    lab.launch(lab.plan("run-1", room=1), lambda _: (0, "PLACED"))
+    lab.now += timedelta(seconds=60)
+    plan = lane_queue.plan_tick(
+        lab.queue,
+        placer="run-2",
+        room=1,
+        claimed=set(),
+        now=lab.now,
+        bounds=lab.bounds,
+        places=HandlerQueuePlaces(),
+        host_state={"q-a": (T0 + timedelta(seconds=10), "host refused")},
+    )
+    assert ("q-a" in plan.take) is (threshold > 1)
+    if threshold == 1:
+        lab.now += timedelta(seconds=delay - 1)
+        assert "q-a" not in lab.plan("run-3").take
+        lab.now += timedelta(seconds=2)
+        assert "q-a" in lab.plan("run-4").take
+
+
+@pytest.mark.parametrize("factor", [1, 2, 3])
+def test_queue_room_from_store_tick_reads_back_the_record_and_leases_per_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    factor: int,
+) -> None:
+    """The actual fill command has room for one runner, even with free lane slots."""
+    room = {
+        **QUEUE_ROOM_LIMITS,
+        "claim_lookback_seconds": 8000,
+        "clock_skew_seconds": 17,
+        "lease_factor": factor,
+    }
+    reads: list[tuple[datetime, datetime]] = []
+
+    class Pass(_Pass):
+        def _read_lanes(
+            self, since: datetime, until: datetime, /
+        ) -> fill.ModelLaneRows:
+            reads.append((since, until))
+            return super()._read_lanes(since, until)
+
+    lab = Pass(tmp_path, "".join(_line(f"q-{n}", n) for n in range(1, 5)))
+    cgroup = _cgroup(tmp_path / "cgroup", limit=str(1400 * MIB), used_mib=300)
+    monkeypatch.setattr(
+        runtime_fill_tick,
+        "pass_memory_settings",
+        lambda: ModelPassMemorySettings(
+            runner_mib=260, reserve_mib=768, cgroup_dir=str(cgroup)
+        ),
+    )
+    assert lab.run(_limits({"max_parallel": 2}, room=room)) == 0
+    until = TICK_TIME + timedelta(seconds=17)
+    assert reads == [(until - timedelta(seconds=8000), until)]
+    result = lab.kept()
+    assert (result["room"], result["leased"], result["placed"]) == (1, factor, 1)
+    assert len(lab.sent) == 1
+    leased = {f"q-{n}" for n in range(1, factor + 1)}
+    assert lab.sent[0] in leased
+    for lane in leased - set(lab.sent):
+        released = lab.queue.row(lane)
+        assert released is not None
+        assert (released["reason"], released["attempts"]) == (lane_queue.RUN_FULL, 0)
+    stage = capsys.readouterr().err
+    assert "placement-start room=1 fit=1" in stage
+    assert json.loads(stage.split("lane_queue_room_limits=")[1].split()[0]) == room
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        {**QUEUE_ROOM_LIMITS, "lease_factor": 0},
+        {**QUEUE_ROOM_LIMITS, "lease_factor": True},
+    ],
+)
+def test_queue_room_from_store_tick_refuses_before_leasing(
+    tmp_path: Path, record: dict[str, object] | None
+) -> None:
+    lab = _Pass(tmp_path, _line("q-1", 1))
+    assert lab.run(_limits({"max_parallel": 1}, room=record)) == 69
+    detail = lab.kept()["refusal"]["detail"]
+    assert "LIMITS_UNREAD: record=lane_queue_room_limits" in detail
+    assert "lease_factor" in detail
+    assert lab.sent == []
+    assert lab.queue.row("q-1") is None
+
+
 def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
     tmp_path: Path,
 ) -> None:
     """A lane that died before its runner wrote a TERMINAL held room for the whole lookback: 66 counted, 15 ran."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     remote = cfg["remote_lane_cell"]
     life = timedelta(seconds=int(cfg["running_life_seconds"]))
     until = T0 + timedelta(hours=3)
@@ -507,7 +811,9 @@ def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
     lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
     assert lanes.claimed == {"q-dead", "q-live"}
     assert lanes.running == {"q-live"}
-    lookback = fill.load_queue_config(str(tmp_path))["bounds"]["claim_lookback_seconds"]
+    lookback = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+        "bounds"
+    ]["claim_lookback_seconds"]
     assert life <= timedelta(seconds=int(lookback))
 
 
@@ -547,7 +853,12 @@ def test_a_placement_runs_in_its_own_scope_and_its_runner_lives_on_the_lanes_hos
 
 def test_the_lookback_is_read_one_window_at_a_time_and_joined(tmp_path: Path) -> None:
     """The ledger node refuses an answer over its byte bound, so no single read may cover the whole lookback."""
-    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
+    cfg = {
+        **fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+            "lane_rows"
+        ],
+        "window_seconds": 3600,
+    }
     reader = tmp_path / "windows.py"
     reader.write_text(
         "import json, sys\n"
@@ -811,7 +1122,9 @@ def test_the_contract_holds_no_per_run_count_and_the_deadline_leaves_a_placement
 ) -> None:
     cfg = fill.load_queue_config(str(tmp_path))
     assert "max_per_tick" not in cfg["bounds"]
-    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+        fill.with_store_limits(cfg, {})["bounds"]
+    )
     assert bounds.shortfall_percent == 25
     # A placement starting at the cutoff ends before the run does.
     execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
@@ -869,7 +1182,7 @@ def _plan_after(
     kind: str = "",
 ) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
     """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     store = InMemoryFloorStateStore()
     root = ["--registry-root", str(tmp_path)]
     source = tmp_path / "queue.tsv"
@@ -978,7 +1291,7 @@ def test_a_claim_after_the_crash_makes_the_lane_claimed_again(
 
 
 def test_a_crash_older_than_the_lookback_is_not_judged(tmp_path: Path) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     until = T0 + timedelta(hours=30)
     old = until - timedelta(seconds=BOUNDS.claim_lookback_seconds + 600)
     rows = [_claim(old - timedelta(minutes=10)), _terminal(old, "failed")]
@@ -990,7 +1303,7 @@ def test_a_crash_older_than_the_lookback_is_not_judged(tmp_path: Path) -> None:
 def test_lane_rows_returns_each_lane_s_newest_claim_terminal_and_crash(
     tmp_path: Path,
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     until = T0 + timedelta(hours=3)
     rows = [
         _claim(until - timedelta(minutes=50)),
@@ -1270,7 +1583,12 @@ def _queue_cache() -> HandlerFloorFillWorkQueue:
 def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
     tmp_path: Path,
 ) -> None:
-    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
+    cfg = {
+        **fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+            "lane_rows"
+        ],
+        "window_seconds": 3600,
+    }
     command, log = _counting_reader(tmp_path)
     environ = {cfg["command_env"]: command}
     cache = _queue_cache()
@@ -1287,7 +1605,12 @@ def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
 def test_the_hours_that_were_read_stay_stored_when_one_hour_is_refused(
     tmp_path: Path,
 ) -> None:
-    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
+    cfg = {
+        **fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+            "lane_rows"
+        ],
+        "window_seconds": 3600,
+    }
     command, _ = _counting_reader(tmp_path, fail_hour="22")
     environ = {cfg["command_env"]: command}
     cache = _queue_cache()
@@ -1304,7 +1627,7 @@ def test_the_hours_that_were_read_stay_stored_when_one_hour_is_refused(
 def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     command, log = _counting_reader(tmp_path)
     store = InMemoryFloorStateStore()
     root = ["--registry-root", str(tmp_path)]
@@ -1337,7 +1660,7 @@ def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
 def test_a_cold_plan_never_has_more_bus_reads_in_flight_than_the_contract_allows(
     tmp_path: Path,
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     log = tmp_path / "flight.log"
     reader = tmp_path / "flight.py"
     reader.write_text(
@@ -1401,7 +1724,9 @@ def test_a_crash_read_from_a_kept_hour_keeps_its_reason_and_its_note(
     tmp_path: Path,
 ) -> None:
     cfg = {
-        **fill.load_queue_config(str(tmp_path))["lane_rows"],
+        **fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+            "lane_rows"
+        ],
         "window_seconds": 3600,
     }
     reader = tmp_path / "ended.py"
@@ -1470,7 +1795,9 @@ def test_a_slot_is_kept_the_moment_it_is_read_not_when_the_whole_lookback_is(
     """2026-12-17 00:00Z on the lab fill host: a cold plan ran past its start deadline and was killed, so none of the slots it
     had read were kept and the next run was cold again."""
     cfg = {
-        **fill.load_queue_config(str(tmp_path))["lane_rows"],
+        **fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})[
+            "lane_rows"
+        ],
         "window_seconds": 3600,
     }
     log = tmp_path / "order.log"
@@ -1632,7 +1959,7 @@ def test_lane_rows_names_the_tickets_of_claims_with_no_terminal_after_them(
     tmp_path: Path,
 ) -> None:
     """OMN-28003 AC5: the floor step derives no line for a ticket a live CLAIM names."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     until = T0 + timedelta(hours=3)
     at = until - timedelta(minutes=50)
     rows = [

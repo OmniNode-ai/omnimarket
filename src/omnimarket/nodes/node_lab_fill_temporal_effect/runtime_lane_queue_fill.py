@@ -60,6 +60,7 @@ from pydantic import ValidationError
 from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -200,9 +201,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
     ModelEmptyEndingsRequest,
     ModelEmptyEndingsSettings,
     ModelJobEnding,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
-    ModelLaneQueueLimits,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
@@ -350,27 +348,20 @@ def ended_appender(
     )
 
 
-def read_queue_limits(
-    overlay_id: str,
-    environ: Mapping[str, str],
-    store: ProtocolOverlayStore | None = None,
-) -> ModelLaneQueueLimits:
-    """The settings store's limits, with no default: an absent, bad or unanswering record is a named refusal."""
-    return load_store_setting(overlay_id, ModelLaneQueueLimits, environ, store=store)
+read_queue_limits = HandlerQueuePlaces.read_queue_limits
 
 
 def with_store_limits(
     config: Mapping[str, Any],
     environ: Mapping[str, str],
     store: ProtocolOverlayStore | None = None,
+    *,
+    placing: bool = True,
 ) -> dict[str, Any]:
-    """``config`` with the operating limits of a pass that places, read from the settings store.
-
-    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes and the queue's warning time, held or
-    not, go beside them.
-    """
-    limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
-    return HandlerQueuePlaces().with_limits(config, limits)
+    """Read the room record once per pass. Claim checks alone need no placement settings."""
+    return HandlerQueuePlaces().with_limits(
+        config, environ, store, read_queue_limits, placing=placing
+    )
 
 
 #: One plan of the lane queue, with the handler that shares its places out.
@@ -1563,7 +1554,7 @@ def _recent_lanes(
     now: datetime,
 ) -> ModelLaneRows:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
-    until = now + timedelta(minutes=1)
+    until = now + timedelta(seconds=bounds.clock_skew_seconds)
     since = until - timedelta(seconds=bounds.claim_lookback_seconds)
     return lane_rows(config["lane_rows"], since, until, env, cache=queue)
 
@@ -2258,16 +2249,16 @@ def _answer(
     now: Callable[[], datetime],
     limits_store: ProtocolOverlayStore | None = None,
 ) -> str:
-    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+    if args.verb in ("queue-load", "queue-scope", "queue-retire"):
+        config = with_store_limits(config, env, limits_store, placing=False)
     if args.verb == "queue-plan":
         placer = env.get(ENV_STEP_KEY, "").rpartition("/")[0]
         if not placer:
             raise LaneQueueInputError(f"placer: {ENV_STEP_KEY} names no run")
         settings = placement_settings(queue)
         # Read before a line is leased: a pass that cannot read the limit leases nothing.
-        bounds = ModelLaneQueueBounds.model_validate(
-            with_store_limits(config, env, limits_store)["bounds"]
-        )
+        config = with_store_limits(config, env, limits_store)
+        bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
         batch = LedgerRowBatch(config, env, now)
         # Read once, before a line is leased; every line of this pass is judged on it (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
@@ -2298,8 +2289,8 @@ def _answer(
             readings_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
         for why in readings_unread:
             sys.stderr.write(f"lane-queue OWED-READING-UNREAD {why}\n")
-        # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
-        until = now() + timedelta(minutes=1)
+        # Include rows stamped by a host whose clock runs fast.
+        until = now() + timedelta(seconds=bounds.clock_skew_seconds)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
@@ -2479,7 +2470,7 @@ def run_verb(
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, LimitsUnreadError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

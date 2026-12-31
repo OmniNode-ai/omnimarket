@@ -32,6 +32,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look import (
     HandlerStartLook,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ON: dict[str, object] = {
@@ -40,16 +41,8 @@ ON: dict[str, object] = {
     "max_look_milliseconds": 60_000,
     "max_rows_file_bytes": 10_000_000,
 }
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=1,
-    max_attempts=3,
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1, "max_attempts": 3}
 )
 #: Exit codes of the stand-in, by lane: placed, no host, a refusal.
 CODES = {"q-a": 0, "q-b": 75, "q-c": 70}

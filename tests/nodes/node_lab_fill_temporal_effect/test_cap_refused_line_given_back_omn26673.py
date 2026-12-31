@@ -29,23 +29,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 29, 19, 0, tzinfo=UTC)
 QUEUE = "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nkind: analysis\tsonnet\n"
 CAP = 'LANE-GUARD-REFUSED {"cap": 3, "code": "host_lane_cap", "host": "h0", "message": "HOST-LANE-CAP h0: 4 running'
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
-    host_state_delay_seconds=1800,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 
 
@@ -87,7 +79,9 @@ class _Lab:
         self.now = T0
         self.ledger: list[dict[str, str]] = []
         self._reader = tmp_path / "reader.py"
-        self._config = fill.load_queue_config(str(tmp_path))["lane_rows"]
+        self._config = fill.with_store_limits(
+            fill.load_queue_config(str(tmp_path)), {}
+        )["lane_rows"]
         self.queue = HandlerFloorFillWorkQueue(
             store=InMemoryFloorStateStore(),
             now=lambda: self.now,

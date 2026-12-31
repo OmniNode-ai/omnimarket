@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -33,17 +34,14 @@ PLACES_PER_RUN = 4
 
 
 def _bounds(**extra: Any) -> lane_queue.ModelLaneQueueBounds:
-    return lane_queue.ModelLaneQueueBounds(
-        max_parallel=1,
-        max_attempts=3,
-        max_stop_answers_in_a_row=3,
-        pool_host="lab",
-        shortfall_percent=25,
-        settle_seconds=900,
-        claim_grace_seconds=900,
-        claim_lookback_seconds=10800,
-        max_restarts=1,
-        **extra,
+    return lane_queue.ModelLaneQueueBounds.model_validate(
+        {
+            **QUEUE_ROOM_LIMITS,
+            "pool_host": "lab",
+            "max_parallel": 1,
+            "max_attempts": 3,
+            **extra,
+        }
     )
 
 
@@ -202,7 +200,7 @@ def test_the_count_is_read_from_the_stored_limits(
         "read_queue_limits",
         lambda *_a, **_k: ModelLaneQueueLimits(max_parallel=1, ordinary_places=2),
     )
-    config = {"limits_overlay": "lane_queue_limits", "bounds": {}}
+    config = runtime_lane_queue_fill.load_queue_config(".")
     merged = runtime_lane_queue_fill.with_store_limits(config, {})
     assert merged["bounds"]["ordinary_places"] == 2
     assert "ordinary_places" not in merged["lane_bounds"]

@@ -9,6 +9,21 @@ from __future__ import annotations
 
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 
+QUEUE_ROOM_LIMITS = {
+    "max_attempts": 4,
+    "max_stop_answers_in_a_row": 3,
+    "shortfall_percent": 25,
+    "settle_seconds": 900,
+    "claim_grace_seconds": 900,
+    "claim_lookback_seconds": 10800,
+    "max_restarts": 1,
+    "max_host_state_ends": 6,
+    "host_state_delay_seconds": 1800,
+    "running_life_seconds": 7200,
+    "clock_skew_seconds": 60,
+    "lease_factor": 1000,
+}
+
 CLOSER_LIMITS: dict[str, object] = {
     "check_timeout_s": 240,
     "verify_timeout_s": 900,
@@ -32,10 +47,11 @@ def limits(**changed: object) -> ModelSprintCloserRunLimits:
 
 
 class LimitsStore:
-    """A settings store holding the two limits records; a test edits ``records`` to change what is stored."""
+    """A settings store holding limits records; a test edits ``records`` to change what is stored."""
 
     def __init__(self) -> None:
         self.records: dict[str, object] = {
+            "lane_queue_room_limits": dict(QUEUE_ROOM_LIMITS),
             "sprint_closer_limits": dict(CLOSER_LIMITS),
             "dod_verify_gate_limits": dict(GATE_LIMITS),
         }

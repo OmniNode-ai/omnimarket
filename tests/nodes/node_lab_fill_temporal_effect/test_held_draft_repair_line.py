@@ -24,22 +24,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import gone_pr, lan
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 26, 1, 22, tzinfo=UTC)
 REPAIR = "q-pr-omnimarket-9014-398730f6"
 STORED = "q-budgetstep8515-1850"
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    shortfall_percent=25,
-    max_parallel=2,
-    max_attempts=4,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2}
 )
 
 

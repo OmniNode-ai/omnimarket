@@ -674,6 +674,7 @@ def main(
         )
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
+        bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes
@@ -720,9 +721,7 @@ def main(
             ),
             launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
             now=clock(),
-            lookback_seconds=ModelLaneQueueBounds.model_validate(
-                config["bounds"]
-            ).claim_lookback_seconds,
+            room_limits=bounds,
             clock=clock,
             last_start=last_start,
             keep_floor=carry_umbrella_tickets(
@@ -748,7 +747,6 @@ def main(
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
-            lease_factor=budget.lease_factor,
             read_p0=lambda: p0_waiting(queue),
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),

@@ -177,27 +177,12 @@ lane_queue:
     read_argv: [kubectl, get, cronjob, fill-tick, -n, lab-mac-jobs, --ignore-not-found, -o, name]
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
+  # The queue plan, launch and fill tick require the whole room record before leasing.
+  # The record owns the claim window, retry and settlement bounds, shortfall share and lease factor.
+  room_limits_overlay: lane_queue_room_limits
   bounds:
-    # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
-    # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
-    # worker for the next. The lines placed side by side are not set here: limits_overlay below holds them.
-    max_attempts: 4
-    # A run stops only after this many no-host or host-fault answers in a row; a placed line starts the count again. One such answer
-    # stopped whole runs of P0 lines on 2026-12-23: 07:20Z placed 2 of 6 (OMN-28116).
-    max_stop_answers_in_a_row: 3
-    # A queue line's host cell that pins no host. A no-host answer of a line pinned to one host does not count toward that stop.
+    # A queue line's host cell that pins no host.
     pool_host: lab
-    # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
-    shortfall_percent: 25
-    settle_seconds: 900
-    claim_grace_seconds: 900
-    claim_lookback_seconds: 10800
-    max_restarts: 1
-    # A start the lab's hosts refused (exit 75: no host, or a host's own start check) never spends one of the line's sends, and no count of them
-    # ends the line: from this many in a row it is sent once a delay instead of once a pass (OMN-28116; on 2026-12-22 one host's stale PR watcher
-    # refused 11 lines of one pass, and six such passes would have refused every one of them for good).
-    max_host_state_ends: 6
-    host_state_delay_seconds: 1800
   # The lanes of the lookback, read over the bus: a line whose lane claimed is never sent, and the remote lanes with no TERMINAL
   # count against the operator's ceiling. No host reading is taken here: the runner admits or refuses each lane itself, on its own
   # live reading, so no second-hand reading can be stale or disagree with it.
@@ -208,10 +193,6 @@ lane_queue:
     # line is given back without spending a send while that row is the lane's newest and no later CLAIM exists.
     refused_start_exit: "76"
     refused_start_code: host_lane_cap
-    # A remote lane holds room only while it can still be running: the runner ends a lane at its 90-minute default limit plus
-    # the guard's grace and the ssh backstop. A CLAIM older than this with no TERMINAL is a lane whose runner died before it
-    # wrote one, and counting it held the ceiling full (66 counted against 40 while 15 ran, 2026-12-15T17:25Z).
-    running_life_seconds: 7200
     row_limit: 4000
     # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so the lookback is read in slots.
     window_seconds: 600

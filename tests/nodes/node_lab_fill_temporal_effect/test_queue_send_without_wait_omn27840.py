@@ -63,7 +63,7 @@ class _Pass:
                 )
             )
         )
-        config = fill.load_queue_config(str(tmp_path))
+        config = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})
         self.bounds = lane_queue.ModelLaneQueueBounds.model_validate(
             {**config["bounds"], "max_parallel": len(LANES)}
         )

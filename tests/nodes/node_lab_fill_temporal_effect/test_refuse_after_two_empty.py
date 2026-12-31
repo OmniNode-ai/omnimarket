@@ -46,6 +46,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
     ModelEmptyEndingsSettings,
     ModelJobEnding,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -53,16 +54,8 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 TICKET = "OMN-16"
 NO_DEADLINE = datetime.max.replace(tzinfo=UTC)
 SETTING: dict[str, object] = {"endings_in_a_row": 2, "lookback_seconds": 129600}
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 RECORDED = Path(__file__).with_name("recorded_job_endings.json")
 RECORDED_SHA256 = "0a3226a9c03795afe3b5b12454ff19d9d81617a629675d1730bf5271dccb1982"

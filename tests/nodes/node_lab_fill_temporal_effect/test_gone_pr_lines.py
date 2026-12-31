@@ -36,20 +36,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 15, 21, 10, tzinfo=UTC)
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    shortfall_percent=25,
-    max_parallel=2,
-    max_attempts=4,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2}
 )
 RECORDED_BRIEF = (
     "Red-inventory feed. continues-pr=omnimarket#7912 (OMN-27662: append_criteria write opens its own tracker) is red on "

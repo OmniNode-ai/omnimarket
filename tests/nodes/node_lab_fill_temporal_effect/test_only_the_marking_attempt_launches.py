@@ -21,21 +21,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_step_admission import (
     ModelQueueStepAdmissionRequest,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
 RUN = "lane-queue-fill-run"
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=1,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1, "max_attempts": 3}
 )
 LINE = "a\tOMN-1\tomnimarket\tlab\t-\tfix it\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet"
 

@@ -68,7 +68,9 @@ def _row(kind: str, lane: str, at: datetime, *cells: str) -> dict[str, str]:
 
 
 def _config(tmp_path: Path) -> dict[str, Any]:
-    return dict(fill.load_queue_config(str(tmp_path))["lane_rows"])
+    return dict(
+        fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
+    )
 
 
 def _read(

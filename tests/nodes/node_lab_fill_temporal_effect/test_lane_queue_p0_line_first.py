@@ -33,20 +33,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     ModelLaneRows,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=1,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1, "max_attempts": 3}
 )
 P0 = "\\npriority: P0"
 

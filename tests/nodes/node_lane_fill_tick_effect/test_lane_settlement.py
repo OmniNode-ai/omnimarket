@@ -41,6 +41,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     _end_why,
     lane_rows,
     load_queue_config,
+    with_store_limits,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
     lane_settler,
@@ -439,7 +440,7 @@ def test_a_host_is_asked_through_the_shared_shell_and_the_program_arrives_whole(
 
 
 def test_the_rows_read_carry_each_open_claims_host_and_run(tmp_path: Path) -> None:
-    config = load_queue_config(str(tmp_path))["lane_rows"]
+    config = with_store_limits(load_queue_config(str(tmp_path)), {})["lane_rows"]
     marker = config["remote_lane_cell"]
 
     def row(kind: str, lane: str, minute: int, extra: str = "") -> dict[str, str]:
