@@ -77,6 +77,10 @@ def test_contract_dispatch_handler_and_models() -> None:
             "success": "onex.evt.omnimarket.cloud-session-placement-completed.v1",
             "failure": "onex.evt.omnimarket.cloud-session-placement-failed.v1",
         },
+        "on_demand": {
+            "command": f"uv run onex node {NAME} --input <request.json> --output receipt",
+            "owner": "OmniNode Platform Team",
+        },
     }
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"
