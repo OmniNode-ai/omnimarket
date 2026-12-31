@@ -754,7 +754,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-28369's required_contexts, created by node_projection_required_contexts migration 0001 = 157.
     # +1 for OMN-28328's criterion_readings, declared and created by node_projection_criterion_reading = 158.
     # -1 for OMN-28344: the dead daily delegation projection's table is no longer created = 157.
-    assert census["source_created_tables"] == 157
+    # +1 for OMN-28279's delegation_capability_code_jobs, declared and created by node_projection_delegation_capability_map = 158.
+    assert census["source_created_tables"] == 158
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)
@@ -969,7 +970,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-28369's required_contexts, written by its projection and created by that node's migration 0001 = 174.
     # +1 for OMN-28328's criterion_readings, declared with its CREATE in the same change = 175.
     # -1 for OMN-28344: that table is no longer declared = 174.
-    assert census["source_declared_tables"] == 174
+    # +1 for OMN-28279's delegation_capability_code_jobs, declared and created by node_projection_delegation_capability_map = 175.
+    assert census["source_declared_tables"] == 175
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

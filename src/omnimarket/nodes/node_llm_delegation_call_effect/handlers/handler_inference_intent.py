@@ -115,6 +115,9 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
@@ -1401,9 +1404,17 @@ class HandlerInferenceIntent:
         # a key is not probed: its key never goes to a URL the provider's docs did
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
+        # OMN-28737: a customer's own server gets the guarded task only. A key of a few
+        # characters does not count as one here, and this question has no such guard.
+        guarded = CUSTOMER_SERVER_CALL.handle(
+            base_url,
+            tenant_id=intent.tenant_id,
+            api_key_ref=intent.api_key_ref,
+            route=intent.route,
+        )
         served_ids: frozenset[str] | None = None
         sent_keys = secrets_from_headers(headers) + private
-        if not sent_keys:
+        if not guarded and not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1461,7 +1472,10 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                **guarded,
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
