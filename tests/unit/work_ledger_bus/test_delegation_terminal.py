@@ -21,6 +21,9 @@ from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+    HandlerProjectionDelegation,
+)
 from omnimarket.nodes.node_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
@@ -29,6 +32,9 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ModelAppendCommandResult,
 )
 from omnimarket.work_ledger_bus.bus import WorkLedgerAppendHost
+from tests.test_omn27387_budget_readings_malformed_command_terminal import (
+    RECORDED_PAYLOAD,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -192,6 +198,76 @@ def test_delegation_terminal_redelivery_appends_once(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("fields", "traffic_class"),
+    [
+        ({}, "unknown"),
+        (
+            {"request": {"provenance": {"traffic_class": "synthetic"}}},
+            "synthetic",
+        ),
+        (
+            {
+                "provenance": {"source": "cli", "traffic_class": "organic"},
+                "tenant_id": "0b6f9a52-6b1e-4f0e-9a3c-2d7c5e1f8a11",
+            },
+            "organic",
+        ),
+        (
+            {
+                "failure_class": "validation_error",
+                "failure_code": "ONEX_CORE_095",
+                "traffic_class": "unclassified",
+            },
+            "unclassified",
+        ),
+        ({"provenance": {"traffic_class": "bad | customer_run=true"}}, "unknown"),
+    ],
+)
+async def test_refused_before_dispatch_row(
+    tmp_path: Path, fields: dict[str, object], traffic_class: str
+) -> None:
+    """A refused command has one ledger row even when redelivered, and no customer run."""
+    payload = {**RECORDED_PAYLOAD, **fields}
+    run = payload["correlation_id"]
+    path = tmp_path / "ledger.md"
+    path.touch()
+    runner = _Runner(path)
+    bus = EventBusInmemory(environment="local", group="delegation-ledger-refusal")
+    await bus.start()
+    host = _host(bus, runner, path)
+    await host.start()
+    try:
+        topic = host.delegation_topics[1]
+        for _ in range(2):
+            envelope = ModelEventEnvelope[dict[str, object]](
+                payload=payload, correlation_id=run, event_type=event_type_for(topic)
+            )
+            await bus.publish(topic, run.encode(), envelope.model_dump_json().encode())
+            await host.drain()
+        assert len(runner.calls) == 1
+        assert path.read_text().splitlines() == runner.calls
+        cells = runner.calls[0].split(" | ")
+        assert cells[1] == "STATUS"
+        assert f"run={run}" in cells
+        assert "outcome=failed" in cells
+        assert "reason=refused_before_dispatch" in cells
+        assert f"refusal_code={payload['failure_code']}" in cells
+        assert "task_type=unreported" in cells
+        assert f"traffic_class={traffic_class}" in cells
+        assert "customer_run=false" in cells
+        assert "customer_run=true" not in cells
+        assert not any(cell.startswith("tenant_id=") for cell in cells)
+        assert payload["failure_reason"] not in runner.calls[0]
+        projection = HandlerProjectionDelegation().handle(
+            {**payload, "_event_type": "delegate-skill-failed"}
+        )
+        assert projection["rows_upserted"] == 0
+    finally:
+        await host.stop()
+        await bus.close()
+
+
 def test_recorded_timeout_reason_survives_the_serve_subscription(
     tmp_path: Path,
 ) -> None:
@@ -285,6 +361,8 @@ def test_append_failure_reaches_subscription_callback_and_redelivery_recovers(
     [
         "missing-time",
         "wrong-topic",
+        "refusal-on-completed-topic",
+        "missing-task-and-code",
         "malformed",
         "invalid-usage-source",
         "invalid-cost-measured",
@@ -309,12 +387,17 @@ def test_invalid_delegation_terminal_is_answered_without_appending(
         await host.start()
         try:
             topic = host.delegation_topics[0]
-            payload = {
+            payload: dict[str, object] = {
                 "status": "failed" if invalid_kind == "wrong-topic" else "completed",
                 "correlation_id": str(uuid4()),
                 "task_type": "document",
             }
-            if invalid_kind == "invalid-usage-source":
+            if invalid_kind == "refusal-on-completed-topic":
+                payload = dict(RECORDED_PAYLOAD)
+            elif invalid_kind == "missing-task-and-code":
+                topic = host.delegation_topics[1]
+                payload = {"status": "failed", "correlation_id": str(uuid4())}
+            elif invalid_kind == "invalid-usage-source":
                 payload["attempts"] = [
                     {
                         "tier": "local",
