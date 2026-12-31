@@ -193,9 +193,10 @@ def test_a_key_with_no_plan_named_and_no_detection_needed_registers_the_general_
     assert "/api/coding/" not in routed.endpoint_ref
 
 
-def test_an_explicit_plan_is_recorded_without_any_network_probe(
+def test_an_explicit_plan_is_recorded_when_the_check_finds_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """OMN-26688 AC14: the provider is asked once, and the named plan stays."""
     calls = _detect_returns(
         monkeypatch,
         ModelByokPlanDetection(provider="glm", plan=None, outcome="inconclusive"),
@@ -204,7 +205,7 @@ def test_an_explicit_plan_is_recorded_without_any_network_probe(
     result = _run(["set", _GLM_REF, "--plan", "general_api"])
 
     assert result.exit_code == 0, result.output
-    assert calls == [], "--plan must send the key nowhere"
+    assert calls == ["glm"]
     assert resolve_local_byok_credential_plan("glm") == "general_api"
 
 
