@@ -40,6 +40,11 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
 )
 
 
+class KeyKeptExit(SystemExit):
+    """``onex models add`` ends with an error code, as the test did not pass, but the key is
+    saved with its models: a throttled test says nothing about the key."""
+
+
 def add_local_model(
     handler: HandlerModelSetup,
     model_options: tuple[str, ...],
@@ -91,10 +96,7 @@ def add_hosted_key(
         # that adds it again, and no "Error:" prefix (as models list words a refusal).
         said = str(refusal)
         if said.endswith("then add it again."):
-            said = (
-                said.removesuffix("add it again.")
-                + f"run onex models add {name} again."
-            )
+            said = said.replace("add it again.", f"run onex models add {name} again.")
         click.echo(said, err=True)
         sys.exit(1)
     except KeyboardInterrupt:
@@ -109,7 +111,7 @@ def add_hosted_key(
     if not saved and not as_json:
         click.echo(nothing_saved_words([result]))
     if result.status != "passed":
-        sys.exit(1)
+        raise (KeyKeptExit if saved else SystemExit)(1)
 
 
 def say_last_test(

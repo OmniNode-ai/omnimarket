@@ -703,6 +703,7 @@ words:
   secret_reader_not_configured: "The onex CLI has no reader set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
   secret_captured_request_invalid: "The onex CLI could not use that reference or accessor. Give a reference and an accessor name, then try again."
   secret_credentials_file_refused: "The onex CLI could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
+  models_add_cloud_takes_no_address: "--cloud is for a provider's own key: your cloud takes no server address. Nothing was stored."
   secret_review_gateway_options: "The onex CLI could not use those review-gateway options. Check --model, --bind and the other options, then try again."
   secret_catalog_not_recorded: "The onex CLI stored the key as {ref}, but could not record it in this computer's catalog. Run the same onex secret register-tenant-key command again so the review gateway on this host can see it."
   secret_captured_not_configured: "The onex CLI has no writer set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
@@ -1033,6 +1034,12 @@ words:
   # Providers (OMN-26620 AC68): one status from the models, each failing model
   # with a plain reason and one fix.
   config_yours: "Your providers"
+  # Where a provider is, under its Details (OMN-28737).
+  config_cloud: "In the cloud"
+  config_cloud_offer: "t tests this key, then asks if cloud tasks may use it too. After Not now it does not ask again; then run: {command} add {provider}"
+  config_cloud_there: "Cloud tasks use it. To use it on this computer too, add its key here."
+  config_cloud_all: "All of them: {command}"
+  config_cloud_unknown: "onex could not compare this list with your cloud."
   config_status: "● {status}"
   config_models_title: "Models"
   config_n_not_tested: "{count} of {total} not tested"
@@ -1215,15 +1222,19 @@ words:
   cloud_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
   cloud_stopped_answering: "{where} stopped answering, but your task may still finish: look for it on your dashboard before you send it again."
   # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
-  in_cloud_question: "Also use this key in the cloud?"
-  in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
-  # The cloud keeps one provider per team, and one key of it (YES BOX2-27629, Amendment 18).
-  in_cloud_team: "This becomes the provider for your team's cloud tasks. If your team already has a key for {provider} in the cloud, this one replaces it for everyone."
+  # The question and what a yes means, as `onex models cloud add` says them (OMN-28737).
+  in_cloud_box: "{question}\n\n{facts}"
   in_cloud_not_now: Not now
   in_cloud_yes: "Yes, use it in the cloud too"
+  in_cloud_reading: "Looking in the cloud for your account and its {provider} key..."
   in_cloud_sending: "Saving your {provider} key in the cloud..."
   in_cloud_done: "Your {provider} key now works in the cloud too."
   in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
+  # The list of keys was not read, so nobody knows if a key would be replaced (OMN-28737).
+  in_cloud_unread: "onex could not read the keys in the cloud: {reason}. Your {provider} key was not sent, and works on this computer."
+  # The cloud did not say whose cloud key onex has, so nobody could say yes to an account (OMN-28737).
+  in_cloud_unnamed: "onex could not find out whose account your cloud key is for: {reason}. Your {provider} key was not sent, and works on this computer."
+  in_cloud_not_told: "the cloud does not say"
   in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
   # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
   in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
@@ -1232,6 +1243,9 @@ words:
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"
+  # OMN-28737 AC10: the sentence is the one that `onex models` says in the terminal.
+  on_page_box: "{sentence}"
+  on_page_ok: OK
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from {page} here. onex checks it with the cloud and keeps it safe on this computer."

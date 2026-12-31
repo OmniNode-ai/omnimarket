@@ -97,6 +97,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
     header_name,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_end import (
+    HandlerSetupCloudEnd,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
     HandlerSetupSaveModels,
 )
@@ -175,6 +178,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.update_record import Choice
+    from omnimarket.models.cloud_provider_sync.model_cloud_part import ModelCloudPart
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
         ModelSetupCloudKey,
     )
@@ -210,6 +214,7 @@ class OnexApp(ToastApp):
 
     settings_page: HandlerSetupSettingsPage
     save_models: HandlerSetupSaveModels
+    cloud_end: HandlerSetupCloudEnd
 
     def watch_theme(self, name: str) -> None:
         """A theme change brings that theme's own choice of background."""
@@ -429,8 +434,11 @@ class OnexApp(ToastApp):
         self.desktop_notifications = NotificationStore.load()
         #: What reads and restores a removal; the real CLI's own stores only.
         self.removal_undo = RemovalUndo() if own_runner else None
-        #: The last removal: what was read, until when, what, delegation then.
-        self._undo: tuple[ModelRemovalSnapshot, float, str, bool] | None = None
+        #: The last removal: what was read, until when, what, delegation then, and how
+        #: its cloud part ended.
+        self._undo: (
+            tuple[ModelRemovalSnapshot, float, str, bool, ModelCloudPart] | None
+        ) = None
         #: The bottom line's words after a task: the key that copies its answer, and its
         #: run (OMN-26620 AC219). The task's own line has the model and the cost.
         self._last_run = ""
@@ -1024,6 +1032,7 @@ class OnexApp(ToastApp):
         self,
         snapshot: ModelRemovalSnapshot | None,
         what: str,
+        in_cloud: ModelCloudPart,
     ) -> bool:
         undo = self.removal_undo
         self._undo = None
@@ -1034,8 +1043,13 @@ class OnexApp(ToastApp):
         except Exception:
             _LOG.warning("the removal cannot be undone", exc_info=True)
             return False
-        until = _now() + tui_design().feedback.undo_seconds
-        self._undo = (snapshot, until, what, self.delegation_on)
+        self._undo = (
+            snapshot,
+            _now() + tui_design().feedback.undo_seconds,
+            what,
+            self.delegation_on,
+            in_cloud,
+        )
         return True
 
     def _emit(self, line: str) -> None:
@@ -2193,9 +2207,15 @@ class OnexApp(ToastApp):
         self,
         keys: Sequence[ModelSetupCloudKey],
         progress: Callable[[str], None] | None,
+        on_its_way: Callable[[bool], None] | None = None,
     ) -> tuple[Text, ...]:
         """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16);
-        every page that saves one asks through here, and shows the lines it returns."""
+        every page that saves one asks through here, and shows the lines it returns.
+        ``on_its_way`` is for an action that Esc may stop until the yes."""
+
+    @abstractmethod
+    async def computer_on_page(self) -> None:
+        """After a change of the providers, before a page closes (OMN-28737 AC10)."""
 
     @abstractmethod
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:

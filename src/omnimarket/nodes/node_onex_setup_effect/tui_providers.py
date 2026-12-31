@@ -22,6 +22,9 @@ from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Input, Static
 
 from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+    ModelCloudProviderPlaces,
+)
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
@@ -36,11 +39,29 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import provider_nam
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import INDENT, SelectTable
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_places import (
+    HandlerSetupCloudPlaces,
+    cloud_details,
+    cloud_only,
+    cloud_status,
+    read_cloud_places,
+    tested_and_offered,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_provider_rows import (
+    HEAD_ROW,
+    NONE_ROW,
+    HandlerSetupProviderRows,
+    spaced,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_on_its_way import (
+    HandlerSetupSaveOnItsWay,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _CLOUD_SYNC,
     _KEYS,
     _SERVERS,
     _SETUP_HANDLER,
@@ -75,6 +96,20 @@ if TYPE_CHECKING:
     from omnimarket.models.model_local_server import ModelFoundServer
 
 
+def cloud_places_now(here: tuple[str, ...]) -> ModelCloudProviderPlaces:
+    """Where each provider is. The cloud part is loaded here and not at the start of onex."""
+    places: ModelCloudProviderPlaces = _lazy(_CLOUD_SYNC).cloud_places_now(here)
+    return places
+
+
+def saved_cloud_key(provider: str) -> tuple[SecretStr, tuple[str, ...]] | None:
+    """The tested key of ``provider`` that is saved here, with its models in order."""
+    saved: tuple[SecretStr, tuple[str, ...]] | None = _lazy(
+        _CLOUD_SYNC
+    ).saved_cloud_key(provider)
+    return saved
+
+
 def _new_key_choice(
     selection: ModelTuiSelection, provider: str, key: str
 ) -> ModelTuiSetupChoice:
@@ -92,9 +127,7 @@ def _new_key_choice(
 
 #: Rows of the providers table that are not a provider: gaps and the heading
 #: the cursor steps over.
-_NONE_ROW, _HEAD_ROW = "_none", "_head"
-_GAP_ABOVE, _GAP_BELOW = "_gap1", "_gap2"
-_STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
+_STEPPED_OVER = ("_gap", HEAD_ROW, NONE_ROW)
 #: What the row key of a model server found on this computer starts with (AC190).
 _HERE = "here:"
 #: The rows the provider list cannot have, below 30 rows and from 30 on (AC192): the
@@ -195,6 +228,9 @@ class ProvidersScreen(_TabbedScreen[None]):
     K changes a key, T tests, X removes, A adds."""
 
     TAB = "config"
+    #: Built once, for every page.
+    _provider_rows = HandlerSetupProviderRows()
+    _cloud_places = HandlerSetupCloudPlaces()
     NOTE = "#note"
     PAIR = "#form"
     #: The list: the panel's border, the search line and the row under the list.
@@ -256,6 +292,8 @@ class ProvidersScreen(_TabbedScreen[None]):
         # Where keys are kept and how each one shows (AC62), read when the page opens.
         self._stored_here = True
         self._shown_keys: dict[str, str] = {}
+        #: Where each provider is, as the cloud's list said (OMN-28737).
+        self._cloud = ModelCloudProviderPlaces()
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
@@ -340,6 +378,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             hosted, user_config_path().parent
         )
         self._show_details()
+        self._cloud = await read_cloud_places(cloud_places_now, hosted)
+        if self._built and self.query("#providers"):  # the page may have closed
+            self._fill()
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -488,7 +529,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             (known[p] for p in written & known.keys() if p not in mine),
             key=lambda e: e.label.casefold(),
         )
-        return [*yours, *rest]
+        return [*yours, *rest, *cloud_only(self._cloud, {*mine, *written})]
 
     def _entries_of(self, provider: str) -> list[ModelCatalogEntry]:
         return [e for e in self._selection.entries if e.provider == provider]
@@ -514,11 +555,11 @@ class ProvidersScreen(_TabbedScreen[None]):
         name_width = self._widths()[0]
         name = self._names.get(key, "")
         muted = _style("muted")
-        if key == _NONE_ROW:
+        if key == NONE_ROW:
             return self._spanning(name)
         if key.startswith("_"):
             # A heading is the primary colour, bold (2026-12-05).
-            weight = _style("primary", "bold") if key == _HEAD_ROW else muted
+            weight = _style("primary", "bold") if key == HEAD_ROW else muted
             return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
         server = self._server(key)
@@ -533,7 +574,8 @@ class ProvidersScreen(_TabbedScreen[None]):
         else:
             enter = "config_add_key" if _hosted(key) else "config_add_address"
             does = enter if selected else ""
-        status = Text(_say(does) if does else "", style=muted)
+        said = _say(does) if does else cloud_status(self._cloud, key)
+        status = Text(said, style=muted)
         if mine:
             given = self._given(key)
             word, role = provider_state(given, _say)
@@ -571,44 +613,10 @@ class ProvidersScreen(_TabbedScreen[None]):
         return cells
 
     def _rows(self, wanted: str) -> list[tuple[str, str]]:
-        """(row key, name): yours, then what can be added, each provider listed
-        once and the servers found on this computer first; a search narrows both
-        lists, and a server's name also finds the row that adds one by its address."""
-        mine = self._set_up()
-
-        def matches(entry: ModelSetupPickerProvider) -> bool:
-            said = f"{entry.label} {entry.provider}"
-            if wanted and entry.provider == _lazy(_SETUP_HANDLER).LOCAL_URL_PROVIDER:
-                for kind in _lazy(_SERVERS).server_kinds():
-                    said += f" {kind.name} {' '.join(kind.typed)}"
-            return wanted in said.casefold()
-
-        shown = [e for e in self._ordered() if matches(e)]
-        yours = [(e.provider, e.label) for e in shown if e.provider in mine]
-        rest = [
-            (_HERE + s.base_url, s.name)
-            for s in self._offered_here()
-            if wanted in s.name.casefold()
-        ]
-        rest += [(e.provider, e.label) for e in shown if e.provider not in mine]
-        rows = list(yours)
-        if not wanted and not yours:
-            rows.append((_NONE_ROW, _say("config_none_added")))
-        if rest:
-            rows.append((_HEAD_ROW, _say("config_available")))
-            rows.extend(rest)
-        if wanted and not yours and not rest:
-            rows.append((_NONE_ROW, _say("config_none_found")))
-        return rows
-
-    @staticmethod
-    def _spaced(rows: list[tuple[str, str]], spare: int) -> list[tuple[str, str]]:
-        """A blank row above the heading and one below it, as far as ``spare`` goes."""
-        at = next((i for i, (key, _) in enumerate(rows) if key == _HEAD_ROW), 0)
-        if not at or spare < 1:
-            return rows
-        below = [(_GAP_BELOW, "")] if spare > 1 else []
-        return [*rows[:at], (_GAP_ABOVE, ""), rows[at], *below, *rows[at + 1 :]]
+        servers = [(_HERE + s.base_url, s.name) for s in self._offered_here()]
+        return self._provider_rows.handle(
+            wanted, self._ordered(), self._set_up(), servers
+        )
 
     def _lines(self, rows: list[tuple[str, str]]) -> int:
         """The lines ``rows`` take on the screen."""
@@ -616,7 +624,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _tall(self, key: str, name: str) -> int:
         """The lines a row takes: a long name, or a sentence, wraps."""
-        if key == _NONE_ROW:
+        if key == NONE_ROW:
             return len(self._span_lines(name))
         if key.startswith("_"):
             return 1
@@ -651,12 +659,12 @@ class ProvidersScreen(_TabbedScreen[None]):
         if self._tight and not wanted and self._offered_here():
             # The servers found take the room of the rows that are no provider: "No
             # providers yet" goes first, the heading only when nothing else is left (AC192).
-            rows = [row for row in rows if row[0] != _NONE_ROW]
+            rows = [row for row in rows if row[0] != NONE_ROW]
             self._choose_stand(self._lines(rows))
             if self._lines(rows) > self._room():
-                rows = [row for row in rows if row[0] != _HEAD_ROW]
+                rows = [row for row in rows if row[0] != HEAD_ROW]
         if not wanted:
-            rows = self._spaced(rows, self._room() - self._lines(rows))
+            rows = spaced(rows, self._room() - self._lines(rows))
         self._names = dict(rows)
         table.clear(columns=True)
         widths = self._widths()
@@ -763,28 +771,30 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel.border_title = escape(_label(provider))
         added = provider in self._set_up()
-        shown.update(
-            config_details(
-                _label(provider),
-                self._given(provider) if added else [],
-                hosted=_hosted(provider),
-                added=added,
-                last_check=self._last_check(provider),
-                address=self._stored_url(provider) if added else None,
-                # A23 item 20: a provider not added yet says how to get its key
-                # and where the key goes.
-                hint=_hint(provider),
-                host=_key_host(provider) if _hosted(provider) else None,
-                servers=[e.server_url for e in self._entries_of(provider)]
-                if self._stored_url(provider)
-                else self._connected_urls(provider),
-                say=_say,
-                style=_style,
-                stored_here=self._stored_here,
-                shown_key=self._shown_keys.get(provider),
-                **extra,
-            )
+        text = config_details(
+            _label(provider),
+            self._given(provider) if added else [],
+            hosted=_hosted(provider),
+            added=added,
+            last_check=self._last_check(provider),
+            address=self._stored_url(provider) if added else None,
+            # A23 item 20: a provider not added yet says how to get its key
+            # and where the key goes.
+            hint=_hint(provider),
+            host=_key_host(provider) if _hosted(provider) else None,
+            servers=[e.server_url for e in self._entries_of(provider)]
+            if self._stored_url(provider)
+            else self._connected_urls(provider),
+            say=_say,
+            style=_style,
+            stored_here=self._stored_here,
+            shown_key=self._shown_keys.get(provider),
+            **extra,
         )
+        said = self._cloud_places.handle(
+            self._cloud, provider, hosted=_hosted(provider)
+        )
+        shown.update(cloud_details(text, said, **extra))
         self.call_after_refresh(self._say_details_below)
 
     def _connected_urls(self, provider: str) -> list[str | None]:
@@ -925,6 +935,12 @@ class ProvidersScreen(_TabbedScreen[None]):
 
         self.app.push_screen(window, answered)
 
+    def show_again(self, ended: Text | None) -> None:
+        """The window over this page is closed: read again, and say how it ended."""
+        self.refresh_selection()
+        if ended is not None:
+            self._note(ended)
+
     def _store_key(self, provider: str, key: str) -> None:
         """A new key for one of yours, stored with every model it has (T7); the
         key goes on stdin, never on the command line."""
@@ -980,7 +996,14 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
-            lambda app: app.test_provider(provider, every=True),
+            lambda app: tested_and_offered(
+                app,
+                self._cloud,
+                provider,
+                saved_cloud_key,
+                self._note,
+                partial(HandlerSetupSaveOnItsWay().handle, self),
+            ),
             job="job_testing",
             stoppable=True,
         )
@@ -1061,6 +1084,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
         self._fill()
+        self.run_worker(self._read_keys(), exclusive=True, group="keys")
         # A test just run moves Last test (AC72): read what was measured again.
         app = self.app
         if isinstance(app, OnexApp):

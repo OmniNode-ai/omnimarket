@@ -30,6 +30,10 @@ A19 a key that was never tested, or whose recorded test was of an earlier key, g
     key was running, or after a test whose time does not lie before the change, because the
     clock was set back or both fall in one second
 A20 with ``--yes`` onex tells the person to look first, and sends at once
+A21 the person waits as long for the question as for a save; or the save itself, or a script's
+    ``--yes``, gets only the few seconds of the question
+A22 without a key here, the command that onex names asks about another environment than the one
+    in use
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from typing import Any
 from uuid import UUID
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr
@@ -53,15 +58,15 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_ref,
 )
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+    ModelCloudKeyAnswer,
+)
 from omnimarket.models.model_local_byok_credential import LOCAL_CREDENTIAL_TABLE
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync import (
     HandlerCloudKeyAnswers,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer import (
-    ModelCloudKeyAnswer,
 )
 from tests.nodes.node_cloud_provider_sync_effect.computer import (
     PLANTED,
@@ -122,6 +127,29 @@ def test_a_yes_sends_the_key_once_to_the_environment_in_use(
     assert stored["models"] == ["z-first", "a-second"]
     assert "works in" in result.output
     _no_trace(computer, result.output, caplog)
+
+
+@pytest.mark.parametrize("asked", [True, False], ids=["asked", "flag"])
+def test_only_the_question_has_the_short_limit(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    """A21: how long each request may take, in the order they leave."""
+    limits: list[tuple[str, float]] = []
+    send = httpx.Client.send
+
+    def seen(client: httpx.Client, request: httpx.Request, **more: Any) -> Any:
+        limits.append((request.method, request.extensions["timeout"]["read"]))
+        return send(client, request, **more)
+
+    monkeypatch.setattr(httpx.Client, "send", seen)
+
+    computer.models(
+        "cloud", "add", "openai", *([] if asked else ["--yes"]), typed="y\n"
+    )
+
+    before, save = limits[:2], limits[2:]
+    assert before == [("GET", 5 if asked else 60)] * 2  # the list and the account
+    assert save == [("GET", 60), ("GET", 60), ("POST", 60)]
 
 
 @pytest.mark.parametrize("typed", ["\n", "n\n", "no\n", ""])
@@ -239,8 +267,11 @@ def test_a_lost_answer_that_the_list_does_not_settle_is_said_as_it_is(
     result = computer.models("cloud", "add", "openai", "--yes")
 
     assert result.exit_code == 1
-    assert "Cloud dev did not answer" in result.output
-    assert "may or may not be saved" in result.output
+    # The list may not have been read either, so nothing is said about it.
+    assert (
+        "Cloud dev did not answer. Your OpenAI key may or may not be saved there."
+        in result.output
+    )
     assert "onex --dev models cloud" in result.output
     assert "Nothing was sent" not in result.output
     assert computer.sent()["dev"] == 1
@@ -303,6 +334,18 @@ def test_a_key_whose_last_test_failed_stays_here(computer: Computer) -> None:
     assert result.exit_code == 1
     assert "The last test of your OpenAI key failed." in result.output
     assert "onex models test openai" in result.output
+    assert set(computer.heard().values()) == {0}
+
+
+def test_without_a_key_here_the_named_command_is_for_this_environment(
+    computer: Computer,
+) -> None:
+    """A9, A22: ``onex models add`` asks about the environment it runs in."""
+    result = computer.models("cloud", "add", "deepseek", "--yes")
+
+    assert result.exit_code == 1
+    assert "There is no DeepSeek key on this computer." in result.output
+    assert "Run: onex --dev models add deepseek. Nothing was sent." in result.output
     assert set(computer.heard().values()) == {0}
 
 
@@ -657,7 +700,8 @@ def test_a_key_without_a_passed_test_is_not_offered(
     result = computer.models("cloud", "add", "gemini", *flag, typed="y\n")
 
     assert result.exit_code == 1
-    assert "was not tested yet" in result.output
+    # Also true of a test that the provider put off: there was one, and it did not pass.
+    assert "Your Google Gemini key has not passed a test yet." in result.output
     assert "onex models test gemini" in result.output
     assert "Nothing was sent." in result.output
     assert "Use this key" not in result.output

@@ -37,6 +37,7 @@ Failure modes, listed before the code:
   C1  a ~/.onex/config.yaml that cannot be read stops onex with a raw error.
   S1  a server of 8 December breaks the list or a change instead of showing the names.
   P1  one of the ten providers works on one side only.
+  D1  a handler that the node offers is missing in its contract, or the contract names one that is gone.
 """
 
 from __future__ import annotations
@@ -59,6 +60,19 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from omnimarket.handlers.model_scope_record import write_model_scope
+from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+    EnumCloudSyncStatus,
+    EnumCloudSyncWhy,
+)
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
+    ModelCloudKeyYes,
+    ModelCloudProviderKeySaveRequest,
+    ModelCloudProviderListRequest,
+    ModelCloudProviderListResult,
+    ModelCloudProviderModelsChangeRequest,
+    ModelCloudProviderSyncSettings,
+    ModelCloudSyncResult,
+)
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
@@ -67,19 +81,6 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_pro
     HandlerCloudProviderList,
     HandlerCloudProviderModelsChange,
     create_cloud_provider_container,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
-    EnumCloudSyncStatus,
-    EnumCloudSyncWhy,
-)
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
-    ModelCloudKeyYes,
-    ModelCloudProviderKeySaveRequest,
-    ModelCloudProviderListRequest,
-    ModelCloudProviderListResult,
-    ModelCloudProviderModelsChangeRequest,
-    ModelCloudProviderSyncSettings,
-    ModelCloudSyncResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -1036,3 +1037,15 @@ def test_the_time_limit_is_longer_than_the_longest_save() -> None:
     )
 
     assert contract["descriptor"]["timeout_ms"] > longest * 1000
+
+
+def test_the_contract_names_every_handler_of_the_node() -> None:
+    """D1."""
+    module = handler_cloud_provider_sync
+    contract = yaml.safe_load(
+        Path(module.__file__).parents[1].joinpath("contract.yaml").read_text("utf-8")
+    )
+    routed = [row["handler"]["name"] for row in contract["handler_routing"]["handlers"]]
+
+    offered = [name for name in module.__all__ if name.startswith("Handler")]
+    assert sorted(routed) == sorted(offered)

@@ -100,8 +100,18 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watc
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models import (
     HandlerSetupAddModels,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_end import (
+    HandlerSetupCloudEnd,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
     HandlerSetupCloudKey,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_computer_on_page import (
+    HandlerSetupComputerOnPage,
+    ProtocolFirstList,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_header_text import (
+    HandlerSetupHeaderText,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
     HandlerSetupSaveModels,
@@ -111,6 +121,10 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_pag
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_sign_command import (
     HandlerSetupSignCommand,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_undo_removal import (
+    HandlerSetupUndoRemoval,
+    with_cloud_lines,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import names_here
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
@@ -142,6 +156,7 @@ from omnimarket.nodes.node_onex_setup_effect.plain_messages import plain_message
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp, ProtocolSignIn
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _CATALOG,
+    _CLOUD_SYNC,
     _GATE_SECONDS,
     _LAST_REFUSAL,
     _LOG,
@@ -284,6 +299,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
     ThemeScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
+    ComputerOnPageScreen,
     KeyInCloudScreen,
     KeyScreen,
     KeysScreen,
@@ -523,28 +539,10 @@ def _folder(room: int) -> str:
 
 def header_renderable(model: str | None, width: int) -> Text:
     """The two header rows: wordmark with the version, then model and folder."""
-    design = tui_design()
-    mark = design.wordmark
-    found = _version().split("+")[0]
-    version = design.header.version.format(version=found) if found else ""
-    detail = model or ""
-    first, second = design.header.lines
-    if not detail:  # nothing known yet: no slot, no separator before the folder
-        second = second.replace(design.header.model_slot, "")
-    template_room = len(second.format(mark=mark.rows[1], model=detail, folder=""))
-    folder = _folder(max(width - template_room - 2, 0))
-    text = Text(no_wrap=True, overflow="crop")
-    text.append(first.format(mark=mark.rows[0], version=version) + "\n", style="")
-    text.append(second.format(mark=mark.rows[1], model=detail, folder=folder))
-    text.stylize(_style(mark.style, "bold"), 0, len(mark.rows[0]))
-    start = len(first.format(mark=mark.rows[0], version=version)) + 1
-    text.stylize(_style(mark.style, "bold"), start, start + len(mark.rows[1]))
-    text.stylize(
-        _style("muted"),
-        len(mark.rows[0]) + 3,
-        len(first.format(mark=mark.rows[0], version=version)),
-    )
-    return text
+    return _header_text.handle(tui_design(), model, width, _version(), _folder)
+
+
+_header_text = HandlerSetupHeaderText()
 
 
 #: How long onex may take to end by itself once its window has closed (AC186).
@@ -569,7 +567,10 @@ class OnexTui(OnexApp):
     sign_command = HandlerSetupSignCommand()
     add_models = HandlerSetupAddModels()
     save_models = HandlerSetupSaveModels()
+    cloud_end = HandlerSetupCloudEnd()
     cloud_key = HandlerSetupCloudKey()
+    #: Sends the first list for "On your computer"; None while this onex has none (AC10).
+    first_list: ProtocolFirstList | None = None
 
     def __init__(
         self,
@@ -600,6 +601,7 @@ class OnexTui(OnexApp):
             load_usage=load_usage or _load_usage,
             check_updates=check_updates,
         )
+        self.on_page = HandlerSetupComputerOnPage()
         #: The update that /update began. It goes on while its window is closed.
         self._update: UpdateJob | None = None
         self._update_ticker: Timer | None = None
@@ -1165,16 +1167,21 @@ class OnexTui(OnexApp):
         if self._undo is None or undo is None or not self.can_undo():
             self.toast(_say("undo_nothing"), "info")
             return None
-        snapshot, _, what, delegated = self._undo
+        snapshot, _, what, delegated, removal = self._undo
         self._undo = None
         try:
-            done = await asyncio.to_thread(undo.put_back, snapshot)
+            in_cloud = await asyncio.to_thread(
+                HandlerSetupUndoRemoval().handle,
+                undo,
+                snapshot,
+                lambda name: _lazy(_CLOUD_SYNC).cloud_follows(name, undoes=removal),
+            )
             problem = "undo_changed"
         except Exception:
             _LOG.warning("the removal was not undone", exc_info=True)
-            done, problem = False, "undo_failed"
+            in_cloud, problem = None, "undo_failed"
         await self._refresh_status()
-        if not done:
+        if in_cloud is None:
             self.toast(_say(problem), "error")
             return Text(_say(problem), style=_style("warning"))
         if delegated and not self.delegation_on:
@@ -1184,7 +1191,9 @@ class OnexTui(OnexApp):
                 )
             )
         self.toast(_say("undo_done", what=what), "success")
-        return Text(_say("undo_done", what=what), style=_style("success"))
+        return with_cloud_lines(
+            Text(_say("undo_done", what=what), style=_style("success")), in_cloud
+        )
 
     def get_system_commands(self, screen: Screen[object]) -> Iterable[SystemCommand]:
         """ctrl+p lists the customer commands and Themes, nothing of Textual's own."""
@@ -1871,7 +1880,7 @@ class OnexTui(OnexApp):
             await self.push_screen(
                 screen,
                 lambda _: (
-                    parent.refresh_selection()
+                    parent.show_again(screen.ended)
                     if isinstance(parent, ProvidersScreen) and parent.is_mounted
                     else None
                 ),
@@ -2108,6 +2117,8 @@ class OnexTui(OnexApp):
         open tab and pops up.
         """
         lines: list[Text] = []
+        #: What the commands said about the cloud.
+        said: list[str] = []
         all_ok = True
         refused_any = False
         #: Hosted providers' keys whose test just passed.
@@ -2129,8 +2140,10 @@ class OnexTui(OnexApp):
                 ),
                 self._runner,
                 progress,
+                self.cloud_end,
             )
             lines += added.lines
+            said += added.in_cloud
             all_ok = all_ok and added.ok
             refused_any = refused_any or not added.saved
             if added.for_cloud:
@@ -2145,24 +2158,40 @@ class OnexTui(OnexApp):
             return None
         outcome = Text("\n").join(lines)
         self._toast(outcome, ok=all_ok, fix="fix_test")
+        outcome = with_cloud_lines(outcome, said)
         if passed:  # first: a small window shows only the top of it all
             in_cloud = await self.offer_in_cloud(passed, progress)
             outcome = Text("\n").join((*in_cloud, outcome))
+        if self.setup_ok:
+            await self.computer_on_page()
         return outcome
 
     async def offer_in_cloud(
         self,
         keys: Sequence[ModelSetupCloudKey],
         progress: Callable[[str], None] | None,
+        on_its_way: Callable[[bool], None] | None = None,
     ) -> tuple[Text, ...]:
         """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16)."""
         return await self.cloud_key.handle(
             ModelSetupCloudKeys(keys=tuple(keys)),
-            self._runner,
-            lambda label: self.push_screen_wait(KeyInCloudScreen(provider=label)),
+            lambda: _lazy(_CLOUD_SYNC).cloud_key_offers(),
+            lambda words: self.push_screen_wait(KeyInCloudScreen(**words)),
             self._toast,
             progress,
+            on_its_way,
         )
+
+    async def computer_on_page(self) -> None:
+        """After a change of the providers: the sentence of "On your computer", once for
+        an account, before its first list leaves (OMN-28737 AC10)."""
+
+        async def read(sentence: str) -> bool:
+            answer = asyncio.get_running_loop().create_future()
+            self.push_screen(ComputerOnPageScreen(sentence=sentence), answer.set_result)
+            return bool(await answer)
+
+        await self.on_page.handle(type(self).first_list, read)
 
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:
         """One real delegation for ``provider``, as `onex models test` runs it,
@@ -2229,6 +2258,8 @@ class OnexTui(OnexApp):
                 return Text.assemble(outcome, "\n", switched) if switched else outcome
         await self._refresh_status()
         self._say_removal(outcome, ok=ok, undoable=undoable)
+        if removed:
+            await self.computer_on_page()
         return outcome
 
     async def test_models_of(self, provider: str) -> Text:
@@ -2326,12 +2357,13 @@ class OnexTui(OnexApp):
         )
         snapshot = await self._before_removal(provider, entries)
         any_removed = False
-        code, out, err = 0, "", ""
+        code, out, err, in_cloud = 0, "", "", ""
         for command in commands:
             code, out, err = await self._runner.capture(command)
             if code:
                 break
             any_removed = True
+            in_cloud += err
         if code and not allow_last and _LAST_REFUSAL in (err or out or ""):
             self.last_refused = provider
             outcome = Text(
@@ -2355,10 +2387,12 @@ class OnexTui(OnexApp):
                 ),
                 style=_style("error"),
             )
-        undoable = code == 0 and await self._keep_for_undo(snapshot, label)
-        return await self._finish_removal(
+        part = self.cloud_end.handle(in_cloud)
+        undoable = code == 0 and await self._keep_for_undo(snapshot, label, part)
+        ended = await self._finish_removal(
             outcome, removed=any_removed, ok=code == 0, undoable=undoable
         )
+        return with_cloud_lines(ended, part.lines)
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
@@ -2575,10 +2609,12 @@ class OnexTui(OnexApp):
             + _say("removed", model=named, provider=_label(entry.provider)),
             style=_style("success"),
         )
-        undoable = await self._keep_for_undo(snapshot, named)
-        return await self._finish_removal(
+        part = self.cloud_end.handle(err)
+        undoable = await self._keep_for_undo(snapshot, named, part)
+        ended = await self._finish_removal(
             outcome, removed=True, ok=True, undoable=undoable
         )
+        return with_cloud_lines(ended, part.lines)
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:
         """Make a model first, or Auto; the outcome goes to the log and is returned."""
@@ -2616,7 +2652,9 @@ class OnexTui(OnexApp):
         outcome = Text(f"{glyphs.done} {chosen}", style=_style("success"))
         await self._refresh_status()
         self._toast(outcome, ok=True)
-        return outcome
+        await self.computer_on_page()
+        # The command says on stderr how the cloud part ended (OMN-28737).
+        return with_cloud_lines(outcome, self.cloud_end.handle(err).lines)
 
     async def _mark_not_working(self, raw: str, asked: object) -> None:
         """A task that failed on a refused key or an unreachable server marks
