@@ -18,6 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
+from omnimarket.handlers.routing.central_tenant_key_store import CentralTenantKeyStore
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
@@ -105,6 +106,11 @@ def test_central_revoke_says_the_central_store_is_create_only(
         cli_secret,
         "_central_secret_handler",
         lambda _environment=None: HandlerSecretStore(store=remote, overlay=_overlay()),
+    )
+    asyncio.run(
+        CentralTenantKeyStore(cli_secret._central_secret_handler()).set_secret(
+            _REF, _VALUE
+        )
     )
     result = _revoke("--store", "central")
     assert result.exit_code == 0, result.output

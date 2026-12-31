@@ -705,6 +705,7 @@ words:
   secret_credentials_file_refused: "The onex CLI could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
   secret_review_gateway_options: "The onex CLI could not use those review-gateway options. Check --model, --bind and the other options, then try again."
   secret_catalog_not_recorded: "The onex CLI stored the key as {ref}, but could not record it in this computer's catalog. Run the same onex secret register-tenant-key command again so the review gateway on this host can see it."
+  secret_revoke_not_in_effect: "The onex CLI published the revoke of {ref}, but it has not fully taken effect: the secret environment it ran against holds no key under that reference. Run onex secret revoke-tenant-key again with --store central and the --secret-environment the key was registered with."
   secret_captured_not_configured: "The onex CLI has no writer set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
   secret_captured_misconfigured: "The onex CLI could not use the captured_secret_store settings. Check ~/.onex/config.yaml, run chmod 600 ~/.onex/credentials.json, then try again."
   secret_captured_unreachable: "The onex CLI could not reach the secret store. Check your network connection, then try again."

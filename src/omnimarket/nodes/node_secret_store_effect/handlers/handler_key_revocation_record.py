@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers.routing.central_tenant_key_store import (
     CentralStoreRefusedError,
     CentralTenantKeyStore,
@@ -51,8 +52,16 @@ class HandlerKeyRevocationRecord:
         ``holds_value`` is true when ``store`` is the central store the key was
         registered in. When it is false, a machine that declares no central
         store has nowhere to record, and nothing is raised for that.
+        With ``holds_value``, the revoke is recorded only where the key is held, and the command fails otherwise.
         """
         try:
+            if holds_value and await store.get_secret(request.api_key_ref) is None:
+                cli_failure.fail(
+                    "secret_revoke_not_in_effect",
+                    command="onex secret revoke-tenant-key",
+                    detail="the central store environment holds no key under this reference",
+                    ref=request.api_key_ref,
+                )
             await store.set_secret(
                 f"{request.api_key_ref}{REVOKE_RECORD_SUFFIX}", "revoked"
             )

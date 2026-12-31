@@ -63,6 +63,7 @@ from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.cli.test_omn20994_register_tenant_key_central import (
     FakeBus,
     FakeSecretStore,
+    _overlay,
     central,
 )
 
@@ -173,7 +174,7 @@ def _register_central(name: str) -> str:
     return str(json.loads(registered.stdout)["api_key_ref"])
 
 
-def _revoke(ref: str, store: str) -> Any:
+def _revoke(ref: str, store: str, *extra: str) -> Any:
     return CliRunner().invoke(
         cli_secret.secret_group,
         [
@@ -185,6 +186,7 @@ def _revoke(ref: str, store: str) -> Any:
             "worker",
             "--store",
             store,
+            *extra,
         ],
     )
 
@@ -290,6 +292,33 @@ def test_revoking_a_central_key_twice_is_accepted(
     assert _revoke(ref, "central").exit_code == 0
     again = _revoke(ref, "central")
 
+    assert again.exit_code == 0, again.output
+    assert _gateway_plan(worker_host)["chosen_key_ref"] is None
+
+
+def test_a_revoke_in_an_environment_without_the_key_is_an_error(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each store environment is its own fake; the key is held in the default one."""
+    remote, _bus, _local = central
+    other = FakeSecretStore()
+    monkeypatch.setattr(
+        cli_secret,
+        "_central_secret_handler",
+        lambda environment=None: HandlerSecretStore(
+            store=other if environment else remote, overlay=_overlay()
+        ),
+    )
+    ref = _register_central("first")
+
+    result = _revoke(ref, "central", "--secret-environment", "stability")
+
+    assert result.exit_code != 0, result.output
+    assert _word("secret_revoke_not_in_effect", ref=ref) in result.output
+    assert other.secrets == {}
+    again = _revoke(ref, "central")
     assert again.exit_code == 0, again.output
     assert _gateway_plan(worker_host)["chosen_key_ref"] is None
 
@@ -619,6 +648,7 @@ _MINE = {
     "secret_credentials_file_refused",
     "secret_review_gateway_options",
     "secret_catalog_not_recorded",
+    "secret_revoke_not_in_effect",
     "secret_captured_not_configured",
     "secret_captured_misconfigured",
     "secret_captured_unreachable",
