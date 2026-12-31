@@ -173,3 +173,25 @@ def test_landing_verb_guard_test_runs_write_no_refusal_row(
     monkeypatch.setenv("ONEX_HOOK_REFUSAL_SEAM", str(seam))
     assert _run("gh pr merge 1", "q-build-lane").returncode == 2
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 12",
+        "gh pr merge --auto 12",
+        "gh run rerun 999",
+        "gh pr checks 12 --watch",
+    ],
+)
+def test_landing_verb_guard_names_the_handoff_in_a_main_session(
+    command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A payload with no agent_id also meets the main-session rules, which refuse --watch."""
+    # An operator's own session: none of the launcher's headless markers, which _run copies.
+    for name in [n for n in os.environ if n.startswith(("CLAUDE", "ONEX_"))]:
+        monkeypatch.delenv(name)
+    result = _run(command, "q-build-lane", agent_id=None)
+    assert result.returncode == 2, result.stderr
+    assert "/omni:pr-handoff" in result.stderr
+    assert len(result.stderr.strip().splitlines()) == 1

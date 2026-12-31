@@ -625,15 +625,26 @@ class HandlerForegroundBashGuard:
     """Refuse a main-session Bash call that can prompt, chain or wait, and landing verbs."""
 
     def handle(self, request: ModelForegroundBashRequest) -> ModelHookVerdict:
-        if request.main_session:
-            verdict = self._main_session_rules(request)
-            if not verdict.allowed:
-                return verdict
+        verdict = (
+            self._main_session_rules(request)
+            if request.main_session
+            else ModelHookVerdict.allow()
+        )
         # OMN-19856: the landing verbs are refused in every session and lane.
-        return self._landing_verdict(
+        landing = self._landing_verdict(
             ModelLandingVerbRequest(
                 request.command, request.payload, request.environ.get("ONEX_LANE", "")
             )
+        )
+        if landing.allowed:
+            return verdict
+        if verdict.allowed:
+            return landing
+        # Both refuse (a main-session --watch): the refusal still has to name the handoff.
+        return ModelHookVerdict.refuse(
+            f"{landing.reason} {verdict.reason}",
+            guard=landing.guard,
+            reason_class=landing.reason_class,
         )
 
     def _main_session_rules(
