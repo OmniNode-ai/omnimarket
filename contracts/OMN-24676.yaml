@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-24676
+title: "The provider quota rule accepts one optional key naming the IANA zone of an offset-less reset, consumer first"
+summary: >-
+  ModelQuotaCodeRule gains one optional field, naive_reset_timezone, that holds the IANA zone for a reset
+  timestamp without an offset; an unknown zone name is refused at validation, and while no packaged rule
+  declares the key every dumped rule leaves it out and still satisfies the legacy consumer schema. This
+  change lands the reader side only, ahead of any rule that declares the key. AC1 to AC6 of the ticket
+  stay open and are owned by the pull request that carries the gate itself.
+delivers: [AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn24676-quota-gate
+    statement: The GLM plan-limit gate reads reset stamps in the provider's zone, holds on the declared codes, and never fails the step.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the Canonical File Shape job passes on the new head because HandlerGlmQuotaGate is bound from a node contract and the command line lives in that node's runtime module, with no baseline line added"
+      - id: AC2
+        statement: "AC2: a test built from the recorded 1310 text with its Beijing-time reset stamp fails on the base parser (read as UTC) and passes on the fix, on both HandlerProviderQuotaReset and the gate"
+      - id: AC3
+        statement: "AC3: a note with code 1308 holds for the declared five-hour window, a 1310 noted with reset at or before now holds the unstated hold, a stamp past 35 days is cut to LONGEST_HOLD, and text that only quotes [1310] without the (429) refusal shape holds nothing, each with a test, with the codes and fallback read from load_provider_quota_policy()"
+      - id: AC4
+        statement: "AC4: a state root with a file as a path component prints the not-held JSON line and exits 0 instead of a traceback, with a test, and the gate reads and writes provider_quota_state or the contract states why the lane step cannot"
+      - id: AC5
+        statement: "AC5: contracts/OMN-24651.yaml carries AC1 and AC3 or names where they are met, and its falsifier is the behavioural Beijing test on the base parser, and the suites required for the repository pass on the lab with the new head commented on the pull request"
+      - id: AC6
+        statement: "AC6: integrated: on a lab host, a stored usage refusal of the coding plan keeps every model that uses the same credential out of the choice until the reset time stated in it, before anything is launched, a model with another credential stays usable, and the same model is chosen again after that time"
+      - id: AC7
+        statement: "AC7: isolated: the rule for a provider's limit code accepts one optional key that names the time zone of a reset without an offset, an unknown zone is refused, and while no rule declares it every dumped rule leaves the key out and still satisfies the schema of the readers installed today"
+evidence_requirements:
+  - kind: tests
+    description: Run the quota rule zone consumer-first tests.
+    command: uv run --frozen pytest tests/unit/delegation/test_quota_rule_zone_consumer_first_omn24676.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn24676-zone-key-accepted
+    description: >-
+      The optional naive_reset_timezone key validates into a ZoneInfo, an unknown zone name is refused, and
+      packaged rules dump without the key and match the legacy consumer schema fixture. The test file is red
+      on the base model, which lacks the field.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_quota_rule_zone_consumer_first_omn24676.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn24676-integration-proof
+    description: Run the delegation unit tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24676 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation -q --no-cov -n 0 -p no:randomly'
+        cwd: .
