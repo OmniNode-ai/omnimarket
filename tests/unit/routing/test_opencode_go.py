@@ -160,6 +160,7 @@ async def test_its_key_window_says_a_go_subscription_is_needed(
 ) -> None:
     """G6."""
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "tester")
+    monkeypatch.setattr(cli_tui, "who_and_how", lambda _node: ("tester", ""))
     runner = _runner()
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:

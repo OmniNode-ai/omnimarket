@@ -101,11 +101,7 @@ async def test_a_late_identical_list_keeps_the_ticks() -> None:
         keys = [entry_key(e) for e in table.entries]
         assert keys
         table.set_ticked(keys)
-        await screen._fetch(
-            screen.query_one("#note", Static),
-            screen._provider(),
-            screen._source(),
-        )
+        await screen._fetch(screen._provider(), screen._source())
         assert [entry_key(e) for e in table.ticked] == keys
 
 
