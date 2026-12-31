@@ -12,6 +12,14 @@ delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28794-answer-origin:
+      - label: AC2
+        criterion_hash: "sha256:51b297cc628d2c76f22047d8eb1fdc772dd10678ea40cb0448699d6c3ec307a6"
+        proposed_by: lane=q-rsd-marketorigin-2000
+        accepted_by: lane=q-rsd-marketoriginread-2330
+        accepted_at: "2026-12-31T01:05:14Z"
 requirements:
   - id: req-omn28794-answer-origin
     statement: A receipt names the origin of an answer only as the reply itself reported it.
