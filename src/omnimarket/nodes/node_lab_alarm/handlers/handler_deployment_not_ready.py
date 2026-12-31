@@ -87,13 +87,23 @@ class _LiveDeploymentDelivery:
         )
 
 
+def _fixture_delivery(overlay: ModelLabAlarmOverlay) -> ProtocolAlarmDelivery:
+    return build_routed_delivery(load_overlay(), alarm_overlay=overlay)
+
+
+_DELIVERY_BUILDERS: dict[
+    str, Callable[[ModelLabAlarmOverlay], ProtocolAlarmDelivery]
+] = {
+    "inmemory": _fixture_delivery,
+    "runtime": _LiveDeploymentDelivery,
+}
+
+
 def deployment_delivery(overlay: ModelLabAlarmOverlay) -> ProtocolAlarmDelivery | None:
     """A scheduled deployment check reads the live bus snapshot even without a process-declared store."""
     if overlay.alarm_delivery is None or not overlay.alarm_delivery.enabled:
         return None
-    if overlay.bus.backend == "inmemory":
-        return build_routed_delivery(load_overlay(), alarm_overlay=overlay)
-    return _LiveDeploymentDelivery(overlay)
+    return _DELIVERY_BUILDERS[overlay.bus.backend](overlay)
 
 
 def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
