@@ -9,7 +9,9 @@ import re
 
 import yaml
 
-_PROMPT_PYTHON_RE = re.compile(r"\bpython3?\b|\bpytest\b|\.py\b", re.IGNORECASE)
+_PROMPT_PYTHON_RE = re.compile(
+    r"\bpython[\d.]*\b|\bpytest\b|\.pyi?\b|\bdef\s+[A-Za-z_]\w*\s*\(", re.IGNORECASE
+)
 _PROMPT_YAML_RE = re.compile(r"\bya?ml\b", re.IGNORECASE)
 _PROMPT_JSON_RE = re.compile(r"\bjson\b", re.IGNORECASE)
 
