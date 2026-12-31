@@ -120,6 +120,11 @@ pass_budget:
 
 # Each placement leaves a runner in the pod. The fill_pod_limits record supplies runner_mib,
 # reserve_mib and max_runners at pass start. The cgroup reports the deployed limit and working set.
+# What each stored value rests on. A pass's STAGE lines carry mem_mib and peak_mib; count the runs from those.
+# - runner_mib: readings of 238 to 262 MiB of private memory, one of 354 (2026-12-24); number of runs not recorded.
+# - reserve_mib: not measured. The nearest reading is a floor step peak of 265 MiB; number of runs not recorded.
+# - max_runners: not measured. The largest pass read placed up to 12, at 2277 MiB; number of runs not recorded.
+# - limits.memory of the fill-tick container (the runtime_resources record): not measured, 0 runs at a stored limit.
 pass_memory:
   limits_overlay: fill_pod_limits
   cgroup_dir: /sys/fs/cgroup
