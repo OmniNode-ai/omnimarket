@@ -240,9 +240,9 @@ def test_customer_overlay_row_on_a_non_public_address_is_a_typed_refusal(
             tenant_overlay=_overlay(endpoint_url=endpoint_url),
             surface=EnumDelegationSurface.CLOUD,
         )
+    # OMN-28737: still refused; the reason is the customer's address, not our lab.
     assert (
-        excinfo.value.refusal.reason
-        is EnumCustomerKeyRefusalReason.LAB_BACKEND_ON_CUSTOMER_PATH
+        excinfo.value.refusal.reason is EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC
     )
 
 

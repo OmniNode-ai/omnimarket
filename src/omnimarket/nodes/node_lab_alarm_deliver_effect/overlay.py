@@ -130,7 +130,9 @@ class ModelResponderOwners(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    conditions: tuple[str, ...]
+    conditions: frozenset[str]
+    #: Conditions whose owner row is written once per redispatch window (OMN-26322).
+    once_per_window: frozenset[str] = frozenset()
     #: The two bounds of the responder's policy.
     owner_required_after_hours: float = Field(gt=0)
     redispatch_after_hours: float = Field(gt=0)

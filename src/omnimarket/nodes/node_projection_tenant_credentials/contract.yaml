@@ -1,11 +1,11 @@
 ---
 name: projection_tenant_credentials
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_type: reducer
 # Logical subscription ownership; the composing runtime activates this profile.
 runtime_profiles:
   - projection-writer-tenant-credentials
-node_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 1, patch: 0}
 input_model: omnimarket.projection.credential_publisher.ModelCredentialRegisteredEvent
 description: >
   Ingress+projection for BYOK inference-credential refs (OMN-16316). Consumes
@@ -41,6 +41,14 @@ handler_routing:
         module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
     - topic: onex.evt.omnimarket.credential-revoked.v1
+      message_category: event
+      operation: tenant_credentials_projection_writer
+      handler:
+        name: TenantCredentialsProjectionWriter
+        module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+    # OMN-28770: a models-only change of a saved key, under the key's version.
+    - topic: onex.evt.omnimarket.credential-models-changed.v1
       message_category: event
       operation: tenant_credentials_projection_writer
       handler:
@@ -106,6 +114,15 @@ credential_writes:
     handler:
       name: HandlerTenantCredentialsProjectionRunner
       module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_projection
+    # OMN-28770: the subscribed topic of the models-only change.
+    models_changed_topic: onex.evt.omnimarket.credential-models-changed.v1
+    # OMN-26992: each lost attempt means another save of the same company was written.
+    route_write_attempts: 10
+  # OMN-28770: the same change on the sync stores.
+  models_change:
+    handler:
+      name: HandlerCredentialModelsChange
+      module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_credential_models_change
   local_store:
     handler:
       name: apply_credential_registered
@@ -117,11 +134,20 @@ credential_writes:
 
 terminal_event: onex.evt.omnimarket.tenant-credential-projection-applied.v1
 
+# OMN-28770 (broker permission coverage, OMN-24005): the consumer's right to
+# read the models-only change topic.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.credential-models-changed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.credential-models-changed.v1, operation: DESCRIBE}
+
 golden_path:
   - "Gateway value->ref exchange calls ProtocolSecretStore.set_secret, then publishes credential-registered to onex.evt.omnimarket.credential-registered.v1"
   - "This node consumes credential-registered, INSERTs into tenant_inference_credentials"
   - "OMN-17372: the same consume resolves the declared BYOK backend for the event's provider (configs/byok_provider_backends.v1.yaml) and UPSERTs one delegation_routing_tenant_overlay row for (tenant_id, '*') carrying the tenant's own api_key_ref as secret_ref -- an undeclared provider mints no row"
   - "A delegation for that tenant now resolves via tenant_overlay_resolver -> delta() -> cost_tier tenant_byok, on the customer's own key"
+  - "OMN-28770: a credential-models-changed event replaces one key's models when expected_version equals the key row's version; a route on that key takes them and no route moves"
   - "Gateway revoke publishes credential-revoked to onex.evt.omnimarket.credential-revoked.v1"
   - "This node consumes credential-revoked, sets revoked_at on the matching row"
   - "OMN-17372: the same consume NULLs secret_ref on any overlay row of that tenant pointing at the revoked ref -- the row is kept, so a revoked tenant does NOT fall back to the platform house ladder"
@@ -196,6 +222,8 @@ event_bus:
   subscribe_topics:
     - onex.evt.omnimarket.credential-registered.v1
     - onex.evt.omnimarket.credential-revoked.v1
+    # OMN-28770: a models-only change of a saved key.
+    - onex.evt.omnimarket.credential-models-changed.v1
     # OMN-21217: the compacted credential-state topic this node publishes (see
     # projection_api.exposures); subscribing to it is the registry's reconcile
     # path under scripts/ci/check_registry_projection_reconcile.py.
@@ -383,6 +411,8 @@ externally_produced_topics:
     producer: "the gateway value->ref exchange (omnimarket.projection.credential_publisher.register_inference_credential), not a node contract"
   - topic: onex.evt.omnimarket.credential-revoked.v1
     producer: "the gateway value->ref exchange (omnimarket.projection.credential_publisher.revoke_inference_credential), not a node contract"
+  - topic: onex.evt.omnimarket.credential-models-changed.v1
+    producer: "the cloud API's models-only change of a saved key, not a node contract"
 
 # OMN-21753 (under OMN-21288): when the one-runtime fold moves this writer from
 # its own container into the runtime, the runtime's consumer group starts from

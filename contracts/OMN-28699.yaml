@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28699
+title: "The terminal app ends with an error when Settings goes away while it reads the account"
+summary: >-
+  An account read that ends after onex was closed, or after Esc left Settings, is dropped: the page's widgets are gone.
+  The ticket's third criterion, twenty runs at the merged commit, stays open and is not listed here.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28699-settings-gone
+    statement: Leaving Settings or closing onex while Settings reads the account ends without an error.
+    acceptance:
+      - id: AC1
+        statement: "AC1: an account read that ends after onex was closed, or after Esc left Settings, changes nothing and raises nothing, for a read that worked and for one that failed"
+      - id: AC2
+        statement: "AC2: any other error in `_read` or `_show` is still raised"
+evidence_requirements:
+  - kind: tests
+    description: Run the tests of Settings closed while it reads.
+    command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28699-ac1-late-read
+    description: >-
+      The read is held until the page's widgets are gone: onex closed or Esc pressed, each with a read that worked and
+      one that failed, and the same two closings while the page changes its environment buttons. All six fail at the merge
+      base with NoMatches. A switch that ends while Esc closes the page still refreshes the header; one that ends
+      later is cancelled with the page and does not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q -k "c1_c2 or c3 or c5"
+        cwd: .
+  - id: dod-omn28699-ac2-other-faults
+    description: >-
+      A wrong widget name on an open page still ends the read with that error, in the branch of a read that worked and in
+      the branch of one that failed. These two cases alone also pass at the merge base: they guard against a fix that
+      hides real faults. So this item runs them together with the cases of a late read. The run fails at the merge
+      base, and passes only on a fix that drops the late read and still raises every other error.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q -k "c1_c2 or c4"
+        cwd: .
+  - id: dod-omn28699-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's Settings
+      page asks in all three places whether it is still shown. Without any one of them the count is not three.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api -H 'Accept: application/vnd.github.raw' repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_onex_setup_effect/tui_settings.py?ref=$(git rev-parse HEAD) | grep -cE '^ +if (not )?self[.]display:$' | grep -qx 3"
+        cwd: .
+  - id: dod-omn28699-integration-proof
+    description: Run the tests of Settings closed while it reads at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28699 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

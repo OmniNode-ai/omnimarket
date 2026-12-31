@@ -23,6 +23,9 @@ from uuid import UUID
 
 import pytest
 
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot import (
     HandlerPrLandingSnapshot,
 )
@@ -154,6 +157,7 @@ def _write_facts(tmp_path: Path, owner: str = OWNER) -> tuple[Path, Path, int]:
         sink=AtomicLandingFactsFile(facts_path),
         publisher=InMemoryWatcherFactsPublisher(),
         now=lambda: NOW,
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=FIXED_ID))
     assert result.status is EnumWatcherFactsStatus.WRITTEN, result.failure_detail
     assert result.written is not None

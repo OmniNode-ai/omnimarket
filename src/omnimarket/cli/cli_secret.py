@@ -37,6 +37,7 @@ import socket
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from getpass import getpass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -65,10 +66,7 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
-from omnimarket.handlers.models_test_output import (
-    NOT_ROUTED,
-    show_model_test,
-)
+from omnimarket.handlers.models_test_output import show_model_test
 from omnimarket.handlers.review_gateway_dry_run import DRY_RUN_PAYLOAD
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
@@ -137,6 +135,12 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer import (
+    HandlerSetupKeyAnswer,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud import (
+    HandlerSetupSameCloud,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -248,6 +252,7 @@ def _central_secret_handler(environment: str | None = None) -> HandlerSecretStor
 
 
 _signed_in_gateway = signed_in_gateway
+_key_cloud = partial(HandlerSetupSameCloud().handle, local_keys.refuse_outside)
 
 
 def _tenant_key_event_bus() -> ProtocolCredentialEventBus | None:
@@ -375,12 +380,12 @@ def _resolve_bound_host(declared: str | None) -> str | None:
 @click.option(
     "--base-url",
     default=None,
-    help="Explicit custom server base URL; never inferred from another provider.",
+    help="Explicit custom server base URL; never inferred from another provider. Not for the cloud: refused when you are signed in.",
 )
 @click.option(
     "--connection-id",
     default=None,
-    help="Independent custom endpoint identity, paired with --base-url.",
+    help="Independent custom endpoint identity, paired with --base-url. Not for the cloud: refused when you are signed in.",
 )
 @click.option("--expected-version", type=click.IntRange(min=1), default=None)
 @click.option(
@@ -425,6 +430,7 @@ def _resolve_bound_host(declared: str | None) -> str | None:
         "lab host resolves it; this machine's store is left untouched."
     ),
 )
+@click.option("--expect-cloud", nargs=2, hidden=True)
 @secret_environment_option("written to")
 def register_tenant_key(
     provider: str,
@@ -440,6 +446,7 @@ def register_tenant_key(
     secret_environment: str | None,
     base_url: str | None,
     connection_id: str | None,
+    expect_cloud: tuple[str, str] | None,
 ) -> None:
     """Register a provider key from stdin: through the gateway when signed in.
 
@@ -451,35 +458,31 @@ def register_tenant_key(
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
     check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
-    signed_in = (
-        _signed_in_gateway() if host is None and store_choice == "local" else None
+    own = (base_url, connection_id)
+    signed_in = _key_cloud(
+        provider, _signed_in_gateway, host, store_choice, expect_cloud, tenant, own
     )
     if signed_in is None and tenant is None:
         raise click.ClickException(
-            "--tenant is required unless this machine is signed in to a gateway "
-            "(run 'onex cloud login'); nothing was stored."
+            "--tenant is required unless this machine is signed in to a gateway (run 'onex cloud login'); nothing was stored."
         )
     bound_host = _resolve_bound_host(host)
-    central = store_choice == "central"
-    value = _read_value(f"llm.{provider}.api_key")
-    if not value:
+    if not (value := _read_value(f"llm.{provider}.api_key")):
         raise click.ClickException("no value was read from stdin; nothing was stored.")
-    if signed_in is not None:
+    if signed_in:
         with refusals_as_click_messages():
             click.echo(
                 register_signed_in(
                     signed_in,
                     value,
+                    HandlerSetupKeyAnswer().handle,
                     provider=provider,
                     name=name,
                     model_option=key_models(provider, plan, model_option, _ask_model),
-                    tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
                     expires_at=expires_at,
                     workspace_id=workspace_id,
-                    base_url=base_url,
-                    connection_id=connection_id,
                 )
             )
         return
@@ -501,7 +504,7 @@ def register_tenant_key(
         )
         secret_store = (
             CentralTenantKeyStore(_central_secret_handler(secret_environment))
-            if central
+            if store_choice == "central"
             else _tenant_key_store()
         )
         response = asyncio.run(
@@ -516,10 +519,9 @@ def register_tenant_key(
                 lane=_lab_host_bus_lane(bound_host),
             )
         )
-    shown = registered_credential_view(response, tenant)
-    if not central:
+    if store_choice != "central":
         _fold_registered_tenant_key(response, tenant)
-    click.echo(json.dumps(shown))
+    click.echo(json.dumps(registered_credential_view(response, tenant)))
 
 
 @secret_group.command("revoke-tenant-key")
@@ -803,11 +805,7 @@ def check_captured(reference: str, accessor: str) -> None:
 # ``onex secret`` above: the key is stored by store_secret_value, and status and
 # the pinned test delegation are node_model_setup_effect's.
 # ---------------------------------------------------------------------------
-
 _MODEL_LABELS = provider_labels.MODEL_LABELS
-_LABEL_WIDTH = provider_labels.LABEL_WIDTH
-_NOT_ROUTED = NOT_ROUTED
-_show_model_test = show_model_test
 
 
 def _model_handler() -> HandlerModelSetup:
@@ -959,7 +957,7 @@ def test_models(
             "no model is set up. Add one with: onex models add <provider>"
         )
     for result in tests:
-        _show_model_test(result, as_json, verbose=verbose)
+        show_model_test(result, as_json, verbose=verbose)
     if any(result.status != "passed" for result in tests):
         sys.exit(1)
 
@@ -978,7 +976,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
         if as_json:
             click.echo(row.model_dump_json())
             continue
-        label = f"{_MODEL_LABELS[row.provider]:<{_LABEL_WIDTH}}"
+        label = f"{_MODEL_LABELS[row.provider]:<{provider_labels.LABEL_WIDTH}}"
         if row.provider in provider_labels.RETIRED_PROVIDERS:
             click.echo(f"{label} no longer offered{models_text(row)}")
             continue

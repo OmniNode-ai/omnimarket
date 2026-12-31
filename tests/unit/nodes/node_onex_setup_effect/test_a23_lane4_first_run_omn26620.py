@@ -59,7 +59,9 @@ async def test_a_provider_not_added_yet_says_where_its_key_goes(
         assert provider == "anthropic", provider
         said = " ".join(str(one(the_app, "#details").render()).split())
         assert "Create a key at platform.claude.com/settings/keys." in said, said
-        assert "Your key is sent only to api.anthropic.com." in said, said
+        assert (
+            "Your key is sent to api.anthropic.com, and to the cloud only if you say yes."
+        ) in said, said
         assert "Its models are read once your key is in." in said, said
         assert "enter adds it" in said, said
 

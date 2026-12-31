@@ -32,6 +32,10 @@ inputs:
   bodies:
     type: list
     required: false
+  picks:
+    type: list
+    required: false
+    description: Each compute pick names a decision, parameter, earlier from_step and direct field of its result.
   versioned_reducer:
     type: dict
     required: false
@@ -63,6 +67,17 @@ handler_routing:
       module: omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_compute
     input_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeRequest
     output_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeResult
+# Bound in process by a caller through ProtocolFrameLayout. It subscribes to nothing, so
+# it is declared here and not in handler_routing.
+in_process_handlers:
+  frame_layout:
+    handler:
+      module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_layout"
+      class: "HandlerNodeFrameLayout"
+  frame_join:
+    handler:
+      module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join"
+      class: "HandlerNodeFrameJoin"
 descriptor:
   node_archetype: compute
   purity: pure

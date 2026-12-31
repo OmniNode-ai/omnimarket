@@ -589,9 +589,10 @@ class LocalByokCredentialStore:
         conn = open_local_credentials(self._db_path)
         try:
             conn.execute(
-                f"INSERT INTO {LOCAL_CREDENTIAL_TABLE} "
-                "(secret_ref, provider, secret_value) VALUES (?, ?, ?) "
-                "ON CONFLICT(secret_ref) DO UPDATE SET secret_value = excluded.secret_value",
+                f"INSERT INTO {LOCAL_CREDENTIAL_TABLE} (secret_ref, provider, secret_value) VALUES (?, ?, ?) "
+                # OMN-28737: another value is another key, saved now; a test from before is not its.
+                "ON CONFLICT(secret_ref) DO UPDATE SET registered_at = excluded.registered_at, "
+                "secret_value = excluded.secret_value WHERE secret_value != excluded.secret_value",
                 (key, _provider_from_ref(key), value),
             )
             conn.commit()

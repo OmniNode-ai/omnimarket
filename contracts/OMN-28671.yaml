@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28671
+title: "A delegated answer reaches Claude Code whole: no cut at 1,500 characters and no dropped exchange"
+summary: >-
+  The prompt hook keeps a delegated exchange whole and hands it to Claude whole or in numbered parts, oldest first,
+  within the 10,000 UTF-16 code units Claude Code accepts in one hook field. An exchange is consumed only after its
+  output was written and flushed, a session holds one delegation at a time, a damaged history is never written over,
+  and the merge of the old hook's files uses the same entry check. AC3 stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28671-delegated-exchange-whole:
+      - label: AC1
+        criterion_hash: "sha256:e6cf04f9dca3ab646951cd086daad9d4d14f3c09eb7a8cace062a119c8c59027"
+        proposed_by: lane=q-rsd-answerkeep-0540
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
+    dod-omn28671-delegated-exchange-kept:
+      - label: AC2
+        criterion_hash: "sha256:d5fb901b4f0a102b1b2ac32b2b0041337f8a10b1b6c388fb1eaa1295928f816f"
+        proposed_by: lane=q-rsd-answerkeep-0540
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
+    dod-omn28671-followups-part-labels:
+      - label: AC1
+        criterion_hash: "sha256:e6cf04f9dca3ab646951cd086daad9d4d14f3c09eb7a8cace062a119c8c59027"
+        proposed_by: lane=q-rsd-answerkeepfix-1045
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
+    dod-omn28671-followups-kept:
+      - label: AC2
+        criterion_hash: "sha256:d5fb901b4f0a102b1b2ac32b2b0041337f8a10b1b6c388fb1eaa1295928f816f"
+        proposed_by: lane=q-rsd-answerkeepfix-1045
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
+requirements:
+  - id: req-omn28671-answer-kept-whole
+    statement: A delegated exchange reaches Claude whole and is consumed only after it was written out.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a delegated exchange is stored whole and handed over whole or in numbered parts, so that the parts joined equal prompt and answer character for character, and no waiting exchange is dropped"
+      - id: AC2
+        statement: "AC2: a waiting exchange leaves the history only after its text was written out and flushed, two prompts of one session at the same time store at most one exchange beyond a full hand-over, and an unreadable or damaged history file is never written over"
+evidence_requirements:
+  - kind: tests
+    description: Run the delegated-exchange tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28671-delegated-exchange-whole
+    description: >-
+      Through the hook command, answers and prompts of every length are stored whole and the whole blocks or numbered
+      parts joined equal them.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k delegated_exchange_whole
+        cwd: .
+  - id: dod-omn28671-delegated-exchange-kept
+    description: >-
+      A failed write or flush keeps the exchange, a second prompt or drain takes nothing from the first, and a damaged
+      history is left as it is, by the hook and by the merge of old files.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k delegated_exchange_kept
+        cwd: .
+  - id: dod-omn28671-followups-part-labels
+    description: >-
+      At every length around a part border, with one, two and three digits in the number of parts, a label says more
+      follows only when more follows, and the line ends between blocks are counted against the field limit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k "part_labels or gap_between"
+        cwd: .
+  - id: dod-omn28671-followups-kept
+    description: >-
+      A damaged history is named to the user and left as it is; the runner, the merge, the cloud answer and the
+      reservation each keep what they must.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k "damaged or runner or consumes or shared_file or read_back or cloud_answer or successors"
+        cwd: .
+  - id: dod-omn28671-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      acknowledgement the hook command runs after its output.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_prompt_delegate.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def acknowledge(' > /dev/null"
+        cwd: .
+  - id: dod-omn28671-integration-proof
+    description: Run the hook node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28671 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect src/omnimarket/nodes/node_hook_delegate_effect/tests -q --no-cov -n 0 -p no:randomly'
+        cwd: .

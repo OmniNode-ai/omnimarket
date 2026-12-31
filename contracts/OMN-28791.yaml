@@ -1,0 +1,164 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28791
+title: "A production rollback is decided by a gate node, not a hand step under a second grant"
+summary: >-
+  node_prod_rollback_gate_compute is the decision half of the rollback primitive the node set never had. The promotion
+  gate computes a rollback_target on every branch and nothing could act on it, so a prod rollback was a hand step under
+  a second grant with no machine checking it. The node consumes the deterministic facts for one rollback and returns
+  one typed outcome per branch; it performs no rollback, because the deploy workflow acts. Dual control is enforced
+  here although promotion waived it, probed health is recorded and gates nothing, and a promotion that never deployed
+  is redirected to the corridor's abort path. The executor that syncs prod to an allowed target is a separate ticket.
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28791-rollback-decision
+    statement: A prod rollback is authorized or refused by a gate node, with a typed outcome per branch.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the gate refuses with a distinct typed outcome on every branch it can refuse on, and allows only when every check passes"
+      - id: AC2
+        statement: "AC2: an approver dispatching their own rollback grant is refused, including when the two identities differ only by case or surrounding whitespace"
+      - id: AC3
+        statement: "AC3: no refusal carries a usable rollback target, so a consumer that ignores allowed still cannot dispatch a refused rollback"
+      - id: AC4
+        statement: "AC4: a grant naming the digest prod is currently serving does not authorize that promotion's own reversal"
+      - id: AC5
+        statement: "AC5: the gate is deterministic and owns no clock"
+      - id: AC6
+        statement: "AC6: the node is registered and discoverable by the runtime"
+context:
+  ac_binding_provenance:
+    dod-omn28791-branch-outcomes:
+      - label: AC1
+        criterion_hash: 6851dff590c7e410d75365d888ae68691aa9f10b98a39a11ed52d0a023222103
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+    dod-omn28791-dual-control:
+      - label: AC2
+        criterion_hash: 4e4af06aa3e5cdf3f9251a45d1fc158e6d7bbdcb4154d8933075ea8766a6ef5a
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+    dod-omn28791-refusals-carry-no-target:
+      - label: AC3
+        criterion_hash: c5db5388208168086713fa2f4db72a47d3a49734fe2bc11a51c1df33c043a31c
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+    dod-omn28791-grant-names-the-target:
+      - label: AC4
+        criterion_hash: 2a885b05ca2147a150cc71db58b8c2120207847b4e2538fe0e08ac26b4c40b60
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+    dod-omn28791-deterministic:
+      - label: AC5
+        criterion_hash: ef93970e92d019e4d00337199f66a7d7aabda4a16de59ebc035df9c7bfded17e
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+    dod-omn28791-registered:
+      - label: AC6
+        criterion_hash: 5aaff752856cdb54c1f85a332df60ddcd52822ac883ed3499d1fb964bd2e7e59
+        proposed_by: lane=session:d51416ed-3cfb-43
+        accepted_by: lane=session:d51416ed-3cfb-43
+        accepted_at: "2026-12-30T18:55:00Z"
+evidence_requirements:
+  - kind: tests
+    description: Run the rollback gate node's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28791-branch-outcomes
+    description: Every refusing branch returns its own typed outcome, and the fully authorized case is allowed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28791-dual-control
+    description: The approver cannot dispatch their own grant, and case or whitespace does not defeat the check.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k dual_control
+        cwd: .
+  - id: dod-omn28791-refusals-carry-no-target
+    description: Every refusal returns rollback_target_digest None alongside allowed False.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k carries_no_usable_target
+        cwd: .
+  - id: dod-omn28791-grant-names-the-target
+    description: A grant naming the serving digest is refused as a target mismatch.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k grant_refusals
+        cwd: .
+  - id: dod-omn28791-deterministic
+    description: Two evaluations of one command are equal, and a missing evaluated_at raises on the prod branch.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k 'deterministic or evaluated_at'"
+        cwd: .
+  - id: dod-omn28791-registered
+    description: The runtime sweep is clean with the node's entry point registered, and metadata scope passes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      # binds_ac requires a test_passes check naming a real test file, and the
+      # sweep being clean and metadata passing are both true on dev WITHOUT
+      # this node, so neither discriminates on its own.
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k registered_as_an_onex_node_entry_point
+        cwd: .
+      - check_type: command
+        check_value: "uv run python -c \"from importlib.metadata import entry_points; names={e.name for e in entry_points(group='onex.nodes')}; assert 'node_prod_rollback_gate_compute' in names, sorted(names)\""
+        cwd: .
+      - check_type: command
+        check_value: "uv run python -m omnimarket.nodes.node_runtime_sweep --import-check | grep '\"status\": \"clean\"' > /dev/null"
+        cwd: .
+      - check_type: command
+        check_value: uv run python scripts/ci/check_node_metadata_dependencies.py | grep PASS > /dev/null
+        cwd: .
+  - id: dod-omn28791-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      rollback gate handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_rollback_gate_compute/handlers/handler_prod_rollback_gate.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerProdRollbackGate' > /dev/null"
+        cwd: .
+  - id: dod-omn28791-integration-proof
+    description: >-
+      Run the rollback gate node's tests at the pushed revision on a lab worker, so the gate is exercised on a live
+      surface and not only in this working tree. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28791 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

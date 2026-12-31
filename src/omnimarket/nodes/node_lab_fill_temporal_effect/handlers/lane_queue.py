@@ -15,6 +15,8 @@ The launch step marks each line started, places it and settles it, and keeps sta
 slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
 of its name claimed.
+A placement does not wait for its host to report (OMN-27840): a later plan reads the report, and a placed line with
+none after ``claim_grace_seconds`` is reopened as never started.
 
 A line whose brief has ``priority: P0`` on a line of its own is leased and started before every line without it, and
 both answers name each such line the pass left unplaced, with why.

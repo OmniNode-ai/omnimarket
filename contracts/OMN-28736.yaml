@@ -1,0 +1,127 @@
+schema_version: 1.0.0
+ticket_id: OMN-28736
+title: A task goes on with the customer's next chosen model when the provider does not offer one to their key
+summary: A model that the provider answered "not found" for ended a customer's task, so the models after it on the same key were never
+  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. Only a
+  model whose failure was temporary is asked again, within the same retry limit for the key. The final reason names every model tried.
+  A model that this key may not use counts as not offered, whether the provider says so with a 404, with a 403 (OpenAI, OpenRouter),
+  with a 400 or 429 (Z.AI), or with a 401 or 403 (a LiteLLM server). For OpenCode and OpenCode Go a 403 still ends the task, because
+  their documents give no text that tells a refused model from a refused account. That is a known limit. A refused request (400) is
+  sent once to each model. A refused key, a refused account and an empty balance end the task after one call, in the cloud and on the
+  user's own computer. That is also so when onex may read the project's files. A call on the user's own computer that is refused
+  with a 400 or 422 is then sent a second time without the file tools, for models that refuse the tools, but not when the answer
+  refuses the key, the model or the balance. After a 404 it is sent again only when the answer speaks of tools. The same rule holds
+  when onex shows an answer while it is written, as in its own screen. Such a call asks for the answer in parts, and before this change any
+  400 or 404 made onex send it again for the whole answer. One known limit is that any other refused request (400 or 422) is still
+  sent again there, once without the parts and once without the tools, because each can be its cause. That includes a refused model
+  when the provider says so in words that onex does not know. A key or a balance that is refused with a 422 is not sent again for the
+  same model, but the task goes on to the next model, and no provider is known to send that. When a cloud task is answered,
+  its receipt names the chosen models that were asked before and gave no answer, each with its reason, as the scored rule
+  chosen_models_without_answer. A key counts as refused by the provider's status, its error type or
+  one of the known sentences for a bad key, as Google sends one with HTTP 400. A number such as "401" or the word "key" somewhere in
+  the text does not count. An error inside a 200 answer whose code is an HTTP status follows the same rules, by its code and its sentence,
+  not by its error type. The key that was sent is cut out of what the server said, in whatever field of an error it stands, when it has
+  8 or more characters. That holds for the final reason, the log and the record of the limits. So does a key that the server
+  sends as a number, writes with JSON escapes or puts outside the body, in the cloud and on the user's own computer. A house model that is
+  not offered, in one of the ways above, is now handled like one that answers 404. The cloud and the user's own computer walk the same list, with the
+  same reasons, but not in the same order. The cloud goes through the whole list first and then asks the busy models
+  again, unless a saved limit holds them back. The user's own computer asks a busy model again before it goes on. So when several models
+  are busy, one of the two can get an answer where the other does not. That is a known limit. AC5 is a change of the cloud API. AC6
+  needs the change on cloud dev.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+requirements:
+- id: req-omn28736-whole-model-list
+  statement: A task uses the customer's whole model list on their own key, and never a model outside it.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: when the provider answers "model not found" for a chosen model, the cloud task goes on with the customer''s next
+      chosen model on the same key, and the receipt names both the refused model and the one that answered -- falsifier: a pytest test
+      with a key of three models, where the first two answer 404, fails at the merge base and passes on the change'
+  - id: AC2
+    statement: 'AC2: when the list is used up, a model that was only busy is asked again within its retry limit; if it still does not
+      answer, the task ends and the receipt gives the reason of every model tried; a model that answered 404 is never asked twice, and
+      no house model or other customer''s key is used -- falsifier: a pytest test with a first model that answers 503 once and then
+      works, and others that answer 404, fails at the merge base; a second case where all answer 404 fails if any model is called twice
+      or one outside the list is called'
+  - id: AC3
+    statement: 'AC3: a refused key, a refused account and an empty balance still end the task at once -- falsifier: a pytest test with
+      one case for each fails if a second model is called'
+  - id: AC4
+    statement: 'AC4: onex on the user''s own computer does the same as AC1 to AC3 -- falsifier: the same cases run through the local
+      path in a pytest test'
+evidence_requirements:
+- kind: tests
+  description: The real cloud workflow and the real local run, with only the provider's answers prepared.
+  command: uv run pytest tests/unit/delegation/test_customer_model_list_omn28736.py tests/unit/delegation/test_customer_model_list_local_omn28736.py tests/unit/delegation/test_receipt_names_refused_models_omn28736.py tests/unit/delegation/test_file_tools_second_call_omn28736.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28736-cloud-model-list
+  description: The cloud workflow is driven with a provider that answers per model, and the models it called are read in order. The
+    cases with an answered status go through the real call step first, also those with an error inside a 200 answer and those with the
+    answers from each provider's documents. One test has house models that could answer. The cases for a model not offered, for a busy
+    model asked again, for the final reasons and for a refused key fail at the merge base. There a refused key went on to the second
+    model, and now the task ends after one call. The cases for a refused account and an empty balance hold what was already so. The
+    cases with a made-up key fail if the key, or the part of it that no known form covers, stands in the final reason, in the log or
+    in the record of the limits.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_customer_model_list_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-local-model-list
+  description: A real local run on a stored key, on a ladder that has house models after the key, without the file tools. The cases
+    for a model not offered, also when a 401, 403 or 429 says so, or that refused the request, and those for the final reasons, fail
+    at the merge base, and every case that runs a task fails if the run leaves the customer's key. The cases with a made-up key
+    fail if the key stands in the result, in the log or in the record of the limits. They cover every field of an error, a number,
+    the words of the status, the address of a redirect and a broken connection.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_customer_model_list_local_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-receipt-names-refused
+  description: The cloud workflow is driven to its end with two chosen models that give no answer and a third that answers. The real
+    writer stores that end and the real renderer makes the receipt, which names all three. A model that was busy once and then
+    answered is not named as one without an answer. The cases fail at the parent of this change.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_receipt_names_refused_models_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-file-tools-one-call
+  description: Real local runs with the file tools on. A refused key, a model that is not offered and an empty balance are asked
+    once, also when someone watches the answer. For that a real local server counts the calls. A model that does not take tools, or
+    a server that does not send an answer in parts, still answers. The cases of a refusal fail at the parent of this change.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_file_tools_second_call_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-integration-proof
+  description: Run the four test files at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28736 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_customer_model_list_omn28736.py tests/unit/delegation/test_customer_model_list_local_omn28736.py tests/unit/delegation/test_receipt_names_refused_models_omn28736.py tests/unit/delegation/test_file_tools_second_call_omn28736.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .

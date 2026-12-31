@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.models.lab_line_proof import ModelLabProofComment
 from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate import (
     ModelLedgerNotice,
     ModelProofGatePolicy,
@@ -42,7 +43,11 @@ def _cells(text: str) -> dict[str, str]:
 
 
 class FileProofReader:
-    """A pull request's text kept as one JSON file: ``body``, ``comments`` (strings) and ``files`` (paths)."""
+    """A pull request's text kept as one JSON file, read together with its author.
+
+    ``author``, ``is_cross_repository``, ``body``, ``comments`` (``author`` and ``body`` each, oldest first) and
+    ``files`` (paths). A file without one of these, or with another type, is unread.
+    """
 
     def __init__(self, path: str, load: Callable[[Path], str] = Path.read_text) -> None:
         self._path = path
@@ -53,10 +58,20 @@ class FileProofReader:
     ) -> ModelProofText | None:
         try:
             raw = json.loads(self._load(Path(self._path)))
-            comments = tuple(str(c) for c in raw["comments"])
+            comments = tuple(
+                ModelLabProofComment.model_validate(c, strict=True)
+                for c in raw["comments"]
+            )
             files = tuple(str(f) for f in raw["files"])
-            return ModelProofText(
-                body=str(raw.get("body") or ""), comments=comments, files=files
+            return ModelProofText.model_validate(
+                {
+                    "author": raw["author"],
+                    "is_cross_repository": raw["is_cross_repository"],
+                    "body": raw["body"],
+                    "comments": comments,
+                    "files": files,
+                },
+                strict=True,
             )
         except (OSError, ValueError, KeyError, TypeError):
             return None

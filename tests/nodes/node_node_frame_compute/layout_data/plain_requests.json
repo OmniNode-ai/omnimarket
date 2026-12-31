@@ -1,0 +1,76 @@
+{
+  "golden_compute_protocol_writes_frame": {
+    "node_name": "SampleNode",
+    "node_kind": "compute",
+    "protocol_name": "SampleProtocol",
+    "protocol_source": "from typing import Protocol\n\n\nclass SampleProtocol(Protocol):\n    def decide(self, value: int) -> int: ...\n"
+  },
+  "error_protocol_name_not_in_source_is_refused": {
+    "node_name": "SampleNode",
+    "node_kind": "compute",
+    "protocol_name": "MissingProtocol",
+    "protocol_source": "from typing import Protocol\n\n\nclass SampleProtocol(Protocol):\n    def decide(self, value: int) -> int: ...\n"
+  },
+  "versions_row_delivery": {
+    "node_name": "VersionsRowDeliveryCompute",
+    "node_kind": "compute",
+    "protocol_name": "VersionsRowDelivery",
+    "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass DeliveryState(StrEnum):\n    ACCEPTED = \"accepted\"\n    DUPLICATE = \"duplicate\"\n    REFUSED = \"refused\"\n    UNKNOWN_OUTCOME = \"unknown_outcome\"\n    NO_COMMAND = \"no_command\"\n    NO_VERSION_LINES = \"no_version_lines\"\n    NO_HOSTNAME = \"no_host_name\"\n    NOT_ATTEMPTED = \"not_attempted\"\n\n\nclass DeliveryFacts(BaseModel):\n    report_code: int\n    row_present: bool\n    command_present: bool\n    host_present: bool\n    receipt_status: str | None\n    append_message: str | None\n    asked_id: str | None\n    receipt_id: str | None\n    ended: str | None\n\n\nclass Delivery(BaseModel):\n    state: DeliveryState\n    reason: str\n    delivered: bool\n\n\nclass VersionsRowDelivery(Protocol):\n    def delivery_of(self, facts: DeliveryFacts) -> Delivery:\n        \"\"\"Say whether one row reached the work record, from the facts of one scheduled run.\n\n        The fields of facts:\n        report_code: the exit code of the report program; 0 means the report was made.\n        row_present: the report had version lines, so there was a row to send.\n        command_present: a command that sends a row is set on the host.\n        host_present: the name of the host is set.\n        receipt_status: the status word of the answer to the send, exactly as the answer spells it,\n        or None when no answer with a status was read.\n        append_message: the text that came back from the send, or the text of the error that stopped it,\n        or None when there is none.\n        asked_id: the request id the run sent, or None when nothing was sent.\n        receipt_id: the request id the answer carries, exactly as the answer spells it, or None.\n        ended: how the send command ended: exit (by itself, with any exit code), time_limit (stopped at\n        the time limit), not_started (it could not be started), or None when nothing was sent.\n        ended never changes the state: an answer counts the same however the command ended.\n\n        Take the first rule that fits, in this order.\n        1. report_code is not 0: state not_attempted. The reason holds the report_code.\n        2. row_present is False: state no_version_lines.\n        3. command_present is False: state no_command.\n        4. host_present is False: state no_host_name.\n        5. receipt_status is None: state unknown_outcome. The reason holds ended (the word none where it\n           is None) and holds append_message.\n        6. receipt_id is None, or receipt_id cannot be read as a UUID by uuid.UUID, or receipt_id is not\n           equal to asked_id as text: state unknown_outcome. The reason holds asked_id, holds receipt_id\n           (the word none where it is None), and holds append_message.\n        7. receipt_status is the text accepted: state accepted.\n        8. receipt_status is the text duplicate: state duplicate.\n        9. receipt_status is the text refused: state refused. The reason holds append_message.\n        10. any other receipt_status: state unknown_outcome. The reason holds the receipt_status word and\n            holds append_message.\n\n        Status words are compared exactly: another letter case or an added space is another word.\n        delivered is True for the states accepted and duplicate and False for every other state.\n        The reason is never empty. Where a rule says the reason holds append_message, it holds the whole\n        text, however long, unchanged and not shortened; when append_message is None there is nothing to hold.\n        \"\"\"\n        ...\n"
+  },
+  "locker": {
+    "node_name": "LockerPrice",
+    "node_kind": "compute",
+    "protocol_name": "LockerRules",
+    "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass SizeClass(StrEnum):\n    SMALL = \"small\"\n    LARGE = \"large\"\n\n\nclass Parcel(BaseModel):\n    weight_grams: int\n    longest_cm: int\n    fragile: bool = False\n\n\nclass LockerRules(Protocol):\n    def size_class(self, parcel: Parcel, small_limit_cm: int = 40) -> SizeClass:\n        \"\"\"A parcel whose longest side is at most the limit is small, else large.\"\"\"\n        ...\n\n    def price_cents(self, parcel: Parcel, size_class: SizeClass) -> int:\n        \"\"\"Small costs 300 cents, large 500; fragile adds 100; each started kilogram above two adds 50.\"\"\"\n        ...\n",
+    "package_root": "frames_under_test"
+  },
+  "locker_with_bodies": {
+    "node_name": "LockerPrice",
+    "node_kind": "compute",
+    "protocol_name": "LockerRules",
+    "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass SizeClass(StrEnum):\n    SMALL = \"small\"\n    LARGE = \"large\"\n\n\nclass Parcel(BaseModel):\n    weight_grams: int\n    longest_cm: int\n    fragile: bool = False\n\n\nclass LockerRules(Protocol):\n    def size_class(self, parcel: Parcel, small_limit_cm: int = 40) -> SizeClass:\n        \"\"\"A parcel whose longest side is at most the limit is small, else large.\"\"\"\n        ...\n\n    def price_cents(self, parcel: Parcel, size_class: SizeClass) -> int:\n        \"\"\"Small costs 300 cents, large 500; fragile adds 100; each started kilogram above two adds 50.\"\"\"\n        ...\n",
+    "package_root": "frames_under_test",
+    "bodies": [
+      {
+        "name": "size_class",
+        "source": "def size_class(parcel: Parcel, small_limit_cm: int) -> SizeClass:\n    return SizeClass.SMALL if parcel.longest_cm <= small_limit_cm else SizeClass.LARGE\n"
+      },
+      {
+        "name": "price_cents",
+        "source": "def price_cents(parcel: Parcel, size_class: SizeClass) -> int:\n    base = 300 if size_class is SizeClass.SMALL else 500\n    over = max(0, parcel.weight_grams - 2000)\n    return base + (100 if parcel.fragile else 0) + 50 * ((over + 999) // 1000)\n"
+      }
+    ]
+  },
+  "tray": {
+    "node_name": "TraySales",
+    "node_kind": "reducer",
+    "protocol_name": "Tray",
+    "protocol_source": "from __future__ import annotations\n\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass TrayState(BaseModel):\n    stock: int\n    sold: int = 0\n\n\nclass TrayEvent(BaseModel):\n    kind: str\n    amount: int\n\n\nclass TrayStep(BaseModel):\n    state: TrayState\n    refused: bool\n    note: str\n\n\nclass Tray(Protocol):\n    def apply(self, state: TrayState, event: TrayEvent) -> TrayStep:\n        \"\"\"A \"sell\" moves the amount from stock to sold and is refused when the stock is smaller.\n        A \"fill\" adds the amount to stock. A negative amount or another kind is refused.\n        A refusal leaves the state.\"\"\"\n        ...\n",
+    "package_root": "frames_under_test"
+  },
+  "tray_with_bodies": {
+    "node_name": "TraySales",
+    "node_kind": "reducer",
+    "protocol_name": "Tray",
+    "protocol_source": "from __future__ import annotations\n\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass TrayState(BaseModel):\n    stock: int\n    sold: int = 0\n\n\nclass TrayEvent(BaseModel):\n    kind: str\n    amount: int\n\n\nclass TrayStep(BaseModel):\n    state: TrayState\n    refused: bool\n    note: str\n\n\nclass Tray(Protocol):\n    def apply(self, state: TrayState, event: TrayEvent) -> TrayStep:\n        \"\"\"A \"sell\" moves the amount from stock to sold and is refused when the stock is smaller.\n        A \"fill\" adds the amount to stock. A negative amount or another kind is refused.\n        A refusal leaves the state.\"\"\"\n        ...\n",
+    "package_root": "frames_under_test",
+    "bodies": [
+      {
+        "name": "apply",
+        "source": "def apply(state: TrayState, event: TrayEvent) -> TrayStep:\n    if event.amount < 0 or event.kind not in (\"sell\", \"fill\"):\n        return TrayStep(state=state, refused=True, note=\"not accepted\")\n    if event.kind == \"fill\":\n        filled = TrayState(stock=state.stock + event.amount, sold=state.sold)\n        return TrayStep(state=filled, refused=False, note=\"filled\")\n    if event.amount > state.stock:\n        return TrayStep(state=state, refused=True, note=\"not enough stock\")\n    left = TrayState(stock=state.stock - event.amount, sold=state.sold + event.amount)\n    return TrayStep(state=left, refused=False, note=\"sold\")\n"
+      }
+    ]
+  },
+  "kept_frame_request": {
+    "node_name": "ProjectionRequestNoopCompute",
+    "node_kind": "compute",
+    "protocol_name": "RequestNoop",
+    "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass EnumProjectionNoopReason(StrEnum):\n    TICK = \"tick\"\n    SKIPPED = \"skipped\"\n\n\nclass ModelRequestNoopFacts(BaseModel):\n    is_request: bool\n    projected: bool\n    has_tenant: bool\n    has_run_id: bool\n    has_prompt: bool\n    held: bool\n\n\nclass ModelRequestNoopCapture(BaseModel):\n    is_request: bool\n    has_tenant: bool\n    has_run_id: bool\n    has_prompt: bool\n    held: bool\n\n\nclass ModelRequestNoopFields(BaseModel):\n    reason: EnumProjectionNoopReason | None\n\n\nclass RequestNoop(Protocol):\n    def request_noop(self, facts: ModelRequestNoopFacts) -> ModelRequestNoopFields:\n        \"\"\"Say what a delivery that wrote no row publishes about it.\n\n        The facts of one delivery: is_request, the delivery is the delegation\n        request command; projected, something was written; has_tenant, a tenant\n        is known for it; has_run_id, it names the run (the non-blank\n        correlation_id the prompt is held under); has_prompt, it carries a\n        non-blank prompt; held, its prompt is kept in the hold.\n\n        Answer a record whose reason is EnumProjectionNoopReason.SKIPPED only\n        when is_request is true, projected is false, has_tenant is true,\n        has_run_id is true, has_prompt is true and held is true. Every other\n        combination of the six facts answers a record whose reason is None.\n        \"\"\"\n        ...\n"
+  },
+  "kept_fallback_frame_request": {
+    "node_name": "RequestNoopFallback",
+    "node_kind": "compute",
+    "protocol_name": "RequestNoopFallback",
+    "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass EnumProjectionNoopReason(StrEnum):\n    TICK = \"tick\"\n    SKIPPED = \"skipped\"\n\n\nclass EnumRequestNoopStage(StrEnum):\n    LOOK_UP = \"look_up\"\n    CALL = \"call\"\n    RESULT = \"result\"\n\n\nclass ModelRequestNoopFields(BaseModel):\n    reason: EnumProjectionNoopReason | None\n\n\nclass ModelRequestNoopFailure(BaseModel):\n    stage: EnumRequestNoopStage\n    error_type: str\n\n\nclass ModelRequestNoopAnswer(BaseModel):\n    fields: ModelRequestNoopFields\n    log_error_type: bool\n\n\nclass RequestNoopFallback(Protocol):\n    def unavailable_request_noop(\n        self, failure: ModelRequestNoopFailure\n    ) -> ModelRequestNoopAnswer:\n        \"\"\"Say what is published when the no-op decision gave no answer.\n\n        The failure names the stage that failed and the class of the error.\n        Answer the fields to publish and whether the class of the error may be\n        logged: whichever stage failed, nothing is attested, and only the class\n        of the error may be logged, because its text can carry the request.\n        \"\"\"\n        ...\n"
+  }
+}

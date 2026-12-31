@@ -401,6 +401,14 @@ externally_produced_topics:
   - topic: "onex.cmd.omnimarket.delegation-harness-execute.v1"
     producer: "node_delegate_skill_orchestrator (RuntimeDelegationDispatchPort, ports/port_harness_delegation_dispatch.py) for a delegation pinned to a kind: harness backend, carrying ModelHarnessBackendCallRequest in ModelEventEnvelope v1; the handler refuses a non-house tenant or a non-internal surface."
 
+# OMN-28736: the file tool loop and the transport ask it whether a refused call is sent again without the tools, or for
+# the whole answer in one piece. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  ask_again_without:
+    handler:
+      module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_ask_again_without"
+      class: "HandlerAskAgainWithout"
+
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -631,6 +639,14 @@ file_tools:
     - "credentials"
     - "credentials.json"
     - "*.tfvars"
+    - "creds.json"
+    - "secrets.yaml"
+    - "secrets.yml"
+    - "*.tfstate"
+    - "*.tfstate.*backup"
+    - "*.kdbx"
+    - ".htpasswd"
+    - ".bash_history"
   readable_names: [".env.example", ".env.sample", ".env.template"]
   # OMN-28191: the check for secrets inside a file looks at the time of the processor for its own thread at each step.
   # It refuses the text at the first step past this limit, or before a question that would pass it by the second

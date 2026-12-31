@@ -162,7 +162,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 46,
-    "table": 174,
+    "table": 175,
     "view": 13
   },
   "relations": [
@@ -5267,6 +5267,63 @@
     },
     {
       "accessor_nodes": [
+        "node_projection_delegation_capability_map",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_delegation_capability_map/migrations/0003_create_delegation_capability_code_jobs.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [
+        "delegation_capability_code_jobs_outcome_check",
+        "delegation_capability_code_jobs_size_band_check"
+      ],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_projection_delegation_capability_map/contract.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT TO app_dashboard",
+        "SELECT, INSERT TO tenant_projection_writer"
+      ],
+      "indexes": [
+        "idx_delegation_capability_code_jobs_tenant_model_band"
+      ],
+      "internal_tenant_column_transform": null,
+      "keys": [
+        "PRIMARY KEY (tenant_id, correlation_id)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_delegation_capability_map",
+      "name": "delegation_capability_code_jobs",
+      "owner_declaration": "node_projection_delegation_capability_map",
+      "partitioning": [],
+      "producer": "node_projection_delegation_capability_map",
+      "readers": [
+        "node_projection_delegation_capability_map",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
+        "node_projection_delegation_capability_map",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_projection_delegation_disposition",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -9700,6 +9757,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_ledger_effect",
         "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_criterion_reading_publish_effect",
@@ -9752,6 +9810,7 @@
         "node_host_retention_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
+        "node_image_labels_read_effect",
         "node_install_canary_effect",
         "node_item_owner_dispatch_effect",
         "node_lab_alarm",
@@ -9764,6 +9823,7 @@
         "node_lab_sli_schedule_compute",
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",
+        "node_lab_work_unit_effect",
         "node_landing_canary_scheduled_effect",
         "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
@@ -9782,6 +9842,7 @@
         "node_overlay_setting_set_effect",
         "node_overlay_store_load_effect",
         "node_overlay_store_read_effect",
+        "node_pr_landing_heal_effect",
         "node_pr_landing_orchestrator",
         "node_pr_landing_snapshot_effect",
         "node_pr_landing_tick_orchestrator",
@@ -13934,8 +13995,8 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 157,
-    "source_declared_tables": 174
+    "source_created_tables": 158,
+    "source_declared_tables": 175
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
@@ -13951,7 +14012,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 157 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 158 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

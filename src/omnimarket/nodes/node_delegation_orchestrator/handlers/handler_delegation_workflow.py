@@ -124,6 +124,7 @@ from omnimarket.delegation.rubric.attempt_verdict import (
     record_attempt_rubric_verdict,
     rubric_check_error_verdict,
 )
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceDecision,
     EnumDelegationAcceptanceReason,
@@ -264,6 +265,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_te
 )
 from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handler_escalation_decision import (
     HandlerEscalationDecision,
+)
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
 )
 from omnimarket.nodes.node_delegation_orchestrator.enums import (
     EnumDelegationState,
@@ -1009,6 +1013,9 @@ def _inference_error_failure_class(
 
     OMN-20612: ``typed`` is the class the effect put on the inference response;
     when present it is the answer. The message is not searched for a billing class.
+    OMN-28736: nor for a refused key. A number or a word in the provider's text can
+    stand there by chance, and a proxy can write one before the provider is reached;
+    only the status that the call step says the provider answered names one.
     """
     if typed is not None:
         return EnumDelegationFailureClass(typed.value)
@@ -1074,8 +1081,6 @@ def _inference_error_failure_class(
         return EnumDelegationFailureClass.TIMEOUT
     if "rate limit" in normalized or _HTTP_429_TOKEN_PATTERN.search(normalized):
         return EnumDelegationFailureClass.RATE_LIMITED
-    if "401" in normalized or "unauthorized" in normalized:
-        return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
     if "unavailable" in normalized or "connection" in normalized or "503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
     return EnumDelegationFailureClass.UNKNOWN
@@ -1780,20 +1785,54 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
-def _load_reask_directives() -> Mapping[str, str]:
-    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+def _load_reask_mapping(key: str) -> Mapping[str, str]:
+    """One of the contract's per-rule re-ask declarations (OMN-18925)."""
     with _CONTRACT_PATH.open(encoding="utf-8") as handle:
-        return dict(yaml.safe_load(handle)["reask_directives"])
+        return dict(yaml.safe_load(handle)[key])
 
 
-_REASK_DIRECTIVES = _load_reask_directives()
+_REASK_DIRECTIVES = _load_reask_mapping("reask_directives")
+_REASK_LIMIT_DIRECTIVES = _load_reask_mapping("reask_limit_directives")
+_REASK_COUNT_DIRECTIVES = _load_reask_mapping("reask_count_directives")
+# The count the gate measured, as each of its length refusals words it.
+_COUNT_IN_DETAIL_RE = re.compile(r"(?:response has |\()(\d+) (?:words|sentences)\b")
+# The gate's refusal of a count the prompt states ends "... allows at most N".
+_PROMPT_LIMIT_IN_DETAIL_RE = re.compile(r"allows at most (\d+)")
+
+
+def _broken_length_limits(
+    result: ModelQualityGateResult,
+) -> dict[str, tuple[int, int | None]]:
+    """The limit and count of each length rule that refused this answer (OMN-18925).
+
+    The count is the one the refusal names, else unknown. A rule's own threshold where the verdict records one, else the count the
+    refusal names. A blocking rule refuses by failing. A scored rule refused
+    the answer only where the verdict passed it and the score bar did not.
+    """
+    broken: dict[str, tuple[int, int | None]] = {}
+    for evaluation in result.rule_evaluations:
+        if (
+            evaluation.passed
+            or evaluation.rule not in _REASK_LIMIT_DIRECTIVES
+            or (evaluation.enforcement != "blocking" and not result.passed)
+        ):
+            continue
+        detail = evaluation.detail or ""
+        counted = _COUNT_IN_DETAIL_RE.search(detail)
+        count = int(counted.group(1)) if counted else None
+        if evaluation.threshold is not None:
+            broken[evaluation.rule] = (evaluation.threshold, count)
+        elif named := _PROMPT_LIMIT_IN_DETAIL_RE.search(detail):
+            broken[evaluation.rule] = (int(named.group(1)), count)
+    return broken
 
 
 def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
     """Append the text of each rule an earlier attempt of this run failed.
 
-    OMN-18925. Read from the attempt history's rule names, never from the
-    refused answer. A first ask has no history and is returned unchanged.
+    OMN-18925. Read from the attempt history's rule names and the thresholds
+    the last refused answer broke, never from that answer. A first ask has
+    neither and is returned unchanged.
     """
     failed = {
         rule
@@ -1801,6 +1840,13 @@ def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> st
         for rule in attempt.deterministic_failure_rules
     }
     texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    for rule, text in _REASK_LIMIT_DIRECTIVES.items():
+        if rule not in workflow.reask_limits:
+            continue
+        limit, count = workflow.reask_limits[rule]
+        texts.append(text.format(limit=limit))
+        if count is not None:
+            texts.append(_REASK_COUNT_DIRECTIVES[rule].format(count=count))
     return "\n\n".join([prompt, *texts])
 
 
@@ -2814,10 +2860,23 @@ def _build_v2_terminal(
     if any(not criterion.strip() for criterion in inputs.failed_acceptance_criteria):
         return (None, ("failed_acceptance_criteria_blank_entry",))
 
-    routed_identity: dict[str, object] = {
+    routed_fields: dict[str, object] = {
         "backend_ref": inputs.backend_ref,
         "pricing_manifest_version": inputs.pricing_manifest_version,
     }
+
+    # OMN-28794: pass the measured evidence through unchanged, only on a
+    # routed terminal whose Core version supports it. Older readers forbid extras.
+    terminal_type = (
+        ModelDelegationTerminalCompletedV2
+        if inputs.completed
+        else ModelDelegationTerminalFailedRoutedV2
+    )
+    if (
+        inputs.response_contract_evidence is not None
+        and "response_contract_evidence" in terminal_type.model_fields
+    ):
+        routed_fields["response_contract_evidence"] = inputs.response_contract_evidence
 
     if inputs.completed:
         if not inputs.quality_passed:
@@ -2829,7 +2888,7 @@ def _build_v2_terminal(
         return (
             ModelDelegationTerminalCompletedV2(
                 **common,
-                **routed_identity,
+                **routed_fields,
                 routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
                 terminal_outcome=EnumDelegationTerminalOutcome.COMPLETED,
                 quality_passed=True,
@@ -2857,7 +2916,7 @@ def _build_v2_terminal(
     return (
         ModelDelegationTerminalFailedRoutedV2(
             **common,
-            **routed_identity,
+            **routed_fields,
             routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
             terminal_outcome=EnumDelegationTerminalOutcome.FAILED,
             quality_passed=False,
@@ -3029,6 +3088,9 @@ class DelegationWorkflowState:
         default_factory=list
     )
     best_answered_draft: ModelAnsweredDraft | None = None
+    # OMN-18925: the limit of each length rule the last refused answer broke
+    # and that answer's count, by rule name; the next ask states both.
+    reask_limits: dict[str, tuple[int, int | None]] = field(default_factory=dict)
     # OMN-13535: cumulative metered spend across ALL attempted tiers (not just the
     # final accepted one). Each attempt recorded into ``escalation_history`` adds
     # its served tokens + measured metered cost here BEFORE the inference state is
@@ -3122,6 +3184,10 @@ class DelegationWorkflowState:
     # same-tier retries above it NEVER increments ``escalation_count`` and emits
     # no escalation event — retrying one responder is not climbing a ladder.
     customer_route_retry_count: int = 0
+    # OMN-28736: why each of the customer's chosen models last gave no answer.
+    customer_model_failures: dict[str, EnumChosenModelFailure] = field(
+        default_factory=dict
+    )
     # OMN-26566: True once a call under the caller's output cut ended
     # ``finish_reason=length`` and the run re-asked with the route's ceiling.
     output_budget_lifted: bool = False
@@ -4583,8 +4649,14 @@ class HandlerDelegationWorkflow:
             # OMN-28107: a request that failed on the tenant's own machine ends
             # with the named error; no other machine, provider or tier gets it.
             own_machine = workflow.routing_decision.route == OWN_MACHINE_ROUTE
-            error_retryable = not own_machine and _should_escalate_inference_error(
-                response.error_message
+            # OMN-25506: a refused customer key has no lawful successor (INV-068):
+            # another tier or a house key would run the customer's work on a
+            # credential that is not theirs. OMN-28736: nor is it asked again, on
+            # this model or the next one. It ends here with the typed reason.
+            error_retryable = (
+                not own_machine
+                and not key_refused
+                and _should_escalate_inference_error(response.error_message)
             )
 
             lifted_intents = self._maybe_lift_output_budget(
@@ -4601,6 +4673,8 @@ class HandlerDelegationWorkflow:
             # prepaid credits empty, a 404 model-not-found the effect could not
             # re-resolve past). Re-asking the same backend cannot change it, so
             # neither the customer-route re-issue nor a same-tier sibling runs.
+            # OMN-28736: a model not offered to this key is about that model only,
+            # so the customer's next chosen model on the same key is still asked.
             # On a customer's own route there is no house fallback (INV-068), so
             # it terminalises with the provider's message; on a house route it
             # may still escalate to the next responder (INV-063).
@@ -4621,13 +4695,24 @@ class HandlerDelegationWorkflow:
                     is not None
                 )
                 error_retryable = error_retryable and not customer_route
+            next_model_may_answer = (
+                not own_machine
+                and failure_class is EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
+            ) or (error_retryable and not typed_account_or_model_refusal)
+            if (
+                workflow.current_tier_name == TENANT_OVERLAY_TIER_NAME
+                and not _is_house_overlay_route(workflow)
+            ):
+                workflow.customer_model_failures[
+                    workflow.routing_decision.selected_model
+                ] = CUSTOMER_MODEL_LIST.why(failure_class, response.error_message)
 
             # OMN-18265: a customer-credentialed route has no lawful successor
             # tier, so its recovery is a bounded re-issue to the same responder.
             # Checked BEFORE the sibling probe so the customer's own backend is
             # never recorded as transport-failed and excluded from the very
             # re-route that is meant to reach it.
-            if error_retryable and not typed_account_or_model_refusal:
+            if next_model_may_answer:
                 customer_retry_intents = self._maybe_retry_customer_route(
                     workflow,
                     attempt_cost_usd,
@@ -4670,11 +4755,6 @@ class HandlerDelegationWorkflow:
             error_task_type = (
                 workflow.request.task_type if workflow.request is not None else None
             )
-            # OMN-25506: a refused customer key has no lawful successor (INV-068):
-            # another tier or a house key would run the customer's work on a
-            # credential that is not theirs. It ends here with the typed reason.
-            if key_refused:
-                error_retryable = False
             decision = self._decide_escalation(
                 workflow,
                 max_escalation_attempts=_require_task_class_max_escalations(
@@ -4793,8 +4873,11 @@ class HandlerDelegationWorkflow:
                 completion_tokens=workflow.inference_completion_tokens,
                 total_tokens=workflow.inference_total_tokens,
                 fallback_to_claude=False,
-                failure_reason=_naming_the_request_limit(
-                    recorded_error, failure_class, workflow.request
+                failure_reason=CUSTOMER_MODEL_LIST.name_the_models_tried(
+                    _naming_the_request_limit(
+                        recorded_error, failure_class, workflow.request
+                    ),
+                    workflow.customer_model_failures,
                 ),
                 tokens_to_compliance=workflow.accumulated_tokens,
                 compliance_attempts=workflow.compliance_attempts or 1,
@@ -5584,6 +5667,7 @@ class HandlerDelegationWorkflow:
         ).strip()
         if len(tiers_declaring_backend(rejected_backend_ref)) < 2:
             rejected_backend_ref = ""
+        workflow.reask_limits = _broken_length_limits(result)
         rejected_attempt_cost_usd = self._record_escalation_attempt(
             workflow,
             ModelDelegationEscalationAttempt(
@@ -6071,7 +6155,7 @@ class HandlerDelegationWorkflow:
         completion_tokens: int,
         provider_said_do_not_retry: bool = False,
     ) -> list[BaseModel] | None:
-        """Advance the captured customer model list, then bounded same-model retry."""
+        """Advance the captured customer model list, then ask the busy ones again."""
 
         def is_blocked(model: str) -> bool:
             if self._quota_reader is None:
@@ -6099,6 +6183,7 @@ class HandlerDelegationWorkflow:
             max_retries_for=byok_backend_max_retries,
             is_blocked=is_blocked,
             provider_said_do_not_retry=provider_said_do_not_retry,
+            failures=workflow.customer_model_failures,
         )
         if retry is None:
             return None
@@ -6197,6 +6282,16 @@ class HandlerDelegationWorkflow:
             and missed_ref in lead_backend_refs()
             and missed_ref != _pinned_backend_ref(workflow)
             and missed_ref not in workflow.transport_failed_backend_refs
+            # OMN-18925: a first miss of a length limit is asked again of the
+            # same model, now told the limit and its count, before a slower one.
+            and not (
+                workflow.reask_limits
+                and sum(
+                    attempt.model_used == workflow.inference_model_used
+                    for attempt in workflow.escalation_history
+                )
+                == 1
+            )
         ):
             workflow.transport_failed_backend_refs = (
                 *workflow.transport_failed_backend_refs,
@@ -7135,6 +7230,18 @@ class HandlerDelegationWorkflow:
                     detail=away,
                 ),
             )
+        # OMN-28736: when no model answered, the failed terminal says it in its reason.
+        if (
+            inputs.completed
+            and workflow is not None
+            and workflow.routing_decision is not None
+        ):
+            without_answer = CUSTOMER_MODEL_LIST.without_answer(
+                workflow.customer_model_failures,
+                answered_by=workflow.routing_decision.selected_model,
+            )
+            if without_answer is not None:
+                rule_evaluations = (*rule_evaluations, without_answer)
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
@@ -7473,7 +7580,14 @@ class HandlerDelegationWorkflow:
             route=workflow.inference_route,
             provider=workflow.inference_provider,
             credential_source=workflow.inference_credential_source,
-            response_contract_evidence=workflow.response_contract_evidence,
+            # When extraction yielded nothing, a failed run can return an
+            # earlier draft. The bank stores no contract evidence for that
+            # draft. Neither terminal may pair it with the latest response.
+            response_contract_evidence=(
+                None
+                if content and not workflow.inference_content
+                else workflow.response_contract_evidence
+            ),
             output_refusal=workflow.output_refusal,
             preamble_chars=workflow.preamble_chars,
             provenance=workflow.request.provenance,

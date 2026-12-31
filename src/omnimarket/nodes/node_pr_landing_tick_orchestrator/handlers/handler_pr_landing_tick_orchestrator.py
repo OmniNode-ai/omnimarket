@@ -24,6 +24,9 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
+    EnumPrLandingGithubMode,
+)
 from omnimarket.handlers.emission_sink import ChainEmitter, ProtocolEmissionSink
 from omnimarket.models.landing_decision import (
     EnumLandingActionKind,
@@ -45,6 +48,7 @@ from omnimarket.models.pr_landing_rerun_request.model_rerun_decide_input import 
     ModelRerunDecideInput,
     ModelRerunGrant,
 )
+from omnimarket.models.scm import ModelScmTopics
 from omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_request import (
     HandlerPrLandingRerunRequest,
 )
@@ -98,10 +102,11 @@ def contract_topics() -> tuple[str, str]:
 
 
 def rerun_topics() -> tuple[str, str]:
-    """The rerun request's completed and failed topics, as the contract's rerun_request section declares them (OMN-23830)."""
-    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
-    section = contract["rerun_request"]
-    return section["completed_topic"], section["failed_topic"]
+    """The completed and failed topics the tick publishes on."""
+    topics = HandlerPrLandingTickOrchestrator.load_rerun_request_topics()
+    if topics.failure is None:
+        raise ValueError("rerun_request requires a failed_topic")
+    return topics.success, topics.failure
 
 
 class _WriteRaisedError(Exception):
@@ -161,6 +166,41 @@ class HandlerPrLandingTickOrchestrator:
         self._running_read = TickRunningRead(
             appender=ledger_appender or InMemoryTickLedgerAppender()
         )
+
+    @staticmethod
+    def load_rerun_request_topics() -> ModelScmTopics:
+        """The request and both answers share the tick contract's rerun_request section."""
+        contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+        section = contract["rerun_request"]
+        return ModelScmTopics(
+            command=section["command_topic"],
+            success=section["completed_topic"],
+            failure=section["failed_topic"],
+        )
+
+    @staticmethod
+    def rerun_request_refusal(repository: str, command_topic: str) -> str | None:
+        """Why the configured tick cannot act, before the caller publishes or waits."""
+        # The snapshot source also imports this handler to run the tick.
+        from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_sources import (
+            load_tick_overlay,
+        )
+
+        try:
+            tick = load_tick_overlay()
+        except (OSError, ValueError):
+            return "the landing tick configuration is unreadable"
+        if not tick.act_enabled:
+            return "the landing tick only observes"
+        if tick.github_mode is not EnumPrLandingGithubMode.ENFORCE:
+            return "the landing tick runs in dry_run mode"
+        if tick.cutover_repository != repository:
+            return f"the landing tick does not act on repository {repository}"
+        if tick.rerun_requests is None:
+            return "the landing tick has no rerun_requests reader"
+        if tick.rerun_requests.request_topic not in (None, command_topic):
+            return "the landing tick reads a different rerun request topic"
+        return None
 
     def _performed_in(
         self, request: ModelTickRequest, decision: ModelLandingDecision
