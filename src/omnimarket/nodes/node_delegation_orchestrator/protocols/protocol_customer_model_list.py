@@ -15,6 +15,9 @@ from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
+from omnimarket.models.model_cloud_quality_rule_evaluation import (
+    ModelCloudQualityRuleEvaluation,
+)
 
 
 @runtime_checkable
@@ -40,6 +43,14 @@ class ProtocolCustomerModelList(Protocol):
         self, reason: str, failures: Mapping[str, EnumChosenModelFailure]
     ) -> str: ...
 
+    def name_every_model_asked(
+        self, reason: str, failures: Mapping[str, EnumChosenModelFailure]
+    ) -> str: ...
+
     def without_answer(
         self, failures: Mapping[str, EnumChosenModelFailure], *, answered_by: str
     ) -> ModelQualityRuleEvaluation | None: ...
+
+    def in_plain_words(
+        self, record: ModelCloudQualityRuleEvaluation, answered_by: str | None
+    ) -> tuple[str, ...]: ...
