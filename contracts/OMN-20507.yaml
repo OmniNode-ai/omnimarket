@@ -6,6 +6,7 @@ title: "acceptance judge rubric names its per-class routing labels so the task-c
 summary: >-
   Evidence for the rename already on dev (#3358): the judge rubric, its class model and
   the classify handler use routing_labels. This contract binds AC1 and AC2. AC3, a check run from the consuming repository, stays open and is not listed here.
+  The must-fail control for both runs with the merged rename reverted.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
