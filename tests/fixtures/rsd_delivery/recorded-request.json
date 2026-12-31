@@ -12,6 +12,7 @@
       "run"
     ],
     "independent_reader": "Codex",
+    "head_writers": ["Claude"],
     "events": [
       {
         "subject": "OmniNode-ai/omnimarket#9723/OMN-28768",

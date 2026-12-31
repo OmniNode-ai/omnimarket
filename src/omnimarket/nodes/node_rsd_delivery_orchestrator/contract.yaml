@@ -34,7 +34,10 @@ descriptor:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+metadata:
+  transport_type: local
 runtime_dispatch:
+  external_trigger: Direct Python invocation of the orchestrator with one request; nothing on the bus starts it.
   on_demand:
     command: uv run onex node node_rsd_delivery_orchestrator --input <request.json>
     owner: OmniNode Platform Team
@@ -106,7 +109,13 @@ repair_policy:
   limit_field: repair_limit
   limit_source: the caller reads the settings store
   limit_unit: repairs
+  history_field: repair_history
+  unknown_history_reason: history_unknown
   at_limit:
     owner: repair_owner
     command: diagnose_cause
     description: Diagnose the repeated failure before another repair attempt.
+  at_unknown_history:
+    owner: repair_owner
+    command: diagnose_cause
+    description: The repair history is unknown. Diagnose the cause before another repair attempt.

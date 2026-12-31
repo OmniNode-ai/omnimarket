@@ -20,6 +20,7 @@ from omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_request import (
     ModelHandoff,
     ModelMerged,
     ModelReadingAccepted,
+    ModelReadingRefused,
     ModelRed,
     ModelReplacement,
     ModelRsdDeliveryReducerRequest,
@@ -65,13 +66,15 @@ def reduce_delivery(
     state = machine.initial_state
     head = request.head_sha
     heads = {head}
-    head_author: str | None = None
+    head_author = request.head_writers[0]
     reading = READING_MISSING
     merge: str | None = None
     worker: str | None = None
     adoption: ModelAdoption | None = None
     job: str | None = None
     failure: str | None = None
+    red: str | None = None
+    refusal: str | None = None
     repairs = 0
     path: list[ModelStep] = []
     for event in events:
@@ -92,25 +95,31 @@ def reduce_delivery(
         if isinstance(event, ModelReadingAccepted):
             check_reading(event, request, reader, head, head_author)
             reading = READING_ACCEPTED
+            refusal = None
+            failure = red
         elif isinstance(event, ModelReplacement):
             if event.new_head in heads:
                 raise ValueError("replacement needs a fresh revision")
             if failure is not None:
                 repairs += 1
-            failure = None
+            failure = red = refusal = None
             head = event.new_head
             heads.add(head)
             head_author = event.actor
             reading = READING_MISSING
         elif isinstance(event, ModelRed):
-            failure = event.failed_check
-        elif trigger in ("check_pending", "check_green", "check_green_unread"):
-            failure = None
-        elif trigger == "reading_refused":
+            failure = red = event.failed_check
+        elif event.kind in ("check_pending", "check_green"):
+            red = None
+            failure = refusal
+        elif isinstance(event, ModelReadingRefused):
+            check_named_reader(event.reader, reader)
             reading = READING_REFUSED
-            failure = event.reason
+            failure = refusal = event.reason
         elif trigger == "reading_missing":
-            reading = READING_MISSING
+            # An absent reading takes no refused reading's place.
+            if refusal is None:
+                reading = READING_MISSING
         elif isinstance(event, ModelMerged):
             if merge is not None and event.merge_sha != merge:
                 raise ValueError(
@@ -158,7 +167,7 @@ def reduce_delivery(
         merge_sha=merge,
         worker=worker,
         job_id=job,
-        repairs=repairs,
+        repairs=None if request.repair_history == "unknown" else repairs,
         failed_check=failure,
         state=state,
         terminal=state in machine.terminal_states,
@@ -198,6 +207,15 @@ def order_observations(
     return tuple(kept)
 
 
+def check_named_reader(name: str, reader: str) -> None:
+    """Refuse a verdict, accepting or refusing, from anyone but the named reader."""
+    if name.casefold() != reader:
+        raise ValueError(
+            f"the reading names a reader other than the independent reader: {name}"
+        )
+    return
+
+
 def check_reading(
     event: ModelReadingAccepted,
     request: ModelRsdDeliveryReducerRequest,
@@ -206,8 +224,7 @@ def check_reading(
     head_author: str | None,
 ) -> None:
     """Refuse a reading that is not the independent reader's proof of this head."""
-    if event.reader.casefold() != reader:
-        raise ValueError("the reading names a reader other than the independent reader")
+    check_named_reader(event.reader, reader)
     if head_author is not None and event.reader.casefold() == head_author.casefold():
         raise ValueError("the independent reader cannot accept a head it authored")
     if event.accepted_head != head or event.proof_head != head:
@@ -232,6 +249,7 @@ def check_handoff(
         : len(request.command_prefix)
     ] == request.command_prefix or len(event.command) <= len(request.command_prefix):
         raise ValueError("job did not exercise the required command")
+    # The ordered rule: no failed control is inconclusive; then the verdict.
     passed = event.verdict == "READY" and event.control_failed
     if (event.kind == "handoff_verified") != passed:
         raise ValueError("handoff outcome disagrees with evidence")
@@ -239,7 +257,7 @@ def check_handoff(
         raise ValueError(
             "a handoff whose control did not fail is inconclusive, never handoff_failed"
         )
-    if event.kind == "handoff_inconclusive" and event.verdict != "READY":
+    if event.kind == "handoff_inconclusive" and event.control_failed:
         raise ValueError("handoff outcome disagrees with evidence")
     return
 

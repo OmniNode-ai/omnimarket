@@ -42,6 +42,8 @@ A, B, C = "a" * 40, "b" * 40, "c" * 40
 CORRELATION = "09826cd3-3353-4b9a-a816-ab1b8ae47047"
 JOB = ["uv", "run", "pytest"]
 D, E = "d" * 40, "e" * 40
+# The writer of the head every synthetic chain starts with.
+WRITERS: dict[str, Any] = {"head_writers": ["writer"]}
 
 
 def fold(rows: list[dict[str, Any]], **overrides: Any) -> ModelRsdDeliveryReducerResult:
@@ -77,6 +79,7 @@ def fold(rows: list[dict[str, Any]], **overrides: Any) -> ModelRsdDeliveryReduce
         "correlation_id": CORRELATION,
         "independent_reader": "reader",
         "events": events,
+        **WRITERS,
     }
     data.update(overrides)
     return HandlerRsdDeliveryReducer().handle(
@@ -191,7 +194,7 @@ EDGE_TABLE: dict[tuple[str, str], tuple[list[dict[str, Any]], str]] = {
     ("awaiting_reader", "check_pending"): ([GREEN, PENDING], "awaiting_checks"),
     ("awaiting_reader", "check_green_unread"): ([GREEN, GREEN], "awaiting_reader"),
     ("awaiting_reader", "check_green_refused"): (
-        [GREEN, READING_REFUSED, GREEN],
+        [READING_REFUSED, READING_MISSING, GREEN],
         "repair_needed",
     ),
     ("awaiting_reader", "head_replaced"): ([GREEN, NEW_B], "awaiting_checks"),
@@ -227,15 +230,13 @@ EDGE_TABLE: dict[tuple[str, str], tuple[list[dict[str, Any]], str]] = {
 
 # Declared edges the reading invariant of their state keeps from firing:
 # awaiting_merge only ever holds an accepted reading (its check_green entries
-# need one), and awaiting_reader only a missing one (its entries are
-# reading_missing and an unread green), so an unread or refused green cannot
-# fire there and a green in awaiting_reader is never the merging one. Their
-# targets are judged by the written-table comparison below.
+# need one), and awaiting_reader never an accepted one, so an unread or refused
+# green cannot fire in awaiting_merge and a green in awaiting_reader is never the
+# merging one. Their targets are judged by the written-table comparison below.
 GUARDED_EDGES = {
     ("awaiting_merge", "check_green_unread"),
     ("awaiting_merge", "check_green_refused"),
     ("awaiting_reader", "check_green"),
-    ("awaiting_reader", "check_green_refused"),
 }
 
 
@@ -346,6 +347,7 @@ def test_check_reading_refuses_a_reader_who_authored_the_head() -> None:
                 "contract_source": "fixture://contract",
                 "repair_limit": 3,
                 "independent_reader": "reader",
+                **WRITERS,
             }
         )
     )
@@ -554,6 +556,7 @@ def test_required_request_fields_have_no_default() -> None:
                 "correlation_id": CORRELATION,
                 "independent_reader": "reader",
                 "events": [],
+                **WRITERS,
             }
         )
     )
@@ -887,6 +890,10 @@ def test_orchestrator_refuses(change: Any, message: str) -> None:
         (lambda p: p["repair_policy"].pop("at_limit"), "at_limit"),
         (
             lambda p: p["repair_policy"]["at_limit"].update(owner="nobody"),
+            "repair policy",
+        ),
+        (
+            lambda p: p["repair_policy"]["at_unknown_history"].update(owner="nobody"),
             "repair policy",
         ),
     ],

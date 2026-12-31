@@ -12,6 +12,7 @@
       "run"
     ],
     "independent_reader": "reader",
+    "head_writers": ["writer"],
     "events": [
       {
         "subject": "example/factory#1/EX-1",
