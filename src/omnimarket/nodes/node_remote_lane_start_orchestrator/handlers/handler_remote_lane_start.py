@@ -102,6 +102,7 @@ class LeasedPlacement:
         echo: Callable[[str], None] = print,
         lane: str = "",
         launcher: str = "",
+        queued: bool = False,
     ) -> None:
         self._inner = inner
         self._places = places
@@ -111,6 +112,7 @@ class LeasedPlacement:
         self._echo = echo
         self._lane = lane
         self._launcher = launcher
+        self._queued = queued
         self._host = ""
         self._holder = uuid.uuid4().hex
 
@@ -136,11 +138,19 @@ class LeasedPlacement:
         self, request: ModelRemoteLanePlacementRequest
     ) -> ModelRemoteLanePlacementResult:
         if self._lane and self._launcher:
+            # A fill reserves its key before starting the leader. Claim its waiting
+            # entry atomically, keeping it for a retry until TAKE or expiry. A
+            # standalone start only checks for a different launcher's reservation.
             answer = self._judged(
                 ModelLanePlaceRequest(
-                    operation=EnumLanePlaceOperation.WAITING,
+                    operation=(
+                        EnumLanePlaceOperation.WAIT
+                        if self._queued
+                        else EnumLanePlaceOperation.WAITING
+                    ),
                     lane=self._lane,
                     launcher=self._launcher,
+                    lease_seconds=self._lease_seconds if self._queued else 0,
                 )
             )
             if answer.unreadable:
@@ -357,6 +367,7 @@ def build_real(
                 echo=echo,
                 lane=request.lane,
                 launcher=socket.gethostname(),
+                queued=request.key is not None,
             )
         return orchestrator
 

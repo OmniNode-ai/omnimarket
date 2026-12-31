@@ -21,10 +21,31 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.adapter_host_pool import (
+    InMemoryLaneHostPool,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remote_lane_start import (
+    build_real,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start import (
+    EnumRemoteLaneStartOutcome,
+    ModelRemoteLaneStartResult,
+)
 from omnimarket.nodes.node_remote_lane_start_orchestrator.tests.lane_start_fixtures import (
     PRINCIPAL,
     cells,
+    request,
+    settings,
     snapshot,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.tests.test_remote_lane_start_observe_real_wiring import (
+    SpyHostCommands,
 )
 
 pytestmark = [
@@ -120,7 +141,15 @@ def test_fill_contract_facts(tmp_path: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env={**os.environ, "ONEX_LAB_RUN_HOSTS": str(table)},
+        # The leader resolves overlay roots from the registry and home as well
+        # as explicit roots. This fixture declares only its own local host table.
+        env={
+            "HOME": str(tmp_path),
+            "ONEX_LAB_RUN_HOSTS": str(table),
+            "PATH": os.defpath,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[4]),
+            "TMPDIR": str(tmp_path),
+        },
     )
     out, err = leader.communicate(timeout=120)
     assert leader.returncode == 0, out + err
@@ -155,3 +184,60 @@ def test_fill_contract_facts(tmp_path: Path) -> None:
     assert " lane=floor-alpha-a1 host=" in next(
         line for line in out.splitlines() if line.startswith("CLAIM ")
     )  # the script's own CLAIM line
+
+
+def test_placement_picks_free_place_for_waiting_fill_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fill that cannot place its reserved line keeps it for its own retry."""
+    writer = tmp_path / "writer.py"
+    writer.write_text(WRITER, encoding="utf-8")
+    ledger = tmp_path / "ledger.md"
+    ledger.write_text("# fixture ledger\n", encoding="utf-8")
+    store = InMemoryFloorStateStore()
+    spy = SpyHostCommands()
+    output: list[str] = []
+
+    line = request(ledger_path=str(ledger))
+    direct = line.model_copy(update={"key": None})
+
+    def start(
+        launcher: str, slots: int, *, queued: bool = True
+    ) -> ModelRemoteLaneStartResult:
+        monkeypatch.setattr(socket, "gethostname", lambda: launcher)
+        handler = build_real(
+            settings(
+                ledger_append_argv=[sys.executable, str(writer)],
+                ledger_write_via="local",
+                receipt_dir=str(tmp_path / "receipts"),
+            ),
+            InMemoryLaneHostPool(snapshot(name="worker", slots=slots)),
+            places=HandlerLanePlace(),
+            places_store=store,
+            stop_requested=lambda: False,
+            sleep=lambda _s: None,
+            echo=output.append,
+            host_availability=lambda: {},
+            host_runner=spy,
+        )
+        return handler.handle(line if queued else direct)
+
+    # A one-off request can see a waiting fill but cannot reserve the lane.
+    standalone = start("second", 0, queued=False)
+    assert standalone.outcome is EnumRemoteLaneStartOutcome.NO_HOST
+    full = start("first", 0)
+    assert full.outcome is EnumRemoteLaneStartOutcome.NO_HOST
+    peer = start("second", 1)
+    assert peer.outcome is EnumRemoteLaneStartOutcome.NO_HOST
+    direct_peer = start("second", 1, queued=False)
+    assert direct_peer.outcome is EnumRemoteLaneStartOutcome.NO_HOST
+    assert "lane-waiting: queued by first" in "\n".join(output)
+    assert not spy.argvs
+    assert " | CLAIM | " not in ledger.read_text(encoding="utf-8")
+
+    owner = start("first", 1)
+    assert owner.host == "worker"
+    assert spy.argvs
+    assert " | CLAIM | " in ledger.read_text(encoding="utf-8")
+    waiting = store.load(f"lane-waiting:{line.lane}")
+    assert json.loads(waiting.payload or "null") == {}

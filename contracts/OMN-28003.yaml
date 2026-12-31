@@ -333,13 +333,16 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_held_holder_and_cut_pass_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28003-ac19-places"
-    description: "Placement uses the smaller of the advertised places and the room left under the cap. A full host receives no start. Two starts given one reading of one free place end with one engine. A lane that waits on one launching host is seen by a start from another. A test run's unit has its own name part and is not counted as a lane."
+    description: "Placement uses the smaller of the advertised places and the room left under the cap. A full host receives no start. Two starts given one reading of one free place end with one engine. A keyed fill keeps its waiting entry across a full pool. Another launcher sees it before any claim or host call. The owner clears it on taking a place. A test run's unit has its own name part and is not counted as a lane."
     source: "manual"
     binds_ac: ["AC19"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_placement_omn28003.py tests/nodes/node_remote_lane_compute/test_placement_places_omn28003.py -q --no-cov -p no:randomly -k placement_picks_free_place"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_fill_contract.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28003-ac20-reading"
     description: "A finished reading by another lane ends a queued reading of the same change and head, named in full or short, before either planner leases it. A reading that ended without a verdict, a writer's own refusal and a new head still run, and a reader whose lane ended without reading is sent again."
