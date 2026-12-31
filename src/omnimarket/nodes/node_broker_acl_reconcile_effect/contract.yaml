@@ -39,6 +39,8 @@ broker_acl_reconcile:
     ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL: "User:unassigned-branch-deploy-caller"
     # The agent machine's login that runs node_hermes_turn_capture_effect (OMN-28251); not assigned yet.
     ONEX_ACL_HERMES_CAPTURE_PRINCIPAL: "User:unassigned-hermes-capture"
+    # The broker login of onex-api, which runs node_computer_providers_publish_effect (OMN-28737); not assigned yet.
+    ONEX_ACL_ONEX_API_PRINCIPAL: "User:unassigned-onex-api"
   # Reconcile may remove a live row no declaration holds only when its resource type is listed
   # here and its name starts with one of these prefixes; every other undeclared row is reported
   # and left alone.
