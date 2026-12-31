@@ -661,6 +661,44 @@ def test_a_reader_is_known_without_the_v_ending(
 
 
 @pytest.mark.parametrize(
+    "lane",
+    [
+        "q-goal-read-0900",
+        "q-goal-read2-0900",
+        "q-rsd-goalread-0900",
+        "q-rsd-goalread2-0900",
+        "q-rsd-goalread-0900r3",
+        "q-rsd-goalread-0900-r2",
+        "q-rqm2-1405",
+    ],
+)
+def test_a_reading_lane_named_read_is_no_writer(tmp_path: Path, lane: str) -> None:
+    """Its claim names the draft and carries delivers= and no work kind, as a writer's does."""
+    case = _Case(tmp_path)
+    case.rows = [case.claim(lane), case.ending(lane)]
+    assert case.plan() == []
+    refused = "outcome=done | verdict=refused | rsd-check=NO-CHANGE"
+    case.rows = [
+        case.claim(),
+        case.ending(hours=3),
+        case.claim(lane, hours=2),
+        _reading(case, lane, refused),
+    ]
+    assert case.plan() == []
+
+
+@pytest.mark.parametrize("lane", ["q-goal-read-0900", "q-rsd-stateread-1215"])
+def test_a_writer_whose_subject_ends_in_read_still_asks(
+    tmp_path: Path, lane: str
+) -> None:
+    """A claim that names no draft opened its own: the name alone does not make it a reading lane."""
+    case = _Case(tmp_path)
+    opened = case.row("CLAIM", lane, "ticket=OMN-1 | delivers=AC1 | run=r-1", "", 3)
+    case.rows = [opened, case.ending(lane)]
+    assert case.plan() == [case.name()]
+
+
+@pytest.mark.parametrize(
     "cells",
     [
         "outcome=done | rsd-check=NO-CHANGE",

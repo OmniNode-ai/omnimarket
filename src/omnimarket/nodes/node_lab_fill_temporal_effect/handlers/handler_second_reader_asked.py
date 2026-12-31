@@ -109,10 +109,16 @@ def _bound(rows: list[_Row], covers_from: datetime) -> dict[int, _Row]:
 def _reader(
     lane: str, claim: _Row | None, endings: ModelSecondReaderReadyEndings
 ) -> bool:
-    """A lane its CLAIM declares a reader, or one named as a reader."""
+    """A reader by its CLAIM's work kind, by its name, or by a name shape that counts only when its CLAIM names a pull request."""
     if claim is not None and claim.cells.get("work-kind") in endings.reader_work_kinds:
         return True
-    return any(re.search(shape, lane) for shape in endings.reader_lane_patterns)
+    if any(re.search(shape, lane) for shape in endings.reader_lane_patterns):
+        return True
+    if claim is not None and claim.cells.get("pr", "") not in ("", "-"):
+        return any(
+            re.search(shape, lane) for shape in endings.claim_named_reader_lane_patterns
+        )
+    return False
 
 
 def _verdict(

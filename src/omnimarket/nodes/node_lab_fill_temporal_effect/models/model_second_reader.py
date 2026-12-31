@@ -62,6 +62,8 @@ class ModelSecondReaderReadyEndings(BaseModel):
     #: A lane whose name matches one of these, or whose CLAIM carries one of the reader work kinds, is a reader. Its
     #: ending never asks, and its verdict answers the head it names.
     reader_lane_patterns: tuple[str, ...]
+    #: Name shapes that mark a reader only when the lane's CLAIM names a pull request in a pr= cell.
+    claim_named_reader_lane_patterns: tuple[str, ...]
     reader_work_kinds: tuple[str, ...]
     #: A reader's ending with no ready and no not-ready value is a verdict only with one of these outcomes.
     verdict_outcomes: tuple[str, ...]

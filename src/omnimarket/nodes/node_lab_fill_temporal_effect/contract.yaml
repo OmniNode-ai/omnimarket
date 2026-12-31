@@ -293,6 +293,8 @@ lane_queue:
       claim_cell_without_work_kind: delivers
       # A stored reading line ends in -v; q-rd... and ...reader-HHMM are the names reading jobs are written under.
       reader_lane_patterns: ['-v$', '^q-rd[0-9]', 'reader[0-9a-z]?-[0-9][0-9][0-9][0-9][a-z]?$']
+      # The pr= cell is required: a writer whose subject ends in "read" has the same name shape, and only a reading lane's CLAIM names the pull request.
+      claim_named_reader_lane_patterns: ['read[0-9]?-[0-9][0-9][0-9][0-9](-?r[0-9]+)?$', '^q-rqm[0-9]*-[0-9][0-9][0-9][0-9]']
       reader_work_kinds: [review]
       verdict_outcomes: [done, completed, refused]
       cannot_check: CANNOT-CHECK
