@@ -92,6 +92,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers import (
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_tabs import KeyScreen
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     end_own_computer,
     hold_own_computer,
@@ -585,6 +586,33 @@ async def test_onex_connect_tui_matches_cli_a_silent_server_is_named_in_the_cli_
         assert "mine does not answer" in _status()
         await _details_say(pilot, app, _status())
         assert cloud.offered() == []
+
+
+async def test_onex_connect_tui_matches_cli_the_page_rests_under_another_window(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each look takes time from the keys that are typed in the window above the page."""
+    looks: list[float] = []
+    look = handler_setup_own_computer_cli._look
+
+    def counted(before: Any) -> Any:
+        looks.append(time.monotonic())
+        return look(before)
+
+    monkeypatch.setattr(handler_setup_own_computer_cli, "_look", counted)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        app = _app()
+        async with app.run_test(size=WIDE, notifications=True) as pilot:
+            await _go_to(app, pilot, "anthropic")
+            await pilot.press("enter")
+            assert await sup.until(pilot, lambda: isinstance(app.screen, KeyScreen), 20)
+            await pilot.pause(1.5)  # a look that had begun may end
+            before = len(looks)
+            await pilot.pause(3.5)
+            assert len(looks) == before
+            await pilot.press("escape")
+            assert await sup.until(pilot, lambda: len(looks) > before, 20)
 
 
 async def test_onex_connect_tui_matches_cli_leaving_the_app_ends_it(

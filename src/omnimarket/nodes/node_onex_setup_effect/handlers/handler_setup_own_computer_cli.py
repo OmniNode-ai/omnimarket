@@ -379,12 +379,14 @@ class HandlerSetupOwnComputer:
             elif seen != before:
                 show()
 
-        def again() -> None:
-            if not self._looking:
+        def again(opened: bool = False) -> None:
+            # Not under a window: each look takes time from the typing there. ``is_current`` is
+            # also true for the page that shows through behind a window.
+            if (opened or page.is_active) and not self._looking:
                 page.run_worker(look(), group="own-computer")
 
         self._look_again = again
-        again()
+        again(opened=True)
         page.set_interval(
             packaged_contract_value(
                 "omnimarket.nodes.node_onex_setup_effect",
