@@ -255,8 +255,17 @@ def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def operating_limits_store(monkeypatch: pytest.MonkeyPatch) -> LimitsStore:
-    """No test reads the real settings store's operating limits (OMN-28340); a test edits ``records`` to change them."""
+def operating_limits_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> LimitsStore:
+    """No test reads the real settings store's operating limits (OMN-28340); a test edits ``records`` to change them.
+
+    The run count of those reads stays in the test's own folder too.
+    """
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_overlay_store_read_effect.HandlerLimitsRecord.count_path",
+        staticmethod(lambda: tmp_path / "limit-runs" / "runs.sqlite"),
+    )
     store = LimitsStore()
     monkeypatch.setattr(
         "omnimarket.handlers.operating_limits._process_store", lambda **_: store

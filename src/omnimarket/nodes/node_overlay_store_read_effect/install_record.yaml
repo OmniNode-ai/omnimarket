@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The settings record an install ships. It is read only by a process that names no
+# settings store; a declared store is never filled from it.
+#
+# runs: how many recorded runs stand beside the value, or "not measured". A run count
+# is evidence about the wait, not proof that the value is the best one. Every later
+# read of a record is counted on the machine that reads it.
+records:
+  scm_command_limits:
+    read_s: {value: 60.0, runs: not measured}
+    write_s: {value: 60.0, runs: not measured}
+    duplicate_check_s: {value: 60.0, runs: not measured}
+    git_credential_s: {value: 60.0, runs: not measured}
+    git_s: {value: 30, runs: not measured}
+    ls_remote_s: {value: 120, runs: not measured}
+  ticket_command_limits:
+    create_s: {value: 60.0, runs: not measured}
+    read_s: {value: 60.0, runs: not measured}
+    read_batch_s: {value: 120.0, runs: not measured}
+    read_first_text_s: {value: 120.0, runs: not measured}
+    comment_s: {value: 60.0, runs: not measured}
+    transition_s: {value: 570.0, runs: not measured}
+    append_criteria_s: {value: 60.0, runs: not measured}
+    replace_criterion_s: {value: 60.0, runs: not measured}
+    remove_criterion_s: {value: 60.0, runs: not measured}
+    search_s: {value: 60.0, runs: not measured}
+    list_comments_s: {value: 120.0, runs: not measured}
+  mcp_adapter_command_limits:
+    timeout_s: {value: 30.0, runs: not measured}
+  ci_checkout_command_limits:
+    timeout_s: {value: 60.0, runs: not measured}
+  work_ledger_command_limits:
+    append_s: {value: 60.0, runs: not measured}
+    runtime_append_s: {value: 60.0, runs: not measured}
+    replay_s: {value: 60.0, runs: not measured}
+    handoff_wait_s: {value: 30.0, runs: not measured}
+    handoff_settle_s: {value: 5.0, runs: not measured}
+  pr_state_command_limits:
+    request_s: {value: 10.0, runs: not measured}
+    wait_s: {value: 600.0, runs: not measured}
+  lab_work_command_limits:
+    # recorded lab unit runs, longest 2710.7 s
+    timeout_s: {value: 1800, runs: 1891}
+    wait_slack_s: {value: 300, runs: not measured}
+    window_s: {value: 22.0, runs: not measured}
+  test_loop_command_limits:
+    timeout_s: {value: 300, runs: not measured}
+    wait_slack_s: {value: 900, runs: not measured}
+    ready_s: {value: 120.0, runs: not measured}
+    shutdown_s: {value: 60.0, runs: not measured}
+    # delegated test runs, p99 304.2 s
+    delegate_s: {value: 900, runs: 713}
+  clone_refresh_command_limits:
+    timeout_s: {value: 600.0, runs: not measured}
+  login_command_limits:
+    timeout_s: {value: 300.0, runs: not measured}
+  tenant_command_limits:
+    timeout_s: {value: 30, runs: not measured}
+  setup_command_limits:
+    timeout_s: {value: 7200, runs: not measured}
+  stack_command_limits:
+    docker_wait_s: {value: 600, runs: not measured}
+    engine_s: {value: 30, runs: not measured}
+  delegation_hook_limits:
+    # delegation runs of every class, p99 246.4 s
+    timeout_s: {value: 240.0, runs: 23034}
+    grace_s: {value: 30.0, runs: not measured}
+  trace_command_limits:
+    timeout_s: {value: 10.0, runs: not measured}
+  code_edit_command_limits:
+    # delegated code generation runs, p99 304.2 s
+    delegate_s: {value: 900, runs: 2224}
+    git_s: {value: 60, runs: not measured}
+    check_s: {value: 300, runs: not measured}
+  concord_command_limits:
+    timeout_s: {value: 60.0, runs: not measured}
+  agent_wake_command_limits:
+    timeout_s: {value: 600.0, runs: not measured}
+  lane_dispatch_command_limits:
+    minimum_s: {value: 600, runs: not measured}
+    calls_per_item: {value: 3, runs: not measured}
+    overhead_s: {value: 60, runs: not measured}
+  silent_alarm_command_limits:
+    timeout_s: {value: 900, runs: not measured}
+  hourly_tick_command_limits:
+    timeout_s: {value: 60, runs: not measured}
+  patch_dispatch_command_limits:
+    timeout_s: {value: 600, runs: not measured}
+  registry_units_command_limits:
+    timeout_s: {value: 600, runs: not measured}
+  architecture_discovery_command_limits:
+    timeout_s: {value: 5490, runs: not measured}
+  integration_test_command_limits:
+    timeout_s: {value: 120, runs: not measured}

@@ -12,12 +12,17 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from omnimarket.handlers import operating_limits
 from omnimarket.handlers.mcp_adapter import mcp_adapter_cli
 from omnimarket.handlers.scm import scm_cli, scm_duplicate_guard, scm_git_credential
 from omnimarket.handlers.ticket import ticket_cli
+from omnimarket.models.model_operating_limits import (
+    ModelCommandTimeout,
+    ModelDelegationHookLimits,
+)
 from omnimarket.nodes.node_ci_checkout_effect.handlers import (
     adapter_ci_checkout_cli as checkout,
 )
@@ -29,6 +34,7 @@ from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_s
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import HandlerLimitsRecord
 from tests.helpers.operating_limits import LimitsStore
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build, contract
 
@@ -1260,3 +1266,115 @@ def test_integration_runner_command_limits_from_store(
     ):
         HandlerIntegrationTestRunner().handle(request)
     run.assert_called_once()
+
+
+# An install ships its own settings record. It is read only by a process that names no settings store.
+
+
+def _no_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: None)
+
+
+def _record_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    monkeypatch.setattr(HandlerLimitsRecord, "record_path", staticmethod(lambda: path))
+
+
+def _ship(monkeypatch: pytest.MonkeyPatch, path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    _record_at(monkeypatch, path)
+
+
+def test_install_record_command_limits_from_store_covers_every_field() -> None:
+    """Every command record ships every field, each with a run count or the words not measured."""
+    specs = {spec.overlay_id: spec for spec in load_settable_settings(contract())}
+    shipped = yaml.safe_load(
+        HandlerLimitsRecord.record_path().read_text(encoding="utf-8")
+    )["records"]
+    assert set(shipped) == set(RECORDS)
+    for record, fields in shipped.items():
+        model = _document_model(specs[record])
+        assert set(fields) == set(model.model_fields), record
+        model.model_validate({key: entry["value"] for key, entry in fields.items()})
+        for key, entry in fields.items():
+            runs = entry["runs"]
+            assert runs == "not measured" or (type(runs) is int and runs > 0), key
+
+
+def test_install_record_command_limits_from_store_serves_an_install_with_no_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The value comes from the shipped file: a changed file changes the answer."""
+    _no_store(monkeypatch)
+    for value in (71.0, 72.0):
+        _ship(
+            monkeypatch,
+            tmp_path / "record.yaml",
+            "records:\n  login_command_limits:\n"
+            f"    timeout_s: {{value: {value}, runs: not measured}}\n",
+        )
+        read = operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+        assert read.timeout_s == value
+
+
+@pytest.mark.parametrize("text", [None, "records: [", "records: 3\n", ""])
+def test_install_record_command_limits_from_store_removed_names_the_restore(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None
+) -> None:
+    _no_store(monkeypatch)
+    path = tmp_path / "record.yaml"
+    if text is None:
+        _record_at(monkeypatch, path)
+    else:
+        _ship(monkeypatch, path, text)
+    with pytest.raises(operating_limits.LimitsUnreadError) as caught:
+        operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+    said = str(caught.value)
+    assert "record=login_command_limits keys=timeout_s" in said
+    assert str(path) in said
+    assert "uv tool install --reinstall" in said
+
+
+def test_install_record_command_limits_from_store_never_fills_a_declared_store(
+    store: LimitsStore,
+) -> None:
+    """A record missing from a declared store refuses, whatever the install ships."""
+    store.records.pop("login_command_limits")
+    with pytest.raises(operating_limits.LimitsUnreadError, match="holds no record"):
+        operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+
+
+def test_install_record_command_limits_from_store_has_no_other_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _no_store(monkeypatch)
+    with pytest.raises(
+        operating_limits.LimitsUnreadError, match="no settings store is declared"
+    ):
+        operating_limits.read_limits("sprint_closer_limits", ModelCommandTimeout)
+
+
+def test_run_count_command_limits_from_store_counts_each_field(
+    store: LimitsStore,
+) -> None:
+    for _ in range(2):
+        operating_limits.read_limits(
+            "delegation_hook_limits", ModelDelegationHookLimits
+        )
+    assert HandlerLimitsRecord.counts() == {
+        ("delegation_hook_limits", "grace_s"): 2,
+        ("delegation_hook_limits", "timeout_s"): 2,
+    }
+
+
+def test_run_count_command_limits_from_store_never_refuses_a_command(
+    store: LimitsStore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    blocked = tmp_path / "file"
+    blocked.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        HandlerLimitsRecord,
+        "count_path",
+        staticmethod(lambda: blocked / "runs.sqlite"),
+    )
+    read = operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+    assert read.timeout_s == 48
