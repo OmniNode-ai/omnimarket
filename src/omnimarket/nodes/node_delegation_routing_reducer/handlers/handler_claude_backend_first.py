@@ -8,7 +8,6 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import EnumDelegationTrafficClass
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
@@ -135,11 +134,6 @@ class HandlerClaudeBackendFirst:
     ModelClaudeBackendFirstRequest, so the runtime never offers it a
     ModelRoutingIntent.
     """
-
-    def __init__(self, container: ModelONEXContainer) -> None:
-        # Required, so the runtime injects its own container; an optional parameter would be left out.
-        super().__init__()
-        self._container = container
 
     def handle(self, request: ModelClaudeBackendFirstRequest) -> str | None:
         return claude_backend_first(

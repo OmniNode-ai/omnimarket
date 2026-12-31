@@ -7,11 +7,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from omnibase_core.container import ModelONEXContainer
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
@@ -304,9 +303,7 @@ def test_routing_entry_handler_answers_the_same_as_claude_backend_first(
         claude_first_module, "load_claude_api_credits", _when_full_credits
     )
     monkeypatch.setattr(claude_first_module, "read_spread_load_snapshot", lambda: full)
-    handler = HandlerClaudeBackendFirst(
-        container=cast("ModelONEXContainer", SimpleNamespace())
-    )
+    handler = HandlerClaudeBackendFirst()
     goes = ModelClaudeBackendFirstRequest(dispatch=_dispatch(WHEN_FULL_CLASS))
     assert handler.handle(goes) == claude_backend_first(
         _dispatch(WHEN_FULL_CLASS), OVERLAY, _when_full_credits, load=lambda: full
