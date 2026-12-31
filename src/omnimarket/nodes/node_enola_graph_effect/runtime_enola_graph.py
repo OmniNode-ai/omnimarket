@@ -12,11 +12,13 @@ from pathlib import Path
 
 from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     EnolaRefusedError,
-    install_binary,
 )
 from omnimarket.nodes.node_enola_graph_effect.container.container_enola_graph import (
     build_handler,
     read_settings,
+)
+from omnimarket.nodes.node_enola_graph_effect.handlers.handler_enola_graph import (
+    install_pinned,
 )
 from omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph import (
     ModelEnolaGraphRequest,
@@ -54,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = read_settings(args.settings)
     if args.command == "install":
         try:
-            path = install_binary(settings, _fetch, args.from_file)
+            path = install_pinned(settings, _fetch, args.from_file)
         except EnolaRefusedError as exc:
             sys.stderr.write(f"refused: {exc}\n")
             return 1
