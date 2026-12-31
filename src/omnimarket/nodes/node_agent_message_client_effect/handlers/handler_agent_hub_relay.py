@@ -37,6 +37,7 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_re
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
+    ModelAgentMessageReadResult,
     ModelAgentMessageSendRequest,
 )
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_hub_room import (
@@ -164,16 +165,15 @@ class HandlerAgentHubRelay:
             state = state.model_copy(update={"bus_since": now})
             self._checkpoint(state)
         room_seq, room_to_bus = self._room_to_bus(cfg, state.room_seq)
-        bus_since = state.bus_since or now
-        result = self._runtime.read(
-            ModelAgentMessageReadRequest(
-                to=cfg.bus_sender,
-                thread=cfg.thread,
-                since=bus_since.isoformat(),
-                limit=_READ_LIMIT,
-            )
-        )
+        # The clock may step back during a pass, so it is read again right before the topic and before
+        # the cursor is saved. The messages between the clock and the old cursor are read in this pass:
+        # by the next one the clock may have recovered, and an old message would look like a new one.
+        old = state.bus_since or now
+        earliest = min(now, self._clock())
+        bus_since = min(old, earliest)
+        result = self._read(cfg, bus_since)
         relayed = list(state.relayed_bus_ids)
+        relayed += self._older_ids(result, old, relayed)
         bus_to_room: list[int] = []
         skipped: list[str] = []
         for message in result.messages:
@@ -189,17 +189,20 @@ class HandlerAgentHubRelay:
             )
             bus_to_room.append(seq)
             relayed.append(message.message_id)
-        ahead = {m.message_id for m in result.messages if m.sent_at > now}
-        after = ModelAgentHubRelayState(
-            room_seq=max([room_seq, *bus_to_room]),
-            bus_since=max(
-                [bus_since, *(m.sent_at for m in result.messages if m.sent_at <= now)]
-            ),
-            relayed_bus_ids=(
-                *[i for i in relayed if i not in ahead][-_KEEP_IDS:],
-                *[i for i in relayed if i in ahead],
-            ),
+        earliest = min(earliest, self._clock())
+        after = self._after(
+            result, max([room_seq, *bus_to_room]), bus_since, relayed, earliest
         )
+        if bus_since > earliest:
+            # It stepped back since. What was posted is kept first.
+            self._checkpoint(after)
+            older = self._older_ids(self._read(cfg, earliest), bus_since, relayed)
+            after = after.model_copy(
+                update={
+                    "bus_since": earliest,
+                    "relayed_bus_ids": (*after.relayed_bus_ids, *older),
+                }
+            )
         self._checkpoint(after)
         return ModelAgentHubRelayReport(
             room_to_bus=tuple(room_to_bus),
@@ -209,6 +212,49 @@ class HandlerAgentHubRelay:
             rejections=len(result.rejections),
             state=after,
         )
+
+    @staticmethod
+    def _after(
+        result: ModelAgentMessageReadResult,
+        room_seq: int,
+        bus_since: datetime,
+        relayed: list[str],
+        clock: datetime,
+    ) -> ModelAgentHubRelayState:
+        ahead = {m.message_id for m in result.messages if m.sent_at > clock}
+        return ModelAgentHubRelayState(
+            room_seq=room_seq,
+            bus_since=max(
+                [bus_since, *(m.sent_at for m in result.messages if m.sent_at <= clock)]
+            ),
+            relayed_bus_ids=(
+                *[i for i in relayed if i not in ahead][-_KEEP_IDS:],
+                *[i for i in relayed if i in ahead],
+            ),
+        )
+
+    def _read(
+        self, cfg: ModelAgentHubRelayConfig, since: datetime
+    ) -> ModelAgentMessageReadResult:
+        return self._runtime.read(
+            ModelAgentMessageReadRequest(
+                to=cfg.bus_sender,
+                thread=cfg.thread,
+                since=since.isoformat(),
+                limit=_READ_LIMIT,
+            )
+        )
+
+    def _older_ids(
+        self, result: ModelAgentMessageReadResult, old: datetime, relayed: list[str]
+    ) -> list[str]:
+        """Messages dated after the clock and before the old cursor: not new, so never posted."""
+        at = self._clock()
+        return [
+            m.message_id
+            for m in result.messages
+            if at < m.sent_at < old and m.message_id not in relayed
+        ]
 
     def _room_to_bus(
         self, cfg: ModelAgentHubRelayConfig, room_seq: int | None
