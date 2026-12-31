@@ -45,6 +45,43 @@ GUARDED = [
     "echo 1 | xargs -n 1 gh pr merge",
     "sudo -u bot gh run rerun 1",
     "timeout -k 5 60 gh pr checks 1 --watch",
+    # A comment ends at its line end, whatever punctuation it ends with.
+    "# merge the PR\n\ngh pr merge 12 --squash",
+    "# step (1)\ngh pr merge 1",
+    "ls # done;\ngh pr merge 1",
+    "# then:;\n\ngh run rerun 1",
+    # A quoted or mid-word # is not a comment.
+    'echo "## Summary" && gh pr merge 1',
+    'git commit -m "#12 fix" && gh pr merge 1',
+    "echo '#' ; gh pr merge 1",
+    "echo a#b; gh pr merge 1",
+    # Every spelling of a shell's command-string option.
+    "bash -ec 'gh pr merge 1'",
+    "bash -xec 'gh pr merge 1'",
+    "bash -c -e 'gh pr merge 1'",
+    "sh -o pipefail -c 'gh pr merge 1'",
+    # Text that only looks like a heredoc opener hides nothing.
+    "echo 'x <<EOF'\ngh pr merge 1",
+    'echo "<<EOF"\ngh pr merge 1',
+    "echo $((1<<n))\ngh pr merge 1",
+    "((x<<y))\ngh pr merge 1",
+    "ls # <<EOF\ngh pr merge 1",
+    # Heredocs end where the shell ends them; bodies that run are read.
+    "cat <<A <<B\na\nA\nb\nB\ngh pr merge 1",
+    "cat <<-EOF\n\tx\n\tEOF\ngh pr merge 1",
+    "cat <<EOF\n$(gh pr merge 1)\nEOF",
+    "cat <<EOF\n`gh run rerun 1`\nEOF",
+    "bash <<EOF\ngh pr merge 1\nEOF",
+    ">out.log gh pr merge 1",
+    "$(true) gh pr merge 1",
+    "echo $(date)#x; gh pr merge 1",
+    "x=$(cat <<EOF\n)\nEOF\n); gh pr merge 1",
+    'x="${y:-$(gh pr merge 1)}"',
+    "diff <(gh run rerun 1) b",
+    'echo "it\'s" && gh pr merge 1 2>&1 | tee log',
+    "{ gh pr merge 1; }",
+    "echo \\' && gh pr merge 1",
+    "echo $'a\\'b' && gh pr merge 1",
 ]
 
 UNGUARDED = [
@@ -59,6 +96,13 @@ UNGUARDED = [
     "cat > body.md <<'EOF'\ngh pr merge 12\nEOF\nls",
     "git commit -m 'refuse gh pr merge'",
     "ls",
+    "ls # then; gh pr merge 12",
+    "ls # x && gh pr merge 1\nls",
+    "cat <<'EOF'\n$(gh pr merge 1)\nEOF",
+    "cat <<EOF\ngh pr merge 1\nEOF",
+    "echo '$(gh pr merge 1)'",
+    'echo "\\$(gh pr merge 1)"',
+    "bash script.sh -c 'gh pr merge 1'",
 ]
 
 _HOST_ENV = frozenset(
@@ -67,11 +111,18 @@ _HOST_ENV = frozenset(
 
 
 def _run(
-    command: str, lane: str | None, state: Path | None = None, **extra: object
+    command: str, lane: str | None, **extra: object
+) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory() as home:
+        return _run_in(Path(home), command, lane, **extra)
+
+
+def _run_in(
+    state: Path, command: str, lane: str | None, **extra: object
 ) -> subprocess.CompletedProcess[str]:
     # No registry root and no seam: a refusal here must not write a ledger row on the host.
     env = {k: v for k, v in os.environ.items() if k not in _HOST_ENV}
-    env["HOME"] = str(state or tempfile.mkdtemp())
+    env["HOME"] = str(state)
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     if lane is not None:
         env["ONEX_LANE"] = lane
@@ -113,14 +164,13 @@ def test_landing_verb_guard_leaves_other_commands_alone(command: str) -> None:
 
 
 def test_landing_verb_guard_refuses_a_session_with_no_lane() -> None:
-    assert _run("gh pr merge 1", None).returncode == 2
+    result = _run("gh pr merge 1", None)
+    assert result.returncode == 2
 
 
 def test_landing_verb_guard_inline_lane_assignment_does_not_admit() -> None:
-    assert (
-        _run("ONEX_LANE=landing-controller gh pr merge 1", "q-build-lane").returncode
-        == 2
-    )
+    result = _run("ONEX_LANE=landing-controller gh pr merge 1", "q-build-lane")
+    assert result.returncode == 2
 
 
 def test_landing_verb_guard_reads_a_subagent_lane_from_its_sidecar(
@@ -171,7 +221,8 @@ def test_landing_verb_guard_test_runs_write_no_refusal_row(
     seam = tmp_path / "hook_refusal.sh"
     seam.write_text(f"hook_record_refusal() {{ : > '{marker}'; }}\n")
     monkeypatch.setenv("ONEX_HOOK_REFUSAL_SEAM", str(seam))
-    assert _run("gh pr merge 1", "q-build-lane").returncode == 2
+    result = _run("gh pr merge 1", "q-build-lane")
+    assert result.returncode == 2
     assert not marker.exists()
 
 

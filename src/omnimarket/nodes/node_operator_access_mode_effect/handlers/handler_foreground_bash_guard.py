@@ -598,7 +598,6 @@ def heavy_problems(command: str) -> list[str]:
 
 
 _LANDING_LANE = "landing-controller"
-_PUNCT = ";&|()<>\n"
 _KEYWORDS = frozenset(
     {"if", "then", "else", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"}
 )
@@ -619,6 +618,234 @@ _WRAPPERS = frozenset(
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _TARGETS = _SHELLS | {"gh", "eval"}
 _VERBS = ("gh pr merge", "gh run rerun", "gh pr checks --watch")
+
+
+class _Command(NamedTuple):
+    words: list[str]  # quotes removed, redirections left out
+    stdin: list[str]  # heredoc bodies and here-strings fed to it
+
+
+class _UnterminatedError(ValueError):
+    """A quote or substitution that never closes."""
+
+
+class _ShellReader:
+    """Every simple command a command text runs, nested substitutions included."""
+
+    def __init__(self, text: str, commands: list[_Command]) -> None:
+        self.text = text
+        self.pos = 0
+        self.commands = commands
+        self.current = _Command([], [])
+        self.word: str | None = None
+        self.quoted = False  # the current word holds a quote or escape
+        self.target = ""  # the redirection operator the next word belongs to
+        self.heredocs: list[tuple[str, bool, bool, list[str]]] = []
+
+    def read(self, closer: str = "") -> None:
+        """Read commands up to ``closer`` (the ``)`` of a substitution) or the end."""
+        depth = 0
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if self._starts("\\\n"):
+                self.pos += 2
+            elif char in " \t\r":
+                self.pos += 1
+                self._end_word()
+            elif char == "#" and self.word is None:
+                end = self.text.find("\n", self.pos)
+                self.pos = len(self.text) if end == -1 else end
+            elif char == "\n":
+                self.pos += 1
+                self._end_command()
+                self._read_heredocs()
+            elif self._starts("((") and self.word is None and self._arithmetic(2):
+                continue
+            elif char in "<>" and self.text[self.pos + 1 : self.pos + 2] == "(":
+                self.pos += 2
+                self._nested()
+            elif char in "<>" or self._starts("&>"):
+                self._redirection()
+            elif char in ";&|()":
+                self.pos += 1
+                self._end_command()
+                if char == ")" and closer and depth == 0:
+                    return
+                depth += {"(": 1, ")": -1}.get(char, 0)
+            else:
+                self._piece()
+        self._end_command()
+        if closer:
+            raise _UnterminatedError
+
+    def _starts(self, prefix: str) -> bool:
+        return self.text.startswith(prefix, self.pos)
+
+    def _add(self, text: str) -> None:
+        self.word = (self.word or "") + text
+
+    def _end_word(self) -> None:
+        word, self.word = self.word, None
+        quoted, self.quoted = self.quoted, False
+        if word is None:
+            return
+        operator, self.target = self.target, ""
+        if operator in ("<<", "<<-"):
+            body = self.current.stdin
+            self.heredocs.append((word, operator == "<<-", quoted, body))
+        elif operator == "<<<":
+            self.current.stdin.append(word)
+        elif not operator and (word or quoted):
+            self.current.words.append(word)  # an unquoted empty expansion is no word
+
+    def _end_command(self) -> None:
+        self._end_word()
+        self.target = ""
+        if self.current.words or self.current.stdin or self.heredocs:
+            self.commands.append(self.current)
+        self.current = _Command([], [])
+
+    def _redirection(self) -> None:
+        if self.word is not None and self.word.isdigit() and not self.quoted:
+            self.word = None  # the file descriptor of ``2>``
+        self._end_word()
+        for operator in ("<<<", "<<-", "<<", "&>>", ">>", "<>", ">&", "<&", ">|", "&>"):
+            if self._starts(operator):
+                break
+        else:
+            operator = self.text[self.pos]
+        self.pos += len(operator)
+        self.target = operator
+
+    def _read_heredocs(self) -> None:
+        pending, self.heredocs = self.heredocs, []
+        for delimiter, strip_tabs, quoted, stdin in pending:
+            lines: list[str] = []
+            while self.pos < len(self.text):
+                end = self.text.find("\n", self.pos)
+                end = len(self.text) if end == -1 else end
+                line = self.text[self.pos : end]
+                self.pos = end + 1
+                if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                    break
+                lines.append(line)
+            body = "\n".join(lines)
+            stdin.append(body)
+            if not quoted:
+                _ShellReader(body, self.commands).expansions()
+
+    def expansions(self) -> None:
+        """Run the substitutions of text in which quotes and ``#`` mean nothing."""
+        while self.pos < len(self.text):
+            if self.text[self.pos] == "\\":
+                self.pos += 2
+            elif not self._substitution():
+                self.pos += 1
+
+    def _piece(self) -> None:
+        """One quoted span, escape, substitution or plain character of a word."""
+        char = self.text[self.pos]
+        if char == "\\":
+            self.quoted = True
+            self._add(self.text[self.pos + 1 : self.pos + 2])
+            self.pos += 2
+        elif char == "'" or self._starts("$'"):
+            self._single_quoted()
+        elif char == '"':
+            self.quoted = True
+            self.pos += 1
+            self._add("")
+            self._until('"')
+        elif not self._substitution():
+            self._add(char)
+            self.pos += 1
+
+    def _single_quoted(self) -> None:
+        escapes = self.text[self.pos] == "$"
+        self.pos += 2 if escapes else 1
+        self.quoted = True
+        self._add("")
+        while self.pos < len(self.text) and self.text[self.pos] != "'":
+            if escapes and self.text[self.pos] == "\\":
+                char = self.text[self.pos + 1 : self.pos + 2]
+                self._add({"n": "\n", "t": "\t"}.get(char, char))
+                self.pos += 2
+            else:
+                self._add(self.text[self.pos])
+                self.pos += 1
+        if self.pos >= len(self.text):
+            raise _UnterminatedError
+        self.pos += 1
+
+    def _until(self, closer: str) -> None:
+        """The inside of ``"..."`` or ``${...}``, past its closer."""
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char == closer:
+                self.pos += 1
+                return
+            if char == "\\":
+                following = self.text[self.pos + 1 : self.pos + 2]
+                if following != "\n":
+                    self._add(following if following in '$`"\\' else char + following)
+                self.pos += 2
+            elif closer == "}" and char in "'\"":
+                self._piece()
+            elif not self._substitution():
+                self._add(char)
+                self.pos += 1
+        raise _UnterminatedError
+
+    def _substitution(self) -> bool:
+        """Consume ``$(...)``, ``$((...))``, ``${...}`` or backticks at the cursor."""
+        if self._starts("$((") and self._arithmetic(3):
+            return True
+        if self._starts("$("):
+            self.pos += 2
+            self._add("")
+            self._nested()
+        elif self._starts("${"):
+            self.pos += 2
+            self._add("${")
+            self._until("}")
+            self._add("}")
+        elif self._starts("`"):
+            self._backticks()
+        else:
+            return False
+        return True
+
+    def _nested(self) -> None:
+        inner = _ShellReader(self.text, self.commands)
+        inner.pos = self.pos
+        inner.read(closer=")")
+        self.pos = inner.pos
+
+    def _backticks(self) -> None:
+        end = self.pos + 1
+        while end < len(self.text) and self.text[end] != "`":
+            end += 2 if self.text[end] == "\\" else 1
+        if end >= len(self.text):
+            raise _UnterminatedError
+        script = re.sub(r"\\([$`\\])", r"\1", self.text[self.pos + 1 : end])
+        self.pos = end + 1
+        self._add("")
+        _ShellReader(script, self.commands).read()
+
+    def _arithmetic(self, width: int) -> bool:
+        """Consume arithmetic that closes with ``))``; ``<<`` inside it is a shift."""
+        depth, end = 2, self.pos + width
+        while end < len(self.text):
+            depth += {"(": 1, ")": -1}.get(self.text[end], 0)
+            if depth == 0:
+                break
+            end += 1
+        if depth or self.text[end - 1] != ")":
+            return False
+        _ShellReader(self.text[self.pos + width : end - 1], self.commands).expansions()
+        self.pos = end + 1
+        self._add("")
+        return True
 
 
 class HandlerForegroundBashGuard:
@@ -719,77 +946,6 @@ class HandlerForegroundBashGuard:
         return declared.strip()
 
     @classmethod
-    def _strip_heredocs(cls, text: str) -> str:
-        lines = text.splitlines()
-        out: list[str] = []
-        i = 0
-        while i < len(lines):
-            line = lines[i]
-            out.append(line)
-            m = re.search(
-                r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line
-            )
-            if m:
-                delim = m.group(1)
-                i += 1
-                while i < len(lines) and lines[i].strip() != delim:
-                    i += 1
-                i += 1  # skip delimiter line
-                continue
-            i += 1
-        return "\n".join(out)
-
-    @classmethod
-    def _tokenize(cls, text: str) -> list[str]:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCT)
-        lexer.whitespace = " \t\r"
-        lexer.commenters = ""
-        lexer.whitespace_split = True
-        return list(lexer)
-
-    @classmethod
-    def _split_commands(cls, tokens: list[str]) -> list[list[str]]:
-        cmds: list[list[str]] = []
-        cur: list[str] = []
-        for tok in tokens:
-            if tok and all(c in _PUNCT for c in tok):
-                if cur:
-                    cmds.append(cur)
-                    cur = []
-            else:
-                cur.append(tok)
-        if cur:
-            cmds.append(cur)
-        return cmds
-
-    @classmethod
-    def _extract_subshells(cls, token: str) -> list[str]:
-        scripts: list[str] = []
-        i = 0
-        while i < len(token):
-            if token.startswith("$(", i):
-                open_parens = ["("]
-                j = i + 2
-                while j < len(token) and open_parens:
-                    if token[j] == "(":
-                        open_parens.append("(")
-                    elif token[j] == ")":
-                        open_parens.pop()
-                    j += 1
-                scripts.append(token[i + 2 :] if open_parens else token[i + 2 : j - 1])
-                i = j
-            elif token[i] == "`":
-                j = token.find("`", i + 1)
-                if j == -1:
-                    scripts.append(token[i + 1 :])
-                    break
-                scripts.append(token[i + 1 : j])
-                i = j + 1
-            else:
-                i += 1
-        return scripts
-
-    @classmethod
     def _is_assignment(cls, tok: str) -> bool:
         return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok))
 
@@ -840,55 +996,44 @@ class HandlerForegroundBashGuard:
         return ""
 
     @classmethod
-    def _check_simple(cls, tokens: list[str]) -> str:
-        # recurse into subshells in any token first (except single-quoted literals are
-        # indistinguishable after shlex; tests use double-quoted/unquoted)
-        for tok in tokens:
-            for script in cls._extract_subshells(tok):
-                found = cls._find(script)
-                if found:
-                    return found
+    def _check_simple(cls, command: _Command) -> str:
+        tokens = command.words
         idx = cls._skip_wrapper(tokens, 0)
         if idx >= len(tokens):
             return ""
         base = tokens[idx].rsplit("/", 1)[-1]
         if base in _SHELLS:
-            rest = tokens[idx + 1 :]
-            for j, tok in enumerate(rest):
-                if tok in ("-c", "-lc") and j + 1 < len(rest):
-                    return cls._find(rest[j + 1])
-            return ""
+            scripts = cls._shell_scripts(tokens[idx + 1 :], command.stdin)
+            return next(filter(None, map(cls._find, scripts)), "")
         if base == "eval":
             return cls._find(" ".join(tokens[idx + 1 :]))
         if base == "gh":
             return cls._gh_verb(tokens[idx + 1 :])
         return ""
 
+    @staticmethod
+    def _shell_scripts(args: list[str], stdin: list[str]) -> list[str]:
+        """The text a shell run with ``args`` executes inline."""
+        command_string = False
+        i = 0
+        while i < len(args) and args[i][:1] in ("-", "+") and args[i] != "--":
+            option = args[i]
+            if not option.startswith("--"):
+                command_string = command_string or "c" in option[1:]
+                if option[-1] in "oO":
+                    i += 1  # the option name is its value
+            i += 1
+        if i < len(args) and args[i] == "--":
+            i += 1
+        if command_string:
+            return args[i : i + 1]
+        return [] if i < len(args) else stdin
+
     @classmethod
     def _find(cls, command: str) -> str:
-        text = command.replace("\\\n", " ")
-        text = cls._strip_heredocs(text)
+        commands: list[_Command] = []
         try:
-            tokens = cls._tokenize(text)
-        except ValueError:
-            for verb in _VERBS:
-                if verb in text:
-                    return verb
-            return ""
-        # skip comments: from token starting # to next newline token
-        filtered: list[str] = []
-        in_comment = False
-        for tok in tokens:
-            if in_comment:
-                if tok == "\n":
-                    in_comment = False
-                continue
-            if tok.startswith("#"):
-                in_comment = True
-                continue
-            filtered.append(tok)
-        for cmd in cls._split_commands(filtered):
-            found = cls._check_simple(cmd)
-            if found:
-                return found
-        return ""
+            _ShellReader(command, commands).read()
+        except (_UnterminatedError, RecursionError):
+            return next((verb for verb in _VERBS if verb in command), "")
+        return next(filter(None, map(cls._check_simple, commands)), "")
