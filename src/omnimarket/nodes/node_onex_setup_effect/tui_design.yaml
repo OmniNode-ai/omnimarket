@@ -1213,6 +1213,8 @@ words:
   in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
   # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
   in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  # A 503: the cloud may have stored the key before it failed (Amendment 20).
+  in_cloud_unfinished: "The cloud could not finish saving your {provider} key, so it may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"

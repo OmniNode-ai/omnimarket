@@ -93,6 +93,7 @@ from omnimarket.models.model_harness_backend_call import (
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
+from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
 )
@@ -3046,15 +3047,21 @@ def _price_source_columns(
     """The local file's two columns that name where the run's cost came from.
 
     A writer that names no source leaves the stored one beside the cost it priced, and
-    clears it beside another cost, where it would name a wrong price.
+    clears it beside another cost, where it would name a wrong price. A cost that is
+    another model's gives no saving, and the summary adds the stored savings up.
     """
+    columns: Mapping[str, object] = {}
     if price is not None and price["price_source"]:
-        return price
-    cost = _as_decimal(row.get("cost_usd"))
-    stored = db.query(TABLE, {CONFLICT_KEY: row[CONFLICT_KEY]})
-    if not cost or (stored and _as_decimal(stored[0].get("cost_usd")) == cost):
-        return {}
-    return {"price_source": None, "price_read_at": None}
+        columns, source = price, price["price_source"]
+    else:
+        cost = _as_decimal(row.get("cost_usd"))
+        stored = db.query(TABLE, {CONFLICT_KEY: row[CONFLICT_KEY]})
+        if cost and not (stored and _as_decimal(stored[0].get("cost_usd")) == cost):
+            return {"price_source": None, "price_read_at": None}
+        source = stored[0].get("price_source") if stored else None
+    if source == OTHER_MODEL_ANSWERED:
+        return {**columns, "cost_savings_usd": 0.0}
+    return columns
 
 
 def _stored_row(row: dict[str, object]) -> dict[str, object]:
