@@ -553,7 +553,8 @@ def test_cloud_failure_cause_json_gets_one_field_and_loses_none(
     result = _failed(tmp_path, receipt, "--json")
     assert result.exit_code == 1
     document = json.loads(result.stdout)  # one object and nothing else
-    assert document.pop("failure_cause") == cause
+    named_cause = document.pop("failure_cause")
+    assert named_cause == cause
     assert set(document) == {
         "workflow_id",
         "status",
