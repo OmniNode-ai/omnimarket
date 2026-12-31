@@ -25,7 +25,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import sys
 import webbrowser
 from collections.abc import Callable, Mapping
@@ -57,6 +56,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in imp
     open_sign_in_client,
     same_server_session,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_sign_in_failure import (
+    HandlerSignInFailure,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
     load_sign_in_environments,
 )
@@ -69,6 +71,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import 
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_failure import (
+    ModelSignInFailureRequest,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
     ModelSignInSession,
@@ -156,26 +161,12 @@ def _plain(exc: ModelOnexError) -> str:
     return str(exc.message)
 
 
-#: A23 f8 (AC134): a server error or a cancel says what to do, with no
-#: environment name, address or error code.
-_SERVER_ERROR: Final[str] = (
-    "OmniNode could not sign you in just now. Wait a minute, then run onex login again."
-)
-_CANCELLED: Final[str] = (
-    "The sign-in was cancelled. Nothing was stored. Run onex login to try again."
-)
-_SERVER_DOWN = re.compile(
-    r"answered HTTP (?:5\d\d|408|429)|refused the sign-in \((?:5\d\d|408|429)\)"
-)
-
-
-def _login_words(exc: ModelOnexError) -> str:
-    said = _plain(exc)
-    if _SERVER_DOWN.search(said):
-        return _SERVER_ERROR
-    if "cancelled in the browser" in said:
-        return _CANCELLED
-    return f"sign-in failed: {said}"
+def _login_words(
+    exc: ModelOnexError, key_for: ModelSignInEnvironment | None = None
+) -> str:
+    failure = HandlerSignInFailure()
+    request = ModelSignInFailureRequest(error=exc, key_for=key_for)
+    return failure.handle(request).line
 
 
 def _onex_home() -> Path:
@@ -713,7 +704,7 @@ def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) ->
             api_key=key, base_url=environment.gateway, onex_home=_onex_home()
         )
     except ModelOnexError as exc:
-        raise click.ClickException(_login_words(exc)) from exc
+        raise click.ClickException(_login_words(exc, environment)) from exc
     click.echo(
         f"Signed in to {environment.display_name} with an API key for tenant '{tenant}'."
     )

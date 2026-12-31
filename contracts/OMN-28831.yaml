@@ -6,8 +6,8 @@ title: "command and lane runner time limits are read from the settings store"
 summary: >-
   Read the time limits for command invocations from typed settings records.
   Refuse an unanswered, missing or invalid record before dispatching the operation.
-  The lane runner, whose wall limits AC1 also covers, is in another repository and is
-  not changed here; the bound checks are evidence for the commands of this repository.
+  AC1 covers the time limits of this repository. The lane runner's wall limits are a
+  criterion of their own on the ticket and are not part of this change.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
@@ -17,7 +17,7 @@ requirements:
     statement: Commands read their limits from the settings store.
     acceptance:
       - id: AC1
-        statement: "AC1: isolated: every such time limit is read from the settings store and a missing setting is a named refusal"
+        statement: "AC1: isolated: every such time limit in omnimarket is read from the settings store and a missing setting is a named refusal"
 evidence_requirements:
   - kind: tests
     description: Exercise the settings reader and command dispatch with controlled records.

@@ -235,7 +235,7 @@ def test_c1_cloud_on_with_no_cloud_key_runs_here_and_says_why(
     said = _ask()
     assert onex.cloud_calls() == []
     assert "Cloud is off: DEV needs a cloud key" in said
-    assert "paste one from your OmniNode dashboard" in said
+    assert "paste one from https://dev.app.omninode.ai/app/api-keys" in said
     assert _LOCAL_ANSWER in said
 
 
@@ -384,7 +384,7 @@ def test_c5_a_gateway_refused_key_turns_cloud_off_and_runs_here(
     onex.cloud = ModelDelegateCliRun(
         state=EnumDelegateCliState.EXITED,
         exit_code=1,
-        stderr="Error: DEV did not accept your cloud key: run onex --dev cloud login --api-key-stdin and paste a new one from your OmniNode dashboard.",
+        stderr="Error: DEV did not accept your cloud key: run onex --dev cloud login --api-key-stdin and paste a new one from https://dev.app.omninode.ai/app/api-keys.",
     )
     said = _ask()
     assert len(onex.local_calls()) == 1
@@ -567,3 +567,28 @@ def test_p2_the_real_cloud_command_accepts_the_arguments_the_hook_passes(
     assert "Invalid value" not in result.output, result.output
     assert "No such option" not in result.output, result.output
     assert result.exit_code != 2, result.output
+
+
+# Amendment 13 A2 changes the CLI's words only: the hook does what it did before.
+@pytest.mark.parametrize(
+    "line",
+    [
+        "DEV did not answer: check your internet connection, then try again.",
+        "DEV gave no clear answer, so your task may have started: look at your "
+        "dashboard before you send it again.",
+        "DEV stopped answering, but your task may still finish: get it later with "
+        "onex --dev cloud receipt 88ceab3f-37b3-4125-bc67-4c46a19eee5b.",
+    ],
+)
+def test_cloud_error_lines_plain_the_hook_still_runs_the_task_here(
+    line: str, onex: _Onex, home: Path
+) -> None:
+    _ready(home)
+    _cloud_saved(True)
+    onex.cloud = ModelDelegateCliRun(
+        state=EnumDelegateCliState.EXITED, exit_code=1, stderr=f"Error: {line}"
+    )
+    said = _ask()
+    assert len(onex.local_calls()) == 1
+    assert "Cloud could not start this task" in said
+    assert _is_saved_on()

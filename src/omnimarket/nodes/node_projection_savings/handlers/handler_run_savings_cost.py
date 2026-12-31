@@ -17,10 +17,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.handlers.model_catalog import models_dev_price_with_read_time
+from omnimarket.handlers.model_catalog import (
+    live_model_price,
+    models_dev_price_with_read_time,
+)
 from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
-    byok_model_price_with_source,
     load_byok_plan_catalog,
     resolve_byok_backend_by_endpoint,
     resolve_byok_backend_by_id,
@@ -440,7 +442,7 @@ def _price_of_call(
     completion_tokens: int,
     endpoint_url: str | None = None,
 ) -> float | None:
-    """The catalogue, the model registry, then models.dev, as the delegation record asks."""
+    """The provider's own kept list, then the fixed price, as the delegation record asks."""
     backend = (
         resolve_byok_backend_by_id(backend_id)
         if backend_id
@@ -450,7 +452,7 @@ def _price_of_call(
     )
     if backend is None:
         return None
-    found = byok_model_price_with_source(
+    found = live_model_price(
         backend.backend_id,
         backend.endpoint_url,
         model_name,

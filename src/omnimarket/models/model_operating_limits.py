@@ -23,6 +23,22 @@ from pydantic import (
 from omnimarket.models.model_delegated_code_edit import CheckDuration
 
 
+class ModelFillPodLimits(BaseModel):
+    """The fill pod's resident runner budget in the ``fill_pod_limits`` record."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    runner_mib: int = Field(
+        gt=0, description="Private memory per placement runner in MiB."
+    )
+    reserve_mib: int = Field(
+        ge=0, description="MiB reserved for the pass and its floor step."
+    )
+    max_runners: int = Field(
+        gt=0, description="Runners the pod can hold across all placement waves."
+    )
+
+
 class ModelScmRerunRequestLimits(BaseModel):
     """The ``scm_rerun_request_limits`` record of the settings store."""
 
@@ -295,6 +311,7 @@ __all__ = [
     "ModelDelegationHookLimits",
     "ModelDodVerifyCheckLimits",
     "ModelDodVerifyGateLimits",
+    "ModelFillPodLimits",
     "ModelIntegrationPublishLimits",
     "ModelLabWorkCommandLimits",
     "ModelLaneDispatchCommandLimits",

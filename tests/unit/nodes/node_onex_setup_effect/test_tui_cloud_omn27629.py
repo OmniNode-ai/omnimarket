@@ -141,7 +141,7 @@ async def test_cloud_error_lines_plain_in_the_tui_point_to_settings_not_a_comman
 ):
     said = (
         "DEV needs a cloud key: run onex --dev cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        "and paste one from https://dev.app.omninode.ai/app/api-keys."
     )
     runner = _Runner(
         [], code=1, captured="", errors=f"[DEV] onex is using dev.\nError: {said}\n"
@@ -350,7 +350,11 @@ async def test_cloud_setup_sends_the_key_on_stdin_only() -> None:
         assert saved == [True]
 
 
-async def test_cloud_setup_a_refused_key_says_so_and_stays_open() -> None:
+async def test_cloud_setup_a_refused_key_says_so_and_stays_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    monkeypatch.delenv("ONEX_ENVIRONMENTS_FILE", raising=False)
     runner = _Runner([], code=1, captured="", errors="Error: 401 from gateway x\n")
     app = _app(runner)
     async with app.run_test(size=(120, 34)) as pilot:
@@ -361,9 +365,14 @@ async def test_cloud_setup_a_refused_key_says_so_and_stays_open() -> None:
         await pilot.press("enter")
         await pilot.pause(0.3)
         assert isinstance(app.screen, CloudSetupScreen)
-        said = str(app.screen.query_one("#cs-said").render())
+        said = " ".join(str(app.screen.query_one("#cs-said").render()).split())
         assert "That key didn't work" in said
         assert "401" not in said
+        # keys are made on the page that the window's first line names, not on the dashboard
+        about = str(app.screen.query_one("#cs-about").render())
+        assert "https://dev.app.omninode.ai/app/api-keys" in about
+        assert "check it on the page named above" in said
+        assert "dashboard" not in said
 
 
 async def test_cloud_setup_an_empty_key_runs_nothing() -> None:
@@ -476,3 +485,62 @@ async def test_cloud_autotype_ac42_ctrl_t_in_local_leaves_cloud_on_auto() -> Non
         assert any("shift+tab" in s for s in said), said
         await pilot.press("shift+tab")
         assert _status_line(app).startswith("Cloud (DEV) · Auto")
+
+
+# --- Amendment 13 A2 (AC7): a gateway that does not answer, in the TUI ---
+#
+# Failures these catch: "could not start" for a task that may be running; the same words for
+# three different cases; a terminal command in the TUI; Cloud turned off by an outage.
+
+_NO_ANSWERS = [
+    (
+        "DEV did not answer: check your internet connection, then try again.",
+        "DEV did not answer: check your internet connection, then try again.",
+    ),
+    (
+        "DEV gave no clear answer, so your task may have started: look at your dashboard "
+        "before you send it again.",
+        "DEV gave no clear answer, so your task may have started: look at your dashboard "
+        "before you send it again.",
+    ),
+    (
+        "DEV stopped answering, but your task may still finish: get it later with "
+        "onex --dev cloud receipt 7f3c9a11-0000-4000-8000-000000000001.",
+        "DEV stopped answering, but your task may still finish: look for it on your "
+        "dashboard before you send it again.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cli_line", "tui_line"), _NO_ANSWERS)
+async def test_cloud_error_lines_plain_the_tui_says_what_is_known(
+    cli_line: str, tui_line: str
+) -> None:
+    errors = f"submitted delegation 7f3c9a11\nError: {cli_line}\n"
+    app = _app(_Runner([], code=1, captured="", errors=errors))
+    async with app.run_test(size=(200, 40)) as pilot:
+        await pilot.press("shift+tab")
+        await pilot.pause()
+        await _send(pilot, "hello")
+        for _ in range(3):
+            await pilot.pause()
+        shown = " ".join(_log_text(app).split())
+        assert tui_line in shown, shown
+        assert "onex --dev" not in shown
+        assert "could not start" not in shown
+        assert _status_line(app).startswith("Cloud (DEV)")  # an outage is not a refusal
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "gateway 502 from provider",
+        "the gateway did not answer",
+        "the model stopped answering after 40 tokens",
+        "[ONEX_CORE_090_NETWORK_ERROR] could not reach the OmniNode gateway",
+    ],
+)
+def test_cloud_error_lines_plain_other_words_are_not_taken_for_an_outage(
+    words: str,
+) -> None:
+    assert cloud_failure_line(f"Error: {words}", "DEV") is None
