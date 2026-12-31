@@ -39,6 +39,28 @@ def input_ceiling_overlay_key(backend: str, task_class: str) -> str:
     return f"{INPUT_CEILING_OVERLAY_KEY}.{backend}.{task_class}"
 
 
+#: The ModelClassSampling fields a request carries as they are, under their own names.
+REQUEST_SAMPLING_FIELDS: frozenset[str] = frozenset(
+    {
+        "top_p",
+        "top_k",
+        "min_p",
+        "presence_penalty",
+        "repetition_penalty",
+        "reasoning",
+    }
+)
+
+
+class ModelStoredReasoning(BaseModel):
+    """The ``reasoning`` object sent in place of the protocol profile's (OMN-18925). No field has a default."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    exclude: bool
+
+
 class ModelClassSampling(BaseModel):
     """The sampling settings a task class is called with; a None field is not sent."""
 
@@ -53,6 +75,7 @@ class ModelClassSampling(BaseModel):
     min_p: float | None = Field(default=None, ge=0, le=1)
     presence_penalty: float | None = Field(default=None, ge=-2, le=2)
     repetition_penalty: float | None = Field(default=None, gt=0)
+    reasoning: ModelStoredReasoning | None = None
 
     @model_validator(mode="after")
     def validate_at_least_one_value(self) -> ModelClassSampling:
@@ -68,6 +91,7 @@ class ModelClassSampling(BaseModel):
                 "min_p",
                 "presence_penalty",
                 "repetition_penalty",
+                "reasoning",
             )
         ):
             raise ValueError("class_sampling entry must name at least one value")

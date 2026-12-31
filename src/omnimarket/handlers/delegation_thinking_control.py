@@ -23,7 +23,10 @@ from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_ERROR_MESSAGE,
 )
 from omnimarket.models.delegation.wire import ModelDelegationConfig
-from omnimarket.models.model_delegation_code_budget import ModelClassSampling
+from omnimarket.models.model_delegation_code_budget import (
+    REQUEST_SAMPLING_FIELDS,
+    ModelClassSampling,
+)
 
 #: The request fields that bound thinking: vLLM reads the first, llama.cpp the second.
 THINKING_BUDGET_KEYS: tuple[str, ...] = (
@@ -63,10 +66,9 @@ def apply_class_sampling(
     if sampling.thinking_token_budget is not None:
         for name in THINKING_BUDGET_KEYS:
             options[name] = sampling.thinking_token_budget
-    for name in ("top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty"):
-        value = getattr(sampling, name)
-        if value is not None:
-            options[name] = value
+    options |= sampling.model_dump(
+        include=set(REQUEST_SAMPLING_FIELDS), exclude_none=True
+    )
     prompt = outbound_prompt
     if sampling.enable_thinking is True:
         prompt = prompt.removeprefix("/no_think\n")
