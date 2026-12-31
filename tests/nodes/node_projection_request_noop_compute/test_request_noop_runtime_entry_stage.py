@@ -206,3 +206,17 @@ def test_the_stage_of_one_delivery_does_not_reach_the_next(
     assert _deliver(writer) == _NOTHING
     assert _deliver(writer) == _NOTHING
     assert [failure.stage.value for failure in asked] == ["result", "result"]
+
+
+def test_a_later_delivery_is_told_its_own_stage_not_the_one_before(
+    writer: Any,
+    container: ModelONEXContainer,
+    asked: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stage kept on the writer and never reset would repeat the first one."""
+    _provide(container, _FieldsCannotBePublished())
+    assert _deliver(writer) == _NOTHING
+    monkeypatch.setattr(container, "get_service", _cannot)
+    assert _deliver(writer) == _NOTHING
+    assert [failure.stage.value for failure in asked] == ["result", "look_up"]

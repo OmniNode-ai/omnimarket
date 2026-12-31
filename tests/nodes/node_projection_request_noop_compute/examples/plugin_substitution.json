@@ -16,7 +16,8 @@
   },
   "handler": {
     "exemplar_instance": "self._repository",
-    "target_class": "HandlerProjectionRequestNoopCompute"
+    "target_class": "HandlerProjectionRequestNoopCompute",
+    "built_before_try": "decision"
   },
   "texts": {
     "Code Entity Repository": "Projection Request No-op",

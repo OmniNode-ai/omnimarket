@@ -24,6 +24,9 @@ a typed ``refused`` receipt:
 * a unit addressed to another host (the serve process filters these out before
   the handler, so this is the second line, not the first);
 * a repository owner outside ``allowed_owners``;
+* a test command whose named test files have more recorded seconds than its
+  time limit can cover, judged on the checked-out commit before the command
+  starts (the contract's ``recorded_time``);
 * an executable outside ``allowed_executables`` (the first argv word, by base
   name). The default set covers tests, builds, lint and lab-model code drafts
   (crush, claude). A leading ``env NAME=value ...`` is parsed into the unit's
@@ -43,10 +46,13 @@ import json
 import logging
 import os
 import pwd
+import shlex
 import signal
 import socket
 import subprocess
 import time
+import tomllib
+from collections.abc import Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -69,6 +75,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     EnumLabWorkExecution,
     EnumLabWorkUnitStatus,
     ModelLabWorkOutputFacts,
+    ModelLabWorkRecordedTime,
     ModelLabWorkTimeLimitStop,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
@@ -124,6 +131,191 @@ def load_time_limit_stop() -> ModelLabWorkTimeLimitStop:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
     return ModelLabWorkTimeLimitStop.model_validate(data["time_limit_stop"])
+
+
+def load_recorded_time() -> ModelLabWorkRecordedTime:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkRecordedTime.model_validate(data["recorded_time"])
+
+
+#: pytest options that run only part of the files named, or none of them.
+_SELECTING_OPTIONS = frozenset(
+    {
+        "-k",
+        "-h",
+        "--help",
+        "--version",
+        "--deselect",
+        "--ignore-glob",
+        "--lf",
+        "--last-failed",
+        "--sw",
+        "--stepwise",
+        "--co",
+        "--collect-only",
+        "--collectonly",
+        "--fixtures",
+        "--markers",
+        "--setup-only",
+        "--setup-plan",
+        "--splits",
+        "--group",
+        "--testmon",
+        "--picked",
+    }
+)
+#: pytest options whose next word is their value, never a test path.
+_VALUE_OPTIONS = frozenset(
+    {
+        "-c",
+        "-o",
+        "-p",
+        "-r",
+        "-W",
+        "--rootdir",
+        "--confcutdir",
+        "--basetemp",
+        "--timeout",
+        "--timeout-method",
+        "--maxfail",
+        "--tb",
+        "--durations",
+        "--durations-path",
+        "--junitxml",
+        "--cov",
+        "--cov-report",
+        "--cov-config",
+        "--cov-fail-under",
+        "--dist",
+        "--import-mode",
+        "--log-level",
+        "--override-ini",
+        "--color",
+        "--capture",
+        "--maxschedchunk",
+        "--max-worker-restart",
+    }
+)
+
+
+#: pytest's short flags that take no value and can lead a bundle.
+_BUNDLED_FLAGS = frozenset("xvqsl")
+
+
+def _pytest_words(
+    command: Sequence[str], tree: Path, env: Mapping[str, str]
+) -> list[str] | None:
+    """The words pytest reads: the repository's ``addopts``, ``PYTEST_ADDOPTS``,
+    then the command's own. None: no pytest run that can be read."""
+    start = next(
+        (
+            index + 1
+            for index, word in enumerate(command)
+            if PurePosixPath(word).name == "pytest"
+            and (index == 0 or command[index - 1] != "--with")
+        ),
+        None,
+    )
+    # A run from another folder names paths the record does not hold.
+    if start is None or any(w.startswith("--directory") for w in command[:start]):
+        return None
+    addopts: object = ""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        project = tomllib.loads((tree / "pyproject.toml").read_text(encoding="utf-8"))
+        addopts = project["tool"]["pytest"]["ini_options"]["addopts"]
+    try:
+        configured = (
+            [str(word) for word in addopts]
+            if isinstance(addopts, list)
+            else shlex.split(str(addopts))
+        )
+        return [
+            *configured,
+            *shlex.split(env.get("PYTEST_ADDOPTS", "")),
+            *command[start:],
+        ]
+    except ValueError:
+        return None
+
+
+def _named_tests(
+    words: Sequence[str], env: Mapping[str, str], markers: Sequence[str]
+) -> tuple[list[str], list[str], int] | None:
+    """The paths named, the paths ignored and the workers; None: not judged."""
+    named: list[str] = []
+    ignored: list[str] = []
+    workers = "0"
+    distributed = True
+    rest = list(words)
+    while rest:
+        word = rest.pop(0)
+        if word == "--":
+            named.extend(rest)
+            break
+        if not word.startswith("-") or word == "-":
+            named.append(word)
+            continue
+        # ``-xvk one`` is ``-x -v -k one``.
+        if len(word) > 2 and word[1] in _BUNDLED_FLAGS:
+            rest.insert(0, f"-{word[2:]}")
+            continue
+        if word.startswith("--"):
+            option, joined, value = word.partition("=")
+        else:
+            option, value = word[:2], word[2:].removeprefix("=")
+            joined = value
+        if option in _SELECTING_OPTIONS:
+            return None
+        takes = option in _VALUE_OPTIONS | {"-n", "-m", "--numprocesses", "--ignore"}
+        # ``--cov`` alone takes no value: an option after it stays an option.
+        if takes and not joined and rest and not rest[0].startswith("-"):
+            value = rest.pop(0)
+        if option in ("-n", "--numprocesses"):
+            workers = value
+        elif option == "-m" and value not in markers:
+            return None
+        elif option == "--ignore":
+            ignored.append(value)
+        elif option == "-p" and value == "no:xdist":
+            distributed = False
+    if workers in ("auto", "logical"):
+        workers = env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") or str(os.cpu_count() or 1)
+    if not workers.isdecimal():
+        return None
+    return named, ignored, max(int(workers), 1) if distributed else 1
+
+
+def _under(path: str, named: str, tree: Path) -> bool:
+    """Whether the recorded file ``path`` is the path ``named`` or lies under it."""
+    if os.path.isabs(named):
+        named = os.path.relpath(os.path.realpath(named), os.path.realpath(tree))
+    named = os.path.normpath(named)
+    return named == "." or path == named or path.startswith(f"{named}/")
+
+
+def _recorded_seconds(tree: Path, record_path: str) -> dict[str, float]:
+    """The repository's recorded seconds per test file; empty when it keeps none.
+
+    The main record and the per-file entries of the ``<stem>.d`` folder beside
+    it, read as the hand-over check reads them. A file that cannot be read is
+    left out, so the sum only gets smaller.
+    """
+    main = tree / record_path
+    seconds: dict[str, float] = {}
+    for path in (main, *sorted(main.with_suffix(".d").glob("*.json"))):
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            seconds.update(
+                {k: float(v) for k, v in document.items() if isinstance(v, int | float)}
+            )
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning(
+                "recorded test times: %s not read: %s", path.name, type(exc).__name__
+            )
+    return seconds
 
 
 def _unit_processes(
@@ -293,6 +485,72 @@ class HandlerLabWorkUnitEffect:
             return receipt.model_copy(update={"detail": detail})
         return await asyncio.to_thread(
             self._runner.run, request, self._host, file_entry_budget=budget
+        )
+
+    @classmethod
+    def prepare_unit(
+        cls,
+        request: ModelLabWorkUnitRequest,
+        tree: Path,
+        tmp_dir: Path,
+        env: dict[str, str],
+        *,
+        pytest_addopts: str,
+        uv_python_install_dir: str,
+    ) -> str:
+        """Fill ``env`` with what the unit's command runs under, and return why
+        the command must not be started; empty when it may."""
+        unit_env, command = split_env_prefix(request.argv)
+        env.update(unit_env)
+        # pytest reads its own temp root before TMPDIR.
+        env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
+        env["PYTEST_ADDOPTS"] = (
+            f"{env.get('PYTEST_ADDOPTS', '')} {pytest_addopts}".strip()
+        )
+        env.update(cls.unit_environment(request, uv_python_install_dir))
+        return cls.recorded_time_refusal(command, tree, env, request.timeout_seconds)
+
+    @staticmethod
+    def recorded_time_refusal(
+        command: Sequence[str],
+        tree: Path,
+        env: Mapping[str, str],
+        timeout_seconds: int,
+    ) -> str:
+        """Why the time limit cannot cover the test files ``command`` names in
+        the checked-out ``tree``; empty when it can, or nothing can be judged.
+
+        The sum holds only the files the repository has a record for, so it is
+        never more than the run takes on the recording runner.
+        """
+        words = _pytest_words(command, tree, env)
+        if words is None:
+            return ""
+        settings = load_recorded_time()
+        read = _named_tests(words, env, settings.recorded_marker_expressions)
+        if read is None:
+            return ""
+        named, ignored, workers = read
+        # A node id (``file::test``) runs part of its file.
+        named = [path for path in named if path and "::" not in path]
+        if not named:
+            return ""
+        record = _recorded_seconds(tree, settings.record_path)
+        judged = [
+            seconds
+            for path, seconds in record.items()
+            if any(_under(path, one, tree) for one in named)
+            and not any(_under(path, one, tree) for one in ignored if one)
+            and (tree / path).is_file()
+        ]
+        total = sum(judged)
+        if total / workers <= timeout_seconds:
+            return ""
+        return (
+            f"the {len(judged)} named test files have {total:.0f} recorded seconds, "
+            f"{total / workers:.0f} on {workers} worker(s), over the unit's time "
+            f"limit of {timeout_seconds} seconds; the command was not started. "
+            "Name fewer files or raise the limit"
         )
 
     @staticmethod

@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC64"]
+delivers: ["AC41"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -170,6 +170,18 @@ context:
         proposed_by: "lane=q-reaskrules18925-0455"
         accepted_by: "lane=q-rd9573-2345-r3"
         accepted_at: "2026-12-30T00:25:24Z"
+    dod-omn18925-length-limit-reask:
+      - label: AC41
+        criterion_hash: "2571a6d4f1535db6facc491480cd3b909169a1875fe5c7d125f7525276b5ead8"
+        proposed_by: "lane=q-reasklength18925-1920"
+        accepted_by: "lane=q-rd9531-2220"
+        accepted_at: "2026-12-28T22:58:51Z"
+    dod-omn18925-length-limit-reask-deploy:
+      - label: AC41
+        criterion_hash: "2571a6d4f1535db6facc491480cd3b909169a1875fe5c7d125f7525276b5ead8"
+        proposed_by: "lane=q-reasklength18925-1920"
+        accepted_by: "lane=q-rd9531-2220"
+        accepted_at: "2026-12-28T22:58:51Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -361,6 +373,13 @@ requirements:
       - id: "AC65"
         statement: |-
           AC65: isolated: the C16 gateway submit node sends a submit answered 503 authentication is temporarily unavailable once more under a new correlation id and returns both sends, and a 503 on both stays refused -- falsifier: uv run pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q in omnimarket fails at the merge base and passes on the change
+  - id: "req-retry-states-length-limit"
+    statement: |-
+      A re-ask after an answer over a length limit states that limit.
+    acceptance:
+      - id: "AC41"
+        statement: |-
+          AC41: isolated: a re-ask that follows a refusal for an answer over a length limit states that limit to the model, the number read from the caller's prompt or the contract's conciseness threshold as the quality check applied it, and a re-ask after any other refusal states no limit -- falsifier: uv run pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q fails at the merge base and passes on the change
   - id: "req-absent-row-limit"
     statement: |-
       A backend row that names no output limit is accepted and takes its model's own.
@@ -1028,3 +1047,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-absent-row-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-length-limit-reask"
+    description: "A re-ask states the length limit the refused answer broke, read from the gate's verdict, and states none after another refusal."
+    source: "manual"
+    binds_ac: ["AC41"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-length-limit-reask-deploy"
+    description: "Deploy-gate evidence: the workflow handler, quality gate and orchestrator contract the runtime loads, run at the checked-out head, state the prompt's own word limit on the second ask. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC41"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly -k prompts_word_limit"
+        cwd: "."
+  - id: "dod-omn18925-length-limit-reask-integration-proof"
+    description: "The length limit re-ask tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-length-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly"

@@ -8,6 +8,7 @@ from omnimarket.models.lab_dev_build.model_lab_dev_build_decision import (
     ModelInfraBaseReading,
     ModelLabDevBuildDecisionRequest,
     ModelLabDevBuildDecisionResult,
+    ModelLabDevBuildDemand,
     ModelRegistryReading,
 )
 
@@ -17,5 +18,6 @@ __all__: list[str] = [
     "ModelInfraBaseReading",
     "ModelLabDevBuildDecisionRequest",
     "ModelLabDevBuildDecisionResult",
+    "ModelLabDevBuildDemand",
     "ModelRegistryReading",
 ]

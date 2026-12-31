@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
@@ -85,18 +85,22 @@ class ModelCloudProvider(_Frozen):
 
 class ModelCloudProviderListResult(_Frozen):
     environment: str
-    #: The team whose list this is, which everyone in it shares; None when not read.
+    #: The account whose list this is, which everyone in it shares, as the cloud names it for
+    #: the cloud key in use; None when it did not.
     team: str | None = None
+    team_id: UUID | None = None
     providers: tuple[ModelCloudProvider, ...]
     #: Why the cloud's half is missing; None when it was read.
     why: EnumCloudSyncWhy | None = None
+    #: Why the account has no name, although the list was read.
+    account_why: EnumCloudSyncWhy | None = None
     #: False on a server that lists the providers without their models; None when not known,
     #: because the list was not read or has no key in it.
     models_there: bool | None = None
 
 
 class ModelCloudKeyYes(_Frozen):
-    """The person's yes: to this key, for this team, in this environment, in place of the key
+    """The person's yes: to this key, for this account, in this environment, in place of the key
     that the question named.
 
     No output shows the key, so a yes that was written down cannot be read back: the answer to
@@ -105,8 +109,8 @@ class ModelCloudKeyYes(_Frozen):
 
     provider: str
     environment: str
-    #: The team the question named, from the list result.
-    team: str
+    #: The account the question named, from the list result: its id, which no one can change.
+    team_id: UUID
     #: The ``api_key_ref`` of the account's key that the question said will be replaced, from
     #: the list result; None when it said that there is none. It has no default: the question
     #: has to say one or the other.

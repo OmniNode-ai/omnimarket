@@ -593,6 +593,9 @@ def _typed_test_failure(payload: Mapping[str, Any]) -> str | None:
         str(last.get("error_message") or payload.get("error_message") or "").split()
     )
     low = text.lower()
+    if failure == "provider_billing":  # OMN-26688 AC13: also Z.AI's 1113, an HTTP 429
+        code = f"HTTP {status}" if status else "no status"
+        return f"PROVIDER_BILLING ({code}): the account has no credit"
     if why in ("provider_key_rejected", "credential_rejected") or status in (
         401,
         402,

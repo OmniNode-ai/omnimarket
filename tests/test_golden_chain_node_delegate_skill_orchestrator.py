@@ -312,7 +312,9 @@ class TestDelegateSkillGoldenChain:
             lambda **_: [
                 {
                     "backend_id": "local-coder",
-                    "endpoint_url": "http://inference.example:8000/v1/chat/completions",
+                    # OMN-26688 AC8: the vLLM switches go only to an own server, which
+                    # is known by its address, so this is an own network's name.
+                    "endpoint_url": "http://inference.internal:8000/v1/chat/completions",
                     "model_name": "Qwen3-Coder-30B",
                     "tier": "local",
                     # OMN-13161: per-backend output-token ceiling (router-resolved).

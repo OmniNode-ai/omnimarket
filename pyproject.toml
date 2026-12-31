@@ -1432,6 +1432,8 @@ node_process_spine_reading_compute = "omnimarket.nodes.node_process_spine_readin
 node_process_watchdog = "omnimarket.nodes.node_process_watchdog"
 node_prod_promotion_gate_compute = "omnimarket.nodes.node_prod_promotion_gate_compute"
 node_prod_promotion_grant_resolver_effect = "omnimarket.nodes.node_prod_promotion_grant_resolver_effect"
+node_prod_rollback_execute_effect = "omnimarket.nodes.node_prod_rollback_execute_effect"
+node_prod_rollback_gate_compute = "omnimarket.nodes.node_prod_rollback_gate_compute"
 node_prod_runtime_argocd_sync_effect = "omnimarket.nodes.node_prod_runtime_argocd_sync_effect"
 node_product_floor_verdict_compute = "omnimarket.nodes.node_product_floor_verdict_compute"
 node_projection_agent_actions = "omnimarket.nodes.node_projection_agent_actions"
@@ -1532,6 +1534,7 @@ node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
 node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
+node_provider_request_fields_compute = "omnimarket.nodes.node_provider_request_fields_compute"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
 node_prune_binding_effect = "omnimarket.nodes.node_prune_binding_effect"
@@ -2122,6 +2125,7 @@ remove-connection = "omnimarket.nodes.node_model_setup_effect.cli_connections:re
 test-connection = "omnimarket.nodes.node_model_setup_effect.cli_connections:test_connection_command"
 discover = "omnimarket.nodes.node_model_setup_effect.cli_catalog:discover_command"
 refresh-prices = "omnimarket.nodes.node_model_setup_effect.cli_catalog:refresh_prices_command"
+cloud = "omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync:cloud_command"
 
 [project.entry-points."onex.contracts"]
 # OMN-19407: config contracts a consumer reads through the installed registry

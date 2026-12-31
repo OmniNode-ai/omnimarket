@@ -3,7 +3,11 @@
 """Handlers of the open run reader."""
 
 from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers.handler_function_generation_open_run_read import (
+    HandlerFunctionGenerationEarlierRunRead,
     HandlerFunctionGenerationOpenRunRead,
 )
 
-__all__ = ["HandlerFunctionGenerationOpenRunRead"]
+__all__ = [
+    "HandlerFunctionGenerationEarlierRunRead",
+    "HandlerFunctionGenerationOpenRunRead",
+]

@@ -1,0 +1,22 @@
+name: node_prod_rollback_execute_effect
+version: "1.0.0"
+description: Carries out one decided production rollback, pinning prod to the decision's target digest and reading it back
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_prod_rollback_execute_effect: omnimarket.nodes.node_prod_rollback_execute_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  side_effect_class: external
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, deploy, rollback, prod, OMN-28792]
+node_role: effect
+pack: release
+display_name: Prod Rollback Executor
