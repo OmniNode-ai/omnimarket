@@ -132,6 +132,11 @@ description: >
   compaction that moved the compact revision is older than the overlay's max_compaction_age_seconds, or the file is larger
   than max_database_bytes; OK when both are read and hold; INDETERMINATE when neither is breached and one was not read.
 
+  The dlq-depth condition (HandlerDlqDepth, verb dlq-depth, OMN-24939) runs the infrastructure package's dead-letter monitor
+  over the lane's broker, read without a group. It is ALARM, one subject per topic, when a dead-letter topic took more records
+  than dlq_depth_bounds allows inside its window; OK when every one was read and held; INDETERMINATE, never OK, when the broker
+  cannot be read in time, a topic cannot be read, or no dead-letter topic exists.
+
   The node-unreachable condition (HandlerNodeUnreachable, verb node-unreachable, OMN-27589) reads the kubelet health path of
   every Ready node through the API server's node proxy (kubectl get --raw through the overlay's argv prefix). It is ALARM for
   each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
@@ -256,6 +261,10 @@ cli_handlers:
     handler:
       name: HandlerK3sDatastore
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
+  - operation: dlq_depth
+    handler:
+      name: HandlerDlqDepth
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_dlq_depth
   - operation: node_unreachable
     handler:
       name: HandlerNodeUnreachable
@@ -409,6 +418,10 @@ topics:
   k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  dlq_depth_requested: onex.cmd.omnimarket.lab-alarm-dlq-depth-requested.v1
+  dlq_depth_run_started: onex.evt.omnimarket.lab-alarm-dlq-depth-started.v1
+  dlq_depth_run_completed: onex.evt.omnimarket.lab-alarm-dlq-depth-completed.v1
+  dlq_depth_run_failed: onex.evt.omnimarket.lab-alarm-dlq-depth-failed.v1
   node_unreachable_requested: onex.cmd.omnimarket.lab-alarm-node-unreachable-requested.v1
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
@@ -471,6 +484,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-started.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-completed.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-failed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
@@ -620,6 +636,9 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
+  - {condition: dlq_depth, severity: fix-cause, review_name: "none (records arrived in a dead-letter topic)", basis: default, posts_via: router, operation: dlq_depth,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_dlq_depth.py:53,
+     cause: "messages the runtime could not handle are arriving in a dead-letter topic"}
   - {condition: k3s_datastore, severity: page, review_name: "none (the lab cluster database stopped compacting or passed its size)", basis: default, posts_via: router, operation: k3s_datastore,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
@@ -721,6 +740,15 @@ lab_proof_surface:
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
 k3s_datastore_bounds:
   detail_limit: 300
+
+# The dlq-depth condition (OMN-24939): any arrival in a dead-letter topic inside the window alarms. The window is the
+# CronJob's interval, so consecutive runs tile the time. Standing records are reported and never alarm by themselves.
+# Which topics are dead-letter topics is the infrastructure monitor's own prefix, not a bound of this node.
+dlq_depth_bounds:
+  window_seconds: 1800
+  max_arrivals_per_window: 0
+  request_timeout_ms: 60000
+  timeout_seconds: 120
 
 # The image names (registry, path, tag and digest dropped) that make a workload a database for backup coverage (OMN-28167).
 backup_coverage_bounds:

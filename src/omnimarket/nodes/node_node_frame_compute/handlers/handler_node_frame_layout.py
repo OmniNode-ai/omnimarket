@@ -29,14 +29,24 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
     ModelFrameRefusal,
     ModelNodeFrameComputeResult,
 )
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_join import (
+    ModelFrameJoinContractFacts,
+    ModelFrameJoinKeyOrder,
+    ModelFrameJoinMetadata,
+)
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_layout import (
     ModelNodeFrameLayoutRequest,
+)
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_layout_documents import (
+    ModelFrameLayoutContractFacts,
+    ModelFrameLayoutMetadata,
+    ModelFrameLayoutRoute,
 )
 
 _LINE = 88
 
 
-class _LayoutRefusedError(Exception):
+class LayoutRefusedError(Exception):
     """The one refusal that ends a layout; ``lay_out`` turns it into the result."""
 
     def __init__(self, refusal: ModelFrameRefusal) -> None:
@@ -46,7 +56,7 @@ class _LayoutRefusedError(Exception):
 
 def refuse(reason: str, parameter: str = "", method: str = "") -> NoReturn:
     """End the layout with one refusal naming the fault and the offender."""
-    raise _LayoutRefusedError(
+    raise LayoutRefusedError(
         ModelFrameRefusal(method=method, parameter=parameter, reason=reason)
     )
 
@@ -897,62 +907,157 @@ def write_documents(
     """
     if request.documents is None:
         return {}
-    c = request.documents.contract
-    m = request.documents.metadata
-    header = request.documents.header
-    for line in header:
-        if not all(char.isprintable() or char == "\t" for char in line.rstrip()):
-            refuse("a header line must be one printable line", "documents.header")
-    input_module = dotted_module(owner[request_type])
-    output_module = dotted_module(owner[result_type])
-    handler_module = f"{root_package}.{node}.handlers.handler_{stem}"
-    input_ref = f"{input_module}.{request_type}"
-    output_ref = f"{output_module}.{result_type}"
+    route = ModelFrameLayoutRoute(
+        operation=request.documents.contract.operation,
+        handler_class=handler_class,
+        handler_module=f"{root_package}.{node}.handlers.handler_{stem}",
+        request_name=request_type,
+        request_module=dotted_module(owner[request_type]),
+        result_name=result_type,
+        result_module=dotted_module(owner[result_type]),
+    )
+    return render_documents(
+        request.documents.header,
+        request.documents.contract,
+        request.documents.metadata,
+        root_package=root_package,
+        root=root,
+        node=node,
+        routes=(route,),
+        primary=0,
+        timeout_ms=None,
+        ticket=None,
+        contract_name=node,
+        node_name=node,
+        runtime_profiles=None,
+        metadata_header=request.documents.header,
+        key_orders=(),
+    )
+
+
+def order_keys(
+    name: str,
+    data: dict[str, object],
+    orders: Sequence[ModelFrameJoinKeyOrder],
+) -> dict[str, object]:
+    """``data`` of the document ``name`` with the keys of each declared mapping in the declared order.
+
+    A declared order holds exactly the written keys, each once. No key is added and none is dropped.
+    """
+    seen: set[str] = set()
+    for order in orders:
+        if order.document != name:
+            continue
+        place = f"{name}: {order.path}" if order.path else name
+        if order.path in seen:
+            refuse("two key orders for one place", place)
+        seen.add(order.path)
+        found: object = data
+        for key in order.path.split(".") if order.path else ():
+            found = found.get(key) if isinstance(found, dict) else None
+        if not isinstance(found, dict):
+            refuse("a key order for a place that holds no mapping", place)
+        if sorted(order.keys) != sorted(found):
+            refuse("a key order that is not exactly the written keys", place)
+        kept = {key: found.pop(key) for key in order.keys}
+        found.update(kept)
+    return data
+
+
+def render_documents(
+    header: Sequence[str],
+    c: ModelFrameLayoutContractFacts | ModelFrameJoinContractFacts,
+    m: ModelFrameLayoutMetadata | ModelFrameJoinMetadata,
+    *,
+    root_package: str,
+    root: str,
+    node: str,
+    routes: Sequence[ModelFrameLayoutRoute],
+    primary: int,
+    timeout_ms: int | None,
+    ticket: str | None,
+    contract_name: str | None,
+    node_name: str | None,
+    runtime_profiles: tuple[str, ...] | None,
+    metadata_header: Sequence[str],
+    key_orders: Sequence[ModelFrameJoinKeyOrder],
+) -> dict[str, str]:
+    """contract.yaml and metadata.yaml of one node, as ``write_documents`` orders them.
+
+    ``routes`` are written in their order under handler_routing.handlers. The top-level input_model, output_model
+    and handler and the default handler are those of ``routes[primary]``. ``timeout_ms``, when not None, is the last
+    key of the descriptor; ``ticket``, when not None, is the last key of the contract's metadata.
+
+    A null value, given here or in ``c`` or ``m``, means that its key is not written; an empty list or map is
+    written empty. The root keys ``contract_name``, ``node_name`` and ``runtime_profiles`` are the arguments of
+    those names. ``header`` belongs to contract.yaml, ``metadata_header`` to metadata.yaml, and ``key_orders``
+    are applied by ``order_keys``.
+    """
+    for place, lines in (
+        ("documents.header", header),
+        ("documents.metadata_header", metadata_header),
+    ):
+        for line in lines:
+            if not all(char.isprintable() or char == "\t" for char in line.rstrip()):
+                refuse("a header line must be one printable line", place)
+    main = routes[primary]
+    facts = c.model_dump(mode="json", exclude_none=True)
+    descriptor = facts["descriptor"]
+    if timeout_ms is not None:
+        descriptor["timeout_ms"] = timeout_ms
+    contract_metadata = facts["metadata"]
+    if ticket is not None:
+        contract_metadata["ticket"] = ticket
+    handlers: list[dict[str, object]] = [
+        {
+            "operation": route.operation,
+            "handler": {
+                "name": route.handler_class,
+                "module": route.handler_module,
+            },
+            "input_model": f"{route.request_module}.{route.request_name}",
+            "output_model": f"{route.result_module}.{route.result_name}",
+        }
+        for route in routes
+    ]
     contract_data: dict[str, object] = {
         "name": node,
-        "contract_name": node,
-        "node_name": node,
+        "contract_name": contract_name,
+        "node_name": node_name,
         "lifecycle": c.lifecycle,
         "node_type": c.node_type,
+        "runtime_profiles": None
+        if runtime_profiles is None
+        else list(runtime_profiles),
         "contract_version": c.contract_version.model_dump(mode="json"),
         "node_version": c.node_version.model_dump(mode="json"),
         "description": c.description,
         "input_model": {
-            "name": request_type,
-            "module": input_module,
+            "name": main.request_name,
+            "module": main.request_module,
             "description": c.input_description,
         },
         "output_model": {
-            "name": result_type,
-            "module": output_module,
+            "name": main.result_name,
+            "module": main.result_module,
             "description": c.output_description,
         },
         "handler": {
-            "module": handler_module,
-            "class": handler_class,
-            "input_model": input_ref,
-            "output_model": output_ref,
+            "module": main.handler_module,
+            "class": main.handler_class,
+            "input_model": f"{main.request_module}.{main.request_name}",
+            "output_model": f"{main.result_module}.{main.result_name}",
         },
         "handler_routing": {
             "routing_strategy": c.routing_strategy,
-            "default_handler": f"{handler_module}:{handler_class}",
-            "handlers": [
-                {
-                    "operation": c.operation,
-                    "handler": {
-                        "name": handler_class,
-                        "module": handler_module,
-                    },
-                    "input_model": input_ref,
-                    "output_model": output_ref,
-                }
-            ],
+            "default_handler": f"{main.handler_module}:{main.handler_class}",
+            "handlers": handlers,
         },
-        "descriptor": c.descriptor.model_dump(mode="json"),
-        "runtime_dispatch": c.runtime_dispatch.model_dump(mode="json"),
-        "event_bus": c.event_bus.model_dump(mode="json"),
-        "replay": c.replay.model_dump(mode="json"),
-        "metadata": c.metadata.model_dump(mode="json"),
+        "descriptor": descriptor,
+        "runtime_dispatch": facts["runtime_dispatch"],
+        "event_bus": facts["event_bus"],
+        "replay": facts.get("replay"),
+        "metadata": contract_metadata,
     }
     metadata_data: dict[str, object] = {
         "name": node,
@@ -973,10 +1078,16 @@ def write_documents(
         "display_name": m.display_name,
         "node_role": m.node_role,
     }
-    return {
-        f"{root}/{node}/contract.yaml": yaml_text(header, contract_data),
-        f"{root}/{node}/metadata.yaml": yaml_text(header, metadata_data),
-    }
+    documents: dict[str, str] = {}
+    for name, lines, data in (
+        ("contract.yaml", header, contract_data),
+        ("metadata.yaml", metadata_header, metadata_data),
+    ):
+        written = {key: value for key, value in data.items() if value is not None}
+        documents[f"{root}/{node}/{name}"] = yaml_text(
+            lines, order_keys(name, written, key_orders)
+        )
+    return documents
 
 
 def lay_out(request: ModelNodeFrameLayoutRequest) -> ModelNodeFrameComputeResult:
@@ -991,7 +1102,7 @@ def lay_out(request: ModelNodeFrameLayoutRequest) -> ModelNodeFrameComputeResult
     ``read_owners``, ``read_aliases``, ``check_handler_owner``, ``used = set()``, ``write_types_files``,
     ``check_no_import_cycle``, ``read_handler_signature``, ``write_protocol_files``, ``write_node_files``,
     ``check_existing_used`` (after every Python file is written), ``write_documents``.
-    ``except _LayoutRefusedError as fault``: return ``ModelNodeFrameComputeResult(refusals=(fault.refusal,))``.
+    ``except LayoutRefusedError as fault``: return ``ModelNodeFrameComputeResult(refusals=(fault.refusal,))``.
 
     The result has ``files`` = one ``ModelGeneratedFile(relative_path=path, content=content)`` for every written
     file, sorted by path; ``handler_path`` = "<root>/<handler_path>"; ``request_model``, ``result_model`` and
@@ -1076,7 +1187,7 @@ def lay_out(request: ModelNodeFrameLayoutRequest) -> ModelNodeFrameComputeResult
             result_model=frame.result_model,
             decisions=frame.decisions,
         )
-    except _LayoutRefusedError as fault:
+    except LayoutRefusedError as fault:
         return ModelNodeFrameComputeResult(refusals=(fault.refusal,))
 
 

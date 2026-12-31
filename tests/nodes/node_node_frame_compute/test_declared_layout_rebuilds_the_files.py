@@ -221,7 +221,13 @@ def test_declared_layout_rebuilds_the_files_through_the_declared_binding() -> No
                 "module": "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_layout",
                 "class": "HandlerNodeFrameLayout",
             }
-        }
+        },
+        "frame_join": {
+            "handler": {
+                "module": "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join",
+                "class": "HandlerNodeFrameJoin",
+            }
+        },
     }
     binding = declared["frame_layout"]["handler"]
     handler = getattr(importlib.import_module(binding["module"]), binding["class"])()
