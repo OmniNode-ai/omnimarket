@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC44"]
+delivers: ["AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -451,4 +451,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac12-pin-follow"
+    description: >-
+      A scheduled run held by a branch pin moves each older factory or runtime CronJob image in the namespaces the deploy
+      login is asked about to the proven build, image only and forward only, applies nothing to the pinned namespace, and
+      says why when it moves nothing. lab-landing and lab-factory are not moved. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC12"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follower_pin_under_branch_pin_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac12-pin-follow-lab"
+    description: >-
+      On a lab host, at the pushed sha, the branch-pin follow test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac12-pin --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follower_pin_under_branch_pin_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
