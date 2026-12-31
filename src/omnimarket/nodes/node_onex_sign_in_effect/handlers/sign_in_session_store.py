@@ -258,16 +258,18 @@ class StoreSignInSession:
                 error_code=EnumCoreErrorCode.PERMISSION_DENIED,
             ) from exc
         except (yaml.YAMLError, ValueError) as exc:
-            raise self._damaged(repr(exc)) from exc
+            raise self._damaged(exc) from exc
         if document is None:
             return {}
         if not isinstance(document, dict):
-            raise self._damaged(f"a {type(document).__name__}, not a mapping")
+            raise self._damaged(document)
         return document
 
-    def _damaged(self, detail: str) -> ModelOnexError:
-        """The file is left as it is: it may hold what the person still needs."""
-        log_detail("onex sign-in", f"{self.config_path}: {detail}")
+    def _damaged(self, found: object) -> ModelOnexError:
+        """The file is left as it is: it may hold what the person still needs. The log gets
+        only the type of what was found, a list or the error of the reader: the text of
+        either can quote the file, and a gateway address with it."""
+        log_detail("onex sign-in", f"{self.config_path}: {type(found).__name__}")
         return ModelOnexError(
             say("cli_failed_damaged_file", file=shown_path(self.config_path)),
             error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
