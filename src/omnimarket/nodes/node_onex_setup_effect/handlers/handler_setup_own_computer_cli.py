@@ -33,14 +33,6 @@ from textual.widgets import OptionList, Static
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
-from omnimarket.handlers.local_settings_file import (
-    LocalSettingsUnreadableError,
-    is_settings_damage,
-    settings_unreadable_words,
-)
-from omnimarket.inference.local_byok_credential_adapter import (
-    LocalByokCredentialStore,
-)
 from omnimarket.models.model_own_computer import (
     EnumOwnComputerReason,
     EnumOwnComputerState,
@@ -62,7 +54,12 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_own_computer imp
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
-from omnimarket.nodes.node_onex_setup_effect.tui_base import _printable
+from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _BYOK_STORE,
+    _SETTINGS_FILE,
+    _lazy,
+    _printable,
+)
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import YesNoScreen, _TabbedScreen
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     choose_own_computer,
@@ -543,8 +540,10 @@ def _close_seconds() -> int:
 
 
 def _is_damage(error: Exception) -> bool:
-    return isinstance(error, LocalSettingsUnreadableError) or (
-        isinstance(error, sqlite3.DatabaseError) and is_settings_damage(error)
+    settings = _lazy(_SETTINGS_FILE)
+    return isinstance(error, settings.LocalSettingsUnreadableError) or (
+        isinstance(error, sqlite3.DatabaseError)
+        and bool(settings.is_settings_damage(error))
     )
 
 
@@ -570,7 +569,8 @@ def _look(before: _Seen) -> _Seen:
         _LOG.warning("the saved servers could not be read: %s", type(error).__name__)
     except Exception as error:  # whatever is wrong with the files, onex stays open
         if _is_damage(error):
-            damaged = settings_unreadable_words(LocalByokCredentialStore().db_path)
+            store = _lazy(_BYOK_STORE).LocalByokCredentialStore()
+            damaged = _lazy(_SETTINGS_FILE).settings_unreadable_words(store.db_path)
         else:  # another program holds the file, or nobody can read it now
             rows, damaged = before.rows, before.damaged
             there = bool(rows)
