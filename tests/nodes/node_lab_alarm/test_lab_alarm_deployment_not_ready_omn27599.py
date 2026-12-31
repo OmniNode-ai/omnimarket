@@ -22,12 +22,19 @@ from omnimarket.nodes.node_lab_alarm import overlay as overlay_module
 from omnimarket.nodes.node_lab_alarm import (
     runtime_lab_alarm_conditions as conditions_module,
 )
+from omnimarket.nodes.node_lab_alarm.adapters import routed_delivery_adapters as routed
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryGrowthStreaks,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.job_adapters import (
     InMemoryJobReader,
     SshKubectlJobReader,
+)
+from omnimarket.nodes.node_lab_alarm.handlers import (
+    handler_deployment_not_ready as deployment,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
+    HandlerAlarmSeverityRoute,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     CONDITION,
@@ -61,6 +68,9 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
     HandlerLabAlarmDeliver,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
+    NODE_NAME as DELIVERY_RECORD,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
 
@@ -343,10 +353,7 @@ def test_the_dispatcher_runs_the_verb_and_an_overlay_without_the_block_refuses()
     assert run_deployment_not_ready("deployment-not-ready", overlay=bare) == 1
 
 
-def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handler(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The verb builds its own handler; only kubectl, the settings store, the clock and the channel stand in."""
+def _runtime_overlay(tmp_path: Path) -> ModelLabAlarmOverlay:
     for namespace, document in _both(customer=(1, 0)).items():
         (tmp_path / f"{namespace}.json").write_text(document, encoding="utf-8")
     kubectl = tmp_path / "kubectl"
@@ -365,29 +372,68 @@ def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handl
         "timeout_seconds": 30,
         "state_path": str(state),
     }
-    overlay = ModelLabAlarmOverlay.model_validate(raw)
+    return ModelLabAlarmOverlay.model_validate(raw)
 
-    records = {
-        overlay_module.DEPLOYMENT_NOT_READY_RECORD: {"max_not_ready_seconds": _BOUND}
-    }
-    monkeypatch.setattr(
-        "omnimarket.handlers.settings.settings_cli.open_live_settings_table",
-        lambda: (records, None),
-    )
-    monkeypatch.setattr(
-        "omnimarket.handlers.node_overlay_reader._document_from_store",
-        lambda store, overlay_id: store.get(overlay_id),
-    )
+
+class _SettingsTable:
+    def __init__(self, delivery: object) -> None:
+        self.delivery = delivery
+        self.reads: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        self.reads.append(overlay_id)
+        if overlay_id == overlay_module.DEPLOYMENT_NOT_READY_RECORD:
+            return {"document": {"max_not_ready_seconds": _BOUND}}
+        assert overlay_id == DELIVERY_RECORD
+        if isinstance(self.delivery, Exception):
+            raise self.delivery
+        return None if self.delivery is None else {"document": self.delivery}
+
+
+@pytest.fixture
+def delivery_table(monkeypatch: pytest.MonkeyPatch) -> _SettingsTable:
     delivery_raw = yaml.safe_load(
         (_SRC / "node_lab_alarm_deliver_effect/overlay.example.yaml").read_text(
             encoding="utf-8"
         )
     )
-    monkeypatch.setattr(
-        conditions_module,
-        "load_delivery_overlay",
-        lambda: ModelDeliveryOverlay.model_validate(delivery_raw),
+    # A file-only read would load a valid document without this condition's owner.
+    bootstrap = ModelDeliveryOverlay.model_validate(delivery_raw)
+    monkeypatch.setattr(conditions_module, "load_delivery_overlay", lambda: bootstrap)
+    # The merge base loads the file only in the runtime module.
+    monkeypatch.setattr(deployment, "load_overlay", lambda: bootstrap, raising=False)
+    delivery_raw["owner_routes"][CONDITION] = delivery_raw["owner_routes"].pop(
+        "example_condition"
     )
+    delivery_raw["repeat_interval_minutes"] = 60
+    table = _SettingsTable(delivery_raw)
+    monkeypatch.setattr(
+        "omnimarket.handlers.settings.settings_cli.open_live_settings_table",
+        lambda: (table, None),
+    )
+    return table
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [None, "channel refused"],
+    ids=["success", "refused"],
+)
+def test_deployment_alarm_delivery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delivery_table: _SettingsTable,
+    refuse: str | None,
+) -> None:
+    """Each tick rebuilds the real router. Only the clock, kubectl, store and delivery I/O stand in."""
+    overlay = _runtime_overlay(tmp_path)
+    ledger = InMemoryAlarmLedger()
+    channel = InMemoryAlarmChannel()
+    channel.refuse = refuse
+    parts = routed._Parts(
+        channel, ledger, InMemoryDeliveryState(), InMemoryDeliveryState()
+    )
+    monkeypatch.setitem(routed._PARTS_BUILDERS, "inmemory", lambda *_: parts)
     now = [_START]
 
     class _Clock(datetime):
@@ -396,11 +442,12 @@ def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handl
             return now[0]
 
     monkeypatch.setattr(conditions_module, "datetime", _Clock)
+    monkeypatch.setattr(routed, "datetime", _Clock)
 
     assert run_condition_verb("deployment-not-ready", "none", overlay=overlay) == 0, (
         "the first sight of a short deployment is inside the bound"
     )
-    assert state.is_file(), "the first run kept no clock on disk"
+    assert (tmp_path / "since.json").is_file(), "the first run kept no clock on disk"
     now[0] = _START + timedelta(seconds=_BOUND + 1)
     lines: list[str] = []
     code = run_deployment_not_ready(
@@ -408,7 +455,137 @@ def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handl
     )
     assert code == 2
     assert any(line.startswith("ALARM example-customer/gateway: ") for line in lines)
-    assert any(line.startswith("DELIVERY ") for line in lines), lines
+    [delivery] = [line for line in lines if line.startswith("DELIVERY ")]
+    assert f"{CONDITION}:example-customer/gateway" in delivery
+    assert DELIVERY_RECORD in delivery_table.reads
+    if refuse is not None:
+        assert channel.posts == []
+        assert "channel=failed" in delivery
+        assert f"failure=channel: {refuse}" in delivery
+        return
+
+    assert "channel=delivered" in delivery
+    # The owner push uses a separate category on the same channel.
+    [alarm] = [text for category, text in channel.posts if category == "lab-alarm"]
+    assert CONDITION in alarm
+    assert "example-customer/gateway" in alarm
+
+    def messages() -> list[str]:
+        return [row for _, row in ledger.rows if " | MSG | " in row]
+
+    [initial] = messages()
+    assert "to=example-owner-lane" in initial
+    assert "example-customer/gateway" in initial
+    raised = now[0]
+    for seconds in (0, 3599, 3600, 3601):
+        now[0] = raised + timedelta(seconds=seconds)
+        code = run_deployment_not_ready("deployment-not-ready", overlay=overlay)
+        assert code == 2
+        assert len(messages()) == (1 if seconds < 3600 else 2)
+    assert "still open after 1h" in messages()[1]
+    assert sum(" | FRICTION | " in row for _, row in ledger.rows) == 1
+    # A delayed tick uses the current record, and sends one reminder even if several periods elapsed.
+    assert isinstance(delivery_table.delivery, dict)
+    delivery_table.delivery["repeat_interval_minutes"] = 5
+    now[0] = raised + timedelta(minutes=76)
+    code = run_deployment_not_ready("deployment-not-ready", overlay=overlay)
+    assert code == 2
+    assert len(messages()) == 3
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        {},
+        {"bad": "value"},
+        {"bad": "x" * 65536},
+        OSError("unpublished details"),
+    ],
+    ids=["missing", "empty", "invalid", "large-invalid", "read-error"],
+)
+def test_unreadable_delivery_settings_cannot_fall_back_to_a_file(
+    tmp_path: Path, delivery_table: _SettingsTable, document: object
+) -> None:
+    delivery_table.delivery = document
+    overlay = _runtime_overlay(tmp_path)
+    # Record the first sight even if the route cannot be read. Delivery failure exits as an alarm.
+    lines: list[str] = []
+    code = run_deployment_not_ready(
+        "deployment-not-ready", overlay=overlay, out=lines.append
+    )
+    assert code == 2
+    first_seen = json.loads((tmp_path / "since.json").read_text())
+    assert first_seen["example-customer/gateway"] > 0
+    assert DELIVERY_RECORD in delivery_table.reads
+    output = "".join(lines)
+    assert "DELIVERY delivery-unavailable:" in output
+    assert load_topics()["deployment_not_ready_run_failed"] in output
+    assert "unpublished details" not in output
+    assert "x" * 100 not in output
+
+
+def test_live_store_cannot_open_keeps_the_clock_and_reports_a_safe_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable() -> None:
+        raise RuntimeError("unpublished details")
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.settings.settings_cli.open_live_settings_table",
+        unavailable,
+    )
+    lines: list[str] = []
+    code = run_deployment_not_ready(
+        "deployment-not-ready", overlay=_runtime_overlay(tmp_path), out=lines.append
+    )
+    assert code == 2
+    assert (tmp_path / "since.json").is_file()
+    assert "DELIVERY delivery-unavailable:NodeOverlayStoreUnansweredError" in "".join(
+        lines
+    )
+    assert "unpublished details" not in "".join(lines)
+
+
+def test_inmemory_delivery_uses_the_fixture_without_the_live_table(
+    tmp_path: Path, delivery_table: _SettingsTable
+) -> None:
+    runtime = _runtime_overlay(tmp_path)
+    fixture = runtime.model_copy(update={"bus": _example_overlay().bus})
+    port = deployment.deployment_delivery(fixture)
+    assert isinstance(port, HandlerAlarmSeverityRoute)
+    assert delivery_table.reads == []
+
+
+def test_runtime_store_delivery_preserves_the_alarm_source_check(
+    tmp_path: Path, delivery_table: _SettingsTable
+) -> None:
+    overlay = _runtime_overlay(tmp_path)
+    lag = overlay.lag.model_copy(update={"record_condition": "undeclared-example"})
+    lines: list[str] = []
+    code = run_deployment_not_ready(
+        "deployment-not-ready",
+        overlay=overlay.model_copy(update={"lag": lag}),
+        out=lines.append,
+    )
+    assert code == 2
+    assert DELIVERY_RECORD in delivery_table.reads
+    assert "DELIVERY delivery-unavailable:UndeclaredAlarmSourceError" in "".join(lines)
+
+
+def test_a_probe_and_disabled_delivery_do_not_read_delivery_settings(
+    tmp_path: Path, delivery_table: _SettingsTable
+) -> None:
+    overlay = _runtime_overlay(tmp_path)
+    code = run_deployment_not_ready("deployment-not-ready-probe", overlay=overlay)
+    assert code == 0
+    assert not (tmp_path / "since.json").exists()
+    assert overlay.alarm_delivery is not None
+    for wiring in (None, overlay.alarm_delivery.model_copy(update={"enabled": False})):
+        disabled = overlay.model_copy(update={"alarm_delivery": wiring})
+        code = run_deployment_not_ready("deployment-not-ready", overlay=disabled)
+        assert code == 0
+    assert delivery_table.reads == [overlay_module.DEPLOYMENT_NOT_READY_RECORD] * 3
 
 
 def test_a_relative_state_path_lands_in_the_state_folder(
