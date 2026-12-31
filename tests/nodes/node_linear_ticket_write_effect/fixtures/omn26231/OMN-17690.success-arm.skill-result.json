@@ -1,0 +1,101 @@
+{
+ "skill_name": "node_dod_verify",
+ "node_name": "node_dod_verify",
+ "status": "success",
+ "correlation_id": "09d6f91b-48e4-4614-8d75-45ae5e476742",
+ "run_id": "5d38f9ee-329a-40a9-9fa3-51a201c4c243",
+ "exit_code": 0,
+ "result_model": "omnimarket.models.model_dod_verify_state.ModelDodVerifyState",
+ "result": {
+  "ticket_id": "OMN-17690",
+  "status": "verified",
+  "total_checks": 11,
+  "verified_count": 11,
+  "failed_count": 0,
+  "skipped_count": 0,
+  "superseded_count": 0,
+  "non_probative_count": 0,
+  "checks": [
+   {
+    "evidence_id": "dod-omn17690-ac1",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC1"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac2",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC2"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac3",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC3"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac4",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC4"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac5",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC5"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac6",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC6"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-ac7",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": [
+     "AC7"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn17690-deploy-hosted-readback",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": []
+   },
+   {
+    "evidence_id": "durable_gate::receipt_tracked",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   },
+   {
+    "evidence_id": "durable_gate::contract_cites_merge_commit",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   },
+   {
+    "evidence_id": "durable_gate::contract_on_occ_main",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   }
+  ]
+ }
+}
