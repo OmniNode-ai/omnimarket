@@ -238,6 +238,13 @@ generated_keys:
 # an entry here must not target a file the host drift settings-file check flags (OMN-24239).
 env_file_deliveries: {}
 
+# OMN-28814: the create-only record of a revoked tenant key, written by `onex secret
+# revoke-tenant-key` and read by the review gateway before it chooses a key from its host key list.
+key_revocation_record:
+  handler:
+    name: HandlerKeyRevocationRecord
+    module: omnimarket.nodes.node_secret_store_effect.handlers.handler_key_revocation_record
+
 # A reference's first segment, when it names one of these, maps through it:
 # secret://onex/captured/<digest> is key CAPTURED_<digest> in folder /captured
 # (relative to the overlay's root folder). Any other reference is read as

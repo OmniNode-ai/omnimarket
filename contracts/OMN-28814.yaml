@@ -7,7 +7,10 @@ summary: >-
   A central registration lists the reference in a host key list file beside
   the local store, and the review gateway reads both. The central store keeps
   the value and the local store file is left as it was. A revoke marks the
-  entry wherever this host lists it. This change delivers AC3 only.
+  entry wherever this host lists it. A revoke that cannot delete the value
+  records itself in the central store, and the review gateway chooses a listed
+  key only after reading that no such record exists. This change delivers AC3
+  only.
 delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
@@ -31,7 +34,8 @@ dod_evidence:
   - id: dod-omn28814-host-reference
     description: >-
       The gateway selects the published reference from the host key list, does
-      not select a revoked one, and the value stays central.
+      not select a revoked one, including one revoked from a second machine,
+      and the value stays central.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]

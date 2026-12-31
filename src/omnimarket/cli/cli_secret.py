@@ -151,6 +151,9 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold import (
     fold_registered_tenant_key,
 )
+from omnimarket.nodes.node_secret_store_effect.handlers.handler_key_revocation_record import (
+    HandlerKeyRevocationRecord,
+)
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
@@ -160,7 +163,6 @@ from omnimarket.projection.credential_publisher import (
     ProtocolCredentialEventBus,
     register_inference_credential,
 )
-from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
 __all__ = ["delete_secret_value", "models_group", "secret_group", "store_secret_value"]
 
@@ -248,8 +250,7 @@ def _tenant_key_store() -> LocalByokCredentialStore:
 def _central_secret_handler(environment: str | None = None) -> HandlerSecretStore:
     """The secret store node's handler, store and identity from this machine's overlay.
 
-    ``environment`` names the store environment of the write (OMN-26566); with
-    none, the overlay's own.
+    ``environment`` (OMN-26566) names the store environment; else the overlay's.
     """
     return HandlerSecretStore(environment=environment)
 
@@ -553,22 +554,18 @@ def revoke_tenant_key(
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
     check_secret_environment(secret_environment, store_choice, "revoked")
     try:
-        click.echo(
-            asyncio.run(
-                revoke_tenant_key_handler(
-                    api_key_ref,
-                    tenant_id=tenant,
-                    central=store_choice == "central",
-                    secret_store=_value_store(store_choice, secret_environment),
-                    register_on_bus=HandlerHostKeyList().marking(
-                        _register_on_declared_bus,
-                        api_key_ref,
-                        tenant,
-                        _tenant_key_store().db_path,
-                        SqliteDatabaseAdapter,
-                    ),
-                    lane=_lab_host_bus_lane(_resolve_bound_host(host)),
-                )
+        shown = asyncio.run(
+            HandlerKeyRevocationRecord().revoke(
+                revoke_tenant_key_handler,
+                api_key_ref,
+                tenant_id=tenant,
+                store_choice=store_choice,
+                secret_store=_value_store(store_choice, secret_environment),
+                register_on_bus=_register_on_declared_bus,
+                lane=_lab_host_bus_lane(_resolve_bound_host(host)),
+                host_keys=HandlerHostKeyList,
+                local_store=_tenant_key_store,
+                shared_handler=_central_secret_handler,
             )
         )
     except CredentialStoreError as exc:
@@ -577,6 +574,7 @@ def revoke_tenant_key(
             command="onex secret revoke-tenant-key",
             detail=str(exc),
         )
+    click.echo(shown)
 
 
 _fold_registered_tenant_key = partial(
@@ -1230,7 +1228,9 @@ def review_gateway(
 
     store = _tenant_key_store()
     handler = HandlerClaudeReviewGateway(
-        catalog=HandlerHostKeyList().catalog(store.db_path, SqliteDatabaseAdapter),
+        catalog=HandlerKeyRevocationRecord().catalog(
+            store.db_path, HandlerHostKeyList, _central_secret_handler
+        ),
         key_values=gateway_key_values(store),
         # The one sanctioned model caller (OMN-20295); it resolves the key's
         # value through the secret store at its own boundary.

@@ -19,6 +19,13 @@ from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
+    HandlerSecretStore,
+)
+from tests.unit.cli.test_omn20994_register_tenant_key_central import (
+    FakeSecretStore,
+    _overlay,
+)
 
 pytestmark = pytest.mark.unit
 _REF = "cred_omninode_glm_" + "a" * 32
@@ -93,11 +100,15 @@ def test_central_revoke_says_the_central_store_is_create_only(
     """The central tenant store is create-only: a retry can never delete, so say so."""
     bus = FakeBus()
     monkeypatch.setattr(cli_secret, "_tenant_key_event_bus", lambda: bus)
+    remote = FakeSecretStore()
     monkeypatch.setattr(
-        cli_secret, "_central_secret_handler", lambda _environment=None: object()
+        cli_secret,
+        "_central_secret_handler",
+        lambda _environment=None: HandlerSecretStore(store=remote, overlay=_overlay()),
     )
     result = _revoke("--store", "central")
     assert result.exit_code == 0, result.output
+    assert [key for key in remote.secrets if key.endswith(f"{_REF}_revoked")]
     assert len(bus.events) == 1
     assert "create-only" in result.output
     assert "Retry the revoke" not in result.output
