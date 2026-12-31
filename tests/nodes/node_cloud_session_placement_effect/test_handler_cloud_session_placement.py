@@ -279,7 +279,7 @@ def test_render_bot_pr_and_parse_error(tmp_path: Path) -> None:
         ended={"status": "idle"},
     )
     assert result.title == "fix(TASK-7): cloud lane lane_a"
-    assert result.text.endswith("Closes TASK-7\n")
+    assert result.text.endswith("Refs TASK-7\n")
     result = call(tmp_path, "parse_session", text="CLOUD-SESSION-UNREAD HTTPError: 401")
     assert result.error == "HTTPError: 401"
     assert result.parsed is None

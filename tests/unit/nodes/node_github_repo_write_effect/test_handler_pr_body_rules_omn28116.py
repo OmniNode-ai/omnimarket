@@ -26,6 +26,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpResponse,
 )
 from omnimarket.models.lab_host_names import LAB_HOSTS
+from omnimarket.nodes.node_cloud_session_placement_effect.handlers.cloud_session import (
+    cloud_bot_pr_text,
+)
 from omnimarket.nodes.node_github_repo_write_effect.handlers import (
     handler_github_repo_write as write,
 )
@@ -243,6 +246,36 @@ async def test_refs_is_published_without_a_ticket_read(ticket: _Tracker) -> None
     transport = _Recorded(*_before_create(), _create(body))
     ticket.description = None
     result = await _open(transport, body)
+    assert isinstance(result, ModelRepoWriteCompleted)
+
+
+async def test_the_cloud_runners_own_create_passes_over_an_open_criterion(
+    ticket: _Tracker,
+) -> None:
+    title, body = cloud_bot_pr_text(
+        "OMN-1",
+        "lane-a",
+        "https://claude.ai/code/session_01Scratch",
+        "account-a",
+        "run-a",
+        "claude/first",
+        {"status": "idle", "detail": "pushed"},
+    )
+    request = create_pull_request_request(
+        _REPO, title=title, head=_HEAD_BRANCH, base="dev", body=body, draft=True
+    )
+    transport = _Recorded(
+        *_before_create(),
+        (request, _ok({"number": 7, "head": {"sha": _SHA}}, status=201)),
+    )
+    result = await _run(
+        transport,
+        EnumRepoWriteOperation.PR_CREATE,
+        title=title,
+        head=_HEAD_BRANCH,
+        base="dev",
+        body=body,
+    )
     assert isinstance(result, ModelRepoWriteCompleted)
 
 

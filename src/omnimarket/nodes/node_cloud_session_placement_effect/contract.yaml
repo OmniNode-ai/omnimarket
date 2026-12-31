@@ -96,6 +96,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.cloud-session-placement-completed.v1"
     failure: "onex.evt.omnimarket.cloud-session-placement-failed.v1"
+  # The remote-lane runner runs it once for each operation; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex node node_cloud_session_placement_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelCloudSessionPlacementResult
     topic: onex.evt.omnimarket.cloud-session-placement-completed.v1
@@ -103,6 +107,12 @@ published_events:
 externally_consumed_topics:
   - onex.evt.omnimarket.cloud-session-placement-completed.v1
   - onex.evt.omnimarket.cloud-session-placement-failed.v1
+lab_proof_surface:
+  runs_by: command
+  reason: "The remote-lane runner runs it by command, once for each operation; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
 metadata:
   transport_type: kafka
   ticket: OMN-21373

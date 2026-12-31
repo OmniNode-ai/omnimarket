@@ -344,7 +344,7 @@ def test_bot_pr_text_uses_required_ticket_and_normalizes_summary() -> None:
         "Session's last state: idle - " + ("pushed branch " + "x" * 350)[:300] + "\n\n"
         in body
     )
-    assert body.endswith("Closes TASK-7\n")
+    assert body.endswith("Refs TASK-7\n")
 
 
 @pytest.mark.parametrize("worked", [False, True])
@@ -377,7 +377,7 @@ def test_prompt_existing_or_new_pr_and_truncation(worked: bool) -> None:
         assert "worked (head " + "a" * 40 + ")" in prompt
     else:
         assert "Push your change to the branch omn-7-lane-a" in prompt
-        assert "ending with the line `Closes TASK-7`" in prompt
+        assert "ending with the line `Refs TASK-7`" in prompt
     long = ses.cloud_prompt("x" * (ses.CLOUD_PROMPT_MAX + 1000), **kwargs)
     assert len(long) <= ses.CLOUD_PROMPT_MAX
     assert long.endswith("[brief truncated to the cloud prompt limit]\n")
