@@ -1401,17 +1401,17 @@ class HandlerRsdHandoverCheck:
         if _head_contract(root, contract) is None:
             raise CannotCheckError(f"missing contract {contract}")
         before = _base_contract(request, root, base, contract)
-        # The static checks run first and alone: they take seconds and name a contract fault
+        uncompleted: list[str] = []
+        # The two late gates (OMN-28852 AC1) are asked first and alone, so neither the time
+        # limit nor a contract fault of the checks below keeps them unasked.
+        self._late_gates(runner, base, notes, uncompleted)
+        # The static checks run next, also alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest. The delivers comparison is the first of
         # them, so a contract the change left alone is compared too.
-        uncompleted: list[str] = []
         self._delivers_as_given(
             request, root / contract, contract, notes, unlisted, uncompleted
         )
         self._static_contract_checks(request.ticket, runner, contract, before)
-        # The two late gates (OMN-28852 AC1) run here, first and alone with the static
-        # contract checks: they take seconds, so the time limit never keeps them unasked.
-        self._late_gates(runner, base, notes)
         self._boundary_examples(request, root, contract, notes)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
@@ -1754,7 +1754,13 @@ class HandlerRsdHandoverCheck:
                 f"{rel}:evidence-binds", runner.tail("\n".join(violations))
             )
 
-    def _late_gates(self, runner: BoundedCommands, base: str, notes: list[str]) -> None:
+    def _late_gates(
+        self,
+        runner: BoundedCommands,
+        base: str,
+        notes: list[str],
+        uncompleted: list[str],
+    ) -> None:
         """Ask the two gates nothing else asked (OMN-28852 AC1); each keeps its own name.
 
         A red of either is NOT-READY with the gate's name and is never hidden by the other
@@ -1790,8 +1796,8 @@ class HandlerRsdHandoverCheck:
         notes += [f"red: {name}" for name, _ in reds]
         if reds:
             raise NotReadyError(reds[0][0], "\n".join(tail for _, tail in reds))
-        if could_not:
-            raise CannotCheckError("; ".join(could_not))
+        # A gate that could not run ends the check as CANNOT-CHECK, after the other parts.
+        uncompleted += could_not
 
     def _boundary_examples(
         self,

@@ -7,6 +7,9 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
   RSD hand-over check. Refuses a worktree that is dirty or whose HEAD is on no remote branch, then
+  asks the deployment-fact gate against the merge base and the check for handlers nothing imports
+  (a red of either is NOT-READY with its name; one that could not run is CANNOT-CHECK with its name;
+  a repository without the gate or script is noted as not asked), then
   runs side by side, within one time limit, the part of CI that returned most changes: the
   contract's static checks, the contract's criteria against the live ticket (node_dod_verify's
   criteria-drift judge), the hooks and commands only CI runs, the tests of the evidence items the
@@ -30,6 +33,11 @@ description: >
   as it is written.
   A contract that names a file of clauses and planted faults also gets a clause-fault report, which
   changes no verdict: in a throwaway copy of the head each bound test runs clean and once per fault.
+  A delivered criterion with no boundary example (criterion, real caller, input, observed answer,
+  all non-empty, read from the file the caller names) is listed in every answer and is NOT-READY only
+  where the settings record says examples are required. The check does not run an example.
+  Where the record holds a ceiling, an environment whose own bytes (disk blocks of regular files
+  with one link) are above it is NOT-READY; with no ceiling the bytes are not judged.
   A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
   a label delivered beyond the given list is named in a note, with the job that holds it where the
   same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
@@ -125,6 +133,8 @@ clause_fault_limits:
 #   job_record           the environment names under which a launcher tells a job its lane name and host;
 #                        the request's job_record carries what they hold. The stored rows are read over
 #                        ticket_bus_lane within ticket_read_timeout_s.
+#   boundary_examples_required  yes or no, held by the settings store only; unset is not required.
+#   environment_own_bytes_ceiling_bytes  bytes, held by the settings store only; unset is not judged.
 #   time_limit_s         one whole check. Measured on 2026-12-23 over 24 changes: median 3.9 minutes, one
 #                        at 9.6 on a host with two jobs per processor. A job's longest command is
 #                        ten minutes, so the limit stays under it and the check always answers.
