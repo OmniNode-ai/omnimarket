@@ -566,4 +566,5 @@ def test_bundle_held_not_array_check_held_refuses_naming_the_field(
 ) -> None:
     with pytest.raises(HeldDraftListError) as caught:
         _check_held(value)
+    assert str(caught.value).startswith("held_drafts: ")
     assert field in caught.value.fields
