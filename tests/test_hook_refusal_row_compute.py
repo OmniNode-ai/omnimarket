@@ -14,6 +14,9 @@ from omnimarket.models.error_normalizer import ModelErrorNormalizerFacts
 from omnimarket.nodes.node_hook_refusal_row_compute.handlers import (
     HandlerHookRefusalRowCompute,
 )
+from omnimarket.nodes.node_hook_refusal_row_compute.handlers.handler_hook_refusal_row import (
+    redact_detail,
+)
 from omnimarket.nodes.node_hook_refusal_row_compute.models import (
     ModelHookRefusalRowRequest,
 )
@@ -60,14 +63,14 @@ def test_matches_the_recorder_golden(case: dict[str, dict[str, object]]) -> None
     """Every field but the detail matches the legacy recorder; the detail is whole.
 
     OMN-27212, RULING 2026-12-06T22:19:23Z: the recorder cut the detail at 240
-    characters and redacted credential-shaped spans. The row decision no longer
-    does either, so the golden's detail and the row's detail cell are the two
-    things this test does not compare to the legacy oracle.
+    characters. The row decision does not cut it, but secret-shaped spans are
+    redacted first (OMN-27481), so the golden's detail and the row's detail
+    cell are the two things this test does not compare to the legacy oracle.
     """
     result = HandlerHookRefusalRowCompute().handle(
         ModelHookRefusalRowRequest(normalizer_facts=FACTS, **case["request"])
     )
-    assert result.detail == case["request"].get("detail", "")
+    assert result.detail == redact_detail(case["request"].get("detail", ""))
     legacy = result.model_dump(
         exclude={"repeated_secret", "class_key", "key_version", "detail"}
     )
@@ -88,7 +91,7 @@ def test_golden_covers_redaction_and_the_secret_session_key() -> None:
     cases = GOLDEN["cases"]
     assert len(cases) == 144
     assert any("[redacted]" in c["expected"]["row"] for c in cases), (
-        "the legacy oracle redacted; the row decision no longer does (OMN-27212)"
+        "the legacy oracle redacted; the row decision redacts secret-shaped spans (OMN-27481)"
     )
     assert any(
         c["expected"]["guard"] == GOLDEN["secret_guard"] and c["request"]["session"]
@@ -110,12 +113,37 @@ def test_a_secret_guard_session_scopes_the_key_and_no_other_guard_does() -> None
     assert not other_a.repeated_secret
 
 
-def test_the_detail_is_kept_whole_even_when_it_looks_like_a_credential() -> None:
-    """OMN-27212, RULING 2026-12-06T22:19:23Z: no redaction in the refusal row."""
-    text = "refused: ghp_" + "A" * 20 + " in command"
-    result = HandlerHookRefusalRowCompute().handle(request(detail=text))
-    assert result.detail == text
-    assert text in result.row
+@pytest.mark.parametrize(
+    ("planted", "secret"),
+    [
+        ("ghp_" + "A" * 36, "A" * 36),
+        ("github_pat_" + "d" * 40, "d" * 40),
+        ("sk-" + "b" * 32, "b" * 32),
+        ("AKIA" + "C" * 16, "C" * 16),
+        ("password=" + "Zz9" * 4, "Zz9" * 4),
+        ("postgres://person:" + "Synthetic9Value" + "@host/db", "Synthetic9Value"),
+    ],
+)
+def test_a_planted_secret_is_redacted_in_the_refusal_row(
+    planted: str, secret: str
+) -> None:
+    detail = "BEFORE | " + planted + " then\nAFTER END"
+    result = HandlerHookRefusalRowCompute().handle(request(detail=detail))
+    assert secret not in result.row
+    assert secret not in result.detail
+    cell = result.row.split(" | detail=", 1)[1].split(" | existing=OMN-18946", 1)[0]
+    decoded = json.loads(cell)
+    assert decoded == result.detail
+    assert decoded.startswith("BEFORE | ")
+    assert decoded.endswith(" then\nAFTER END")
+
+
+def test_the_detail_without_a_secret_is_kept_whole() -> None:
+    detail = "refused: the token mint is fail-closed\nsha 23d7dd1692ceaf8e9ecc5ca04d856f1d45b91cba"
+    result = HandlerHookRefusalRowCompute().handle(request(detail=detail))
+    assert result.detail == detail
+    cell = result.row.split(" | detail=", 1)[1].split(" | existing=OMN-18946", 1)[0]
+    assert detail in json.loads(cell)
 
 
 def test_a_pipe_or_newline_cannot_forge_a_column_or_a_row() -> None:
@@ -177,15 +205,16 @@ def test_contract_declares_its_topics_and_the_definition_b_handler() -> None:
 
 
 # --------------------------------------------------------------------------
-# OMN-27212: a refusal row carries the guard's whole text, redacted by nothing
-# (RULING 2026-12-06T22:19:23Z). The cell is one JSON string, so a pipe or a
+# OMN-27212: a refusal row carries the guard's whole text (RULING
+# 2026-12-06T22:19:23Z); secret-shaped spans are redacted (OMN-27481) and
+# everything else is kept whole. The cell is one JSON string, so a pipe or a
 # newline in the text can neither forge a column nor a row.
 # --------------------------------------------------------------------------
 
 TEXT = (
     "REFUSED (OMN-22539): gh pr view from a lane would run the real gh. "
     + "Lanes do GitHub work through the source-control node (RULING 2026-10-10T18:32:46Z). "
-    + "password=PLANT-NOT-A-SECRET-27212 | a pipe\nand a second line. "
+    + " | a pipe\nand a second line. "
     + "tail-" * 80
     + "END-27212"
 )
