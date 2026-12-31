@@ -67,11 +67,13 @@ DRIVER = textwrap.dedent(
     # Every onex command needs a sign-in (OMN-25070 amendment 8): the child has an
     # empty HOME, so say who is signed in, or the sign-in screen eats the keys.
     cli_tui.signed_in_account = lambda: "a@b.test"
+    cli_tui.who_and_how = lambda _node: ("a@b.test", "")
 
     # With the omninode-onex launcher installed (CI, OMN-19998) the install asks for a
     # sign-in; this child never reads the machine's own, so a person is signed in.
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
     cli_tui.signed_in_account = lambda: "a@b.test"
+    cli_tui.who_and_how = lambda _node: ("a@b.test", "")
 
     @click.group()
     def _root(): pass

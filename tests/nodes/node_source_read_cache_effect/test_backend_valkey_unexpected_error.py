@@ -95,6 +95,43 @@ class GetRaisesOnexStub(StoreStub):
         )
 
 
+class RaisesAnyStub(StoreStub):
+    """A store whose client fails on a get and a set with a type no list names.
+
+    A GET answered with an integer or an array reaches json.loads in the client
+    and raises TypeError.
+    """
+
+    error: type[Exception] = TypeError
+
+    async def get(self, key: str) -> str | None:
+        self.gets += 1
+        raise self.error(SEPARATOR_ERROR)
+
+    async def set(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
+        self.sets += 1
+        raise self.error(SEPARATOR_ERROR)
+
+
+class ConnectRaisesStub(StoreStub):
+    """A store whose client fails on connect with a type no list names."""
+
+    async def connect(self) -> None:
+        self.connects += 1
+        raise TypeError(SEPARATOR_ERROR)
+
+
+class BreaksLaterStub(StoreStub):
+    """A store that answers until it is marked broken."""
+
+    broken = False
+
+    async def get(self, key: str) -> str | None:
+        if self.broken:
+            raise TypeError(SEPARATOR_ERROR)
+        return await super().get(key)
+
+
 class Source:
     """A source that counts how often it is read."""
 
@@ -207,4 +244,69 @@ def test_error_chain_through_the_reader_the_source_still_answers() -> None:
     assert value == [1, 2, 3]
     assert outcome == EnumSourceCacheOutcome.UNAVAILABLE
     assert (reader.tally.unavailable, reader.tally.source_reads) == (1, 1)
+    adapter.close()
+
+
+@pytest.mark.parametrize("error", [TypeError, KeyError, EOFError, Exception])
+@pytest.mark.parametrize("operation", ["get", "put"])
+def test_error_chain_any_error_type_is_typed_once_and_never_retried(
+    error: type[Exception], operation: str
+) -> None:
+    stubs: list[RaisesAnyStub] = []
+
+    def make(url: str) -> RaisesAnyStub:
+        stubs.append(RaisesAnyStub(url))
+        stubs[-1].error = error
+        return stubs[-1]
+
+    adapter = BackendValkeySourceReadCache("redis://x", 2, 2, backend_factory=make)
+    call = {
+        "get": lambda: adapter.get("k"),
+        "put": lambda: adapter.put("k", "v", 1),
+    }[operation]
+    for _ in range(2):
+        with pytest.raises(SourceCacheUnavailableError):
+            call()
+    assert stubs[0].gets + stubs[0].sets == 1
+    adapter.close()
+
+
+def test_error_chain_any_error_on_connect_is_typed_once_and_never_retried() -> None:
+    stubs: list[ConnectRaisesStub] = []
+
+    def make(url: str) -> ConnectRaisesStub:
+        stubs.append(ConnectRaisesStub(url))
+        return stubs[-1]
+
+    adapter = BackendValkeySourceReadCache("redis://x", 2, 2, backend_factory=make)
+    for _ in range(2):
+        with pytest.raises(SourceCacheUnavailableError):
+            adapter.get("k")
+    assert (stubs[0].connects, stubs[0].gets) == (1, 0)
+    adapter.close()
+
+
+def test_error_chain_a_type_error_mid_run_leaves_the_source_answering() -> None:
+    stubs: list[BreaksLaterStub] = []
+
+    def make(url: str) -> BreaksLaterStub:
+        stubs.append(BreaksLaterStub(url))
+        return stubs[-1]
+
+    adapter = BackendValkeySourceReadCache("redis://x", 2, 2, backend_factory=make)
+    reader = CachedSourceReader(HandlerSourceReadCache(adapter, PREFIX, TTL_BACKSTOP))
+    source = Source()
+
+    def read() -> tuple[list[int], EnumSourceCacheOutcome]:
+        return reader.read(
+            key(), source.fetch, json.dumps, lambda text: json.loads(text)
+        )
+
+    read()
+
+    stubs[0].broken = True
+    value, outcome = read()
+    assert value == [1, 2, 3]
+    assert outcome == EnumSourceCacheOutcome.UNAVAILABLE
+    assert (reader.tally.unavailable, reader.tally.source_reads) == (1, 2)
     adapter.close()
