@@ -479,7 +479,8 @@ def test_deployment_alarm_delivery(
     raised = now[0]
     for seconds in (0, 3599, 3600, 3601):
         now[0] = raised + timedelta(seconds=seconds)
-        assert run_deployment_not_ready("deployment-not-ready", overlay=overlay) == 2
+        code = run_deployment_not_ready("deployment-not-ready", overlay=overlay)
+        assert code == 2
         assert len(messages()) == (1 if seconds < 3600 else 2)
     assert "still open after 1h" in messages()[1]
     assert sum(" | FRICTION | " in row for _, row in ledger.rows) == 1
@@ -487,7 +488,8 @@ def test_deployment_alarm_delivery(
     assert isinstance(delivery_table.delivery, dict)
     delivery_table.delivery["repeat_interval_minutes"] = 5
     now[0] = raised + timedelta(minutes=76)
-    assert run_deployment_not_ready("deployment-not-ready", overlay=overlay) == 2
+    code = run_deployment_not_ready("deployment-not-ready", overlay=overlay)
+    assert code == 2
     assert len(messages()) == 3
 
 
@@ -509,12 +511,10 @@ def test_unreadable_delivery_settings_cannot_fall_back_to_a_file(
     overlay = _runtime_overlay(tmp_path)
     # Record the first sight even if the route cannot be read. Delivery failure exits as an alarm.
     lines: list[str] = []
-    assert (
-        run_deployment_not_ready(
-            "deployment-not-ready", overlay=overlay, out=lines.append
-        )
-        == 2
+    code = run_deployment_not_ready(
+        "deployment-not-ready", overlay=overlay, out=lines.append
     )
+    assert code == 2
     first_seen = json.loads((tmp_path / "since.json").read_text())
     assert first_seen["example-customer/gateway"] > 0
     assert DELIVERY_RECORD in delivery_table.reads
@@ -536,12 +536,10 @@ def test_live_store_cannot_open_keeps_the_clock_and_reports_a_safe_failure(
         unavailable,
     )
     lines: list[str] = []
-    assert (
-        run_deployment_not_ready(
-            "deployment-not-ready", overlay=_runtime_overlay(tmp_path), out=lines.append
-        )
-        == 2
+    code = run_deployment_not_ready(
+        "deployment-not-ready", overlay=_runtime_overlay(tmp_path), out=lines.append
     )
+    assert code == 2
     assert (tmp_path / "since.json").is_file()
     assert "DELIVERY delivery-unavailable:NodeOverlayStoreUnansweredError" in "".join(
         lines
@@ -565,14 +563,12 @@ def test_runtime_store_delivery_preserves_the_alarm_source_check(
     overlay = _runtime_overlay(tmp_path)
     lag = overlay.lag.model_copy(update={"record_condition": "undeclared-example"})
     lines: list[str] = []
-    assert (
-        run_deployment_not_ready(
-            "deployment-not-ready",
-            overlay=overlay.model_copy(update={"lag": lag}),
-            out=lines.append,
-        )
-        == 2
+    code = run_deployment_not_ready(
+        "deployment-not-ready",
+        overlay=overlay.model_copy(update={"lag": lag}),
+        out=lines.append,
     )
+    assert code == 2
     assert DELIVERY_RECORD in delivery_table.reads
     assert "DELIVERY delivery-unavailable:UndeclaredAlarmSourceError" in "".join(lines)
 
@@ -581,12 +577,14 @@ def test_a_probe_and_disabled_delivery_do_not_read_delivery_settings(
     tmp_path: Path, delivery_table: _SettingsTable
 ) -> None:
     overlay = _runtime_overlay(tmp_path)
-    assert run_deployment_not_ready("deployment-not-ready-probe", overlay=overlay) == 0
+    code = run_deployment_not_ready("deployment-not-ready-probe", overlay=overlay)
+    assert code == 0
     assert not (tmp_path / "since.json").exists()
     assert overlay.alarm_delivery is not None
     for wiring in (None, overlay.alarm_delivery.model_copy(update={"enabled": False})):
         disabled = overlay.model_copy(update={"alarm_delivery": wiring})
-        assert run_deployment_not_ready("deployment-not-ready", overlay=disabled) == 0
+        code = run_deployment_not_ready("deployment-not-ready", overlay=disabled)
+        assert code == 0
     assert delivery_table.reads == [overlay_module.DEPLOYMENT_NOT_READY_RECORD] * 3
 
 
