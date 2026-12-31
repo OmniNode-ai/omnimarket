@@ -20,9 +20,7 @@ evidence_requirements:
 - kind: tests
   description: The census test passes at the pushed head.
   command: uv run pytest tests/nodes/test_declared_topics_provisioned.py -q -p no:randomly --no-cov
-delivers:
-- AC1
-- AC2
+delivers: []
 emergency_bypass:
   enabled: false
   justification: ''
