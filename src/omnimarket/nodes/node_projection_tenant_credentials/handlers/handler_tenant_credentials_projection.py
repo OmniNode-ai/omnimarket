@@ -66,7 +66,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from asyncpg.exceptions import InsufficientPrivilegeError, UndefinedTableError
 from pydantic import ValidationError
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
@@ -219,6 +218,19 @@ def reported_event(data: dict[str, Any]) -> ModelComputerProvidersReportedEvent 
         return f"computer-providers-reported refused: {fields or ['unknown field']}"
 
 
+def _not_installed_yet(exc: Exception) -> str | None:
+    """What of omnibase_infra's migration is missing, by SQLSTATE; None: another error.
+
+    A row that breaks the tenant policy has the SQLSTATE of a missing right. It is
+    another error."""
+    sqlstate = getattr(exc, "sqlstate", None)
+    if sqlstate == "42P01":
+        return "the table is missing"
+    if sqlstate == "42501" and str(exc).startswith("permission denied for"):
+        return "the right to write it is missing"
+    return None
+
+
 async def store_computer_providers(
     db: AsyncpgAdapter,
     event: ModelComputerProvidersReportedEvent,
@@ -238,14 +250,10 @@ async def store_computer_providers(
     """
     try:
         await _write_computer_row(db, event, tenant=tenant, limits=limits)
-    except UndefinedTableError:
-        reason = "the table is missing"
-    except InsufficientPrivilegeError as exc:
-        # A row that breaks the tenant policy has the same SQLSTATE. That is not
-        # a missing right, so it is raised.
-        if not str(exc).startswith("permission denied for"):
+    except Exception as exc:
+        reason = _not_installed_yet(exc)
+        if reason is None:
             raise
-        reason = "the right to write it is missing"
     else:
         return
     logger.error(

@@ -495,7 +495,7 @@ def _server_dsn() -> str | None:
 
 @asynccontextmanager
 async def _database(
-    *, without_right: bool = False
+    *, as_writer: bool = False, without_right: bool = False
 ) -> AsyncIterator[tuple[HandlerTenantCredentialsProjectionRunner, asyncpg.Connection]]:
     dsn = await server_or_scratch_dsn(_server_dsn())
     conn = await asyncpg.connect(dsn)
@@ -507,17 +507,21 @@ async def _database(
         for migration in _MIGRATIONS:
             await conn.execute(for_isolated_schema(migration.read_text("utf-8")))
         settings = {"search_path": schema}
-        if without_right:
-            # A role as in the cloud: every table of the node but this one.
+        if as_writer or without_right:
+            # A role as in the cloud. The policy of an account binds it, and not the
+            # superuser that the other tests use.
             await conn.execute(
                 f"""
                 CREATE ROLE {schema} NOLOGIN;
                 GRANT USAGE ON SCHEMA {schema} TO {schema};
                 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {schema} TO {schema};
-                GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {schema};
-                REVOKE ALL ON tenant_computer_providers FROM {schema}
+                GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {schema}
                 """
             )
+            if without_right:
+                await conn.execute(
+                    f"REVOKE ALL ON tenant_computer_providers FROM {schema}"
+                )
             settings["role"] = schema
         pool = await asyncpg.create_pool(
             dsn, min_size=1, max_size=3, server_settings=settings
@@ -801,15 +805,30 @@ async def test_f7_without_the_lists_section_of_the_contract_a_key_is_still_store
         assert [r["api_key_ref"] for r in stored] == [ref]
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_f7_the_account_policy_lets_a_list_in_and_its_refusal_is_raised() -> None:
+    """With the policy in force a list is stored, so the account is set for the write.
+    A row that the policy refuses has the SQLSTATE of a missing right, and is raised."""
+    async with _database(as_writer=True) as (runner, conn):
+        await _apply(runner, _event(NOW), _event(NOW, tenant_id=OTHER_TENANT))
+        stored = await _rows(conn)
+        assert {r["tenant_id"] for r in stored} == {TENANT, OTHER_TENANT}
+
+        await conn.execute(
+            "ALTER POLICY tenant_isolation ON tenant_computer_providers"
+            " WITH CHECK (tenant_id = 'nobody')"
+        )
+        with pytest.raises(asyncpg.InsufficientPrivilegeError, match="row-level"):
+            await _apply(runner, _event(NOW + timedelta(minutes=1)))
+        assert await _rows(conn) == stored
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error",
     [
         asyncpg.UndefinedColumnError('column "providers" does not exist'),
-        asyncpg.InsufficientPrivilegeError(
-            "new row violates row-level security policy for table "
-            '"tenant_computer_providers"'
-        ),
         asyncpg.CheckViolationError("a check failed"),
         asyncpg.ConnectionDoesNotExistError("connection was closed"),
     ],
