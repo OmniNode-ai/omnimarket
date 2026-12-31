@@ -748,6 +748,19 @@ async def _stored_then_later(
     first: dict[str, Any], later: dict[str, Any]
 ) -> dict[str, Any]:
     """Write ``first`` on the async runner, then ``later`` over the stored row."""
+    _, writes = await _stored_then_later_writes(first, later)
+    (write,) = [
+        _param_by_column(call.args)
+        for call in writes
+        if str(call.args[0]).startswith("INSERT INTO delegation_events")
+    ]
+    return write
+
+
+async def _stored_then_later_writes(
+    first: dict[str, Any], later: dict[str, Any]
+) -> tuple[dict[str, Any], list[Any]]:
+    """The row ``first`` stored, and every write ``later`` then issued over it."""
     runner, mock_db = _async_runner()
     later["correlation_id"] = first["correlation_id"]
     stored = await _async_project(
@@ -760,19 +773,33 @@ async def _stored_then_later(
         return [stored] if query.startswith("SELECT * FROM delegation_events") else []
 
     mock_db.execute.side_effect = read_stored
-    return await _async_project(
-        runner, mock_db, runner._topic_delegation_failed, later, 1
+    mock_db.execute.reset_mock()
+    cid = later["correlation_id"]
+    assert await runner.project_event(
+        runner._topic_delegation_failed,
+        later,
+        MessageMeta(partition=0, offset=1, fallback_id=cid),
     )
+    return stored, _writes(mock_db)
+
+
+def _writes(mock_db: Any) -> list[Any]:
+    return [
+        call
+        for call in mock_db.execute.await_args_list
+        if str(call.args[0]).lstrip().upper().startswith(("INSERT", "UPDATE"))
+    ]
 
 
 async def test_async_later_refused_terminal_keeps_an_earlier_count() -> None:
-    written = await _stored_then_later(
+    stored, writes = await _stored_then_later_writes(
         _canonical_terminal(attempts_count=4),
         _failed_not_routed(terminal_failure_cause="refused_before_dispatch"),
     )
-    # The stamp runs after the stored row is merged in, so the earlier count is
-    # in the row by then and the refusal stamps no zero over it.
-    assert written["turn_count"] == 4
+    # OMN-18925: a refusal that ran nothing writes nothing over a run's stored
+    # outcome, so the row keeps the earlier count.
+    assert stored["turn_count"] == 4
+    assert writes == []
 
 
 async def test_async_later_not_routed_terminal_keeps_an_earlier_count() -> None:
@@ -943,7 +970,9 @@ def test_a_no_count_refusal_over_a_routed_row_with_no_tokens_stays_unknown(
     later = refusal()
     later["correlation_id"] = first["correlation_id"]
     row = _project(later, db)
-    assert row["terminal_failure_cause"] == "refused_before_dispatch"
+    # OMN-18925: a refusal that ran nothing writes nothing over a run's stored
+    # outcome, so no zero is stamped and no refusal cause is recorded.
+    assert row == stored
     assert row.get("turn_count") is None
 
 
@@ -968,11 +997,12 @@ def test_a_no_count_refusal_over_an_unnamed_row_is_still_stamped_zero(
 
 
 async def test_async_no_count_refusal_over_a_routed_row_stays_unknown() -> None:
-    written = await _stored_then_later(
+    stored, writes = await _stored_then_later_writes(
         _canonical_terminal(),
         _failed_not_routed(terminal_failure_cause="refused_before_dispatch"),
     )
-    assert written.get("turn_count") is None
+    assert stored.get("turn_count") is None
+    assert writes == []
 
 
 # --- finding 4: the rule for a recorded zero under a later no-count terminal -------
@@ -1211,7 +1241,8 @@ async def test_no_insert_or_update_carries_the_control_key() -> None:
         return [stored] if query.startswith("SELECT * FROM delegation_events") else []
 
     mock_db.execute.side_effect = read_stored
-    later = _failed_not_routed(terminal_failure_cause="refused_before_dispatch")
+    # A failed run that is no refusal, so it is written over the stored row.
+    later = _failed_not_routed()
     later["correlation_id"] = first["correlation_id"]
     written = await _async_project(
         runner, mock_db, runner._topic_delegation_failed, later, 1
@@ -1230,9 +1261,11 @@ async def test_no_insert_or_update_carries_the_control_key() -> None:
 
 def test_a_sync_write_never_carries_the_control_key(db: Any) -> None:
     first = _canonical_terminal()
-    _project(first, db)
-    later = _failed_not_routed(terminal_failure_cause="refused_before_dispatch")
+    stored = _project(first, db)
+    # A failed run that is no refusal, so it is written over the stored row.
+    later = _failed_not_routed()
     later["correlation_id"] = first["correlation_id"]
     row = _project(later, db)
+    assert row != stored  # positive control: the later event wrote
     assert _CONTROL_KEY not in row
     assert row.get("turn_count") is None  # the stored routed row's count stays unknown

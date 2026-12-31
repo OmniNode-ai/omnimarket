@@ -1051,6 +1051,8 @@ class HandlerProjectionDelegation:
         )
         row.update(evidence)
         stored = _preserve_existing_evidence(db, row)
+        if stored is None:
+            return ModelProjectionResult(rows_upserted=0)
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         # OMN-20303: the canonical completion can outlive the outer handler
         # during shutdown. Keep the same token-derived baseline the savings
@@ -1299,6 +1301,8 @@ class HandlerProjectionDelegation:
         # delegation-completed.v1 canonical event. _preserve_existing_evidence
         # retains the existing non-blank value when the incoming row has none.
         stored = _preserve_existing_evidence(db, row)
+        if stored is None:
+            return ModelProjectionResult(rows_upserted=0)
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
@@ -1306,7 +1310,7 @@ class HandlerProjectionDelegation:
             self._write_delegation_row(
                 db,
                 row,
-                insert_only_columns=tenant_insert_only,
+                insert_only_columns=_refusal_holds_date(row, tenant_insert_only),
                 price=price,
             )
         )
@@ -2270,48 +2274,13 @@ def validate_actual_cost_provenance(row: dict[str, object]) -> None:
             )
 
 
-def _preserve_existing_evidence(
-    db: DatabaseAdapter,
-    row: dict[str, object],
-) -> bool:
-    """Keep terminal evidence when a sparse compatibility event arrives later.
+def _merge_stored_columns(
+    existing: dict[str, object], row: dict[str, object], *, carry_score: bool
+) -> None:
+    """Keep what the stored row states and the later event does not.
 
-    Returns whether the stored row ran a model and states no count, which the
-    caller hands to ``_stamp_not_routed``; the flag never rides on the row, so
-    no write can carry it (OMN-18534).
+    Both writers' preserve steps run this, so their merge rules cannot drift.
     """
-    correlation_id = row.get(CONFLICT_KEY)
-    if not correlation_id:
-        return False
-    # Read under the declared row tenant, matching the async writer. Using
-    # the writer's configured tenant here can blind the merge or fail its UUID
-    # policy cast even though the terminal carries a valid tenant (OMN-20651).
-    filters = {CONFLICT_KEY: correlation_id}
-    if row.get("tenant_id"):
-        filters["tenant_id"] = row["tenant_id"]
-    existing_rows = db.query(TABLE, filters)
-    if not existing_rows:
-        _settle_first_write(row)
-        return False
-    existing = existing_rows[0]
-    if _is_sparse_task_type(row.get("task_type")) and not _is_sparse_task_type(
-        existing.get("task_type")
-    ):
-        row["task_type"] = existing["task_type"]
-    # First, while the row holds only this event's own evidence: the merges
-    # below copy tokens and a routed model in from the stored row.
-    stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
-    # OMN-17427: a stored failure terminal is never partly overwritten by a
-    # non-terminal or out-of-order event. Decided from the two events' own
-    # terminal meaning and times, before any column is merged.
-    carry_score = fold_terminal_ownership(existing, row)
-    # OMN-20303: a later terminal that states no counterfactual, session or
-    # actor keeps the run's stored ones, so a kept saving keeps its baseline.
-    row.update(
-        HandlerDelegationRunAttributionFold()
-        .handle(ModelDelegationRunAttributionFoldRequest(stored=existing, incoming=row))
-        .row_columns()
-    )
     for key in ("prompt_text", "response_text", "context_pack_hash"):
         if _is_blank(row.get(key)) and not _is_blank(existing.get(key)):
             row[key] = existing[key]
@@ -2364,6 +2333,100 @@ def _preserve_existing_evidence(
             if key == "finish_reason" and row.get("truncated") is None:
                 row["truncated"] = existing.get("truncated")
     _settle_stored_write(existing, row)
+
+
+#: The causes a terminal carries when its run may have called no model (OMN-18925).
+_NO_CALL_FAILURE_CAUSES: frozenset[str] = frozenset(
+    {
+        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value,
+        EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER.value,
+    }
+)
+
+
+def _is_refusal_that_ran_nothing(row: Mapping[str, object]) -> bool:
+    """A refusal or hand-back that records no attempt and names no model."""
+    return (
+        row.get("terminal_failure_cause") in _NO_CALL_FAILURE_CAUSES
+        and not _has_attempt_history(row.get("attempt_history"))
+        and names_no_model(row.get("model_name"))
+    )
+
+
+def _refusal_keeps_stored_outcome(
+    existing: Mapping[str, object], row: Mapping[str, object]
+) -> bool:
+    """True when the incoming event must write nothing over the stored row.
+
+    A command handled a second time can be refused long after its run ended. The
+    refusal ran nothing, so the stored outcome of the run and its date stand
+    (OMN-18925). A stored refusal is not the outcome of a run, so a later refusal
+    may still replace it.
+    """
+    if not _is_refusal_that_ran_nothing(row) or _is_refusal_that_ran_nothing(existing):
+        return False
+    logger.warning(
+        "OMN-18925: a refusal that ran nothing writes nothing over the stored "
+        "outcome of run %s",
+        row.get(CONFLICT_KEY),
+    )
+    return True
+
+
+def _refusal_holds_date(
+    row: Mapping[str, object], insert_only_columns: frozenset[str]
+) -> frozenset[str]:
+    """A refusal that ran nothing never moves a stored date (OMN-18925)."""
+    if _is_refusal_that_ran_nothing(row):
+        return insert_only_columns | {"created_at"}
+    return insert_only_columns
+
+
+def _preserve_existing_evidence(
+    db: DatabaseAdapter,
+    row: dict[str, object],
+) -> bool | None:
+    """Keep terminal evidence when a sparse compatibility event arrives later.
+
+    Returns ``None`` when the event must write nothing (OMN-18925), else whether the stored row ran a model and states no count, which the
+    caller hands to ``_stamp_not_routed``; the flag never rides on the row, so
+    no write can carry it (OMN-18534).
+    """
+    correlation_id = row.get(CONFLICT_KEY)
+    if not correlation_id:
+        return False
+    # Read under the declared row tenant, matching the async writer. Using
+    # the writer's configured tenant here can blind the merge or fail its UUID
+    # policy cast even though the terminal carries a valid tenant (OMN-20651).
+    filters = {CONFLICT_KEY: correlation_id}
+    if row.get("tenant_id"):
+        filters["tenant_id"] = row["tenant_id"]
+    existing_rows = db.query(TABLE, filters)
+    if not existing_rows:
+        _settle_first_write(row)
+        return False
+    existing = existing_rows[0]
+    if _refusal_keeps_stored_outcome(existing, row):
+        return None
+    if _is_sparse_task_type(row.get("task_type")) and not _is_sparse_task_type(
+        existing.get("task_type")
+    ):
+        row["task_type"] = existing["task_type"]
+    # First, while the row holds only this event's own evidence: the merges
+    # below copy tokens and a routed model in from the stored row.
+    stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
+    # OMN-17427: a stored failure terminal is never partly overwritten by a
+    # non-terminal or out-of-order event. Decided from the two events' own
+    # terminal meaning and times, before any column is merged.
+    carry_score = fold_terminal_ownership(existing, row)
+    # OMN-20303: a later terminal that states no counterfactual, session or
+    # actor keeps the run's stored ones, so a kept saving keeps its baseline.
+    row.update(
+        HandlerDelegationRunAttributionFold()
+        .handle(ModelDelegationRunAttributionFoldRequest(stored=existing, incoming=row))
+        .row_columns()
+    )
+    _merge_stored_columns(existing, row, carry_score=carry_score)
     return stored_ran_inference
 
 

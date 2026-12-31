@@ -88,14 +88,14 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
     _inherit_timing_and_turn_count,
-    _is_blank,
     _is_sparse_task_type,
-    _is_zero,
     _judge_verdict_projection_row,
     _measure_actual_cost,
+    _merge_stored_columns,
+    _refusal_holds_date,
+    _refusal_keeps_stored_outcome,
     _reserve_untested_detail,
     _settle_first_write,
-    _settle_stored_write,
     _stamp_accepting_attempt,
     _stamp_declared_failure_cause,
     _stamp_gate_verdict,
@@ -1531,7 +1531,9 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._last_delegation_write_tenant = tenant
         return written
 
-    async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> bool:
+    async def _preserve_existing_evidence_async(
+        self, row: dict[str, object]
+    ) -> bool | None:
         """Async port of ``handler_projection_delegation._preserve_existing_evidence``.
 
         Keeps terminal evidence when a sparse compatibility event arrives
@@ -1561,6 +1563,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             _settle_first_write(row)
             return False
         existing = existing_rows[0]
+        if _refusal_keeps_stored_outcome(existing, row):
+            return None
         stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
         # OMN-17427: same terminal ownership decision as the sync preserve step.
         carry_score = fold_terminal_ownership(existing, row)
@@ -1572,53 +1576,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             .row_columns()
         )
-        for key in ("prompt_text", "response_text", "context_pack_hash"):
-            if _is_blank(row.get(key)) and not _is_blank(existing.get(key)):
-                row[key] = existing[key]
-        # OMN-13596: a confirmed PASS row's response_text must never be
-        # overwritten by a later FAILED/timeout terminal's error string.
-        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
-            existing_response = existing.get("response_text")
-            if not _is_blank(existing_response):
-                row["response_text"] = existing_response
-        for key in (
-            "tokens_input",
-            "tokens_output",
-            "tokens_to_compliance",
-            "cost_usd",
-            "cost_savings_usd",
-            "delegation_latency_ms",
-            "pricing_manifest_version",
-            "required_bar",
-            "actual_score",
-            "escalation_count",
-        ):
-            if key == "actual_score" and not carry_score:
-                continue
-            if _is_zero(row.get(key)) and not _is_zero(existing.get(key)):
-                row[key] = existing[key]
-        # OMN-19448: same trace, routing and stop reason as the sync writer.
-        for key in (
-            "authority_source",
-            "score_source",
-            "trace_id",
-            "routed_model",
-            "answering_backend",
-            "backend_id",
-            "host",
-            "finish_reason",
-            "requested_model",
-        ):
-            # OMN-17427: a failure over a stored completion owns the model
-            # columns, so it inherits no routed model from the event it
-            # replaces and both arrival orders read the same failure.
-            if key == "routed_model" and not carry_score:
-                continue
-            if _is_blank(row.get(key)) and not _is_blank(existing.get(key)):
-                row[key] = existing[key]
-                if key == "finish_reason" and row.get("truncated") is None:
-                    row["truncated"] = existing.get("truncated")
-        _settle_stored_write(existing, row)
+        _merge_stored_columns(existing, row, carry_score=carry_score)
         return stored_ran_inference
 
     async def _materialize_budget_state_async(
@@ -1789,6 +1747,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         _stamp_terminal_trace_and_routing(row, event)
         _stamp_terminal_stop_reason(row, event.finish_reason, event.truncated)
         stored = await self._preserve_existing_evidence_async(row)
+        if stored is None:
+            return True
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         # Same fallback as the sync writer: an original pinned counterfactual
         # wins over the canonical savings writer's reconstructed baseline.
@@ -2081,11 +2041,15 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # late-arriving timeout terminal must not clobber the real answer an
         # earlier delegation-completed.v1 already wrote).
         stored = await self._preserve_existing_evidence_async(row)
+        if stored is None:
+            return
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         await self._write_delegation_row(
-            row, meta, insert_only_columns=tenant_insert_only
+            row,
+            meta,
+            insert_only_columns=_refusal_holds_date(row, tenant_insert_only),
         )
 
     async def _project_shadow_comparison(
