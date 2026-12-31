@@ -121,7 +121,7 @@ config:
     not_agreed: "This computer was not connected. Nothing was sent."
     already_connected: "This computer is already connected. Run onex cloud disconnect first to change the server or the model."
     not_offered_here: "Connecting this computer works in cloud dev only for now: run onex --dev cloud connect."
-    switched_off: "Connecting this computer is switched off in this version of onex."
+    switched_off: "In this version of onex, connecting this computer is switched off."
     sign_in_ended: "This computer is not connected: your sign-in has ended. Run {sign_in}, then onex cloud connect."
     other_account: "This computer is not connected: another account is signed in now. Run onex cloud connect again."
     no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}."
