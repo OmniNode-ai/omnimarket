@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from omnimarket.github_landing.github_landing_requests import (
+    compare_request,
     create_pull_request_request,
     git_ref_request,
     open_pulls_for_head_request,
@@ -39,10 +40,14 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteFailed,
     ModelRepoWriteRequest,
 )
+from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lab_parity import (
+    ModelRepoWriteLabParity,
+)
 
 pytestmark = pytest.mark.unit
 
 SHA = "a" * 40
+MERGE_BASE = "b" * 40
 TICKET = "OMN-20864"
 TITLE = f"fix({TICKET}): x"
 REPO = "omnibase_spi"
@@ -162,12 +167,24 @@ def _head_contract_exchange(
     return (req, _file_response(text) if text is not None else _not_found())
 
 
+def _comparison() -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
+    return (
+        compare_request(SLUG, "dev", SHA),
+        _response(
+            {
+                "merge_base_commit": {"sha": MERGE_BASE},
+                "files": [{"filename": "src/a.py"}],
+            }
+        ),
+    )
+
+
 def _base_contract_exchange(
     text: str | None,
 ) -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
     req = ModelGithubHttpRequest(
         method="GET",
-        path=f"/repos/{SLUG}/contents/{CONTRACT_PATH}?ref=dev",
+        path=f"/repos/{SLUG}/contents/{CONTRACT_PATH}?ref={MERGE_BASE}",
     )
     return (req, _file_response(text) if text is not None else _not_found())
 
@@ -274,6 +291,7 @@ async def test_head_contract_equals_base_contract_refuses() -> None:
         *_base_exchanges(),
         _head_sha_exchange(),
         _head_contract_exchange(contract_text),
+        _comparison(),
         _base_contract_exchange(contract_text),
     ]
     transport = Recorded(exchanges)
@@ -303,6 +321,7 @@ async def test_head_contract_changed_vs_base_completes() -> None:
         *_base_exchanges(),
         _head_sha_exchange(),
         _head_contract_exchange(head_text),
+        _comparison(),
         _base_contract_exchange(base_text),
         _head_sha_exchange(),
         _create_exchange(),
@@ -413,9 +432,19 @@ async def test_pr_create_verdict_parity_with_the_shared_function() -> None:
             *_base_exchanges(),
             _head_sha_exchange(),
             _head_contract_exchange(text),
+            _comparison(),
             _base_contract_exchange(text),
         ]
     )
-    result = await _handler(transport).handle(_make_request())
+    handler = HandlerGithubRepoWriteEffect(
+        transport,
+        config=ModelRepoWriteConfig(
+            github_mode=EnumRepoWriteMode.ENFORCE,
+            lab_parity=ModelRepoWriteLabParity(
+                compare_files=300, pull_files=300, pull_file_pages=3
+            ),
+        ),
+    )
+    result = await handler.handle(_make_request())
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.detail == expected

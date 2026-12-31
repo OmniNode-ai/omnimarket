@@ -22,9 +22,13 @@ description: >
   names and reason category codes only. A run that ended on a time limit names
   it: provider_time_limit_seconds when the last provider call reached its own
   limit, else time_limit_seconds from the budget evidence.
-  Every row names task_type. It names traffic_class when the terminal carries
-  provenance, and tenant_id when the terminal's tenant is a UUID; a tenant
-  slug or other text is never written, and a missing value is left out.
+  Run rows name task_type, traffic_class when the terminal carries provenance,
+  and tenant_id only for a UUID. A taskless publisher_malformed failure from
+  the delegation command topic records reason=refused_before_dispatch, its
+  refusal_code, task_type=unreported and customer_run=false. Its traffic_class
+  is the declared class or unknown. The refusal has no tenant attribution.
+  Other taskless failures retain their class and code on the host's failure
+  channel and leave the run's ledger identity available for its own terminal.
   Prompt, response and raw error text are never copied into ledger cells.
 input_model:
   name: ModelDelegateSkillTerminalProjection
