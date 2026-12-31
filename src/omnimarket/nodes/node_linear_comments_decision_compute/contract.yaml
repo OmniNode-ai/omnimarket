@@ -68,6 +68,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.linear-comments-decision-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.linear-comments-decision-requested.v1
+  # The hourly sweep script runs one decision (check_held) from a request file; its caller lives in another repository.
+  on_demand:
+    command: uv run onex node node_linear_comments_decision_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.linear-comments-decision-requested.v1
