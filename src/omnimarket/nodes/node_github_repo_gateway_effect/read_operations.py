@@ -78,7 +78,6 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobStep,
     ModelMergeCommitShaResult,
     ModelOpenPrFact,
-    ModelOpenPrFactsResult,
     ModelOpenPrsResult,
     ModelOpenPrSummary,
     ModelPrComment,
@@ -890,30 +889,6 @@ def _open_pr_fact(item: dict[str, object]) -> ModelOpenPrFact:
     )
 
 
-def read_open_pr_facts(
-    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
-) -> ModelOpenPrFactsResult:
-    """Every open PR with the facts the duplicate-fix guard folds over (OMN-22654).
-
-    One REST list of the open PRs, newest first, cut at the request's limit and flagged when cut.
-    The PR body does not travel: only its ``Fix-Check:`` and ``Fix-Cause:`` lines do.
-    """
-    raw, total, cut = _collect(
-        transport,
-        pull_requests_request(
-            request.repo, state="open", per_page=min(request.limit, LIST_PAGE_SIZE)
-        ),
-        item_key="value",
-        limit=request.limit,
-    )
-    return ModelOpenPrFactsResult(
-        repo=request.repo,
-        prs=[_open_pr_fact(item) for item in raw],
-        total_count=total,
-        truncated=cut,
-    )
-
-
 def read_commit_statuses(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelCommitStatusesResult:
@@ -1305,7 +1280,6 @@ __all__: list[str] = [
     "read_job_log_fill",
     "read_job_log_tail",
     "read_merge_commit_sha",
-    "read_open_pr_facts",
     "read_open_prs_list",
     "read_pr_heads",
     "read_pr_review_threads",

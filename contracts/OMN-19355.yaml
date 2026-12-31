@@ -5,8 +5,9 @@ ticket_id: OMN-19355
 title: "The idle listener's restart bound is a record the settings store can hold"
 summary: >-
   The setter declares the record runtime_consumer_idle_bound, which the event bus reads once when a bus starts. No value
-  is stored by this change. The other criteria of the ticket are not part of it.
-delivers: [AC6]
+  is stored by this change. The other criteria of the ticket are not part of it. The open pull request listing read asked
+  for the largest limit lists every open pull request (AC9).
+delivers: [AC6, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +17,11 @@ requirements:
     acceptance:
       - id: AC6
         statement: "AC6: the runtime idle bound record runtime_consumer_idle_bound is settable: a number of seconds set through the setter's handler is read back by the model the event bus reads it with, and a value that is zero, negative or of the wrong shape is refused with nothing written -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k consumer_idle_bound, failing at the merge base"
+  - id: req-omn19355-whole-listing
+    statement: The largest open pull request listing carries every open pull request.
+    acceptance:
+      - id: AC9
+        statement: "AC9: isolated: a request for the largest open pull request listing (limit 300) lists every open pull request of a repository that has more, and says truncated only past the paging guard -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_gateway_effect/test_open_pr_facts.py -q fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The setter stores the record the event bus reads and refuses what its reader refuses.
@@ -50,4 +56,25 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19355 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_consumer_idle_bound_setting_omn19355.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn19355-whole-listing
+    description: >-
+      The open pull request listing read asked for the largest limit lists every one, says cut past the paging guard, and
+      a warning logged during the call stays out of the answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_github_repo_gateway_effect/test_open_pr_facts.py tests/unit/handlers/scm/test_onex_scm_command.py -q
+        cwd: .
+  - id: dod-omn19355-deploy-whole-listing
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the listing read pages
+      to its paging guard.
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_github_repo_gateway_effect/handlers/handler_open_pr_facts.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep '_MAX_PAGES \\* LIST_PAGE_SIZE' > /dev/null"
         cwd: .
