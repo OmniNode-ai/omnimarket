@@ -385,12 +385,14 @@ class KeyToComputerRequests:
         mine: tuple[str, str],
         why: EnumKeySendRefusal,
     ) -> None:
-        db.execute(
+        row = db.execute_returning(
             "UPDATE public.tenant_key_to_computer_requests"
             " SET state = 'closed', refusal_code = %s"
-            " WHERE request_id = %s AND tenant_id = %s",
+            " WHERE request_id = %s AND tenant_id = %s RETURNING request_id",
             (why.value, *mine),
         )
+        if row is None:
+            raise RuntimeError("the request was not closed")
 
     def look_before_collect(
         self, tenant_id: str, request_id: str, secret: str
