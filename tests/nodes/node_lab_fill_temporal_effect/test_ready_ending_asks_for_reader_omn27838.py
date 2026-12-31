@@ -10,6 +10,7 @@ that carries ``pr=``, ``head=`` and ``rsd-check=READY``.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place
     HandlerLabPoolPlace,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from tests.helpers.operating_limits import FILL_POD_LIMITS
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_second_reader_lines_omn27838 as harness,
 )
@@ -875,6 +877,15 @@ def test_the_ten_minute_fill_job_stores_and_places_the_reading_line(
         lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=20),
     )
     given = InMemoryOverlayStore()
+    asyncio.run(
+        given.write_version(
+            {
+                "overlay_id": "fill_pod_limits",
+                "loaded_at": datetime.now(UTC).isoformat(),
+                "document": dict(FILL_POD_LIMITS),
+            }
+        )
+    )
     placed = _tick(case, limits_store=given)
     assert _lines(case) == [case.name()]
     assert placed == [case.name()]
