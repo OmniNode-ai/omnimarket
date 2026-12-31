@@ -4,16 +4,19 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26445
 title: "The dev runtime's batch ingest door lifespan resolves the lane declaration through the overlay roots, so the runtime answers /health 200 with no config/lab/ci_bus_lanes.yaml in the container"
-summary: The batch ingest door names the mounted config root from its own overlay while its lane binds, so its lifespan finds config/lab/ci_bus_lanes.yaml in a runtime that mounts it and exports no ONEX_WORKSPACE_CONFIG_ROOT.
+summary: The batch ingest door reads config/lab/ci_bus_lanes.yaml under the config root its overlay names, and when that file is absent it reads the lane declaration from the ci_bus_lanes record of the settings store the runtime declares.
+delivers: [AC1, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn26445-door-lane-declaration
-    statement: The door's lifespan resolves the lane declaration the runtime mounts.
+    statement: The door's lifespan resolves the lane declaration the runtime mounts, else the one the overlay store holds.
     acceptance:
       - id: AC1
         statement: "AC1: a test over the door's lifespan fails on the current reader when the lane declaration is present only in the overlay store and absent at config/lab/ci_bus_lanes.yaml, and it passes after the fix with the declaration resolved through the overlay roots -- falsifier: uv run pytest <the new lifespan test> -q run at the commit before the fix exits non-zero naming ci_bus_lanes and exits 0 after it"
+      - id: AC3
+        statement: "AC3: the boot guard and the health gate files are unchanged and dev is not restarted or rolled by hand -- falsifier: git diff --stat origin/main over the PRs touches the boot guard or the health gate files, or a ledger row shows a manual restart of omninode-runtime"
 evidence_requirements:
   - kind: tests
     description: The door's lifespan tests and the node's tests.
@@ -24,7 +27,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26445-ac1
-    description: "The door's lifespan completes startup with the lane declaration present only under the overlay's mounted config root, restores the process environment, and still fails naming ci_bus_lanes.yaml when no declaration exists."
+    description: "The door's lifespan completes startup with the lane declaration present only in the settings store, keeps the mounted file when both exist, and still fails naming ci_bus_lanes when no usable declaration exists."
     source: manual
     binds_ac: [AC1]
     checks:
@@ -34,6 +37,7 @@ dod_evidence:
   - id: dod-omn26445-ac3
     description: "The change touches the door node only: no boot guard or health gate file is in the diff."
     source: manual
+    binds_ac: [AC3]
     checks:
       - check_type: command
         check_value: >-
@@ -58,8 +62,9 @@ dod_evidence:
           curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/OmniNode-ai/omnibase_infra/dev/src/omnibase_infra/handlers/http_mount/asgi_mounts.py" | grep -c '^        if self.failure:' > /dev/null
         cwd: .
   - id: dod-omn26445-deploy-door-at-head
-    description: "Hosted deploy readback: the public repository at this exact head must contain the door's overlay field, and the door's tests must pass there. No lab service is required."
+    description: "Hosted deploy readback: the public repository at this exact head must contain the door's lane broker handler, and the door's tests must pass there. No lab service is required."
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_gateway_batch_ingest_effect -q --no-cov
@@ -67,7 +72,7 @@ dod_evidence:
       - check_type: command
         check_value: |
           set -eu;
-          curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py" | grep -c 'workspace_config_root: ConfigRoot | None = None' > /dev/null
+          curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_gateway_batch_ingest_effect/handlers/handler_lane_broker_resolve.py" | grep -c '^class HandlerLaneBrokerResolve' > /dev/null
         cwd: .
   - id: dod-omn26445-integration-proof
     description: "Run the door's lifespan tests on a lab host at the pushed head; the local Done gate runs this unbound check."
