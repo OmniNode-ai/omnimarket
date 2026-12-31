@@ -190,17 +190,31 @@ _HASH_NAMED = re.compile(
     re.IGNORECASE,
 )
 _HASH_NAME_CHARS = 16
-#: A commit or a digest by its length; it is a key only when a word just before it says so.
-_HASH_LENGTHS = (40, 64)
-_SECRET_BEFORE = re.compile(
-    r"\b(?:password|passwd|passcode|pwd|pw|secret|token|key|apikey|api_key|bearer|credential|auth)\b",
+#: A commit (40) or a digest (64) by its length. It is recorded whole when the word right before it
+#: names it as one, and withheld when its sentence names a secret instead.
+_HASH_NAMES = {
+    40: re.compile(
+        r"(?<![A-Za-z0-9_])(?:head|commit|sha|sha-?1|digest|revision|rev|base|tree|blob|merge|merged)"
+        r"[\s=:(/`*]{0,3}\Z",
+        re.IGNORECASE,
+    ),
+    64: re.compile(
+        r"(?<![A-Za-z0-9_])(?:sha|sha-?256|digest|blob)[\s=:(/`*]{0,3}\Z", re.IGNORECASE
+    ),
+}
+_SENTENCE_END = re.compile(r"[.;!?]\s|\n")
+#: A word that names a secret, alone or inside a name (``client_secret``, ``clientSecret``). A count
+#: (``2,195 tokens``) names none.
+_SECRET_NAMED = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z0-9])(?=[A-Z])))(?<!\d )"
+    r"(?:passwords?|passwd|passcodes?|passphrases?|pwd|pw|secrets?|tokens?"
+    r"|keys?|apikeys?|bearer|credentials?|auth)(?-i:(?![a-z]))",
     re.IGNORECASE,
 )
-_SECRET_LOOKBACK_CHARS = 24
-#: A file with its line numbers (``authorization.py:52``) is no named field.
-_FILE_NAME = re.compile(
-    r"\.(?:py|md|yaml|yml|json|jsonl|txt|toml|sh|sql|log|ts|tsx)\Z", re.IGNORECASE
-)
+#: A code file with its line numbers (``authorization.py:52-154``) is no named field. The numbers stand
+#: right behind the colon; anything else after a file name is read as its value.
+_LINE_NUMBERS = re.compile(r"\d{1,5}(?:[-\u2013,:]\d{1,5})*[-\u2013.,:;)\]\"'`*]*")
+_CODE_FILE = re.compile(r"\.(?:py|ts|tsx|sql)\Z", re.IGNORECASE)
 _RUN_CHARS = 24
 _FRAGMENT_CHARS = 2.7
 
@@ -285,6 +299,27 @@ def _command_value_bounds(text: str) -> Iterator[tuple[int, int]]:
             yield flag.end(), command.end()
 
 
+def _is_hash(text: str, start: int, length: int) -> bool:
+    """Whether the hex run at ``start`` is a commit or a digest and no key."""
+    before = text[max(0, start - _HASH_NAME_CHARS) : start]
+    named = _HASH_NAMES.get(length)
+    if named is None:
+        return _HASH_NAMED.search(before) is not None
+    if named.search(before):
+        return True
+    sentence = _SENTENCE_END.split(text[:start])[-1]
+    return _SECRET_NAMED.search(sentence) is None
+
+
+def _is_file_line(field: re.Match[str], value: str) -> bool:
+    """A code file with its line numbers (``authorization.py:52``)."""
+    return (
+        field[0].endswith(":")
+        and _CODE_FILE.search(field["name"]) is not None
+        and _LINE_NUMBERS.fullmatch(value) is not None
+    )
+
+
 def _random_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for run in _LONG_RUN.finditer(text):
@@ -306,12 +341,7 @@ def _random_spans(text: str) -> list[tuple[int, int]]:
             if word.isdigit() or word.isalpha():
                 continue
             start, end = run.start() + found.start(), run.start() + found.end()
-            before = text[max(0, start - _SECRET_LOOKBACK_CHARS) : start]
-            if _HEX_WORD.fullmatch(word) and (
-                not _SECRET_BEFORE.search(before.rsplit("\n", 1)[-1])
-                if len(word) in _HASH_LENGTHS
-                else _HASH_NAMED.search(before[-_HASH_NAME_CHARS:])
-            ):
+            if _HEX_WORD.fullmatch(word) and _is_hash(text, start, len(word)):
                 continue
             spans.append((start, end))
     return spans
@@ -363,13 +393,14 @@ def _label_spans(text: str) -> list[tuple[int, int]]:
         for pattern in (_NAMED, _FLAG):
             for match in pattern.finditer(view):
                 name = match.group("name")
-                if _FILE_NAME.search(name) and match[0].rstrip().endswith(":"):
-                    continue
                 short = _is_short_password_name(name)
                 if not (short or is_credential_field_name(name)):
                     continue
                 value = _VALUE.match(view, match.end())
-                if value is not None and not _is_no_login(match, value.group()):
+                if value is not None and not (
+                    _is_no_login(match, value.group())
+                    or (pattern is _NAMED and _is_file_line(match, value.group()))
+                ):
                     spans.append(_quoted_span(view, *value.span()))
         spans.extend(_said_spans(view))
     return [
