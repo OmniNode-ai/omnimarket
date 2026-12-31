@@ -25,6 +25,7 @@ GATE_LIMITS: dict[str, object] = {
     "clone_freshness_bound_s": 150,
     "item_bound_s": 300,
 }
+FILL_POD_LIMITS = {"runner_mib": 260, "reserve_mib": 768, "max_runners": 40}
 
 
 def limits(**changed: object) -> ModelSprintCloserRunLimits:
@@ -32,12 +33,13 @@ def limits(**changed: object) -> ModelSprintCloserRunLimits:
 
 
 class LimitsStore:
-    """A settings store holding the two limits records; a test edits ``records`` to change what is stored."""
+    """A test edits ``records`` to change the operating limits in its store."""
 
     def __init__(self) -> None:
         self.records: dict[str, object] = {
             "sprint_closer_limits": dict(CLOSER_LIMITS),
             "dod_verify_gate_limits": dict(GATE_LIMITS),
+            "fill_pod_limits": dict(FILL_POD_LIMITS),
         }
 
     async def read_current(self, overlay_id: str) -> dict[str, object] | None:

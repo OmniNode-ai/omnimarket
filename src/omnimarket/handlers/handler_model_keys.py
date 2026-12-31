@@ -35,11 +35,13 @@ from pydantic import SecretStr
 from omnimarket.handlers import cli_failure
 from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
+from omnimarket.handlers.model_catalog import (
+    discover_model_and_keep_list as discover_byok_model_sync,
+)
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
 from omnimarket.handlers.model_provider_labels import KEY_HINTS, MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
-from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
@@ -256,8 +258,7 @@ def check_chosen_model(
         echo,
         STILL_CHECKING_SECONDS,
     )
-    refusal = key_check_refusal(provider, discovery)
-    if refusal is not None:
+    if (refusal := key_check_refusal(provider, discovery)) is not None:
         raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(
@@ -308,8 +309,7 @@ def resolve_model(
         return None
     echo(f"Asking {provider} which models your key can use.")
     discovery = discover_byok_model_sync(backend, value)
-    refusal = key_check_refusal(provider, discovery)
-    if refusal is not None:
+    if (refusal := key_check_refusal(provider, discovery)) is not None:
         raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(

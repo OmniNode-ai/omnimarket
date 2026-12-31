@@ -18,6 +18,9 @@ import json
 from dataclasses import dataclass
 from typing import Final
 
+from omnimarket.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass,
+)
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     EnumDelegateCliState,
     ModelDelegateCliRun,
@@ -30,6 +33,8 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     CLOUD_OWN_LINES,
     CLOUD_SIGN_IN_FIRST,
     cloud_blocker,
+    cloud_key_page,
+    cloud_run_failure,
     cloud_runs_dir,
     cloud_saved,
     cloud_where_and_flag,
@@ -50,12 +55,12 @@ _BLOCKED: Final[dict[str, str]] = {
     "cloud_not_set_up": (
         "Cloud is off: {where} needs a cloud key, so onex ran this on this "
         "computer; run onex{flag} cloud login --api-key-stdin and paste one from "
-        "your OmniNode dashboard."
+        "{page}."
     ),
     "cloud_other_environment": (
         "Cloud is off: your saved cloud key is for another environment, so onex "
         "ran this on this computer; run onex{flag} cloud login --api-key-stdin and "
-        "paste a key for {where}."
+        "paste a key for {where} from {page}."
     ),
 }
 _BLOCKED_ANY: Final[str] = (
@@ -70,10 +75,8 @@ _TIMED_OUT: Final[str] = (
     "can see it on your {where} dashboard. Ask again, or start your prompt with "
     "@claude to ask Claude."
 )
-_FAILED: Final[str] = (
-    "The cloud task on {where} did not finish (run {run}). Ask again in a "
-    "moment, or start your prompt with @claude to ask Claude."
-)
+#: After the sentence that says why a cloud run failed (AC7): the other way to an answer.
+_OR_CLAUDE: Final[str] = "To ask Claude, start your prompt with @claude."
 _GATEWAY_REJECTED: Final[str] = (
     "Cloud is now off: {where} did not accept your cloud key, so onex ran this "
     "on this computer. Open the onex TUI (onex{flag}) and choose Set up cloud in "
@@ -82,12 +85,17 @@ _GATEWAY_REJECTED: Final[str] = (
 _PROVIDER_REJECTED: Final[str] = (
     "Cloud is now off: the model provider refused your team's provider key on "
     "{where}, so onex ran this on this computer. Add a new one in the OmniNode "
-    "app under Provider keys, then turn Cloud on again."
+    "app under Provider keys, then turn Cloud on again. (run {run})"
 )
 _NO_PROVIDER_KEY: Final[str] = (
     "Your team has no model provider key on {where} yet, so onex ran this on "
-    "this computer. Add one in the OmniNode app under Provider keys."
+    "this computer. Add one in the OmniNode app under Provider keys. (run {run})"
 )
+#: The hook's own words for these causes, because the task runs on this computer.
+_KEY_LINES: Final[dict[str, str]] = {
+    EnumDelegationFailureClass.PROVIDER_AUTH_FAILED.value: _PROVIDER_REJECTED,
+    EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING.value: _NO_PROVIDER_KEY,
+}
 #: The cloud waits the delegation's whole limit, so a run of up to that limit is
 #: answered (OMN-21261 AC9; it waited 20 s less until 2026-12-19). The onex process
 #: gets this much more to report and exit; the hook's own alarm is the limit plus
@@ -125,8 +133,12 @@ def cloud_first(
     where, flag = cloud_where_and_flag(name)
     why = cloud_blocker()
     if why is not None:
-        line = _BLOCKED.get(why, _BLOCKED_ANY)
-        return CloudOutcome(line=line.format(where=where, flag=flag), run_here=True)
+        return CloudOutcome(
+            line=_BLOCKED.get(why, _BLOCKED_ANY).format(
+                where=where, flag=flag, page=cloud_key_page()
+            ),
+            run_here=True,
+        )
     wait = max(1, int(limit))
     ran = cli.run(
         [
@@ -190,14 +202,11 @@ def _read(ran: ModelDelegateCliRun, name: str, where: str, flag: str) -> CloudOu
             run_id=run,
             where=where,
         )
-    reason = str(document.get("failure_reason") or "").split(":", 1)[0].strip()
-    if reason == "provider_key_rejected":  # C5: nothing ran at the provider
+    failure = cloud_run_failure(document, where)
+    if failure.turns_cloud_off:  # C5: nothing ran at the provider
         save_cloud(False, name)
-        return CloudOutcome(
-            where=where, line=_PROVIDER_REJECTED.format(where=where), run_here=True
-        )
-    if document.get("failure_code") == "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT":
-        return CloudOutcome(
-            where=where, line=_NO_PROVIDER_KEY.format(where=where), run_here=True
-        )
-    return CloudOutcome(where=where, line=_FAILED.format(where=where, run=run[:8]))
+    if not failure.runs_here:
+        return CloudOutcome(where=where, line=f"{failure.line} {_OR_CLAUDE}")
+    own = _KEY_LINES.get(failure.cause.value)
+    line = own.format(where=where, run=run[:8]) if own else failure.line
+    return CloudOutcome(where=where, line=line, run_here=True)

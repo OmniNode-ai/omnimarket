@@ -33,6 +33,9 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
+from omnimarket.handlers.routing.customer_key_terminus import (
+    EnumCustomerKeyRefusalReason,
+)
 from omnimarket.nodes.node_hook_delegate_effect import cli_claude_hook
 from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli import (
     HandlerDelegateCli,
@@ -42,6 +45,15 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     ModelDelegateCliRun,
 )
 from omnimarket.projection import sqlite_database
+from tests.unit.cli.test_cloud_failure_causes_omn27629 import (
+    KEY_SENTENCES,
+    OWN_SERVER,
+    RAW_TEXT,
+    SENTENCES,
+    UNKNOWN_CAUSE,
+    expected,
+    key_refusal,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
     _STAGING_GATEWAY,
     _cloud_key,
@@ -234,7 +246,7 @@ def test_c1_cloud_on_with_no_cloud_key_runs_here_and_says_why(
     said = _ask()
     assert onex.cloud_calls() == []
     assert "Cloud is off: DEV needs a cloud key" in said
-    assert "paste one from your OmniNode dashboard" in said
+    assert "paste one from https://dev.app.omninode.ai/app/api-keys" in said
     assert _LOCAL_ANSWER in said
 
 
@@ -292,7 +304,7 @@ def test_c4_a_cloud_run_that_failed_says_its_run_and_does_not_run_here(
     )
     said = _ask()
     assert onex.local_calls() == []
-    assert "The cloud task on DEV did not finish (run 7f3c9a11)" in said
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
     assert "provider text" not in said
     assert _is_saved_on()
 
@@ -381,7 +393,7 @@ def test_c5_a_gateway_refused_key_turns_cloud_off_and_runs_here(
     onex.cloud = ModelDelegateCliRun(
         state=EnumDelegateCliState.EXITED,
         exit_code=1,
-        stderr="Error: DEV did not accept your cloud key: run onex --dev cloud login --api-key-stdin and paste a new one from your OmniNode dashboard.",
+        stderr="Error: DEV did not accept your cloud key: run onex --dev cloud login --api-key-stdin and paste a new one from https://dev.app.omninode.ai/app/api-keys.",
     )
     said = _ask()
     assert len(onex.local_calls()) == 1
@@ -564,3 +576,180 @@ def test_p2_the_real_cloud_command_accepts_the_arguments_the_hook_passes(
     assert "Invalid value" not in result.output, result.output
     assert "No such option" not in result.output, result.output
     assert result.exit_code != 2, result.output
+
+
+# Amendment 13 A2 changes the CLI's words only: the hook does what it did before.
+@pytest.mark.parametrize(
+    "line",
+    [
+        "DEV did not answer: check your internet connection, then try again.",
+        "DEV gave no clear answer, so your task may have started: look at your "
+        "dashboard before you send it again.",
+        "DEV stopped answering, but your task may still finish: get it later with "
+        "onex --dev cloud receipt 88ceab3f-37b3-4125-bc67-4c46a19eee5b.",
+    ],
+)
+def test_cloud_error_lines_plain_the_hook_still_runs_the_task_here(
+    line: str, onex: _Onex, home: Path
+) -> None:
+    _ready(home)
+    _cloud_saved(True)
+    onex.cloud = ModelDelegateCliRun(
+        state=EnumDelegateCliState.EXITED, exit_code=1, stderr=f"Error: {line}"
+    )
+    said = _ask()
+    assert len(onex.local_calls()) == 1
+    assert "Cloud could not start this task" in said
+    assert _is_saved_on()
+
+
+# --- Amendments 14 and 16 (AC7): a cloud task that failed says why, in Claude Code ---
+#
+# The failure list and the sentences are in tests/unit/cli/test_cloud_failure_causes_omn27629.py.
+
+
+def _hook_says(onex: _Onex, home: Path, **fields: object) -> str:
+    _ready(home)
+    _cloud_saved(True)
+    failed: dict[str, object] = {
+        "status": "failed",
+        "response": None,
+        "remediation": RAW_TEXT,
+        "failure_code": "ONEX_DELEGATION_PROVIDER_ERROR",
+        "failure_reason": f"something_else: {RAW_TEXT}",
+    }
+    onex.cloud = ModelDelegateCliRun(
+        state=EnumDelegateCliState.EXITED,
+        exit_code=1,
+        stdout=_cloud_doc(**(failed | fields)),
+    )
+    said = _ask()
+    for raw in ("SYNTHETIC", "something_else", "ONEX_", " --model"):
+        assert raw not in said
+    return said
+
+
+@pytest.mark.parametrize("cause", sorted(set(SENTENCES) - {OWN_SERVER}))
+def test_cloud_failure_cause_in_the_hook(cause: str, onex: _Onex, home: Path) -> None:
+    said = _hook_says(onex, home, failure_cause=cause)
+    assert expected(cause, "DEV", "7f3c9a11") in said
+    assert cause not in said
+    assert "@claude" in said  # the other way to an answer stays named
+    assert onex.local_calls() == []  # it ran in the cloud: not a second time here
+    assert _is_saved_on()
+
+
+@pytest.mark.parametrize("cause", ["timeout", "quality_gate_failed"])
+def test_cloud_failure_cause_in_the_hook_names_no_text_above(
+    cause: str, onex: _Onex, home: Path
+) -> None:
+    """The hook does not show the draft of a failed run, so no line may point at it."""
+    said = _hook_says(onex, home, failure_cause=cause, response="SYNTHETIC_DRAFT")
+    assert SENTENCES[cause] in said
+
+
+@pytest.mark.parametrize("cause", sorted(KEY_SENTENCES))
+def test_cloud_failure_cause_in_the_hook_the_provider_key(
+    cause: str, onex: _Onex, home: Path
+) -> None:
+    """Nothing ran at the provider, so the task runs here; a refused key turns Cloud off."""
+    said = _hook_says(onex, home, failure_cause=cause)
+    assert KEY_SENTENCES[cause].format(where="DEV") in said
+    assert "(run 7f3c9a11)" in said
+    assert len(onex.local_calls()) == 1
+    assert _is_saved_on() == (cause != "provider_auth_failed")
+
+
+@pytest.mark.parametrize("stated", [{}, {"failure_cause": OWN_SERVER}])
+def test_cloud_failure_cause_in_the_hook_your_own_server_runs_the_task_here(
+    stated: dict[str, str], onex: _Onex, home: Path
+) -> None:
+    """Nothing ran at the provider, and only this computer can reach the server."""
+    refused = key_refusal(EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC)
+    said = _hook_says(
+        onex,
+        home,
+        failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+        failure_reason=refused["failure_reason"],
+        **stated,
+    )
+    assert expected(OWN_SERVER, "DEV", "7f3c9a11") in said
+    assert "provider key" not in said
+    assert "To ask Claude, start your prompt" not in said  # only when nothing ran here
+    assert "To ask Claude instead" in said  # the last line of every answer
+    assert len(onex.local_calls()) == 1
+    assert _is_saved_on()
+
+
+@pytest.mark.parametrize("cause", ["unknown", "a_cause_of_tomorrow", "", 7, [], None])
+def test_cloud_failure_cause_the_hook_does_not_know(
+    cause: object, onex: _Onex, home: Path
+) -> None:
+    said = _hook_says(onex, home, failure_cause=cause)
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert "a_cause_of_tomorrow" not in said
+    assert onex.local_calls() == []
+    assert _is_saved_on()
+
+
+def test_cloud_failure_cause_in_the_hook_an_older_onex_names_none(
+    onex: _Onex, home: Path
+) -> None:
+    said = _hook_says(
+        onex, home, failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT"
+    )
+    assert KEY_SENTENCES["provider_credential_missing"].format(where="DEV") in said
+    assert len(onex.local_calls()) == 1
+
+
+@pytest.mark.parametrize(
+    "reason", ["PROVIDER_BILLING (HTTP 402)", "PROVIDER_ACCOUNT_REFUSED"]
+)
+def test_cloud_failure_cause_in_the_hook_an_older_onex_blames_nobody(
+    reason: str, onex: _Onex, home: Path
+) -> None:
+    said = _hook_says(onex, home, failure_reason=reason)
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert onex.local_calls() == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        EnumCustomerKeyRefusalReason.HOUSE_CREDENTIAL_ON_CUSTOMER_PATH,
+        EnumCustomerKeyRefusalReason.LAB_BACKEND_ON_CUSTOMER_PATH,
+    ],
+)
+@pytest.mark.parametrize("stated", [{}, {"failure_cause": "unknown"}])
+def test_cloud_failure_cause_in_the_hook_a_task_omninode_refused_does_not_run_here(
+    reason: EnumCustomerKeyRefusalReason,
+    stated: dict[str, str],
+    onex: _Onex,
+    home: Path,
+) -> None:
+    """OmniNode's own routing refused it: the team's key is not missing."""
+    said = _hook_says(
+        onex,
+        home,
+        failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+        failure_reason=key_refusal(reason)["failure_reason"],
+        **stated,
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert onex.local_calls() == []
+    assert _is_saved_on()
+
+
+@pytest.mark.parametrize("cause", ["a_cause_of_tomorrow", 7, ["timeout"]])
+def test_cloud_failure_cause_in_the_hook_a_newer_onex_is_not_guessed(
+    cause: object, onex: _Onex, home: Path
+) -> None:
+    said = _hook_says(
+        onex,
+        home,
+        failure_cause=cause,
+        failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert onex.local_calls() == []
+    assert _is_saved_on()

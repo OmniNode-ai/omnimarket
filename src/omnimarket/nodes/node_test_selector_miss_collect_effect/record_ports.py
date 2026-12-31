@@ -17,6 +17,18 @@ class GatewayWriteError(Exception):
     """The gateway write failed; the record stays pending and the next invocation retries it."""
 
 
+class ProtocolCommandReader(Protocol):
+    """The serve tick's read of one command topic."""
+
+    def read(self, topic: str) -> list[str]: ...
+
+
+class ProtocolAnswerPublisher(Protocol):
+    """The serve tick's answer on a terminal topic."""
+
+    def publish(self, topic: str, body: bytes, key: str | None = None) -> None: ...
+
+
 class ProtocolRecordStore(Protocol):
     """The record's keyed upsert, key ``(repository, nightly slot date)``. The status moves ``pending`` to ``published``."""
 

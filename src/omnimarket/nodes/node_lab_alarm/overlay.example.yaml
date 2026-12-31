@@ -187,6 +187,7 @@ work_ledger_projection_stale:
 # Each service of census_lane that declares a restart_bound in lane_manifest is read, and a restart count above its own bound
 # is an ALARM. docker_command reaches docker where the lane runs (ssh to the lab host).
 container_restarts:
+  # The docker read is optional: declare lane_manifest, docker_command and timeout_seconds together, or none of the three.
   lane_manifest: ${ONEX_WORKSPACE_CONFIG_ROOT}/config/lab/lane-census/lane-manifest.yaml
   census_lane: dev
   docker_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, docker]
@@ -195,6 +196,7 @@ container_restarts:
   # memory limit is named at once, one restarted more often than restart_bound (or its own entry of container_bounds) is
   # named, and a namespace that cannot be read or holds no container is INDETERMINATE. The identity behind kubectl_command
   # needs get and list on pods in each listed namespace. Nothing is written to the cluster.
+  # In a pod, declare cluster_api {url, token_path, ca_path} in place of kubectl_command (exactly one of the two).
   kubernetes:
     namespaces:
       - {namespace: example-lab-namespace, restart_bound: 5, container_bounds: {}}

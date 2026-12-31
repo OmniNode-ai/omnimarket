@@ -783,6 +783,24 @@ def test_the_omnimarket_pin_carries_the_onex_011_code() -> None:
     )
 
 
+# Added 2026-12-30 (OMN-28191): omnimarket#9545 (the Claude Code hook gives a model the files of
+# the open project, with the keys and passwords onex recognises hidden) is first released in
+# 0.4.368. 0.4.366 and 0.4.367 do not have it.
+ONEX_PROJECT_FOLDER_RELEASE = Version("0.4.368")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_project_folder_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_PROJECT_FOLDER_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the project folder code, "
+        f"first released in {ONEX_PROJECT_FOLDER_RELEASE}"
+    )
+
+
 # Added 2026-12-19 (OMN-26044, onex 0.0.8): omnimarket#8209 (the C14 local routing fix, a delegated
 # call counts its inference POSTs and names its file tool calls) is first released in 0.4.357, and
 # onex 0.0.7 pins 0.4.356, so a customer install of 0.0.7 lacks it. The release is a constant, as

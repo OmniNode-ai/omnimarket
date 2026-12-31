@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable
 from typing import Final, Protocol
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
+    LOGGED_LINES,
+    LOGIN_ARGV,
     ModelSetupSignCommand,
     ModelSetupSignCommandResult,
 )
@@ -51,9 +53,11 @@ class HandlerSetupSignCommand:
     ) -> ModelSetupSignCommandResult:
         """Run it to its end; a cancel goes through."""
         login = request.command == "login"
-        said: deque[str] = deque(maxlen=request.kept_lines)
+        said: deque[str] = deque(maxlen=LOGGED_LINES)
         try:
-            code = await runner.stream(request.argv, said.append)
+            code = await runner.stream(
+                LOGIN_ARGV if login else (request.command,), said.append
+            )
             failed = bool(code)
             if failed:
                 log_failed(request.command, code, said)

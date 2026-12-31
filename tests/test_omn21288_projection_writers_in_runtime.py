@@ -80,6 +80,8 @@ EXPECTED_SUBSCRIPTIONS = {
         # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
         "onex.evt.omnibase-infra.delegation-completed.v1",
         "onex.evt.omnibase-infra.delegation-failed.v1",
+        # OMN-28737: the provider list of a signed-in computer.
+        "onex.evt.omnimarket.computer-providers-reported.v1",
     ),
     "tenant_registry": ("onex.tenant.events",),
 }

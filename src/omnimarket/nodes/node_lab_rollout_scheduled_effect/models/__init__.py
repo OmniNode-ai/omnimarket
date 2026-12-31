@@ -49,6 +49,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_proven_build import (
     ModelProvenBuild,
+    ModelProvenBuildHold,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build import (
     ModelRecordProvenBuildRequest,
@@ -79,6 +80,7 @@ __all__: list[str] = [
     "ModelMergedChange",
     "ModelPinAlarm",
     "ModelProvenBuild",
+    "ModelProvenBuildHold",
     "ModelRecordProvenBuildRequest",
     "ModelRecordProvenBuildResult",
     "ModelRecordWriterMoveRequest",

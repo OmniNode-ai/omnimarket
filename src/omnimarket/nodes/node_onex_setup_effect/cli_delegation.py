@@ -377,11 +377,11 @@ _CLOUD_REFUSED = {
     "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
     "cloud_not_set_up": (
         "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        "and paste one from {page}."
     ),
     "cloud_other_environment": (
         "Your saved cloud key is for another environment, not {where}: run "
-        "onex{flag} cloud login --api-key-stdin and paste a key for {where}."
+        "onex{flag} cloud login --api-key-stdin and paste a key for {where} from {page}."
     ),
 }
 
@@ -408,6 +408,7 @@ def cloud_command(state: str | None) -> None:
     """Send Claude Code prompts and onex TUI tasks to onex cloud, for this environment."""
     from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
         cloud_blocker,
+        cloud_key_page,
         cloud_saved,
         cloud_where_and_flag,
         save_cloud,
@@ -423,17 +424,17 @@ def cloud_command(state: str | None) -> None:
             if why == "cloud_sign_in_first" and _key_sign_in_present():
                 # OMN-27813: the key signed in, but cloud mode needs the account sign-in too.
                 line = _CLOUD_REFUSED[why] + " " + _key_not_cloud_words()
-            raise click.ClickException(line.format(where=where, flag=flag))
+            raise click.ClickException(
+                line.format(where=where, flag=flag, page=cloud_key_page())
+            )
         save_cloud(True)
     elif state == "off":
         save_cloud(False)
-    if cloud_saved():
-        click.echo(
-            f"Cloud is on for {where}: Claude Code prompts and onex TUI tasks go "
-            "to the cloud."
-        )
-    else:
-        click.echo(f"Cloud is off for {where}: tasks run on this computer.")
+    click.echo(
+        f"Cloud is on for {where}: Claude Code prompts and onex TUI tasks go to the cloud."
+        if cloud_saved()
+        else f"Cloud is off for {where}: tasks run on this computer."
+    )
 
 
 @delegation_group.command("status")
