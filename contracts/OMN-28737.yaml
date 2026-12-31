@@ -157,90 +157,42 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_list.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december_shows_names_and_one_line_about_models\""
         cwd: .
   - id: dod-omn28737-sync-places-models-list
-    description: "onex models list with a stand-in cloud: each provider shows if it is here, in cloud dev or both, with its cloud models in order."
+    description: "onex models list with a stand-in cloud: each provider shows if it is here, in cloud dev or both, with its cloud models in order. onex models list against a stand-in server with the answers of 8 December still shows the list."
     source: manual
-    binds_ac: [AC1]
+    binds_ac: [AC1, AC9]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_each_provider_has_its_place_under_its_row\""
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_each_provider_has_its_place_under_its_row or test_the_server_of_december\""
         cwd: .
   - id: dod-omn28737-sync-question-after-add
-    description: "onex models add with a stand-in cloud: a passed test is followed by one question, a yes sends the key once, and --cloud is the yes for the key that the command adds. The web page is not covered."
+    description: "onex models add with a stand-in cloud: a passed test is followed by one question, a yes sends the key once, and --cloud is the yes for the key that the command adds. The web page is not covered. onex models add without a terminal and without --cloud asks nothing and sends no key."
     source: manual
-    binds_ac: [AC2]
+    binds_ac: [AC2, AC3]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_add_in_cloud.py -q --no-cov -m \"not kafka\" -k \"test_a_passed_test_is_followed_by_one_question or test_the_flag_is_a_yes_for_this_key_without_a_terminal\""
-        cwd: .
-  - id: dod-omn28737-sync-script-is-not-asked
-    description: "onex models add without a terminal and without --cloud asks nothing and sends no key."
-    source: manual
-    binds_ac: [AC3]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_add_in_cloud.py -q --no-cov -m \"not kafka\" -k \"test_a_script_is_not_asked_and_sends_nothing\""
-        cwd: .
-  - id: dod-omn28737-sync-december-models-list
-    description: "onex models list against a stand-in server with the answers of 8 December still shows the list."
-    source: manual
-    binds_ac: [AC9]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_list_places.py -q --no-cov -m \"not kafka\" -k \"test_the_server_of_december\""
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_add_in_cloud.py -q --no-cov -m \"not kafka\" -k \"test_a_passed_test_is_followed_by_one_question or test_the_flag_is_a_yes_for_this_key_without_a_terminal or test_a_script_is_not_asked_and_sends_nothing\""
         cwd: .
   - id: dod-omn28737-sync-places-config
-    description: "/config in the TUI with a stand-in cloud: each provider shows if it is here, in the cloud or both. Without the cloud's list no provider is called only here."
+    description: "/config in the TUI with a stand-in cloud: each provider shows if it is here, in the cloud or both. Without the cloud's list no provider is called only here. /config against a stand-in server with the answers of 8 December. t on a key that is only here, in /config with a stand-in cloud: before the yes Esc stops the test and the reading, also before a second question, and no key is sent. After the yes Esc does not stop the save, the page no longer offers it, and the end is said: saved, refused, or may or may not be saved."
     source: manual
-    binds_ac: [AC1]
+    binds_ac: [AC1, AC3, AC9]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c1_c2_each_provider_says_where_it_is or test_c1_a_provider_that_is_only_here or test_c4_without_the_list_no_provider_is_only_here\""
-        cwd: .
-  - id: dod-omn28737-sync-december-config
-    description: "/config against a stand-in server with the answers of 8 December."
-    source: manual
-    binds_ac: [AC9]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c5_the_server_of_december\""
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c1_c2_each_provider_says_where_it_is or test_c1_a_provider_that_is_only_here or test_c4_without_the_list_no_provider_is_only_here or test_c5_the_server_of_december or test_c11_before_the_yes_esc_stops_and_no_question_comes or test_c12_before_the_second_question_esc_stops_again or test_c10_after_the_yes_esc_does_not_stop_the_save_and_its_end_is_said\""
         cwd: .
   - id: dod-omn28737-sync-order-with-version
-    description: "A changed order goes to the stand-in cloud in use with its version. After a switch to another environment no write leaves by itself."
+    description: "A changed order goes to the stand-in cloud in use with its version. After a switch to another environment no write leaves by itself. onex models cloud order shows both lists and asks. A stale version is refused by the stand-in cloud, and neither list changes before the answer. The TUI names this command and does not ask itself. onex models first, which the TUI runs for try first, sends the new order to the stand-in cloud in use with its version. When the models changed there too, nothing is sent and onex names the command that asks. Without a new order the cloud is not asked."
     source: manual
-    binds_ac: [AC6]
+    binds_ac: [AC6, AC7]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_a_new_order_goes_to_the_environment_in_use_with_its_version or test_after_a_switch_nothing_is_sent_by_itself\""
-        cwd: .
-  - id: dod-omn28737-sync-both-sides-changed
-    description: "onex models cloud order shows both lists and asks. A stale version is refused by the stand-in cloud, and neither list changes before the answer. The TUI names this command and does not ask itself."
-    source: manual
-    binds_ac: [AC7]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_both_changed_shows_both_and_asks or test_a_stale_version_is_refused_and_asked_about_again\""
-        cwd: .
-  - id: dod-omn28737-sync-first-goes-too
-    description: "onex models first, which the TUI runs for try first, sends the new order to the stand-in cloud in use with its version. When the models changed there too, nothing is sent and onex names the command that asks. Without a new order the cloud is not asked."
-    source: manual
-    binds_ac: [AC6]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_a_model_tried_first_goes_to_the_environment_in_use_with_its_version or test_a_model_tried_first_does_not_win_over_a_change_there or test_first_without_a_new_order_asks_the_cloud_nothing\""
+        check_value: "uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_order.py -q --no-cov -m \"not kafka\" -k \"test_a_new_order_goes_to_the_environment_in_use_with_its_version or test_after_a_switch_nothing_is_sent_by_itself or test_both_changed_shows_both_and_asks or test_a_stale_version_is_refused_and_asked_about_again or test_a_model_tried_first_goes_to_the_environment_in_use_with_its_version or test_a_model_tried_first_does_not_win_over_a_change_there or test_first_without_a_new_order_asks_the_cloud_nothing\""
         cwd: .
   - id: dod-omn28737-sync-undo-goes-too
-    description: "x and then u in the window, with a stand-in cloud: a removed model that is put back goes to the environment in use with the version of the list, and the page says how that ended. A list that somebody changed meanwhile is not overwritten. The undo of a removed provider sends nothing, because its key stayed in the cloud. Enter on a model, a removed model and models saved from the window say how the cloud part ended too, and a removed provider says that its key is still in the cloud. A removal says nothing about a cloud that is not used."
+    description: "x on a model and then u in the window, with a stand-in cloud: the model that is put back goes to the environment in use with the version of the list, and the page says so. A list that somebody changed there meanwhile is not overwritten: the page shows the models of the cloud and how to decide."
     source: manual
     binds_ac: [AC6]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_undo_and_first_in_cloud_omn28737.py -q --no-cov -m \"not kafka\""
-        cwd: .
-  - id: dod-omn28737-sync-esc-before-and-after-the-yes
-    description: "t on a key that is only here, in /config with a stand-in cloud: before the yes Esc stops the test and the reading, also before a second question, and no key is sent. After the yes Esc does not stop the save, the page no longer offers it, and the end is said: saved, refused, or may or may not be saved."
-    source: manual
-    binds_ac: [AC3]
-    checks:
-      - check_type: test_passes
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_config_cloud_places_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_c11_before_the_yes_esc_stops_and_no_question_comes or test_c12_before_the_second_question_esc_stops_again or test_c10_after_the_yes_esc_does_not_stop_the_save_and_its_end_is_said\""
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_undo_and_first_in_cloud_omn28737.py -q --no-cov -m \"not kafka\" -k \"test_u1_a_removed_model_comes_back_in_the_cloud_too or test_u2_a_list_changed_there_meanwhile_is_not_overwritten\""
         cwd: .
