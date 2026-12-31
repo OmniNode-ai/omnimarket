@@ -96,15 +96,16 @@ class OwnComputerRecord:
     @contextlib.contextmanager
     def only_one(self, wait_seconds: float) -> Iterator[bool]:
         """True while this process alone may connect; False when another onex is connected."""
+        path = self._lock
         try:
             self._lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Made here, for this person only: SQLite gives its side files the mode of the store.
-            for path in (self._lock, self.delivery_store):
+            for path in (self.delivery_store, self._lock):
                 path.touch(mode=0o600)
                 path.chmod(0o600)
             lock = self._lock.open("a+", encoding="utf-8")
         except OSError as exc:
-            raise self._no_access("open", exc) from exc
+            raise self._no_access("open", exc, path) from exc
         with lock:
             yield self._take(lock, wait_seconds)
 
@@ -137,9 +138,11 @@ class OwnComputerRecord:
         except OSError as exc:
             raise self._no_access("write", exc) from exc
 
-    def _no_access(self, what: str, exc: OSError) -> ModelOnexError:
+    def _no_access(
+        self, what: str, exc: OSError, path: Path | None = None
+    ) -> ModelOnexError:
         return ModelOnexError(
-            f"onex cannot {what} the connection file {self._lock} "
+            f"onex cannot {what} the connection file {path or self._lock} "
             f"({exc.strerror or exc}): check its owner and its permissions.",
             error_code=EnumCoreErrorCode.PERMISSION_DENIED,
         )

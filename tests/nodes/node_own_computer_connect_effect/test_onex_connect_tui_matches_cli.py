@@ -209,3 +209,41 @@ def test_onex_connect_tui_matches_cli_when_the_sign_out_cannot_read_the_connecti
     assert StoreSignInSession(onex_home=computer.onex).load("dev") is None
     # As when the server did not confirm the sign-out: it is said, and the command has done its work.
     assert code == 0
+
+
+def test_onex_connect_tui_matches_cli_when_a_paused_connection_outlives_the_sign_out(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """Ctrl+Z on `onex cloud connect`: it holds the connection and cannot hear the request to end."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        held = Terminal("connect")
+        assert held.reads("Connect?"), held.said
+        held.types("y\n")
+        assert held.reads("answers the cloud tasks"), held.said
+        os.kill(held.process.pid, signal.SIGSTOP)
+        window = Terminal(group="logout", terminal=False)
+        assert window.ends() == 0, window.said
+        assert held.process.poll() is None
+        os.kill(held.process.pid, signal.SIGCONT)
+    said = "This computer may still be connected to the cloud"
+    assert window.said.count(said) == 1, window.said
+    assert "Signed out of" in window.said
+
+
+def test_onex_connect_tui_matches_cli_when_only_the_delivery_file_cannot_be_opened(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """It points to a place that is gone. The sentence names it, and not the lock file."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        store = computer.onex / "own-computer-delivery.sqlite3"
+        store.symlink_to(computer.home / "gone" / store.name)
+        window = Terminal("connect")
+        assert window.reads("Connect?"), window.said
+        window.types("y\n")
+        assert window.ends() == 1, window.said
+    assert "Traceback" not in window.said, window.said[-600:]
+    assert store.name in window.said
+    assert "own-computer.lock" not in window.said
+    assert cloud.heard == []

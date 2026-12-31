@@ -232,13 +232,18 @@ def choose_own_computer(
 
 
 def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
-    """End a connection to ``environment``. Trouble with it is said, and never stops a sign-out."""
+    """End a connection to ``environment``; whatever happens here, the sign-out goes on.
+
+    Says so when the connection did not end in time, or its file cannot be used. It cannot say that
+    another onex still holds a lock file that was replaced since: nothing here can see that.
+    """
     try:
-        disconnect_own_computer(onex_home, environment=environment)
+        ended = disconnect_own_computer(onex_home, environment=environment)
+        why = "the connection did not end in time: close the onex that holds it."
     except ModelOnexError as exc:
-        click.echo(
-            f"This computer may still be connected to the cloud, as {exc.message}"
-        )
+        ended, why = False, str(exc.message)
+    if ended is False:
+        click.echo(f"This computer may still be connected to the cloud, as {why}")
 
 
 def _chosen_server(
