@@ -38,6 +38,10 @@ class EnumPromptDelegateOutcome(StrEnum):
     PAUSED = "paused"
     #: The delegation ran and gave no answer; ``detail`` names the hook outcome.
     NOT_ANSWERED = "not_answered"
+    #: Not delegated so that no exchange is lost: no session id, a delegation
+    #: already running, more waiting than one hand-over holds, or a damaged
+    #: history. ``rule`` names which (OMN-28671).
+    HELD = "held"
 
 
 class EnumPromptExcerpt(StrEnum):
@@ -50,6 +54,23 @@ class EnumPromptExcerpt(StrEnum):
     WITHHELD_SENSITIVE = "withheld_sensitive"
     #: The caller gave no sensitivity check, so it is never sent (fail closed, R3).
     WITHHELD_UNCHECKED = "withheld_unchecked"
+
+
+class ModelHistoryReceipt(BaseModel):
+    """What one prepared hand-over told, to be consumed once it is written out."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    session_id: str
+    consumed: int = Field(description="Hand-overs consumed when this one was prepared.")
+    exchanges: tuple[str, ...] = Field(
+        description="Fingerprints of the exchanges it told, oldest first."
+    )
+    told: int = Field(
+        default=0,
+        ge=0,
+        description="How far the last one is told; 0 when all of them ended.",
+    )
 
 
 class ModelPromptDelegateRequest(BaseModel):
@@ -118,6 +139,13 @@ class ModelPromptDelegateResult(BaseModel):
         description=(
             "No longer set: a delegated prompt is self-contained, so no recent "
             "conversation is sent with it (OMN-23413 Amendment 18)."
+        ),
+    )
+    receipt: ModelHistoryReceipt | None = Field(
+        default=None,
+        description=(
+            "Set when hook_output hands over waiting exchanges: acknowledge it "
+            "after the output is written and flushed."
         ),
     )
     hook_output: str = Field(

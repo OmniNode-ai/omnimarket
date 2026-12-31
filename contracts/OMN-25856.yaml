@@ -2,12 +2,16 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC28]
+delivers: [AC30]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn25856-ac30-writable-check-tree:
+      - label: AC30
+        criterion_hash: "98f4e47e5d951740d7cff1d5ae2236bc978f89b74da44bbbdff982bbd7efa791"
+        proposed_by: lane=q-verifytree25856-0445
     dod-omn25856-ac28-store-check-ceiling:
       - label: AC28
         criterion_hash: "0b49c9170c37fba27f03f769427d947bb1c0d3cbcd2a6c69c13042d55372e198"
@@ -83,6 +87,11 @@ requirements:
   acceptance:
   - id: AC28
     statement: 'AC28: isolated: the DoD verifier takes its per-check ceiling from the settings store record dod_verify_check_limits (key check_timeout_s), which replaces the environment value; with no usable record the environment value stands, and a check stays inside the declared start budget -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q fails at the merge base and passes on the change'
+- id: req-omn25856-writable-check-tree
+  statement: A check that writes into its repository is judged on the product and not on the verifier's read-only mount, and a mounted tree off its default branch is refused by name.
+  acceptance:
+  - id: AC30
+    statement: 'AC30: isolated: the DoD verifier runs a command check in a writable copy of the product tree at its HEAD, so a check that writes into its repository passes on a read-only tree, and a tree whose HEAD is not on the default branch is refused by name and not judged -- falsifier: uv run pytest tests -q -k dod_verify_writable_check_tree fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -560,3 +569,19 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-ceiling --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-ac30-writable-check-tree
+  description: A check that writes into its repository passes on a read-only tree and leaves it untouched; the copy is the tree at its HEAD and is removed; a read-only tree off its default branch is refused by name with its command not run; a writable tree runs as before. The tests fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC30
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_dod_verify_writable_check_tree.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac30-integration-proof
+  description: Run the check tree tests, which start real git and shell subprocesses, on a lab host at the pushed head. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-tree --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_dod_verify_writable_check_tree.py -q --no-cov -n 0 -p no:randomly

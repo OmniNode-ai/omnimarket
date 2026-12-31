@@ -13,13 +13,14 @@ names the column. Key blocks are known by their first line. A bold name in Markd
 some of Ansible's names are asked once more as plain ones, and at the end the lines with a
 short ``apikey`` or with a token as the person in an address are hidden too.
 
-A value may go on below the line with its name: in brackets, in quotes, behind a ``+`` or
-deeper in YAML. Those lines are hidden with it. This reads no language fully. So a line
-that seems to hold a random key, a few lines below such a name, is hidden too, however it
-is written. That is a guess. It may miss a key, most of all one that looks like words or
-has only letters or only digits, and a short password spread in a way not known here. It
-may also hide a line too many. A text that takes too long, or whose secret has
-no line, is refused.
+A value may go on below the line with its name: in brackets, in quotes, behind a ``+``
+or deeper in YAML. Those lines are hidden with it. Then a second step looks for more
+lines of the same values, and only adds to what the first one hides. This reads no
+language fully. So a line that seems to hold a random key, a few lines below such a
+name, is hidden too, however it is written. That is a guess. It may miss a key, most of
+all one that looks like words or has only letters or only digits, and a short password
+spread in a way not known here. It may also hide a line too many. A text that takes too
+long, or whose secret has no line, is refused.
 """
 
 from __future__ import annotations
@@ -139,9 +140,48 @@ _DEFINES = re.compile(
     r"^\s{0,80}(?:\#\s{0,8}define|ENV|ARG)\s{1,8}(\w{1,80})\s{1,8}(?!=)"
 )
 _TAG = re.compile(
-    r"(?ai)^\s{0,80}<([\w.:-]{0,60}(?:key|token|secret|pass|pwd|credential|auth)[\w.:-]{0,60})>"
+    r"(?ai)^\s{0,80}(?P<sign>)"
+    r"<([\w.:-]{0,60}(?:key|token|secret|pass|pwd|credential|auth)[\w.:-]{0,60})>"
     r"(?=\s{0,80}[^\s<{])"
 )
+_TAG_IN_A_COMMENT = re.compile(
+    _TAG.pattern.replace("(?P<sign>)", r"(?P<sign>(?:(?:\#+|//+|\*|--)\s{1,80})?)")
+)
+#: For the second step: a name of a secret, and where it may stand apart from its value.
+_SECRET = r"[\w.:-]{0,60}(?:key|token|secret|pass|pwd|credential|auth)[\w.:-]{0,60}"
+_SECRET_NAME = re.compile(rf"(?ai){_SECRET}")
+_OPENED = re.compile(r"<([\w.:-]{1,80})(\s[^<>]{0,400})?(?<!/)>")
+_NAMED = re.compile(r"""\s(?:name|key)=["']([^"'\n]{1,120})["']""")
+_PAIRS = {
+    ("key", "string"),
+    ("name", "value"),
+    ("dt", "dd"),
+    ("th", "td"),
+    ("td", "td"),
+}
+_VALUE_BELOW = re.compile(
+    r"\s{0,80}(?:- )?[\"']?(?:value|default)[\"']?\s{0,8}[:=]\s{0,8}"
+    r"(?:[|>][-+\d]{0,2}|<<[-~]?(\w{1,40}))?\s*"
+)
+_NAME_FIELD = re.compile(
+    r"\s{0,80}(?:- )?(?:[\"']?(?:name|key)[\"']?\s{0,8}[:=]|variable\b)\s{0,8}"
+    r"[\"']?([\w.:-]{1,120})[\"']?\s{0,8}[,{]?\s*"
+)
+#: A line with one run of a key and nothing else, as when a long key is wrapped.
+_ALONE = re.compile(
+    r"\s{0,80}[\"'`]?([\w+/~.-]{4,512}={0,2})[\"'`]?\s{0,4}[,\\]?\s{0,4}"
+)
+#: A line with a name and nothing behind it (``password:``, ``? password``), one with
+#: signs only, and one with one word.
+_NAME_ALONE = re.compile(
+    rf"(?ai)[^\w?]{{0,80}}{_SECRET}[\"'`*]{{0,3}}\s{{0,8}}[:=]\W{{0,80}}"
+    rf"|\s{{0,80}}\?\s{{1,8}}{_SECRET}\s{{0,80}}"
+)
+_SIGNS = re.compile(r"[\s`:|>~-]{0,200}")
+_WORD = re.compile(r"\s{0,80}[^\s=:<>(){}]{4,400}\s{0,80}")
+#: What the last line of such a key holds, and a word or a name does not.
+_MIXED = re.compile(r"\d|[+/=]|[a-z][A-Z]")
+_CDATA = re.compile(r"<!\[CDATA\[|\]\]>")
 #: An entry of a YAML list. The dash may stand alone.
 _DASH = re.compile(r"[ \t]*-(?:\s|$)")
 #: React's mark for an entry of a list, ``key={link.href}``: a name and no value.
@@ -152,6 +192,48 @@ _LITERAL = re.compile(r"\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'|`([^`\n]{1,400})`
 #: At the end of a line, and at the start of the next one: the value goes on.
 _GOES_ON = ("+", "\\", "||", "??", "=", " or")
 _GOES_ON_BELOW = ("+", "||", "??", "? ", ": ", ".concat", "or ")
+#: The same for a dot and for the signs of other languages, and only for the second step
+#: (``_WhatGoesOn``).
+_DOTS = (" .", "'.", '".', "<<", "<>", " ..", " &")
+_DOTS_BELOW = (". '", '. "', "<<", "<>", ".. ", "& ")
+#: A comment also when nothing follows its sign, or no space does.
+_ANY_LEAD = re.compile(
+    r"[ \t]{0,200}(?:(?:\#+|//+|\*(?!/)|--(?!-))(?=\s|\Z)|<!--(?=[^\n]{0,400}-->\s*\Z)"
+    r"|(?:\#(?!(?:define|include|if|ifn?def|el\w+|endif|undef|pragma|error)\b)|//)"
+    r"(?=[\w\"'$]))"
+)
+#: A name, a call or a number that is joined to a piece, and the sign that joins them.
+_JOINED = r"\(?[\w.$\[\]]{1,120}(?:\([^()\"'`\n]{0,80}\))?\)?"
+_JOINS = r"\s{0,8}(?:\+|\|\||\?\?|\bor\b)\s{0,8}"
+#: On the next line: a text that may be a piece of the value above.
+_PIECE = re.compile(
+    r"(?:(?:\+|\|\||\?\??|:|\.concat|or\b|\.{1,2}|<<|<>|&)\s{0,8})?"
+    rf"(?:{_JOINED}{_JOINS}){{0,4}}\(?[rbfuRBFU]{{0,2}}[\"'`]"
+)
+#: A line with nothing but such names. A piece may follow below.
+_NAMES = re.compile(
+    rf"(?:{_JOINS}|\.\s{{0,8}})?{_JOINED}(?:{_JOINS}{_JOINED}){{0,4}}"
+    r"(?:\s{0,8}(?:\+|\|\||\?\?|\\)|\s{1,8}(?:or|\.))?"
+)
+#: The letters that mark a text, as in ``f"``.
+_LETTERS = re.compile(r"[rbfuRBFU]{1,2}(?=[\"'])")
+#: At the end of a line: a word is broken here.
+_BROKEN = re.compile(r"[^\s\\]\\$")
+#: Before a quote that opens a piece of the value, or a text that holds it.
+_OPENS_A_PIECE = re.compile(
+    r"(?:\A|[=:(\[{+?|.]|\breturn|\A\s{0,40}-)\s{0,40}[rbfuRBFU]{0,2}$"
+)
+#: An apostrophe, as in ``it's``. A letter alone may also be the mark of a text.
+_IN_A_WORD = re.compile(r"(?<=\w)(?<!\b[rbfuRBFU])(?<!\b[rbfuRBFU]{2})'")
+#: The end of a piece that the next one may go on from: a key holds no space at its end.
+_PIECE_ENDS = re.compile(rf"(?<!\s)(?<!\\n)[\"'`][)\]]?(?:{_JOINS}{_JOINED}){{0,4}}$")
+#: The start of a row in a table with quotes. The next row is none of its value.
+_CELLS = re.compile(r"\s{0,80}[\"'][^\"'\n]{0,400}[\"'][,;\t|][\"']")
+#: A value without quotes, behind a name or in a list: deeper lines below go on with it.
+_PLAIN = re.compile(
+    r"\s{0,80}(?:(?:export\s{1,8}|- )?[\"']?[\w.-]{1,80}+[\"']?\s{0,8}[:=]|- )"
+    r"\s{0,8}+(?![\"'`(\[{])[^\n]*[^\s,;:{\[(\\]\s*"
+)
 #: Line breaks that ``split("\n")`` leaves in a line. They are asked as spaces.
 _OTHER_BREAKS = str.maketrans(dict.fromkeys("\x1c\x1d\x1e\x85\u2028\u2029", " "))
 #: A colour, raw or as code writes it. It may stand inside a key or its name.
@@ -281,6 +363,7 @@ def hide_secrets(text: str, limit: ModelCheckTimeLimit = _NO_LIMIT) -> str:
     if plain != bare:
         hidden = _rows(plain, plain, hidden, budget)
     hidden |= _with_a_short_key(bare, budget)
+    hidden |= _what_goes_on(plain, hidden, budget)
     shown = _with_notes(lines, hidden)
     return "".join(map("".join, zip(shown, ends, strict=True)))
 
@@ -312,6 +395,27 @@ def _rows(
         for at in sorted(found - hidden):
             if at not in hidden:
                 hidden.update(values.only_value(at, values.end_of(at)))
+
+
+def _what_goes_on(lines: list[str], hidden: set[int], budget: _Budget) -> set[int]:
+    """The lines on which the values of the ``hidden`` ones go on. A line can be hidden
+    for a reason that says nothing of where its value ends."""
+    values = _WhatGoesOn(lines, budget)
+    found = hidden | values.in_yaml_blocks()
+    found |= values.in_elements() | values.beside_their_names()
+    found |= values.in_comments() | values.words_below(hidden)
+    tags = {at for at, line in enumerate(lines) if _TAG_IN_A_COMMENT.match(line)}
+    end = -1
+    for at in sorted(hidden | tags):
+        if at < end:  # inside a value that is found to its end
+            continue
+        its = values.secret_from(at)
+        if at in hidden and at not in its:
+            its |= values.known_at(at)
+        if at in its:
+            end = values.only_value(at, values.end_of(at))[-1]
+        found |= its
+    return values.with_the_rest(found)
 
 
 def _with_a_short_key(lines: list[str], budget: _Budget) -> set[int]:
@@ -426,8 +530,11 @@ def _with_notes(lines: list[str], hidden: set[int]) -> list[str]:
 class _Values:
     """Where the values in the lines of one text end."""
 
+    _lead = _LEAD
+    _tags = _TAG
+
     def __init__(self, lines: list[str], budget: _Budget) -> None:
-        lines = _as_given(lines)
+        lines = _as_given(lines, self._tags)
         self._all = self._lines = lines
         self._end = len(lines)
         self._budget = budget
@@ -437,7 +544,7 @@ class _Values:
         self._comments: dict[int, int] = {}
         self._uncommented = list(lines)
         for at in range(len(lines) - 1, -1, -1):
-            if lead := _LEAD.match(lines[at]):
+            if lead := self._lead.match(lines[at]):
                 self._comments[at] = self._comments.get(at + 1, at + 1)
                 self._uncommented[at] = " " * lead.end() + lines[at][lead.end() :]
         #: Of the value whose end was asked last: its lines inside a quote, and
@@ -586,10 +693,14 @@ class _Values:
             self._random[at] = any(map(_looks_random, runs))
         return self._random[at]
 
-    def _name(self, at: int) -> re.Match[str] | None:
-        """The last name on the line that is given a value, or the first name."""
+    def _stand_on(self, at: int) -> None:
+        """A value in a comment is read without the signs of the comment, to its end."""
         self._lines = self._uncommented if at in self._comments else self._all
         self._end = self._comments.get(at, len(self._all))
+
+    def _name(self, at: int) -> re.Match[str] | None:
+        """The last name on the line that is given a value, or the first name."""
+        self._stand_on(at)
         self._budget.spend(len(self._lines[at]))
         names = list(_NAME.finditer(self._lines[at]))
         given = [name for name in names if name[1]]
@@ -777,15 +888,18 @@ class _Values:
             after = self._next(number) if code or number > at else None
             if after is None:
                 return number, value
-            below = self._lines[after].lstrip()
-            texts = code.endswith(('"', "'")) and below[:1] in ('"', "'")
-            if not (
-                code.endswith(_GOES_ON)
-                or below.startswith(_GOES_ON_BELOW)
-                or (texts and below[:3] not in ('"""', "'''"))
-            ):
+            if not self._goes_on(code, self._lines[after].lstrip()):
                 return number, value
             number = after
+
+    def _goes_on(self, code: str, below: str) -> bool:
+        """Whether the value in ``code`` goes on with ``below``, the next line."""
+        texts = code.endswith(('"', "'")) and below[:1] in ('"', "'")
+        return (
+            code.endswith(_GOES_ON)
+            or below.startswith(_GOES_ON_BELOW)
+            or (texts and below[:3] not in ('"""', "'''"))
+        )
 
     def _open_quote(self, at: int, start: int) -> str:
         """The quote in which the name before ``start`` stands, if any."""
@@ -800,12 +914,309 @@ class _Values:
         return quote
 
 
+class _WhatGoesOn(_Values):
+    """The same for the second step, which only adds lines. So it may also read what the
+    first one leaves out: more signs of comments, and dots that join two texts."""
+
+    _lead = _ANY_LEAD
+    _tags = _TAG_IN_A_COMMENT
+
+    def in_yaml_blocks(self) -> set[int]:
+        """The blocks of YAML (``|``, ``>``) with a secret for the name above theirs."""
+        found: set[int] = set()
+        above: list[tuple[int, int]] = []
+        for at, line in enumerate(self._all):
+            if not self.tells(at):
+                continue
+            deep = _depth(line)
+            while above and above[-1][0] >= deep:
+                above.pop()
+            pair = _PAIR.match(line)
+            kind = line[pair.end() :].strip() if pair else ""
+            if above and kind and _YAML_ONLY.fullmatch(kind):
+                name, top = self._name(above[-1][1]), self._all[above[-1][1]]
+                its = range(at + 1, self._deeper(at, at) + 1)
+                pieces = [one for number in its for one in self._pieces(number, 0)]
+                if (
+                    pieces
+                    and name
+                    and name[1]
+                    and self._gives_one(top[: name.end()][-200:], pieces)
+                ):
+                    found.update(its)
+            above.append((deep, at))
+        return found
+
+    def in_elements(self) -> set[int]:
+        """The elements of XML with a secret for their name, for the one in ``name="..."``
+        or for the text of the element just before, tags and all."""
+        found: set[int] = set()
+        lines = [
+            (self._uncommented if at in self._comments else self._all)[at]
+            for at in range(len(self._all))
+        ]
+        text = "\n".join(lines)
+        if "</" not in text:
+            return found
+        starts = [0, *accumulate(len(line) + 1 for line in lines)]
+        around, before, last = "", ("", ""), 0
+        for tag in _OPENED.finditer(text):
+            end = text.find("<", tag.end())
+            while end >= 0 and text.startswith("<![CDATA[", end):
+                end = text.find("<", max(text.find("]]>", end), end + 1))
+            self._budget.spend(max(end, tag.end()) - tag.start())
+            its = text[tag.end() : end]
+            closed = text.startswith(f"</{tag[1]}>", end)
+            near = not text[last : tag.start()].strip()
+            named = _NAMED.search(tag[2] or "")
+            name = next(
+                (
+                    one
+                    for one in (
+                        tag[1],
+                        named[1] if named else "",
+                        before[1] if near and (before[0], tag[1]) in _PAIRS else "",
+                        around if near and tag[1] in ("value", "string") else "",
+                    )
+                    if _SECRET_NAME.fullmatch(one)
+                ),
+                "",
+            )
+            around = name if not closed and not its.strip() else ""
+            before, last = ("", ""), tag.end()
+            if closed:
+                before, last = (tag[1], its.strip()), end + len(tag[1]) + 3
+                rows = range(
+                    bisect_right(starts, tag.start()) - 1, bisect_right(starts, end)
+                )
+                # On one line the first step has asked it.
+                if name and (len(rows) > 1 or name != tag[1]):
+                    pieces = _CDATA.sub("", its).replace('"', "").split("\n")
+                    if self._gives_a_value(name, pieces):
+                        found.update(rows)
+        return found
+
+    def beside_their_names(self) -> set[int]:
+        """The values below ``value:`` or ``default =`` whose name is a field above."""
+        found: set[int] = set()
+        for at, line in enumerate(self._all):
+            if (field := _VALUE_BELOW.fullmatch(line)) is None or not at:
+                continue
+            self._stand_on(at)
+            name = _NAME_FIELD.fullmatch(self._all[at - 1])
+            if name is None or not _SECRET_NAME.fullmatch(name[1]):
+                continue
+            end = self._deeper(at, at)
+            if field[1]:
+                for end in range(at + 1, self._end):
+                    self._budget.spend(len(self._all[end]))
+                    if self._all[end].strip() == field[1]:
+                        break
+            its = range(at + 1, end + 1)
+            if its and self._gives_a_value(
+                name[1], [self._all[one].replace('"', "") for one in its]
+            ):
+                found.update(its)
+        return found
+
+    def in_comments(self) -> set[int]:
+        """The random keys alone on a line of a comment, right below their name."""
+        found = set()
+        for at, end in self._comments.items():
+            name = self._uncommented[at].rstrip()
+            if at + 1 < end and name.endswith((":", "=")) and _NAME.search(name):
+                self._budget.spend(len(name))
+                run = _ALONE.fullmatch(self._uncommented[at + 1])
+                if run and _looks_random(run[1]):
+                    found.add(at + 1)
+        return found
+
+    def words_below(self, hidden: set[int]) -> set[int]:
+        """The words on lines of their own below a name that was hidden alone."""
+        found: set[int] = set()
+        for name in hidden:
+            if not _NAME_ALONE.fullmatch(self._all[name]):
+                continue
+            first = name + 1
+            while first < len(self._all) and _SIGNS.fullmatch(self._all[first]):
+                self._budget.spend(1)
+                first += 1
+            for at in range(first, len(self._all)):
+                line = self._all[at]
+                self._budget.spend(len(line))
+                if not _WORD.fullmatch(line) or _indent(line) != _indent(
+                    self._all[first]
+                ):
+                    break
+                if _SIGNS.fullmatch(line):
+                    break
+                found.add(at)
+        return found
+
+    def _gives_a_value(self, name: str, pieces: list[str]) -> bool:
+        """Whether the pieces, or all of them together, are a secret for the name."""
+        pieces = [one.strip()[:400] for one in pieces if one.strip()]
+        return bool(pieces) and self._gives_one(
+            f"{name} =", [*pieces, "".join(pieces)[:400]]
+        )
+
+    def _end_of_run(self, at: int) -> int:
+        """The last line of a key that is wrapped over lines: they are of one length, or
+        look random too, and the last one may be shorter."""
+        self._stand_on(at)
+        run = _ALONE.fullmatch(self._lines[at])
+        first, size = at, len(run[1]) if run else 0
+        while size >= 16 and at + 1 < self._end:
+            self._budget.spend(len(self._lines[at + 1]))
+            run = _ALONE.fullmatch(self._lines[at + 1])
+            if run is None or not _MIXED.search(run[1]):
+                break
+            if len(run[1]) != size and not _looks_random(run[1]):
+                return at + 1 if at > first and len(run[1]) < size else at
+            at += 1
+        return at
+
+    def known_at(self, at: int) -> set[int]:
+        """The lines of the value on the line ``at``, when the line alone gives one."""
+        if not self._budget.reads_as_a_secret(self._all[at]):
+            return set()
+        return set(self.only_value(at, self.end_of(at)))
+
+    def with_the_rest(self, rows: set[int]) -> set[int]:
+        """``rows``, and the lines that go on with a text on one of them or lead to it."""
+        found, last = set(rows), -1
+        for at in sorted(rows):
+            if at > last:  # else it is in what was followed
+                last = self._end_of_run(self._last_piece(at))
+                found.update(range(at, last + 1))
+        for at in sorted(rows):
+            below = at
+            while (above := self._piece_above(below)) is not None:
+                found.update(range(above, below))
+                if above in rows:
+                    break
+                below = above
+        return found
+
+    def _last_piece(self, at: int) -> int:
+        """The last line of the texts on the line ``at``. Where on it the secret stands is
+        not known, so only what is surely the same text counts: deeper lines below a value
+        without quotes, a quote that is still open, or the next piece in quotes."""
+        self._stand_on(at)
+        last, quote = at, ""
+        deep, plain = _indent(self._lines[at]), _PLAIN.fullmatch(self._lines[at])
+        while True:
+            text = self._lines[last]
+            self._budget.spend(len(text))
+            code, opened = text, -1
+            for mark in _MARK.finditer(text):
+                what = mark[0]
+                if quote:
+                    quote = "" if what == quote else quote
+                elif what in ("#", "//"):  # the rest of the line is none of the value
+                    code = text[: mark.start()]
+                    break
+                elif what[0] in "\"'`" and not _IN_A_WORD.match(text, mark.start()):
+                    quote, opened = what, mark.start()
+            if (
+                quote
+                and opened >= 0
+                and not _OPENS_A_PIECE.search(text[:opened][-90:])
+                and not self._ends_soon(last, quote)
+            ):
+                quote = ""  # an apostrophe, or the end of a text above
+            if (below := self._next(last)) is None:
+                return last
+            under = self._lines[below]
+            if not quote and (piece := self._piece_below(last, code)):
+                below = piece
+            elif not quote and not (
+                plain
+                and _indent(under) > deep
+                and not _PAIR.match(under)
+                and not _CODE.search(under)
+            ):
+                return last
+            last = last + 1 if quote else below
+
+    def _piece_below(self, at: int, code: str) -> int | None:
+        """The next line with a piece that goes on with ``code``, on the line ``at``."""
+        while (at_next := self._next(at)) is not None:
+            below = self._lines[at_next].lstrip()
+            self._budget.spend(len(below))
+            if not self._is_next(code.strip(), below):
+                return None
+            if _BROKEN.search(code.strip()) or _PIECE.match(below):
+                return at_next
+            at, code = at_next, _COMMENT.sub("", below)
+        return None
+
+    def _piece_above(self, at: int) -> int | None:
+        """The line above with a piece in quotes that goes on with the line ``at``."""
+        self._stand_on(at)
+        below = self._lines[at].lstrip()
+        for above in range(at - 1, -1, -1):
+            self._budget.spend(1)
+            if (above in self._comments) != (at in self._comments):
+                if at in self._comments:
+                    return None
+                continue
+            if line := _COMMENT.sub("", self._lines[above]).strip():
+                self._budget.spend(len(line))
+                if not self._is_next(line, below):
+                    return None
+                if _LITERAL.search(line):
+                    return above
+                below = line
+        return None
+
+    def _is_next(self, code: str, below: str) -> bool:
+        """Whether the text in ``code`` goes on with ``below``, the next line. Only texts
+        in quotes, names that are joined to them, and broken words count."""
+        if _BROKEN.search(code):
+            return True
+        if _CELLS.match(code) and _CELLS.match(below):
+            return False
+        ends = code.rstrip("+\\|?.=<>&, ").removesuffix(" or")
+        return bool(
+            (_PIECE.match(below) or _NAMES.fullmatch(_COMMENT.sub("", below).strip()))
+            and (_PIECE_ENDS.search(ends) or _NAMES.fullmatch(code))
+            and self._goes_on(code, below)
+        )
+
+    def _ends_soon(self, number: int, quote: str) -> bool:
+        """Whether a quote that may be an apostrophe is closed on one of the next lines."""
+        for line in self._lines[number + 1 : min(number + 1 + _NEAR, self._end)]:
+            self._budget.spend(len(line))
+            if (found := line.find(quote)) >= 0:
+                return not line[found + len(quote) :][:1].isalnum()
+        return False
+
+    def _goes_on(self, code: str, below: str) -> bool:
+        below = below[mark.end() :] if (mark := _LETTERS.match(below)) else below
+        return (
+            super()._goes_on(code, below)
+            or code.endswith(_DOTS)
+            or below.startswith(_DOTS_BELOW)
+        )
+
+    def _next(self, at: int) -> int | None:
+        after = super()._next(at)
+        while (
+            after is not None
+            and self._lines is self._uncommented
+            and self._lead.match(self._lines[after])
+        ):  # a comment inside commented-out code
+            after = super()._next(after)
+        return after
+
+
 def _depth(line: str) -> int:
     """How deep the name on a line stands, behind the sign of a list."""
     return _indent(line) + (2 if _DASH.match(line) else 0)
 
 
-def _as_given(lines: list[str]) -> list[str]:
+def _as_given(lines: list[str], tags: re.Pattern[str]) -> list[str]:
     """The lines without comments inside them, and each way to give a value as ``=``."""
     given, tag = [], ""
     for line in lines:
@@ -818,9 +1229,9 @@ def _as_given(lines: list[str]) -> list[str]:
         if tag:
             if f"</{tag}>" in line:
                 line, tag = line.replace(f"</{tag}>", '"""', 1), ""
-        elif "<" in line and "</" not in line and (opened := _TAG.match(line)):
-            tag = opened[1]
-            line = f'{tag} = """{line[opened.end() :]}'
+        elif "<" in line and "</" not in line and (opened := tags.match(line)):
+            tag = opened[2]
+            line = f'{opened["sign"]}{tag} = """{line[opened.end() :]}'
         given.append(_DEFINES.sub(r"\1 = ", line))
     return given
 

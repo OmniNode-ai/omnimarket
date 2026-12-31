@@ -1275,3 +1275,53 @@ def test_clause_file_is_pinned_takes_a_fault_beside_test_support(
 
     assert "the fault does not apply" in _line(report, "AC1 [1]")
     assert "total criteria=2 " in _line(report, "total")
+
+
+class _Store:
+    """A settings store with no record."""
+
+    async def read_current(self, overlay_id: str) -> None:
+        return None
+
+
+def test_handover_declared_folder_fault_run_collects_only_selected_files(
+    tmp_path: Path,
+) -> None:
+    """The clean run collects the folder; each fault run only the file it selected from."""
+    log = tmp_path / "collected.log"
+    other = (
+        "import pathlib\n\n"
+        f"with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "    seen.write('other\\n')\n\n\n"
+        "def test_unrelated():\n    assert True\n"
+    )
+
+    def add_other(document: dict[str, Any]) -> None:
+        tree = tmp_path / "shapes"
+        _write(tree, "tests/test_other.py", other)
+        _git(tree, "add", "-A")
+        _git(tree, "commit", "-qm", "another test file")
+        document["head"] = _git(tree, "rev-parse", "HEAD")
+
+    root = _repo(
+        tmp_path,
+        command=f"{sys.executable} -m pytest tests -k 'price or discount' -q",
+        edit=add_other,
+    )
+    request = build_request(
+        "OMN-1", str(root), "origin/dev", load_policy(), _Store()
+    ).model_copy(
+        update={
+            "arm": "none",
+            "clause_fault_time_limit_s": 60.0,
+            "clause_faults_per_criterion_max": 5,
+        }
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(handover_module, "BusTicketReader", lambda **_: _Reader())
+        lines = handover_module._clause_report(request, 0.0)
+
+    total = "clause-faults: total criteria=2 caught=2 not_caught=1 unproven=1"
+    assert total in lines, lines
+    # The first clean run selects; the second clean run and the three fault runs do not.
+    assert log.read_text(encoding="utf-8").splitlines() == ["other"], lines

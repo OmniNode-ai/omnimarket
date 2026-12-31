@@ -107,7 +107,12 @@ def read_group_offsets(
         except Exception:
             committed[group] = None
             continue
-        committed[group] = [tp for tp in found if tp.offset >= 0]
+        # A partition answered in error was not read; leaving it out would read as gone.
+        committed[group] = (
+            None
+            if any(tp.error for tp in found)
+            else [tp for tp in found if tp.offset >= 0]
+        )
     keys = {(tp.topic, tp.partition) for tps in committed.values() for tp in tps or ()}
     ends: dict[tuple[str, int], int] = {}
     if keys:
@@ -151,6 +156,16 @@ def alarm_policy() -> dict[str, Any]:
     )
     policy: dict[str, Any] = contract["alarm_policy"]
     return policy
+
+
+def _topic_gone(
+    snapshots: Mapping[str, ModelConsumerGroupSnapshot | None], group: str, topic: str
+) -> bool:
+    """The group is not listed, or a successful read of it holds nothing of the topic."""
+    if group not in snapshots:
+        return True
+    snapshot = snapshots[group]
+    return snapshot is not None and all(p.topic != topic for p in snapshot.partitions)
 
 
 def judge_progress(
@@ -243,6 +258,9 @@ def judge_progress(
             history = []
         snapshot = snapshots.get(group)
         parts = [p for p in snapshot.partitions if p.topic == topic] if snapshot else []
+        # Nothing of this topic is left to lag, so the window does not carry over.
+        if _topic_gone(snapshots, group, topic):
+            history = []
         if parts:
             total = sum(
                 max(p.end_offset - p.committed_offset, 0)
@@ -285,13 +303,14 @@ def settle_open_alarms(
     snapshots: Mapping[str, ModelConsumerGroupSnapshot | None],
     policy: Mapping[str, Any],
 ) -> tuple[dict[str, dict[str, int]], tuple[str, ...], tuple[str, ...]]:
-    """The alarms still open, those read as moving again and those whose group is gone.
+    """The alarms still open, those read as moving again and those with nothing left to judge.
 
     ``opened`` and the first result map an alarm subject to the value each partition that stood
     still stood at. A group is read as moving only from this run's offsets: each of those
     partitions has nothing waiting or has passed that value, and a watched lag is back within its
-    bound. A group or partition that was not read stays open, so a gap or a failed read is never
-    a recovery. A group no longer listed ends without one.
+    bound. A group that was not read stays open, so a gap or a failed read is never a recovery.
+    A group no longer listed, or a successful read that no longer holds any partition the alarm
+    stands on, ends without one. A partition missing from a successful read leaves its alarm.
     """
     watched: dict[str, tuple[str, str, int]] = {
         f"lag:{e['consumer_group']}:{e['topic']}": (
@@ -314,7 +333,9 @@ def settle_open_alarms(
             waiting = sum(
                 max(p.end_offset - (p.committed_offset or 0), 0) for p in parts
             )
-            if parts and waiting <= bound:
+            if _topic_gone(snapshots, group, topic):
+                gone.append(subject)
+            elif parts and waiting <= bound:
                 moved.append(subject)
             else:
                 still_open[subject] = {}
@@ -323,18 +344,20 @@ def settle_open_alarms(
             gone.append(subject)
             continue
         snapshot = snapshots[subject]
+        if snapshot is None:
+            still_open[subject] = dict(opened.get(subject, {}))
+            continue
         read = {
             json.dumps([subject, p.topic, p.partition]): (
                 p.end_offset,
                 p.committed_offset,
             )
-            for p in (snapshot.partitions if snapshot else ())
+            for p in snapshot.partitions
             if p.committed_offset is not None
         }
         remaining: dict[str, int] = {}
         for key, at in opened.get(subject, {}).items():
             if key not in read:
-                remaining[key] = at
                 continue
             end, committed = read[key]
             if end == committed:
@@ -347,8 +370,10 @@ def settle_open_alarms(
         remaining.update(stood.get(subject, {}))
         if remaining:
             still_open[subject] = remaining
-        else:
+        elif read.keys() & opened.get(subject, {}).keys():
             moved.append(subject)
+        else:
+            gone.append(subject)
     return still_open, tuple(moved), tuple(gone)
 
 

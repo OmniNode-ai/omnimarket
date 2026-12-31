@@ -19,8 +19,10 @@ from uuid import uuid4
 import pytest
 
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
-    _sentence_limit,
     delta,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_stated_limit import (
+    _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,

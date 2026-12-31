@@ -531,6 +531,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_d
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_run_price_source import (
+    HandlerRunPriceSource,
+)
 from omnimarket.nodes.node_projection_llm_cost.handlers.handler_projection_llm_cost import (
     HandlerProjectionLlmCost,
     ModelLlmCallCompletedEvent,
@@ -634,6 +637,7 @@ _DEFAULT_MAX_ESCALATIONS = 2
 _MAX_ESCALATION_ATTEMPTS_REACHED_REASON = "max_escalation_attempts_reached"
 _NO_RUNG_CAN_SATISFY_REASON = "quality_veto_no_rung_can_satisfy"
 _ESCALATION_DECIDER = HandlerEscalationDecision()
+_RUN_PRICE_SOURCE = HandlerRunPriceSource()
 
 # OMN-13943: failure classes that must NOT trigger an up-tier escalation retry.
 # Mirrors the bus orchestrator's ``_should_escalate_inference_error`` posture
@@ -7159,11 +7163,9 @@ class LocalDelegationDispatchPort:
                 "cost_usd": float(cost_usd),
                 "cost_measured": (
                     any(
-                        u.usage_source is EnumUsageSource.MEASURED
-                        for u in attempt_usage
+                        call.cost_usage_source is EnumUsageSource.MEASURED
+                        for call in [u.result for u in attempt_usage] or [result]
                     )
-                    if attempt_usage
-                    else result.cost_usage_source is EnumUsageSource.MEASURED
                 ),
                 "cost_savings_usd": (
                     baseline_savings.savings_usd
@@ -7324,7 +7326,9 @@ class LocalDelegationDispatchPort:
                 ).value
                 terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
             projected = self._projection_handler.project_delegate_skill_terminal(
-                terminal, self._evidence_db
+                terminal,
+                self._evidence_db,
+                price=_RUN_PRICE_SOURCE.columns(attempt_usage, terminal),
             )
             if projected.rows_upserted > 0:
                 # The row's created_at is this instant (OMN-13171).
@@ -7596,10 +7600,10 @@ class LocalDelegationDispatchPort:
                     call_id=call_id,
                     model_name=usage.model_id,
                     tenant_id=tenant_id,
-                    prompt_tokens=usage.tokens_in if is_deciding else 0,
-                    completion_tokens=usage.tokens_out if is_deciding else 0,
-                    estimated_cost_usd=float(usage.cost_usd),
-                    usage_source=usage.usage_source,
+                    prompt_tokens=usage.result.tokens_in if is_deciding else 0,
+                    completion_tokens=usage.result.tokens_out if is_deciding else 0,
+                    estimated_cost_usd=float(usage.result.actual_cost_usd),
+                    usage_source=usage.result.cost_usage_source,
                     cost_tier_name=run_cost_tier_name,
                     backend=usage.backend,
                     timestamp=emitted_at,
@@ -7735,11 +7739,10 @@ class _AttemptUsage:
     # Required, so no build site can leave it out; None when the route could not be
     # classified, which the row serves as unknown, never as direct (JG-19).
     backend: str | None
-    tokens_in: int
-    tokens_out: int
-    cost_usd: Decimal
-    usage_source: EnumUsageSource
-    answered: bool
+    # OMN-26688 AC3: the tier it ran in and the call's own result, which names where its
+    # price came from. The projection reads both; neither goes on the wire.
+    tier: str
+    result: ModelLlmDelegationCallResult
 
     @classmethod
     def of(
@@ -7765,21 +7768,16 @@ class _AttemptUsage:
         return cls(
             model_id=model_id,
             backend=alias,
-            tokens_in=result.tokens_in,
-            tokens_out=result.tokens_out,
-            cost_usd=result.actual_cost_usd,
-            usage_source=result.cost_usage_source,
-            answered=result.success,
+            tier=_routing_tier_name(backend),
+            result=result,
         )
 
     @property
     def carries_usage(self) -> bool:
         """A provider answered, or the call still recorded tokens or cost."""
-        return (
-            self.answered
-            or self.cost_usd != 0
-            or self.tokens_in != 0
-            or self.tokens_out != 0
+        call = self.result
+        return call.success or any(
+            (call.actual_cost_usd, call.tokens_in, call.tokens_out)
         )
 
 

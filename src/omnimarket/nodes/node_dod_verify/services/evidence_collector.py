@@ -107,6 +107,11 @@ from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import 
 from omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling import (
     HandlerCheckCeiling,
 )
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_tree import (
+    CHECK_TREE_COPY_FAILED_MARKER,
+    CHECK_TREE_OFF_DEFAULT_MARKER,
+    HandlerCheckTree,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
     HandlerDurableEvidenceGateEffect,
@@ -114,6 +119,12 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
     missing_declared_tool,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay import (
+    HandlerOccReplay,
+)
+from omnimarket.nodes.node_dod_verify.models.model_check_tree import (
+    ModelCheckTreeRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
@@ -268,14 +279,6 @@ _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
 
 
-def _dirty_detail(porcelain: str) -> str:
-    """Count the modified tracked paths and name the first few of them."""
-    lines = porcelain.splitlines()
-    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
-    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
-    return f"{len(lines)} tracked path(s) modified: {names}{more}"
-
-
 def _draft_binding_labels(
     item: dict[str, object], claimed: tuple[str, ...]
 ) -> tuple[str, ...]:
@@ -390,6 +393,7 @@ def _git_op_timeout_s() -> float:
 
 
 _CHECK_CEILING = HandlerCheckCeiling()
+_CHECK_TREE = HandlerCheckTree()
 
 
 def _seconds_or_default(raw: str, env_name: str, default: int) -> float:
@@ -922,6 +926,14 @@ _NOT_RUN_MARKERS = (
     (
         _DATABASE_NOT_AVAILABLE_MARKER,
         EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+    (
+        CHECK_TREE_OFF_DEFAULT_MARKER,
+        EnumEvidenceUnverifiableCause.PRODUCT_CLONE_OFF_DEFAULT_BRANCH,
+    ),
+    (
+        CHECK_TREE_COPY_FAILED_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
     ),
 )
 
@@ -2568,6 +2580,8 @@ class EvidenceCollector:
         # directory is never in the list, so ``close`` can remove everything in
         # it without touching an environment another run is still using.
         self._hermetic_uv_built: list[Path] = []
+        # OMN-25856: throwaway copies of read-only trees, removed after each check.
+        self._check_trees: list[Path] = []
         self._hermetic_run_token = uuid4().hex[:10]
         self._hermetic_close_registered = False
         # OMN-17863: the JS sibling of the memo above. Same shape, same
@@ -5115,12 +5129,15 @@ class EvidenceCollector:
                 # and against the hosted gate by the same-named module in
                 # onex_change_control. Do not give this branch a meaning the
                 # table does not state.
-                ok, msg = self._run_command_check(
-                    check,
-                    ticket_id,
-                    contract_path,
-                    relax_merged_state=relax_merged_state,
-                )
+                try:
+                    ok, msg = self._run_command_check(
+                        check,
+                        ticket_id,
+                        contract_path,
+                        relax_merged_state=relax_merged_state,
+                    )
+                finally:
+                    self._remove_trees(self._check_trees)
                 if not ok:
                     # OMN-17795: this process killed the command at its own
                     # per-check ceiling. The command was cut off mid-flight, so
@@ -6427,7 +6444,8 @@ class EvidenceCollector:
                     freshness=EnumProductCloneFreshness.STALE,
                     detail="checkout HEAD differs from the deployment pin",
                 )
-            return self._finalise_product_clone(
+            return _CHECK_TREE.judge_clone(
+                self._run_git,
                 cwd_path,
                 repo_root=repo_root,
                 head_sha=head_sha,
@@ -6515,7 +6533,8 @@ class EvidenceCollector:
         # unresolved comparison SHA is worse than one without, but neither is a
         # reason to refuse a tree the predicate above already placed.
         _rc, comparison_sha, _stderr = self._run_git(cwd_path, "rev-parse", upstream)
-        return self._finalise_product_clone(
+        return _CHECK_TREE.judge_clone(
+            self._run_git,
             cwd_path,
             repo_root=repo_root,
             head_sha=head_sha,
@@ -6693,7 +6712,8 @@ class EvidenceCollector:
                 ),
             )
 
-        return self._finalise_product_clone(
+        return _CHECK_TREE.judge_clone(
+            self._run_git,
             cwd_path,
             repo_root=repo_root,
             head_sha=head_sha,
@@ -6701,73 +6721,6 @@ class EvidenceCollector:
             comparison_sha=pin.pinned_sha,
             comparison_pinned=True,
             behind=int(behind_raw),
-        )
-
-    def _finalise_product_clone(
-        self,
-        cwd_path: Path,
-        *,
-        repo_root: str,
-        head_sha: str,
-        upstream_ref: str | None,
-        comparison_sha: str | None,
-        comparison_pinned: bool,
-        behind: int,
-    ) -> ModelProductCloneResolution:
-        """Turn a behind-count into a verdict, then apply the dirt check.
-
-        Shared by the live and pinned paths (OMN-18117) so the two cannot drift
-        on what counts as STALE or DIRTY — only on what they compare against.
-        """
-        if behind > 0:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.STALE,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-            )
-
-        # Tracked-file dirt only: untracked build artefacts and caches are
-        # present in every canonical clone and are not a misattribution risk,
-        # while a modified tracked file means the executed tree is no commit
-        # at all and ``head_sha`` would name something that was not run.
-        rc, porcelain, stderr = self._run_git(
-            cwd_path, "status", "--porcelain", "--untracked-files=no"
-        )
-        if rc != 0:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.UNKNOWN,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-                detail=f"git status failed: {stderr or f'exit {rc}'}",
-            )
-        if porcelain:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.DIRTY,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-                detail=_dirty_detail(porcelain),
-            )
-
-        return ModelProductCloneResolution(
-            repo_root=repo_root,
-            freshness=EnumProductCloneFreshness.FRESH,
-            head_sha=head_sha,
-            upstream_ref=upstream_ref,
-            comparison_sha=comparison_sha,
-            comparison_pinned=comparison_pinned,
-            behind_count=0,
         )
 
     @staticmethod
@@ -6821,15 +6774,20 @@ class EvidenceCollector:
         """
         built, self._hermetic_uv_built = self._hermetic_uv_built, []
         self._hermetic_uv_envs.clear()
-        for env_path in built:
+        self._remove_trees(built)
+
+    def _remove_trees(self, trees: list[Path]) -> None:
+        """Remove every listed folder and empty the list; one failure stops nothing."""
+        while trees:
+            path = trees.pop(0)
             try:
-                shutil.rmtree(env_path)
+                shutil.rmtree(path)
             except FileNotFoundError:
                 continue
             except OSError as exc:
                 logger.warning(
                     "OMN-23198: could not remove hermetic environment %s: %s",
-                    env_path,
+                    path,
                     exc,
                 )
 
@@ -7336,6 +7294,22 @@ class EvidenceCollector:
         )
         if cwd_err is not None:
             return False, cwd_err
+        # OMN-25856: a tree on a read-only mount is run as a writable copy of its HEAD.
+        tree = _CHECK_TREE.handle(
+            ModelCheckTreeRequest(
+                run_cwd=run_cwd,
+                command=cmd_str,
+                run_token=self._hermetic_run_token,
+                scratch_root=tempfile.gettempdir(),
+            ),
+            self._run_git,
+            HandlerOccReplay.materialise,
+        )
+        if tree.remove_dir:
+            self._check_trees.append(Path(tree.remove_dir))
+        if tree.refusal:
+            return False, tree.refusal
+        source_cwd, run_cwd = run_cwd, tree.run_cwd
 
         # OMN-17863, the JS sibling of the uv block below. Same argument, same
         # typed failure, two structural differences.
@@ -7437,7 +7411,7 @@ class EvidenceCollector:
         contract_repo_dir = self._resolve_contract_repo_dir(contract_path)
         if contract_repo_dir is not None:
             run_env = dict(os.environ)
-            run_env["CONTRACT_REPO_DIR"] = contract_repo_dir
+            run_env["CONTRACT_REPO_DIR"] = _CHECK_TREE.relocate(tree, contract_repo_dir)
 
         # OMN-16846 D1, local path. A check that invokes `uv` inside a locked
         # project resolves that project's environment -- on an operator
@@ -7530,7 +7504,7 @@ class EvidenceCollector:
             # does an --omnibase-path flag in the command (the flag beats the environment).
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
                 workspace_root = _workspace_root_for(
-                    run_cwd or os.getcwd(), lab_work=lab_work
+                    source_cwd or os.getcwd(), lab_work=lab_work
                 )
                 if workspace_root is not None:
                     run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = workspace_root

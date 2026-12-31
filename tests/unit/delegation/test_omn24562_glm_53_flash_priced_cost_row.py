@@ -42,7 +42,7 @@ pytestmark = pytest.mark.unit
 _GENERAL_API_URL = "https://api.z.ai/api/paas/v4/chat/completions"
 _BACKEND = "byok-glm-general"
 _DECLARED_MODEL = "glm-5.3-flash"
-_UNDECLARED_MODEL = "glm-5.3-flashx"
+_UNDECLARED_MODEL = "glm-model-nobody-declared"
 _INPUT_TOKENS = 289
 _OUTPUT_TOKENS = 1679
 

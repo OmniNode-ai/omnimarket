@@ -1,6 +1,4 @@
 {
-  "lab_line": "^\\W*Lab\\b",
-  "sha": "\\b[0-9a-f]{9,40}\\b",
   "gated_words": [
     "grader",
     "check",
