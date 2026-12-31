@@ -13,8 +13,8 @@ runtime_profiles: []
 
 description: >
   Publishes the provider list of one computer of an account, or its sign-out, on one topic with one key for each
-  computer, so the two keep their order. Only names go up: a key, an address, a host or a file path is refused, and
-  the refusal does not repeat it. node_projection_tenant_credentials stores the row. Nothing here writes to a database.
+  computer, so the two keep their order. Only names go up: a name in a usual shape of a key, an address, a host or a file
+  path is refused, and the refusal does not repeat it; handler_computer_names names what it cannot tell. node_projection_tenant_credentials stores the row. Nothing here writes to a database.
 
 handler:
   module: omnimarket.nodes.node_computer_providers_publish_effect.handlers.handler_computer_providers_publish

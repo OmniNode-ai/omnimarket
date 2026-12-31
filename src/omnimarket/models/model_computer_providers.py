@@ -3,8 +3,8 @@
 """The providers a signed-in computer reports to the cloud (OMN-28737 AC10).
 
 Only names go up: provider ids, model ids, their order, the last test and a
-computer name. No field can hold a key, an address or a fingerprint, every
-unknown field is refused, and a name shaped like a key, an address, a host or a
+computer name. No field is there for a key, an address or a fingerprint, and every
+unknown field is refused. A name in a usual shape of a key, an address, a host or a
 file path is refused too; ``handler_computer_names`` names what it cannot tell. A
 refusal never repeats a refused value; it names the field.
 """

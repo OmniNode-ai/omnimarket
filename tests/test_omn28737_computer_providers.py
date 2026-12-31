@@ -84,6 +84,9 @@ TOPIC = "onex.evt.omnimarket.computer-providers-reported.v1"
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 #: Shaped like a key and made up here; it opens nothing.
 PLANTED_KEY = "sk-" + "planted0" * 4
+#: Longer than a computer name and a model name may be, and nothing else is wrong with them.
+LONG_COMPUTER_NAME = "ab " * 20 + "c"
+LONG_MODEL_NAME = "xyz-" * 50 + "x"
 
 
 def _report(**changes: Any) -> dict[str, Any]:
@@ -143,12 +146,12 @@ def test_each_of_the_ten_providers_can_be_reported(provider: str) -> None:
         _report(computer_name="box.home:8000"),
         _report(computer_name="[fe80::1]"),
         _report(computer_name="   "),
-        _report(computer_name="x" * 61),
+        _report(computer_name=LONG_COMPUTER_NAME),
         _report(computer_name="two\nlines"),
         _one({"provider": "openai", "models": [PLANTED_KEY]}),
         _one({"provider": "local", "models": ["https://192.0.2.5/v1/llama"]}),
         _one({"provider": "local", "models": ["localhost:11434/llama"]}),
-        _one({"provider": "local", "models": ["m" * 201]}),
+        _one({"provider": "local", "models": [LONG_MODEL_NAME]}),
         _one({"provider": "local", "models": [f"m{i}" for i in range(51)]}),
         _one({"provider": "not-a-provider", "models": []}),
         _report(
@@ -203,6 +206,26 @@ _NOT_A_NAME = (
     "http:box",
     "https:/box/v1",
     "0a:1b:2c:3d:4e:5f",
+    "BOX.HOME",
+    "box.home.",
+    "localhost",
+    "HTTPS://box",
+    "сервер.рф",
+    "主机.公司",
+    "gerät.büro",
+    "\uff42\uff4f\uff58.\uff48\uff4f\uff4d\uff45",
+    "nas.xn--p1ai",
+    "nas.xn--p1ai/llama",
+    "llama:fe80::1",
+    "fe80::1:llama",
+    "0a:1b:2c:3d:4e:5f:llama",
+    "00-1A-2B-3C-4D-5E",
+    "1.192.0.2.5",
+    "ip-192-0-2-5",
+    "models/srv/alice/m",
+    "c/srv/alice/m",
+    "C:srv/alice/m",
+    "opt/alice/m",
 )
 
 #: Keys in a form that no provider of ours has, and keys with a word before them.
@@ -216,6 +239,13 @@ _KEYS = (
     "a1B2c3D4" * 5,
     f"house3 {PLANTED_KEY}",
     "fw_" + "a1B2c3D4" * 2,
+    # Too short for the rule about a long run, so each needs its own rule.
+    "ghp_" + "a1B2c3D4" * 2,
+    "github_pat_a1B2c3D4",
+    "xoxb-a1B2c3D4",
+    "planted0-planted0-planted0-planted0",
+    "token:planted0planted0abcd",
+    ".".join(["planted0planted0abcd"] * 3),
 )
 
 
@@ -240,7 +270,16 @@ def test_f12_a_path_or_a_host_is_no_model_name(name: str) -> None:
     assert name not in str(refused.value)
 
 
-@pytest.mark.parametrize("name", [*_NOT_A_NAME, "my box.home pc", "pc 192.0.2.5. x"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *_NOT_A_NAME,
+        "my box.home pc",
+        "pc 192.0.2.5. x",
+        "192. 0. 2. 5",
+        "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54",
+    ],
+)
 def test_f12_a_path_or_a_host_is_no_computer_name(name: str) -> None:
     with pytest.raises(ValidationError):
         ModelComputerProvidersReport.model_validate(_report(computer_name=name))
@@ -271,6 +310,35 @@ def test_f12_each_form_of_a_model_id_is_taken_and_sent_as_it_is(name: str) -> No
     assert model_to_send(name) == name
 
 
+def test_f12_a_model_name_has_plain_letters_only() -> None:
+    with pytest.raises(ValidationError):
+        ModelComputerProvidersReport.model_validate(
+            _one({"provider": "local", "models": ["modèle"]})
+        )
+
+
+def test_f1_a_refusal_does_not_repeat_an_unknown_field() -> None:
+    said = projection.reported_event(_event(NOW, **{PLANTED_KEY: "x"}))
+    assert said == "computer-providers-reported refused: ['unknown field']"
+
+
+@pytest.mark.parametrize(
+    "changes", [{"computer_name": None}, {"computer_id": "my-laptop"}]
+)
+def test_f3_a_list_names_its_computer_by_a_name_and_an_id(
+    changes: dict[str, Any],
+) -> None:
+    body = {
+        "tenant_id": TENANT,
+        "computer_id": COMPUTER,
+        "reported_at": NOW,
+        "computer_name": "My computer",
+    }
+    ModelComputerProvidersReportedEvent.model_validate(body)
+    with pytest.raises(ValidationError):
+        ModelComputerProvidersReportedEvent.model_validate({**body, **changes})
+
+
 def _real_model_ids() -> set[str]:
     """Every model id that the catalogue, the price list and the test constants name."""
     prices = _REPO / "src/omnimarket/data/model_prices/model_price_list.v1.json"
@@ -295,7 +363,17 @@ def test_f12_every_real_model_id_we_know_is_taken_and_sent_as_it_is() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["Alice's laptop", "Alice\u2019s Mac (2)", "Work laptop 2", "Büro-Mac"]
+    "name",
+    [
+        "Alice's laptop",
+        "Alice\u2019s Mac (2)",
+        "Work laptop 2",
+        "Büro-Mac",
+        "Dr. Smith's laptop",
+        "Mac 2024-08-06",
+        "Алиса ноутбук",
+        "PC v1.2.3",
+    ],
 )
 def test_f12_a_plain_computer_name_is_taken(name: str) -> None:
     ModelComputerProvidersReport.model_validate(_report(computer_name=name))
@@ -309,7 +387,7 @@ def test_f12_a_plain_computer_name_is_taken(name: str) -> None:
         ("home/alice/models/qwen.gguf", "qwen.gguf"),
         ("~/models/house3.3/", "house3.3"),
         ("home/alice/models/house3", "house3"),
-        ("file:/srv/alice/house3", None),
+        ("file:/srv/alice/house3", "house3"),
         ("nas.local/v1", None),
         ("alice@mail.example", None),
         ("/srv/box.home", None),
@@ -317,7 +395,11 @@ def test_f12_a_plain_computer_name_is_taken(name: str) -> None:
         (f"/keys/{PLANTED_KEY}", None),
         ("/", None),
         ("", None),
-        ("m" * 201, None),
+        (LONG_MODEL_NAME, None),
+        ("/srv/models/house3", "house3"),
+        ("D:/models/qwen", "qwen"),
+        ("models/srv/alice/house3", "house3"),
+        ("C:srv/alice/house3", "house3"),
     ],
 )
 def test_f12_f13_onex_sends_the_last_part_or_leaves_the_model_out(
