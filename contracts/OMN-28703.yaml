@@ -32,7 +32,7 @@ requirements:
       - id: AC4
         statement: >-
           AC4: given a computer that was never connected, when the person gives no answer, says no, or has no terminal, then nothing is
-          sent. -- falsifier: uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov -n 4
+          sent. -- falsifier: uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov
       - id: AC5
         statement: >-
           AC5: given a connected computer, when it disconnects, signs out, closes onex or its model server stops, then it is no longer
@@ -107,7 +107,7 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: >-
-          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov -n 4
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_asks_first.py -x -q --no-cov
         cwd: .
   - id: dod-omn28703-away
     description: >-
