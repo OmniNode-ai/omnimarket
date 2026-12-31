@@ -195,7 +195,7 @@ def _fill_commands(
     """One command per folder class of the fill rule, targets in the order the rule chose them."""
     ended = frozenset(reading.ended_jobs)
     volume_paths = {v.path for v in reading.volumes}
-    units: dict[tuple[str, str], list[tuple[str, int, int | None, bool]]] = {}
+    units: dict[tuple[str, str], list[ModelHostDiskFillFolder]] = {}
     kept_units: set[tuple[str, str]] = set()
     for class_reading in reading.classes:
         if (
@@ -226,25 +226,26 @@ def _fill_commands(
                 kept_units.add(key)
                 continue
             units.setdefault(key, []).append(
-                (
-                    group.package,
-                    group.bytes,
-                    group.newest_use_age_seconds,
-                    owner is not None,
+                ModelHostDiskFillFolder(
+                    class_name=class_reading.class_name,
+                    name=group.package,
+                    bytes=group.bytes,
+                    age_seconds=group.newest_use_age_seconds,
+                    owner_ended=owner is not None,
                 )
             )
     unit_folders: list[ModelHostDiskFillFolder] = []
-    for (class_name, stem), members in units.items():
-        if (class_name, stem) in kept_units:
+    for (_, stem), members in units.items():
+        if (members[0].class_name, stem) in kept_units:
             continue
-        ages = [m[2] for m in members if m[2] is not None]
+        ages = [m.age_seconds for m in members if m.age_seconds is not None]
         unit_folders.append(
             ModelHostDiskFillFolder(
-                class_name=class_name,
+                class_name=members[0].class_name,
                 name=stem,
-                bytes=sum(m[1] for m in members),
+                bytes=sum(m.bytes for m in members),
                 age_seconds=min(ages) if len(ages) == len(members) else None,
-                owner_ended=any(m[3] for m in members),
+                owner_ended=any(m.owner_ended for m in members),
             )
         )
     chosen = select_by_fill(
@@ -256,13 +257,13 @@ def _fill_commands(
         for unit in chosen:
             if unit.class_name != class_name:
                 continue
-            members = sorted(units[(class_name, unit.name)], key=lambda m: m[0])
-            for name, size, _age, _ended in members:
+            members = sorted(units[(class_name, unit.name)], key=lambda m: m.name)
+            for member in members:
                 targets.append(
                     ModelHostDiskEvictTarget(
-                        package=name,
+                        package=member.name,
                         revision="",
-                        bytes=size,
+                        bytes=member.bytes,
                         reason=EnumHostDiskReason.OWNER_ENDED
                         if unit.owner_ended
                         else EnumHostDiskReason.DRIVE_OVER_FILL,
