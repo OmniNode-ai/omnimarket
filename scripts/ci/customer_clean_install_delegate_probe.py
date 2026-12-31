@@ -73,7 +73,7 @@ STUB_REPLY: Final[str] = f"### ANSWER\n{STUB_ANSWER}"
 STUB_JUDGE_ANSWER: Final[str] = '{"adequacy_score": 0.95, "reasoning": "adequate"}'
 
 PROMPT: Final[str] = (
-    "Summarize in one sentence: the sky is blue because of Rayleigh scattering."
+    "Summarize this statement: the sky is blue because of Rayleigh scattering."
 )
 
 #: The first thing a new user types (OMN-19442), and the model's real answer to

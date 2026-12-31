@@ -687,7 +687,7 @@ def test_install_canary_setup_names_why_a_non_answer_failed(
     assert question == canary.REAL_QUESTION
     # The known question itself: Mercury answers this one and not another.
     assert question == (
-        "Name the planet that is closest to the Sun, and answer in one full sentence."
+        "Name the planet that is closest to the Sun, and answer in full, not with a bare word."
     )
     # The word "why" makes the product ask for a cause it was not given.
     assert "why" not in question.lower()

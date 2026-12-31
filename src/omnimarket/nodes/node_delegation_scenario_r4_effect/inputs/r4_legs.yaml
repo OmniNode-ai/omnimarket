@@ -12,7 +12,7 @@ answer: >-
   According to Smith (2020) and the theorem in section 3, the tradeoff is significant because the evidence shows X;
   therefore we conclude Y. See references [12] for the methodical analysis and the risk profile this approach carries in
   practice. Marker R4-FIXED-ANSWER-7f3a.
-prompt: Explain the tradeoff between a stopped rung and a healthy one in two sentences.
+prompt: Explain the tradeoff between a stopped rung and a healthy one.
 #: failure classes the closed list of K4a (omnimarket EnumDelegationEndOfLadderReason) allows on an all-down run.
 end_of_ladder_reasons: [every_rung_failed, every_rung_rate_limited, no_rung_reachable, escalation_limit_reached, quality_veto]
 recover_legs:

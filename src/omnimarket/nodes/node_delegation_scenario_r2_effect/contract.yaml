@@ -30,6 +30,13 @@ handler:
 # Not a runtime-dispatched handler: HandlerScenarioR2 takes its contract runtime block, command runner, ledger append
 # route, event sink and clock as constructor parameters, so the node runs through its own CLI and schedule.
 
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-delegation-scenario-r2 systemd user unit on a lab host runs the node's own tick module on a schedule; no runtime container consumes for it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]
@@ -97,7 +104,7 @@ runtime:
   local_backend_id: local-url
   delegate_task_type: summarization
   # A sentence, not a single word: the quality gate vetoes a bare one-word answer.
-  delegate_prompt: "Summarize in one full sentence: a local model server added after onboarding answers the tasks a customer delegates to it."
+  delegate_prompt: "Summarize in full prose: a local model server added after onboarding answers the tasks a customer delegates to it."
   delegate_args: [--bus, inmemory, --locus, in-process]
 
 schedule:

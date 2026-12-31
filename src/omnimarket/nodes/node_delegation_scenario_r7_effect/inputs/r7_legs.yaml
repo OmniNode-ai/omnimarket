@@ -7,7 +7,7 @@
 # `loopback_host`.
 leg_name: receipt_identity
 task_type: summarization
-prompt: Summarize in one sentence why a receipt names the model and the host that answered.
+prompt: Summarize why a receipt names the model and the host that answered.
 answer_marker: R7-FIXED-ANSWER-9b2d
 answer: >-
   ### ANSWER

@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC41"]
+delivers: ["AC52"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -387,6 +387,13 @@ requirements:
       - id: "AC64"
         statement: |-
           AC64: isolated: a backend row that names no output limit is accepted by the delegation backend resolver and by the routing reducer, which both give it the documented maximum output of its model (the declared catalogue fallback where no source states one), a limit the row declares is kept, and the resolver still refuses a value that is not a positive integer -- falsifier: uv run pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q fails at the merge base and passes on the change
+  - id: "req-probe-prompts-ask-no-length"
+    statement: |-
+      A delegation probe prompt asks for no length that nothing grades.
+    acceptance:
+      - id: "AC52"
+        statement: |-
+          AC52: isolated: no delegation probe prompt of the repository asks for a number of words or sentences unless the probe grades that length -- falsifier: uv run pytest tests/unit/delegation/test_omn18925_probe_prompts_ask_no_length.py -q fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -1072,3 +1079,21 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-length-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-probe-prompts-ask-no-length"
+    description: "No delegation probe prompt of the repository asks for a number of words or sentences unless the probe grades that length."
+    source: "manual"
+    binds_ac: ["AC52"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_probe_prompts_ask_no_length.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-probe-prompts-deploy"
+    description: "Deploy-gate evidence: the scenario runners load the changed prompts at the checked-out head and run their ladders against loopback stubs, and the probe-prompt test reads those prompts. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC52"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_scenario_r3_effect tests/nodes/node_delegation_scenario_r4_effect tests/nodes/node_delegation_scenario_r7_effect tests/nodes/node_delegation_scenario_r8_effect tests/unit/delegation/test_omn18925_probe_prompts_ask_no_length.py -q --no-cov -p no:randomly"
+        cwd: "."

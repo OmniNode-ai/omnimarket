@@ -15,7 +15,7 @@ answer: >-
   A long task needs a ceiling above the default one because it takes longer than the default allows. The site overlay sets
   that ceiling once, so the run is held to it and completes instead of being cut off. The fixed marker of this answer is
   R6-FIXED-ANSWER-4c1e.
-prompt: Summarize in at most three sentences why a long task needs a ceiling above the default one.
+prompt: Summarize why a long task needs a ceiling above the default one.
 refusal_reason: timeout_exceeds_task_class_ceiling
 refusal_cause: refused_before_dispatch
 rung:

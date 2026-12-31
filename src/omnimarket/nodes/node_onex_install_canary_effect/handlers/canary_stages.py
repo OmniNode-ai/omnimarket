@@ -33,11 +33,9 @@ from urllib.parse import urlsplit
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
-# One checkable answer, asked as a full sentence because a bare word is refused by
+# One checkable answer, asked for in full because a bare word is refused by
 # delegation's quality check. No "why": it asks for a cause the question does not give.
-REAL_QUESTION = (
-    "Name the planet that is closest to the Sun, and answer in one full sentence."
-)
+REAL_QUESTION = "Name the planet that is closest to the Sun, and answer in full, not with a bare word."
 EXPECTED_ANSWER = "Mercury"
 STUB_HOST = "127.0.0.1"
 STUB_ROUTE = "/v1/chat/completions"

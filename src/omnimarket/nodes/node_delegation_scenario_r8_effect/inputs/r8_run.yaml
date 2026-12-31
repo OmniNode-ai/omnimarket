@@ -4,7 +4,7 @@
 # synthetic run and one organic control, wait until the projection lists both correlation ids, read the totals again. The
 # synthetic run is asked for with `--traffic-class synthetic --source-surface readiness_probe`; the organic one with neither.
 task_type: summarization
-prompt: Summarize in one sentence why a probe run is kept out of a customer's totals.
+prompt: Summarize why a probe run is kept out of a customer's totals.
 wait_timeout_seconds: 240
 poll_interval_seconds: 10
 # Money is compared at the precision the projection stores it (six decimal places), after reading it as text.
