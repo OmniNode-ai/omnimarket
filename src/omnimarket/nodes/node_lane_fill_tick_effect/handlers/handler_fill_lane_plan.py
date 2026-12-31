@@ -21,6 +21,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from pydantic import TypeAdapter
+
 from omnimarket.handlers.overlay_store.bus_opener import (
     open_lane_bus,
     workspace_root,
@@ -36,9 +38,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
+    STOPPED_BY_HOST,
     ModelLaneQueueBounds,
+    ModelLaneQueueLaunch,
     ModelLaneQueuePlan,
     ModelLaneQueueUnplaced,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    NO_HOST,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
@@ -50,6 +57,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_plan import (
     ModelLaneFillPlanRequest,
+    ModelRoomFieldCount,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolBusLaneTable,
@@ -61,6 +69,11 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_waiting_report import (
 )
 
 HELD_TEST_PLACE = "not taken: no pool host admits a test unit"
+#: The queue document holding the counts of the room fields no run supports yet (``room_limits_not_measured``).
+NOT_MEASURED_KEY = "room-limits-not-measured"
+_COUNTS: TypeAdapter[dict[str, ModelRoomFieldCount]] = TypeAdapter(
+    dict[str, ModelRoomFieldCount]
+)
 _TEST_RUN = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)*lab-task:[ \t]+test-run(?![\w-])",
     re.MULTILINE | re.IGNORECASE,
@@ -122,7 +135,78 @@ class HandlerFillLanePlan:
     def handle(self, request: ModelLaneFillPlanRequest) -> ModelLaneQueuePlan:
         if request.room:
             self._hold_waiting(request.lanes.claimed)
-        return self._without_unplaceable(self._plan(request.room, request.lanes))
+        plan = self._without_unplaceable(self._plan(request.room, request.lanes))
+        self._count_plan(request.lanes)
+        return plan
+
+    def _count_plan(self, lanes: ModelLaneRows) -> None:
+        """What the queue rows and the CLAIM stamps of this pass say of each field: (value, reached the stored one)."""
+        bounds = ModelLaneQueueBounds.model_validate(self._config["bounds"])
+        rows = tuple(self._queue.rows().values())
+        seen: dict[str, tuple[int, bool]] = {}
+        for name, cell, bound in (
+            ("max_attempts", "attempts", bounds.max_attempts),
+            ("max_restarts", "restarts", bounds.max_restarts),
+            ("max_host_state_ends", "host_state_ends", bounds.max_host_state_ends),
+        ):
+            most = max((int(row.get(cell, 0)) for row in rows), default=0)
+            seen[name] = (most, most >= bound)
+        delayed = sum(
+            int(row.get("host_state_ends", 0)) >= bounds.max_host_state_ends
+            for row in rows
+        )
+        seen["host_state_delay_seconds"] = (delayed, delayed > 0)
+        if lanes.claim_at:
+            latest = max(lanes.claim_at.values())
+            ahead = max(0, int((latest - self._now()).total_seconds()))
+            seen["clock_skew_seconds"] = (ahead, ahead >= bounds.clock_skew_seconds)
+        self._count(seen)
+
+    def count_launch(self, launched: ModelLaneQueueLaunch) -> None:
+        """What this pass's placements say of each field.
+
+        The stop-answer streak itself stays inside the launch step: this counts the pass's no-host answers, and as
+        reached the passes that step stopped on the stored bound.
+        """
+        bounds = ModelLaneQueueBounds.model_validate(self._config["bounds"])
+        no_host = sum(each.reason == NO_HOST for each in launched.placements)
+        seen = {
+            "max_stop_answers_in_a_row": (
+                no_host,
+                launched.stopped_by == STOPPED_BY_HOST,
+            )
+        }
+        if (possible := min(launched.room, launched.pending)) > 0:
+            share = launched.placed * 100 // possible
+            seen["shortfall_percent"] = (share, share < bounds.shortfall_percent)
+        if launched.room > 0:
+            per_place = -(-launched.leased // launched.room)
+            seen["lease_factor"] = (per_place, per_place >= bounds.lease_factor)
+        self._count(seen)
+
+    def _count(self, seen: Mapping[str, tuple[int, bool]]) -> None:
+        """Add this pass to the count of each field the contract names, and print them. A count never stops a pass."""
+        names = self._config.get("room_limits_not_measured", ())
+        observed = {name: said for name, said in seen.items() if name in names}
+        if not observed:
+            return
+        try:
+            held = _COUNTS.validate_json(self._queue.document(NOT_MEASURED_KEY) or "{}")
+            for name, (value, reached) in observed.items():
+                was = held.get(name)
+                held[name] = ModelRoomFieldCount(
+                    since=was.since if was else self._now(),
+                    passes=(was.passes if was else 0) + 1,
+                    reached=(was.reached if was else 0) + reached,
+                    lowest=min(value, was.lowest) if was else value,
+                    highest=max(value, was.highest) if was else value,
+                )
+            said = _COUNTS.dump_json(held).decode()
+            self._queue.put_document(NOT_MEASURED_KEY, said)
+        except Exception as exc:
+            sys.stderr.write(f"lane-fill NOT-MEASURED-UNCOUNTED {type(exc).__name__}\n")
+            return
+        sys.stderr.write(f"lane-fill NOT-MEASURED {said}\n")
 
     def _plan(self, room: int, lanes: ModelLaneRows) -> ModelLaneQueuePlan:
         bounds = ModelLaneQueueBounds.model_validate(self._config["bounds"])

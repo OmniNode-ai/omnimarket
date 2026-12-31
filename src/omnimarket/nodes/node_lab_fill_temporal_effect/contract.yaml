@@ -180,6 +180,17 @@ lane_queue:
   # The queue plan, launch and fill tick require the whole room record before leasing.
   # The record owns the claim window, retry and settlement bounds, shortfall share and lease factor.
   room_limits_overlay: lane_queue_room_limits
+  # Fields of that record whose stored value no run supports yet. Each pass counts what it sees of them in the queue
+  # document room-limits-not-measured and prints the counts, so each gets a measured value by 7 January 2027.
+  room_limits_not_measured:
+    - max_attempts
+    - max_stop_answers_in_a_row
+    - shortfall_percent
+    - max_restarts
+    - max_host_state_ends
+    - host_state_delay_seconds
+    - clock_skew_seconds
+    - lease_factor
   bounds:
     # A queue line's host cell that pins no host.
     pool_host: lab
