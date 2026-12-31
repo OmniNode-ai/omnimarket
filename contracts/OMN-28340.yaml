@@ -32,15 +32,6 @@ requirements:
     statement: 'AC10: isolated: the brief the landing controller gives a per-PR worker and a shared-cause worker says that a landing worker never makes ready a change that merges, closes, verifies tickets or handles a login'
   - id: AC11
     statement: 'AC11: isolated: a change that a lane opens through the scm node is a draft whatever the lane asked, and pr-ready and pr-edit --no-draft of a lane without the declared right are refused by name, while a release or version change of an automation opens as before'
-- id: req-omn28340-record-key-read
-  statement: The state of the two ledger record keys is answered by a declared read. This criterion was added with the pull
-    request that builds the read (omnimarket#9657). On the ticket it is DoD1, and the label AC10 names the landing worker's
-    draft rule. Its binding evidence ran with omnimarket#9657 and is not bound again here.
-  acceptance:
-  - id: DoD1
-    statement: 'isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
-      keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
-      and with no row value in the answer'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
