@@ -175,11 +175,11 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.update_record import Choice
-    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli import (
-        HandlerSetupOwnComputer,
-    )
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
         ModelSetupCloudKey,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_own_computer import (
+        ProtocolSetupOwnComputer,
     )
     from omnimarket.nodes.node_onex_setup_effect.tui_restart import ModelKeptSession
 
@@ -213,7 +213,7 @@ class OnexApp(ToastApp):
 
     settings_page: HandlerSetupSettingsPage
     save_models: HandlerSetupSaveModels
-    own_computer: HandlerSetupOwnComputer
+    own_computer: ProtocolSetupOwnComputer
 
     def watch_theme(self, name: str) -> None:
         """A theme change brings that theme's own choice of background."""

@@ -60,7 +60,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _lazy,
     _printable,
 )
-from omnimarket.nodes.node_onex_setup_effect.tui_tabs import YesNoScreen, _TabbedScreen
+from omnimarket.nodes.node_onex_setup_effect.tui_tabs import YesNoScreen
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     choose_own_computer,
     end_own_computer,
@@ -354,7 +354,7 @@ class HandlerSetupOwnComputer:
 
     def watch(
         self,
-        page: _TabbedScreen[None],
+        page: ModalScreen[None],
         show: Callable[[], None],
         show_all: Callable[[], None],
     ) -> None:
@@ -394,7 +394,7 @@ class HandlerSetupOwnComputer:
             again,
         )
 
-    def press(self, provider: str | None, page: _TabbedScreen[None]) -> None:
+    def press(self, provider: str | None, page: ModalScreen[None]) -> None:
         """n on the row of ``provider``."""
         app = page.app
         if isinstance(app, OnexApp) and self.offers(provider):
@@ -482,6 +482,7 @@ class HandlerSetupOwnComputer:
 class OwnComputerApp(OnexApp):
     """The onex TUI as far as this connection changes how it closes and what a task says."""
 
+    own_computer: HandlerSetupOwnComputer
     _leave: Callable[[], None] | None = None
 
     def exit(
