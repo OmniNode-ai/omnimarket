@@ -140,19 +140,12 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
         "claim",
         "the title does not name exactly one ticket",
     ),
-    "owner_not_single": (
+    "owner_ambiguous": (
         "exception",
         "",
         "source_unread",
         "none",
-        "the claim does not name exactly one owner",
-    ),
-    "writer_missing": (
-        "exception",
-        "",
-        "source_unread",
-        "claim",
-        "no writer lane is recorded",
+        "the claim names more than one owner",
     ),
     "closed": ("refusal", "closed", "", "none", "closed_without_merge"),
     "worker_count": ("refusal", "merged", "", "none", "worker_count_not_one"),
@@ -255,6 +248,13 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
         "claim",
         "a reader refused this head",
     ),
+    "writer_unknown": (
+        "exception",
+        "",
+        "source_unread",
+        "claim",
+        "a reader accepted this head and no writer lane is recorded",
+    ),
     "missing": (
         "exception",
         "reading_missing",
@@ -285,6 +285,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     ),
 }
 GOES_ON = {"passes", "open", "settled"}
+OWNER_NONE_LINE = "owner: none, to be named by the merge owner"
 
 
 def contract() -> dict:
@@ -323,6 +324,7 @@ def test_words_of_the_next_step_table_is_the_agreed_table() -> None:
         if row.kind is not WordKind.goes_on
     }
     assert held == TABLE
+    assert table.owner_none_line == OWNER_NONE_LINE
     assert [name.value for name in table.order] == [
         "identity",
         "state",
@@ -416,6 +418,8 @@ def test_words_of_the_next_step_a_changed_order_changes_the_answer() -> None:
         (people(owners=()), None),
         (people(owners=("   ",)), None),
         (people(owners=(OWNER, "lane-other")), None),
+        (people(owners=(OWNER, OWNER)), OWNER),
+        (people(source=read(None)), OWNER),
     ],
 )
 def test_words_of_the_next_step_the_owner_of_a_claim(claim, owner: str | None) -> None:
@@ -636,8 +640,8 @@ def ask_identity(evidence) -> IdentityWord:
             record(identity_part=identity(ticket=("OMN-1", "OMN-2"))),
             "ticket_not_single",
         ),
-        (record(people_part=people(owners=("  ",))), "owner_not_single"),
-        (record(people_part=people(writer=" ")), "writer_missing"),
+        (record(people_part=people(owners=("  ",))), "passes"),
+        (record(people_part=people(writer=" ")), "passes"),
         (
             record(
                 checks_part=checks(source=not_read()),
@@ -886,3 +890,205 @@ def test_words_of_the_next_step_action_key_of_0_and_2_repairs_differs() -> None:
         )
         keys.append(ask(evidence).action_key)
     assert keys[0] != keys[1]
+
+
+def rendered(word: str, claim):
+    table = h.step_table()
+    return h.render_step(
+        table.rows[word],
+        table=table,
+        people=claim,
+        after_merge=after_merge(workers=[worker()]),
+        named_check=None,
+    )
+
+
+@pytest.mark.parametrize("claim", [people(owners=()), people(source=not_read())])
+def test_words_of_the_next_step_a_missing_owner_is_printed_with_the_reason(
+    claim,
+) -> None:
+    step = rendered("held", claim)
+    assert step.owner is None
+    assert step.reason == f"complete and still a draft; {OWNER_NONE_LINE}"
+
+
+@pytest.mark.parametrize(
+    ("word", "claim"),
+    [
+        ("held", people()),
+        ("used", people(owners=())),
+        ("claim_unread", people(owners=())),
+    ],
+)
+def test_words_of_the_next_step_the_owner_line_stands_only_for_a_missing_claim_owner(
+    word: str, claim
+) -> None:
+    assert OWNER_NONE_LINE not in rendered(word, claim).reason
+
+
+def merged_evidence(**over):
+    parts = {
+        "after_merge_part": after_merge(workers=[worker()], use_state=UseReading.read)
+    }
+    parts.update(over)
+    return merged_record(**parts)
+
+
+def closed_evidence(**over):
+    return record(
+        identity_part=identity(state=ChangeState.closed_without_merge), **over
+    )
+
+
+#: The claim, the readings or the proof, unread or stale.
+OLD_SOURCES = {
+    "claim_unread": {"people_part": people(source=not_read())},
+    "claim_stale": {"people_part": people(source=read("claimed", stale=True))},
+    "readings_unread": {"readings_part": readings(source=not_read())},
+    "readings_stale": {"readings_part": readings(source=read("rows", stale=True))},
+    "proof_unread": {"readings_part": readings(proof_answer=proof(source=not_read()))},
+    "proof_stale": {
+        "readings_part": readings(proof_answer=proof(source=read("proof", stale=True)))
+    },
+}
+
+
+@pytest.mark.parametrize("name", sorted(OLD_SOURCES))
+@pytest.mark.parametrize("ended", [merged_evidence, closed_evidence])
+def test_words_of_the_next_step_an_ended_change_needs_no_claim(name, ended) -> None:
+    assert ask_identity(ended(**OLD_SOURCES[name])) is IdentityWord.passes
+
+
+@pytest.mark.parametrize("ended", [merged_evidence, closed_evidence])
+@pytest.mark.parametrize(
+    "claim",
+    [people(owners=()), people(owners=(OWNER, "lane-other")), people(writer=None)],
+)
+def test_words_of_the_next_step_an_ended_change_asks_no_owner_and_no_writer(
+    claim, ended
+) -> None:
+    assert ask_identity(ended(people_part=claim)) is IdentityWord.passes
+
+
+@pytest.mark.parametrize("ended", [merged_evidence, closed_evidence])
+@pytest.mark.parametrize(
+    ("over", "word"),
+    [
+        (
+            {
+                "identity": {
+                    "head_after": read(HEAD, stale=True),
+                }
+            },
+            "reading_stale",
+        ),
+        ({"checks_part": checks(stale=True)}, "reading_stale"),
+        (
+            {"history_part": history(source=read("history", stale=True))},
+            "reading_stale",
+        ),
+        (
+            {"identity": {"ticket_candidates": ("OMN-1", "OMN-2")}},
+            "ticket_not_single",
+        ),
+    ],
+)
+def test_words_of_the_next_step_what_still_stops_an_ended_change(
+    over, word: str, ended
+) -> None:
+    fields = dict(over)
+    changed = fields.pop("identity", {})
+    evidence = ended(**fields)
+    evidence = evidence.model_copy(
+        update={"identity": evidence.identity.model_copy(update=changed)}
+    )
+    assert ask_identity(evidence) is IdentityWord(word)
+
+
+@pytest.mark.parametrize(
+    ("evidence", "word"),
+    [
+        (record(people_part=people(source=read(None))), "passes"),
+        (record(readings_part=readings(source=read(None))), "passes"),
+        (
+            record(readings_part=readings(proof_answer=proof(source=read(None)))),
+            "passes",
+        ),
+        (record(people_part=people(owners=())), "passes"),
+        (record(people_part=people(writer=None)), "passes"),
+        (record(people_part=people(owners=(OWNER, OWNER))), "passes"),
+        (record(people_part=people(source=not_read(), owners=())), "claim_unread"),
+        (
+            record(people_part=people(owners=(OWNER, "lane-other"))),
+            "owner_ambiguous",
+        ),
+    ],
+)
+def test_words_of_the_next_step_read_and_empty_is_read(evidence, word: str) -> None:
+    assert ask_identity(evidence) is IdentityWord(word)
+
+
+@pytest.mark.parametrize(
+    ("claim", "uses", "word"),
+    [
+        (people(source=not_read()), [use()], "use_unread"),
+        (people(source=read("claimed", stale=True)), [use()], "use_unread"),
+        (people(writer=None), [use()], "use_unread"),
+        (people(writer=" "), [use(attested_by=WORKER)], "use_unread"),
+        (people(source=not_read(), writer=None), [use()], "use_unread"),
+        (people(source=not_read()), [], "use_missing"),
+        (people(source=read("claimed", stale=True)), [], "use_missing"),
+        (people(writer=None), [], "use_missing"),
+        (people(source=read(None)), [use()], "used"),
+        (people(owners=()), [use()], "used"),
+    ],
+)
+def test_words_of_the_next_step_an_old_writer_name_is_no_proof(
+    claim, uses, word: str
+) -> None:
+    evidence = merged_evidence(
+        people_part=claim,
+        after_merge_part=after_merge(
+            workers=[worker()], use_state=UseReading.read, uses=uses
+        ),
+    )
+    assert ask_state(evidence) is StateWord(word)
+
+
+@pytest.mark.parametrize("name", ["readings_unread", "proof_stale"])
+def test_words_of_the_next_step_a_use_counts_beside_old_readings(name: str) -> None:
+    evidence = merged_evidence(
+        after_merge_part=after_merge(
+            workers=[worker()], use_state=UseReading.read, uses=[use()]
+        ),
+        **OLD_SOURCES[name],
+    )
+    assert ask_state(evidence) is StateWord.used
+
+
+@pytest.mark.parametrize(
+    ("rows", "writer", "word"),
+    [
+        ([reader_row()], "", "writer_unknown"),
+        ([reader_row()], "  ", "writer_unknown"),
+        ([reader_row(WORKER), reader_row()], "", "writer_unknown"),
+        ([reader_row(WORKER)], "", "missing"),
+        ([reader_row("  ")], "", "missing"),
+        ([reader_row(head=OLD_HEAD)], "", "missing"),
+        ([], "", "missing"),
+        ([reader_row(), reader_row("lane-b", ReaderVerdict.refused)], "", "refused"),
+        ([reader_row(WORKER)], WRITER, "missing"),
+    ],
+)
+def test_words_of_the_next_step_the_writer_is_asked_where_a_reader_accepts(
+    rows, writer: str, word: str
+) -> None:
+    answered = h.readings_word(
+        readings=readings(rows=rows),
+        history=history(),
+        head=HEAD,
+        writer=writer,
+        workers=(WORKER,),
+        draft=False,
+    )
+    assert answered is ReadingsWord(word)
