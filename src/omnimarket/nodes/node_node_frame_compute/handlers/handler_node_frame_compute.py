@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """HandlerNodeFrameCompute: write a node's handler frame from its one protocol (OMN-28641).
 
-COMPUTE, Definition-B: ``handle(ModelNodeFrameComputeRequest) -> ModelNodeFrameComputeResult``. The protocol is read
+The command accepts a plain frame, a profile or a declared layout. In-process callers can pass a plain frame directly.
+All three return ``ModelNodeFrameComputeResult``. The protocol is read
 from source text with Python's own parser, so no code of the request is imported or run. From it the program writes
 the models, the handler and one plain typed decision without a body for each method. The same request gives the same
 bytes. What cannot be expressed is refused by method and parameter, and then nothing is written.
@@ -50,6 +51,13 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
     ModelNodeFrameComputeRequest,
     ModelNodeFrameComputeResult,
     ModelNodeFrameDecision,
+)
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_layout import (
+    ModelNodeFrameLayoutRequest,
+)
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_profile import (
+    ModelNodeFrameCommandRequest,
+    ModelNodeFrameProfileRequest,
 )
 
 _PRIMITIVES = ("int", "float", "str", "bool", "datetime")
@@ -1894,8 +1902,28 @@ class HandlerNodeFrameCompute:
     handler_category: Literal["compute"] = "compute"
 
     def handle(
-        self, request: ModelNodeFrameComputeRequest
+        self, request: ModelNodeFrameComputeRequest | ModelNodeFrameCommandRequest
     ) -> ModelNodeFrameComputeResult:
+        payload = (
+            request.root
+            if isinstance(request, ModelNodeFrameCommandRequest)
+            else request
+        )
+        # Both layout operations call back through FRAME_COMPUTE for the plain frame.
+        if isinstance(payload, ModelNodeFrameLayoutRequest):
+            from omnimarket.nodes.node_node_frame_compute.container.container_frame_layout import (
+                FRAME_LAYOUT,
+            )
+
+            return FRAME_LAYOUT.handle(payload)
+        if isinstance(payload, ModelNodeFrameProfileRequest):
+            from omnimarket.nodes.node_node_frame_compute.container.container_frame_profile import (
+                PROFILE,
+            )
+
+            return PROFILE.handle(payload)
+
+        request = payload
         versioned = request.versioned_reducer
         if versioned is not None and request.node_kind is not EnumCodeNodeKind.REDUCER:
             return _refused(

@@ -7,8 +7,11 @@ summary: >-
   node_node_frame_compute takes a layout request beside its frame request: the file and order of every record, enum
   and protocol, the imports, exports, aliases, document facts and the digests of the decision bodies. A second handler,
   bound in process through ProtocolFrameLayout, writes the files at the declared places or refuses with a named reason
-  and no file. Requests without a layout are unchanged. AC4 stays open: no route through the node's own command exists.
-delivers: [AC1, AC2, AC3]
+  and no file. Requests without a layout are unchanged. A later change gives the command its own route: the option
+  layout takes a local-compute-v1 profile, gives the finished tree and both registration entries as data, and names
+  every file that still needs hand work; it delivers AC5. AC4 stays open: no integrated run on a lab host from the
+  merged revision.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +25,11 @@ requirements:
         statement: "AC2: a request that leaves out or doubles an owner, names a place outside the package, brings a finished file or free source text, or binds a body to another digest is refused with a named reason and no file"
       - id: AC3
         statement: "AC3: every request without a layout gives the same files, dump and digest as before"
+  - id: req-omn28771-layout-command
+    statement: The frame command answers a local-compute-v1 profile with the finished tree and the registration entries as data.
+    acceptance:
+      - id: AC5
+        statement: "AC5: one call for one new local compute node with the option `layout` gives the finished tree (contract, metadata, handler, exports) and the registration entries as data, names every file that still needs hand work, and a request without the option keeps its bytes"
 context:
   ac_binding_provenance:
     dod-omn28771-kept-files:
@@ -77,6 +85,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k without_layout_unchanged
+        cwd: .
+  - id: dod-omn28771-layout-option-tree
+    description: >-
+      The layout option gives the finished tree with both registration entries, names every manual file, and a plain
+      request keeps its bytes; leaving one manual file or one registration entry out turns the selector red.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k layout_option_gives_the_tree
         cwd: .
   - id: dod-omn28771-deploy-head-content
     description: >-

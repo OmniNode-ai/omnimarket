@@ -19,16 +19,18 @@ from omnimarket.codegen.models import ModelGeneratedFile
 from omnimarket.nodes.node_node_frame_compute.container.container_frame_compute import (
     FRAME_COMPUTE,
     import_key,
-    import_table,
     listed_import_text,
     natural_key,
     stem_text,
 )
 from omnimarket.nodes.node_node_frame_compute.container.container_frame_layout import (
     FRAME_LAYOUT,
+    ONE_IMPORT_TWO_NAMES,
     LayoutRefusedError,
     check_text,
     dotted_module,
+    import_alias_conflict,
+    import_bindings,
     import_text,
     module_text,
     render_documents,
@@ -148,7 +150,11 @@ def _lay_out_members(request: ModelNodeFrameJoinRequest) -> list[_Written]:
         result = FRAME_LAYOUT.handle(member.layout)
         if result.refusals:
             first = result.refusals[0]
-            _refuse(first.reason, first.parameter, [number], first.method)
+            # Both bindings belong to this member when its own layout found the conflict.
+            members = (
+                [number, number] if first.reason == ONE_IMPORT_TWO_NAMES else [number]
+            )
+            _refuse(first.reason, first.parameter, members, first.method)
         name = member.layout.frame.node_name
         written.append(
             _Written(
@@ -216,37 +222,6 @@ def _docstrings(
     return found
 
 
-def _bindings(
-    request: ModelNodeFrameJoinRequest,
-) -> list[tuple[int, str, str, str, bool]]:
-    """Every (member, local name, module, original name, is existing) a member imports and uses, or takes.
-
-    Read from the member's own protocol source, before the layout writes one alias for two.
-    """
-    found: list[tuple[int, str, str, str, bool]] = []
-    for number, member in enumerate(request.members):
-        frame = member.layout.frame
-        tree = ast.parse(frame.protocol_source)
-        sources = [tree, *(ast.parse(body.source) for body in frame.bodies)]
-        used = {
-            node.id
-            for source in sources
-            for node in ast.walk(source)
-            if isinstance(node, ast.Name)
-        }
-        for local, entries in sorted(import_table(tree).items()):
-            if local in used:
-                found.extend(
-                    (number, local, module, original, False)
-                    for _, module, original, _ in sorted(entries)
-                )
-        found.extend(
-            (number, item.name, item.module, item.name, True)
-            for item in member.layout.existing
-        )
-    return found
-
-
 def _check_names(
     request: ModelNodeFrameJoinRequest,
     written: Sequence[_Written],
@@ -268,18 +243,16 @@ def _check_names(
         defined.setdefault(member.handler_class, number)
     identities: dict[str, tuple[tuple[str, str], int]] = {}
     locals_of: dict[tuple[str, str], tuple[str, int]] = {}
-    for number, local, module, original, existing in _bindings(request):
+    bindings = import_bindings([member.layout for member in request.members])
+    for number, local, module, original, existing in bindings:
         identity = (module, original)
         seen_identity, seen_member = identities.setdefault(local, (identity, number))
         if seen_identity != identity:
             _refuse("one name for two imports", local, [seen_member, number])
-        seen_local, seen_member = locals_of.setdefault(identity, (local, number))
-        if seen_local != local:
-            _refuse(
-                "one import under two names",
-                f"{module}.{original}" if module else original,
-                [seen_member, number],
-            )
+        conflict = import_alias_conflict(locals_of, module, original, local, number)
+        if conflict is not None:
+            place, first = conflict
+            _refuse(ONE_IMPORT_TWO_NAMES, place, [first, number])
         if module in modules and not existing:
             _refuse("an import of a file the join writes", local, [number])
         if local in defined and module not in modules:

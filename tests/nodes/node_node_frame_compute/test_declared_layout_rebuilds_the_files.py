@@ -222,6 +222,12 @@ def test_declared_layout_rebuilds_the_files_through_the_declared_binding() -> No
                 "class": "HandlerNodeFrameLayout",
             }
         },
+        "frame_profile": {
+            "handler": {
+                "module": "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_profile",
+                "class": "HandlerNodeFrameProfile",
+            }
+        },
         "frame_join": {
             "handler": {
                 "module": "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join",
