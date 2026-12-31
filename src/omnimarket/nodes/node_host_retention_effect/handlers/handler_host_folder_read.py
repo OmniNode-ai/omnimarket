@@ -740,6 +740,23 @@ def _resolve(readings: list[_Reading], deadline: _Deadline) -> _Uses:
 # --- the walk -----------------------------------------------------------------------------------------------------
 
 
+_O_PATH_NAME = "O_PATH"
+
+
+def _o_path() -> int:
+    """``os.O_PATH``, read at call time because it exists only on Linux.
+
+    These reads open each path component without following a link, which is what
+    ``O_PATH`` is for, and host retention runs on the Linux lab hosts. Reading it
+    through ``getattr`` stops a type check on a Mac from failing on an attribute
+    that platform does not define, and still raises the same ``AttributeError``
+    at the same moment a direct ``os.O_PATH`` would. The name is held in
+    ``_O_PATH_NAME`` because ruff's B009 rewrites ``getattr`` with a literal
+    attribute name straight back to the attribute access this avoids.
+    """
+    return int(getattr(os, _O_PATH_NAME))
+
+
 def _kind(mode: int) -> str:
     if stat.S_ISREG(mode):
         return "file"
@@ -917,10 +934,10 @@ def _open_parent(path: str) -> tuple[int | None, list[_Id], str]:
     """
     parts = Path(path).parts[1:]
     above: list[_Id] = []
-    handle = os.open("/", os.O_PATH | os.O_DIRECTORY)
+    handle = os.open("/", _o_path() | os.O_DIRECTORY)
     try:
         for position, name in enumerate(parts):
-            flags = _OPEN_DIR if position == len(parts) - 1 else os.O_PATH
+            flags = _OPEN_DIR if position == len(parts) - 1 else _o_path()
             try:
                 info = os.stat(name, dir_fd=handle, follow_symlinks=False)
                 if stat.S_ISLNK(info.st_mode):
