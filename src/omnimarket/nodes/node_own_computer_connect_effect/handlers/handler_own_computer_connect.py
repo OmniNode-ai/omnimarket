@@ -735,13 +735,13 @@ class _Connection:
 
         It goes to the file at once: after a kill, that is all the next run knows.
         """
-        route = request.url.path.rpartition("/")[2]
-        if route not in ("attach", "heartbeat", "detach"):
+        asked_for = request.url.path.rpartition("/")[2]
+        if asked_for not in ("attach", "heartbeat", "detach"):
             return
         took = response is not None and response.status_code == httpx.codes.OK
         asked = json.loads(request.content)
         now = datetime.now(UTC)
-        if took and response is not None and route != "detach":
+        if took and response is not None and asked_for != "detach":
             # An answer without a readable time leaves what is known. One that ends the session names the
             # last heartbeat before it, which can be long ago.
             with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
@@ -754,14 +754,14 @@ class _Connection:
                     )
         sessions = {k: v for k, v in self._record.sessions.items() if v > now}
         noted = bool(sessions)
-        if route == "attach":
+        if asked_for == "attach":
             # A server error can come after the cloud has opened the session.
             maybe = response is None or response.is_server_error
             if asked.get("served_models") and (took or maybe):
                 name = _session_named(response) or f"unknown-{uuid.uuid4().hex}"
                 sessions[name] = self._still_counted_until()
         elif took and asked["session_id"] in sessions:
-            if route == "detach":
+            if asked_for == "detach":
                 del sessions[asked["session_id"]]
             else:
                 sessions[asked["session_id"]] = self._still_counted_until()
@@ -771,15 +771,15 @@ class _Connection:
             self._state.write(self._record)
         except ModelOnexError as exc:
             logger.warning("%s", exc.message)
-            if route == "attach" and not noted:
+            if asked_for == "attach" and not noted:
                 self._unsaved = exc
             # Else the file still names an earlier session, and the next heartbeat writes it again.
         # A session can be detached only before its own end, so the ones before this one go now. A try
         # that failed is made again at the next heartbeat.
         present = asked.get("session_id") or _session_named(response)
         idle = self._detaching is None or self._detaching.done()
-        if route != "detach" and took and present in sessions and idle:
-            url = str(request.url).removesuffix(route) + "detach"
+        if asked_for != "detach" and took and present in sessions and idle:
+            url = str(request.url).removesuffix(asked_for) + "detach"
             self._detaching = asyncio.create_task(self._detach(url, present))
 
     async def _leave(
