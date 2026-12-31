@@ -425,9 +425,8 @@ def _resolve_bound_host(declared: str | None) -> str | None:
     default="local",
     show_default=True,
     help=(
-        "Where the value is held. local: this machine's store. central: the "
-        "shared tenant folder, written through the secret store node, so every "
-        "lab host resolves it; this machine's store is left untouched."
+        "Keep the value on this machine (local) or in the shared tenant folder "
+        "(central). Both record the reference in this machine's catalog."
     ),
 )
 @click.option("--expect-cloud", nargs=2, hidden=True)
@@ -520,8 +519,7 @@ def register_tenant_key(
                 lane=_lab_host_bus_lane(bound_host),
             )
         )
-    if store_choice != "central":
-        _fold_registered_tenant_key(response, tenant)
+    _fold_registered_tenant_key(response, tenant)
     click.echo(json.dumps(registered_credential_view(response, tenant)))
 
 

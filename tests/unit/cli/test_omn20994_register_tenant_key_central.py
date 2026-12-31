@@ -6,13 +6,14 @@ Operator rulings 2026-10-11T15:00:01Z and 2026-10-11T16:00:52Z: keys go in
 through the script path and live in one central place, so every lab host
 resolves them. ``--store central`` hands the value, in process, to the secret
 store node's handler (create-only) under the minted reference in the tenant
-folder, then publishes credential-registered. The local store is untouched. A
-refusal from the node stores nothing, publishes nothing and prints the typed
-outcome without the value.
+folder, then publishes credential-registered. The host catalog records the
+reference. A refusal from the node stores nothing, publishes nothing and
+prints the typed outcome without the value.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 from pathlib import Path
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store imp
 )
 from omnimarket.nodes.node_secret_store_effect.models import ModelSecretStoreOverlay
 from omnimarket.projection import credential_publisher
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
 # OMN-21217: hosted intake requires an explicit customer model choice.
 pytestmark = pytest.mark.unit
@@ -158,11 +160,16 @@ def test_register_tenant_key_central_writes_through_the_node_and_publishes(
     assert event["api_key_ref"] == ref
     assert _VALUE not in bus.events[0]
     assert _VALUE not in result.output
-    # AC1: the local SQLite store is untouched: never created, never read.
-    assert not local.db_path.exists()
+    # The catalog and the local value store share a database file.
+    rows = SqliteDatabaseAdapter(local.db_path).query(
+        "tenant_inference_credentials", {"tenant_id": _TENANT}
+    )
+    assert [row["api_key_ref"] for row in rows] == [ref]
+    assert asyncio.run(local.get_secret(ref)) is None
+    assert _VALUE.encode() not in local.db_path.read_bytes()
 
 
-def test_register_tenant_key_central_is_the_only_store_choice_that_skips_local(
+def test_register_tenant_key_central_is_opt_in_and_default_stores_value_locally(
     central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
 ) -> None:
     remote, _bus, local = central
@@ -185,6 +192,10 @@ def test_register_tenant_key_central_is_the_only_store_choice_that_skips_local(
     assert result.exit_code == 0, result.output
     assert remote.calls == []
     assert local.db_path.exists()
+    assert (
+        asyncio.run(local.get_secret(json.loads(result.stdout)["api_key_ref"]))
+        == _VALUE
+    )
 
 
 def test_register_tenant_key_central_holds_no_folder_string() -> None:
