@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.369"
+version = "0.4.370"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -1064,6 +1064,7 @@ node_kafka_topic_emit_probe = "omnimarket.nodes.node_kafka_topic_emit_probe"
 node_kb_adr_publisher = "omnimarket.nodes.node_kb_adr_publisher"
 node_kb_document_classify_compute = "omnimarket.nodes.node_kb_document_classify_compute"
 node_kb_repowise_index_effect = "omnimarket.nodes.node_kb_repowise_index_effect"
+node_key_to_computer_effect = "omnimarket.nodes.node_key_to_computer_effect"
 node_knowledge_context_assembler_orchestrator = "omnimarket.nodes.node_knowledge_context_assembler_orchestrator"
 node_knowledge_context_assembler_reducer = "omnimarket.nodes.node_knowledge_context_assembler_reducer"
 node_knowledge_health_compute = "omnimarket.nodes.node_knowledge_health_compute"

@@ -36,10 +36,13 @@ from typing import Any
 import pytest
 
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.models.delegation.llm_cost_routing import (
+    ModelLlmDelegationCompletedEvent,
+)
+from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
     HandlerLlmDelegationCall,
-    provider_payload_sha256,
 )
 from tests.unit.delegation.provider_stand_in import (
     CUSTOM,
@@ -433,7 +436,8 @@ def test_a_pinned_request_goes_out_as_it_was_pinned(
         _call(expected_payload_sha256=provider_payload_sha256(pinned))
     )
 
-    assert result.success, result.error_message
+    assert isinstance(result, ModelLlmDelegationCompletedEvent)
+    assert result.success
     assert stand_in.bodies == [pinned]
 
 
