@@ -118,6 +118,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 import yaml
+from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
+    AdapterLinearGraphQLProjectTracker,
+)
 from pydantic import SecretStr
 
 from omnimarket.events.pr_landing_github.model_github_quota_reading import (
@@ -168,7 +171,8 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     pinned_overlay_root,
 )
-from omnimarket.handlers.rules_lab_fill_tickets import parse_criteria
+from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
@@ -177,12 +181,6 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     cited_tickets,
     contract_prerequisite,
     needs_base_contract,
-)
-from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
-    read_ticket_through_tracker,
-)
-from omnimarket.nodes.node_dod_verify.services.linear_criteria_tracker import (
-    linear_project_tracker,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -277,9 +275,6 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
     list_runner_group_repositories_request,
     list_runner_group_runners_request,
     list_runners_request,
-)
-from omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary import (
-    HOST_REGEX,
 )
 
 _log = logging.getLogger(__name__)
@@ -1370,88 +1365,136 @@ class HandlerGithubRepoWriteEffect:
 
 # --- what a pull request may publish (OMN-28116) --------------------------------
 
-# The closing words the closes-ref gate and the tracker act on.
+
+async def _ticket_tracker() -> AdapterLinearGraphQLProjectTracker:
+    """The tracker keyed by the secret this node's contract declares."""
+    ref = contract_secret_ref(_CONTRACT_PATH, "LINEAR_API_KEY")
+    secret = await resolve_api_key_async(ref, env_var_fallback=ref)
+    if secret is None:
+        raise RuntimeError(f"api_key_ref {ref!r} resolved to None")
+    return AdapterLinearGraphQLProjectTracker(api_key=secret.get_secret_value())
+
+
+# Every closing word, then the ticket ids it reaches through markup, links and lists.
+# The word is followed by space or markup, so a title form such as fix(OMN-n) is not one.
+_CLOSING_WORD = (
+    r"(?<![A-Za-z0-9-])(?:close[sd]?|closing|fix(?:es|ed|ing)?|resolve[sd]?|resolving"
+    r"|complete[sd]?|completing|implement(?:s|ed|ing)?)(?=[\s:*_~\[])"
+)
+# A link whose text holds no id comes first: the repeat below never backtracks.
+_CLOSING_GAP = (
+    r"(?:\[(?![^\]\n]*OMN-)[^\]\n]*[A-Za-z0-9][^\]\n]*\]\("
+    r"|https?://[^\s()<>\]]*?/issue/"
+    r"|\b(?:and|tickets?|issues?)\b"
+    r"|[\s,;:&+/*_~`()<>#.='\"|\-\u2013\u2014\[\]])"
+)
 _CLOSING = re.compile(
-    r"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[\s:]+(OMN-[0-9]+)(?![0-9])",
+    _CLOSING_WORD + r"(?:" + _CLOSING_GAP + r"*+OMN-[0-9]+(?:/[\w-]*)?)+",
     re.IGNORECASE,
 )
-# Quoted text states a rule or an example; it closes nothing.
-_QUOTED = re.compile(r"^(`{3,}|~{3,}).*?^\1|`[^`\n]*`", re.MULTILINE | re.DOTALL)
+_TICKET_ID = re.compile(r"OMN-[0-9]+", re.IGNORECASE)
+# Any letter and three digits of the lab's naming shape: used only when the table is unread.
+_HOST_SHAPE = re.compile(r"(?<![A-Za-z0-9])h[0-9]{3}(?![A-Za-z0-9])", re.IGNORECASE)
+_CRITERION_BOX = re.compile(
+    r"^[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?\\?\[([^\]\n]?)\\?\](?!\()", re.MULTILINE
+)
 
 
 def closing_tickets(body: str) -> tuple[str, ...]:
-    """The tickets ``body`` closes, each once, outside code spans and fences."""
-    found = _CLOSING.findall(_QUOTED.sub(" ", body))
-    return tuple(dict.fromkeys(ticket.upper() for ticket in found))
-
-
-def lab_hosts_named(*texts: str) -> tuple[str, ...]:
-    """Every lab host ``texts`` name, each once. Code spans count: they are published too."""
+    """The tickets ``body`` closes, each once. Quoted and fenced text counts too."""
     return tuple(
-        dict.fromkeys(name for text in texts for name in HOST_REGEX.findall(text))
+        dict.fromkeys(
+            ticket.upper()
+            for match in _CLOSING.finditer(body)
+            for ticket in _TICKET_ID.findall(match.group(0))
+        )
     )
 
 
-def _delivered(contract_text: str | None) -> frozenset[str]:
-    """The labels of the contract's ``delivers:`` list; none without a readable contract."""
-    try:
-        raw = yaml.safe_load(contract_text or "")
-    except yaml.YAMLError:
-        return frozenset()
-    delivers = raw.get("delivers") if isinstance(raw, dict) else None
-    if not isinstance(delivers, list):
-        return frozenset()
-    return frozenset(str(label) for label in delivers)
+def lab_hosts_named(names: tuple[str, ...], *texts: str) -> tuple[str, ...]:
+    """The host names of ``names`` that ``texts`` carry, in any letter case."""
+    if not names:
+        return ()
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9])(?:"
+        + "|".join(re.escape(name) for name in names)
+        + r")(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+    return tuple(
+        dict.fromkeys(
+            found.lower() for text in texts for found in pattern.findall(text)
+        )
+    )
 
 
-async def _left_open(ticket: str, delivered: frozenset[str]) -> str | None:
-    """Why closing ``ticket`` would be wrong: unticked criteria the change does not
-    deliver, or a ticket that cannot be read. None when nothing stays open."""
+def _declared_host_names() -> tuple[str, ...] | None:
+    """Every name of every row of the lab host table; None when it cannot be read."""
     try:
-        tracker = await linear_project_tracker(_CONTRACT_PATH)
+        table = resolve_lab_hosts_table()
+    except NodeOverlayError:
+        return None
+    return tuple(
+        dict.fromkeys(
+            name for host in table.hosts for name in (host.name, *host.hostnames)
+        )
+    )
+
+
+async def _left_open(ticket: str) -> str | None:
+    """Why ``ticket`` must not be closed: a box not ticked, or criteria that cannot be
+    read. A box counts whatever its label. None when every box is ticked."""
+    try:
+        tracker = await _ticket_tracker()
     except Exception as error:
         return f"no ticket tracker could be built ({type(error).__name__})"
     try:
-        read = await read_ticket_through_tracker(tracker, ticket)
+        try:
+            issue = await tracker.get_issue(ticket)
+        except Exception as error:
+            return f"its criteria could not be read ({type(error).__name__})"
+        if issue.identifier != ticket:
+            return "its criteria could not be read"
+        marks = _CRITERION_BOX.findall(issue.description or "")
+        if not marks:
+            return "it has no criterion box to read"
+        open_count = sum(1 for mark in marks if mark not in ("x", "X"))
+        if open_count:
+            return f"{open_count} of its criterion boxes are not ticked"
+        return None
     finally:
         with contextlib.suppress(Exception):  # a failed close changes no verdict
             await tracker.close()
-    if read.unavailable_reason:
-        return f"its criteria could not be read ({read.unavailable_reason})"
-    open_labels = [
-        label
-        for label in parse_criteria(read.description or "")
-        if label not in delivered
-    ]
-    if not open_labels:
-        return None
-    return f"{len(open_labels)} criteria stay open: {', '.join(open_labels[:8])}"
 
 
-async def _refuse_published_text(run: _Run, title: str, body: str, ref: str) -> None:
+async def _refuse_published_text(run: _Run, title: str, body: str) -> None:
     """Refuse a title or body about to be written that names a lab host in a public
-    repository, or closes a ticket the change at ``ref`` leaves criteria of open."""
+    repository, or closes a ticket that has a criterion not ticked."""
     repo = run.command.repo
-    hosts = lab_hosts_named(title, body)
+    names = _declared_host_names()
+    if names is None:
+        hosts = tuple(dict.fromkeys(_HOST_SHAPE.findall(f"{title}\n{body}")))
+    else:
+        hosts = lab_hosts_named(names, title, body)
     if hosts:
         found = await run.send(
             ModelGithubHttpRequest(method="GET", path=f"/repos/{repo}")
         )
         if (found.body or {}).get("private") is not True:
-            raise run.refused(
-                EnumRepoWriteRefusal.PUBLIC_HOST_NAME,
+            detail = (
                 f"{repo} is public and its pull request names a lab host "
                 f"({', '.join(hosts)}); write the role instead, as in host=lab. "
-                "Nothing published",
+                "Nothing published"
             )
-    for ticket in closing_tickets(body):
-        delivered = _delivered(await _read_contract(run, ticket, ref))
-        why = await _left_open(ticket, delivered)
+            if names is None:
+                detail += " (the lab host table could not be read, so any host-shaped name is refused)"
+            raise run.refused(EnumRepoWriteRefusal.PUBLIC_HOST_NAME, detail)
+    for ticket in closing_tickets(title + "\n" + body):
+        why = await _left_open(ticket)
         if why:
             raise run.refused(
                 EnumRepoWriteRefusal.CLOSES_WITH_OPEN_CRITERION,
-                f"the body closes {ticket} and {why}; write `Refs {ticket}` instead. "
-                "Nothing published",
+                f"the change closes {ticket} and {why}; write `Refs {ticket}` instead. Nothing published",
             )
 
 
@@ -1485,7 +1528,7 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         head=head_ref,
     )
     notes += parity_notes
-    await _refuse_published_text(run, title, body, head_ref)
+    await _refuse_published_text(run, title, body)
     draft = run.opens_draft(c)
     if draft and c.draft is False:
         notes += (
@@ -1658,7 +1701,6 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
             run,
             str(fields.get("title", "")),
             str(fields.get("body", "")),
-            head_sha,
         )
     if fields:
         await run.send(edit_pull_request_request(c.repo, number, fields))

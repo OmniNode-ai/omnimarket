@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28116"
 title: "The pull request write node refuses a closing line over open criteria and a host name in a public repository"
 summary: >-
-  A body closes a ticket only when the change delivers every unticked criterion of it, and a public repository's title and
-  body name no lab host. pr_create, and a pr_edit that writes a title or a body, refuse the other forms with the reason
-  before anything is written. Refs is always accepted.
+  A body closes a ticket only when every criterion box of it is ticked, and a public repository's title and
+  body name no lab host. pr_create, and a pr_edit that writes a title or a body, refuse the other forms with
+  the reason before anything is written. Refs is always accepted.
 delivers: ["AC54"]
 is_seam_ticket: false
 interface_change: false
