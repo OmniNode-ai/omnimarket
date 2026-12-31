@@ -25,6 +25,7 @@ reported silent, and ``serve`` leaves non-zero so its supervisor restarts it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -80,12 +81,15 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     _env as unit_environment,
 )
+from omnimarket.protocols.protocol_lab_work_handlers import ProtocolAdvertiseHandler
 
 #: Advertised beside ``disk-watermark:page`` when no volume past its mark holds a folder a unit writes (OMN-28167); the
 #: value names the needs and kinds that stay refused. Placement reads this prefix. It stays short: a longer
 #: ``disk-watermark-`` name matches the public boundary check's key pattern.
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
 _SYS_BLOCK = Path("/sys/dev/block")
+# Cumulative write milliseconds, writes in flight, total queue slots.
+_WriteCounters = tuple[int, int, int]
 
 
 def _watermark_tools(host_name: str) -> tuple[str, ...]:
@@ -209,7 +213,8 @@ class HandlerHostCapacityAdvertiseEffect:
         )
         self._block_root = block_root or _SYS_BLOCK
         self._monotonic = monotonic
-        self._previous_writes: tuple[float, dict[Path, tuple[int, int]]] | None = None
+        self._previous_writes: tuple[float, dict[Path, _WriteCounters]] | None = None
+        self._write_midpoint: tuple[float, dict[Path, int]] | str | None = None
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -244,6 +249,7 @@ class HandlerHostCapacityAdvertiseEffect:
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
         writes = None
+        samples = ""
         try:
             if self._sample_writes:
                 rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
@@ -251,18 +257,17 @@ class HandlerHostCapacityAdvertiseEffect:
                 if not env.get("HOME"):
                     raise ValueError("lane home unread")
                 folders = _lane_folders(root or run_root.parent, env, rule)
-                writes = self._measure_writes(folders, request.cadence_seconds)
+                writes, samples = self._measure_writes(folders, request.cadence_seconds)
         except (OSError, ValueError) as exc:
             max_units = request.max_units
             refusal = f"{request.host_name} lane write depth unread: {exc}"
             record = f"fixed max_units={max_units} free=0: {refusal}"
         else:
             max_units, record, refusal = self._slot_cap(request, reading, writes)
+            if samples:
+                record += f" {samples}"
             if writes is not None:
-                record += (
-                    f" write_device={writes.device} write_depth={writes.depth}"
-                    f" write_window_s={writes.window_seconds:g}"
-                )
+                record += f" write_device={writes.device} write_depth={writes.depth}"
         return ModelHostCapacityAdvertisement(
             host_name=request.host_name,
             cores=reading.cores,
@@ -284,78 +289,175 @@ class HandlerHostCapacityAdvertiseEffect:
         )
 
     def _lane_disks(self, folders: tuple[Path, ...]) -> set[Path]:
-        devices = {self._device_of(folder) for folder in folders}
-        disks: set[Path] = set()
-        for dev in devices:
+        """Follow partitions and mapped volumes to the drives that own the queues."""
+        pending = []
+        for dev in {self._device_of(folder) for folder in folders}:
             if dev is None:
                 raise ValueError("lane device unread")
-            link = self._block_root / f"{os.major(dev)}:{os.minor(dev)}"
-            device = link.resolve(strict=True)
-            disks.add(device.parent if (device / "partition").exists() else device)
+            pending.append(self._block_root / f"{os.major(dev)}:{os.minor(dev)}")
+        disks: set[Path] = set()
+        seen: set[Path] = set()
+        while pending:
+            device = pending.pop().resolve(strict=True)
+            disk = device.parent if (device / "partition").exists() else device
+            if disk in seen:
+                continue
+            seen.add(disk)
+            slaves = disk / "slaves"
+            backing = list(slaves.iterdir()) if slaves.is_dir() else []
+            if backing:
+                pending.extend(backing)
+            else:
+                disks.add(disk)
         if not disks:
             raise ValueError("no lane device")
         return disks
 
     @staticmethod
-    def _write_counters(disk: Path) -> tuple[int, int]:
+    def _write_queue_size(disk: Path) -> int:
+        """Bound the disk-wide counters by the request slots across hardware queues."""
+        slots = (disk / "queue/nr_requests").read_text().strip()
+        if not slots.isdecimal() or int(slots) == 0:
+            raise ValueError(f"{disk.name} invalid queue/nr_requests")
+        try:
+            queues = sum(
+                entry.name.isdecimal() and entry.is_dir()
+                for entry in (disk / "mq").iterdir()
+            )
+        except FileNotFoundError:
+            # A single-queue block device has no mq directory.
+            queues = 1
+        if not queues:
+            raise ValueError(f"{disk.name} hardware queues unread")
+        return int(slots) * queues
+
+    @staticmethod
+    def _write_ms(disk: Path) -> int:
         # Block stat field 8 is cumulative time spent writing, in milliseconds.
-        # The separate inflight file splits reads from writes even during a stall.
         fields = (disk / "stat").read_text().split()
-        inflight = (disk / "inflight").read_text().split()
-        if len(fields) < 11 or len(inflight) != 2:
+        if len(fields) < 11:
             raise ValueError(f"{disk.name} incomplete write counters")
-        write_ms, writes = int(fields[7]), int(inflight[1])
-        if write_ms < 0 or writes < 0:
+        write_ms = int(fields[7])
+        if write_ms < 0:
             raise ValueError(f"{disk.name} negative write counters")
-        return write_ms, writes
+        return write_ms
+
+    def _write_counters(self, disk: Path) -> _WriteCounters:
+        # The separate inflight file splits reads from writes even during a stall.
+        inflight = (disk / "inflight").read_text().split()
+        if len(inflight) != 2:
+            raise ValueError(f"{disk.name} incomplete write counters")
+        writes = int(inflight[1])
+        if writes < 0:
+            raise ValueError(f"{disk.name} negative write counters")
+        return self._write_ms(disk), writes, self._write_queue_size(disk)
+
+    def sample_write_midpoint(self) -> None:
+        """Check for jumps hidden by a long beat without publishing a partial depth."""
+        if self._previous_writes is None:
+            return
+        try:
+            counters = {disk: self._write_ms(disk) for disk in self._previous_writes[1]}
+        except (OSError, ValueError) as exc:
+            # Report a failed read on the next beat without ending the publisher.
+            self._write_midpoint = f"write midpoint unread: {exc}"
+        else:
+            self._write_midpoint = self._monotonic(), counters
 
     def _measure_writes(
         self, folders: tuple[Path, ...], cadence_seconds: int
-    ) -> ModelLaneWriteDepth:
-        """Compare complete beats only. A failed read invalidates the whole baseline."""
+    ) -> tuple[ModelLaneWriteDepth | None, str]:
+        """Record each drive and judge only plausible, independent write signals."""
         previous, self._previous_writes = self._previous_writes, None
+        midpoint, self._write_midpoint = self._write_midpoint, None
         current = {
             disk: self._write_counters(disk)
             for disk in sorted(self._lane_disks(folders))
         }
         now = self._monotonic()
+        # Even after a counter jump the next delta starts at this new reading.
         self._previous_writes = now, current
+        notes = [
+            f"write_drop={disk.name}:inflight writes={out} queue_size={size}"
+            for disk, (_, out, size) in current.items()
+            if out > size
+        ]
         if previous is None:
-            raise ValueError("awaiting a second write sample")
+            raise ValueError(" ".join(["awaiting a second write sample", *notes]))
         stamp, before = previous
         elapsed = now - stamp
         if elapsed <= 0 or elapsed > 2 * cadence_seconds:
             raise ValueError(f"invalid write sample interval {elapsed:g}s")
         if before.keys() != current.keys():
             raise ValueError("lane devices changed")
+        if isinstance(midpoint, str):
+            raise ValueError(midpoint)
+        if midpoint is not None and not stamp < midpoint[0] < now:
+            raise ValueError("invalid write midpoint interval")
+        notes.append(f"write_window_s={elapsed:g}")
         depths: dict[str, float] = {}
-        for disk, (write_ms, outstanding) in current.items():
-            prev_ms, prev_out = before[disk]
+        for disk, (write_ms, outstanding, size) in current.items():
+            prev_ms, prev_out, prev_size = before[disk]
+            if prev_size != size:
+                raise ValueError(f"{disk.name} write queue size changed")
             delta_ms = write_ms - prev_ms
             if delta_ms < 0:
                 raise ValueError(f"{disk.name} write counter reset")
-            # Completed writes can be flat during a stall. Only count outstanding
-            # writes seen at both boundaries, not a burst at just one end.
-            depths[disk.name] = max(
-                delta_ms / (elapsed * 1000),
-                min(prev_out, outstanding),
+            # Both endpoints must be possible for a stall. A bad endpoint
+            # cannot seed a refusal on the following beat either.
+            stalled = (
+                min(prev_out, outstanding) if max(prev_out, outstanding) <= size else 0
             )
+            windows: tuple[tuple[int, float], ...] = ((delta_ms, elapsed),)
+            if midpoint is not None:
+                mid_time, mid_counts = midpoint
+                mid_ms = mid_counts[disk]
+                windows = (
+                    (mid_ms - prev_ms, mid_time - stamp),
+                    (write_ms - mid_ms, now - mid_time),
+                )
+            jump = next(
+                (
+                    (ms, seconds)
+                    for ms, seconds in windows
+                    if ms > seconds * 1000 * size
+                ),
+                None,
+            )
+            if jump is not None:
+                notes.append(
+                    f"write_drop={disk.name}:counter_jump delta_ms={jump[0]} queue_size={size}"
+                    f" drop_window_s={jump[1]:g}"
+                )
+                if not stalled:
+                    continue
+                depth = float(stalled)
+            else:
+                if any(ms < 0 for ms, _ in windows):
+                    raise ValueError(f"{disk.name} write counter reset")
+                depth = max(delta_ms / (elapsed * 1000), stalled)
+            depths[disk.name] = depth
+            notes.append(f"write_sample={disk.name}:{depth:g}/{size}")
+        if not depths:
+            return None, " ".join(notes)
         device = max(depths, key=depths.__getitem__)
-        return ModelLaneWriteDepth(
+        deepest = ModelLaneWriteDepth(
             device=device,
             depth=depths[device],
             window_seconds=elapsed,
         )
+        return deepest, " ".join(notes)
 
-    @staticmethod
     def _fixed_cap(
+        self,
         request: ModelHostCapacityProbeRequest,
         writes: ModelLaneWriteDepth | None,
         reason: str,
     ) -> tuple[int, str, str]:
         """The worker count is fixed, but the drive still has to pass admission."""
         refusal = ""
-        if writes is not None:
+        # A discarded window cannot waive the requirement for a stored limit.
+        if self._sample_writes:
             try:
                 limit = load_admit_bars().max_lane_write_depth
             except AdmitLimitsUnreadError as exc:
@@ -460,6 +562,18 @@ class HostAdvertiser:
         """Start judging: a host started without an advertiser is never silent."""
         self.armed = True
         self.last_published = self._clock()
+
+    async def wait_for_beat(
+        self, handler: ProtocolAdvertiseHandler, cadence_seconds: float
+    ) -> None:
+        """Use the existing wait to check each half of the advertised window."""
+        if not isinstance(handler, HandlerHostCapacityAdvertiseEffect):
+            await asyncio.sleep(cadence_seconds)
+            return
+        deadline = self._clock() + cadence_seconds
+        await asyncio.sleep(cadence_seconds / 2)
+        await asyncio.to_thread(handler.sample_write_midpoint)
+        await asyncio.sleep(max(0.0, deadline - self._clock()))
 
     async def publish(
         self,

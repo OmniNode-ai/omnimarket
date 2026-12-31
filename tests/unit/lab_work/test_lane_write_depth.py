@@ -133,13 +133,14 @@ def _drive(root: Path, name: str, write_ms: int, writes: int = 0) -> None:
 class _Disks:
     """The runs mount is a partition of a different disk from its parent."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, queue_size: int = 256) -> None:
         self.root = root
         self.work = root / "work"
         self.time = 1.0
         self.run_dev: int | None = os.makedev(8, 17)
         for name in ("parent", "lane", "other"):
-            (root / name).mkdir()
+            (root / name / "queue").mkdir(parents=True)
+            (root / name / "queue/nr_requests").write_text(f"{queue_size}\n")
             _drive(root, name, 0)
         partition = root / "lane" / "part"
         partition.mkdir()
@@ -301,6 +302,234 @@ def test_persistent_writes_refuse_a_stall_but_not_a_single_burst(
     disks.time += 6
     _drive(tmp_path, "lane", write_ms=500, writes=0)
     assert _place(handler.handle(PROBE)).placed
+
+
+def test_mapped_volume_samples_each_backing_drive_once(tmp_path: Path) -> None:
+    disks = _Disks(tmp_path, queue_size=64)
+    mapped = tmp_path / "mapped"
+    (mapped / "slaves").mkdir(parents=True)
+    _drive(tmp_path, "mapped", 0)  # Counters but no queue of its own.
+    (mapped / "slaves/first").symlink_to(tmp_path / "lane/part")
+    (mapped / "slaves/second").symlink_to(tmp_path / "parent")
+    (tmp_path / "253:0").symlink_to(mapped)
+    disks.run_dev = os.makedev(253, 0)
+    handler = disks.advertiser()
+    first = handler.handle(PROBE)
+    assert "second write sample" in first.capacity_refusal
+    disks.time += 1
+    _drive(tmp_path, "lane", 10000)
+    ad = handler.handle(PROBE)
+    assert ad.slot_cap_record.count("write_sample=parent:") == 1
+    assert "lane write depth 10" in ad.capacity_refusal
+    assert not _place(ad).placed
+
+
+@pytest.mark.parametrize("added_ms", [205482905, 64001])
+def test_counter_jump_is_named_and_dropped_for_one_window(
+    tmp_path: Path, added_ms: int
+) -> None:
+    disks = _Disks(tmp_path, queue_size=64)
+    disks.run_dev = os.makedev(8, 0)  # All folders share one drive.
+    handler = disks.advertiser()
+    _drive(tmp_path, "parent", 123)
+    handler.handle(PROBE)
+    disks.time += 1
+    _drive(tmp_path, "parent", 123 + added_ms)
+    jump = handler.handle(PROBE)
+    assert "write_drop=parent:counter_jump" in jump.slot_cap_record
+    assert f"delta_ms={added_ms}" in jump.slot_cap_record
+    assert "write_depth=" not in jump.slot_cap_record
+    assert not jump.capacity_refusal
+    assert _place(jump, pinned=True).placed
+
+    # Rebase on the new cumulative value. Exactly full is possible.
+    disks.time += 1
+    _drive(tmp_path, "parent", 123 + added_ms + 64000)
+    full = handler.handle(PROBE)
+    assert "parent write depth 64" in full.capacity_refusal
+    assert "write_drop=" not in full.slot_cap_record
+    assert not _place(full).placed
+
+
+@pytest.mark.parametrize("jump_first", [True, False])
+async def test_publisher_drops_a_jump_hidden_by_a_long_beat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jump_first: bool
+) -> None:
+    import asyncio
+
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+
+    disks = _Disks(tmp_path, queue_size=1023)
+    for index in range(32):
+        (tmp_path / "lane/mq" / str(index)).mkdir(parents=True)
+    handler = disks.advertiser()
+    publisher = HostAdvertiser(PROBE.host_name, clock=lambda: disks.time)
+    # The full delta fits in ten seconds, but one half exceeds 32,736 slots.
+    start, end = 3862956986, 4074681629
+    middle = 4074660299 if jump_first else start + 21330
+    _drive(tmp_path, "lane", start)
+    handler.handle(PROBE)
+    delays: list[float] = []
+
+    async def advance(seconds: float) -> None:
+        delays.append(seconds)
+        disks.time += seconds
+        _drive(tmp_path, "lane", middle if len(delays) == 1 else end)
+
+    monkeypatch.setattr(asyncio, "sleep", advance)
+    await publisher.wait_for_beat(handler, PROBE.cadence_seconds)
+    ad = handler.handle(PROBE)
+    assert delays == [5, 5]
+    assert "write_drop=lane:counter_jump" in ad.slot_cap_record
+    assert "delta_ms=211703313" in ad.slot_cap_record
+    assert "write_sample=lane:" not in ad.slot_cap_record
+    assert _place(ad, pinned=True).placed
+
+    # The midpoint checks plausibility only. Judge a real load over the full beat.
+    await publisher.wait_for_beat(handler, PROBE.cadence_seconds)
+    _drive(tmp_path, "lane", end + 100000)
+    good = handler.handle(PROBE)
+    assert "lane write depth 10" in good.capacity_refusal
+    assert "over 10s" in good.capacity_refusal
+    assert "write_drop=" not in good.slot_cap_record
+
+
+async def test_unread_midpoint_refuses_one_beat_then_publisher_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from unittest.mock import Mock
+
+    from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+
+    from omnimarket.lab_work.bus import LabWorkHost
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+
+    disks = _Disks(tmp_path)
+    bus = EventBusInmemory(environment="local", group="write-midpoint")
+    host = LabWorkHost(bus, Mock(host_name=PROBE.host_name), disks.advertiser())
+    host.advertiser = HostAdvertiser(PROBE.host_name, clock=lambda: disks.time)
+    received: list[ModelHostCapacityAdvertisement] = []
+    publish = host.advertise_once
+
+    async def observe() -> None:
+        ad = await publish()
+        assert ad is not None
+        received.append(ad)
+        if len(received) == 3:
+            raise StopAsyncIteration
+
+    async def advance(seconds: float) -> None:
+        disks.time += seconds
+        if disks.time == 1 + host.topics.cadence_seconds / 2:
+            (tmp_path / "lane/stat").write_text("short")
+        else:
+            _drive(tmp_path, "lane", 0)
+
+    await bus.start()
+    try:
+        monkeypatch.setattr(host, "advertise_once", observe)
+        monkeypatch.setattr(asyncio, "sleep", advance)
+        with pytest.raises(StopAsyncIteration):
+            await host._beat()
+    finally:
+        await bus.close()
+    first, failed, recovered = received
+    assert "second write sample" in first.capacity_refusal
+    assert "write midpoint unread" in failed.capacity_refusal
+    assert not _place(failed, pinned=True).placed
+    assert _place(recovered).placed
+
+
+@pytest.mark.parametrize("stall", [False, True])
+def test_jump_does_not_mask_other_drive_or_persistent_writes(
+    tmp_path: Path, stall: bool
+) -> None:
+    disks = _Disks(tmp_path, queue_size=64)
+    handler = disks.advertiser()
+    writes = 64 if stall else 0
+    _drive(tmp_path, "lane", 0, writes)
+    handler.handle(PROBE)
+    disks.time += 1
+    _drive(tmp_path, "lane", 205482905, writes)
+    _drive(tmp_path, "parent", 12000)
+    ad = handler.handle(PROBE)
+    assert "write_drop=lane:counter_jump" in ad.slot_cap_record
+    assert "write_sample=parent:12/64" in ad.slot_cap_record
+    expected = "lane write depth 64" if stall else "parent write depth 12"
+    assert expected in ad.capacity_refusal
+    assert not _place(ad, pinned=True).placed
+
+
+def test_impossible_inflight_cannot_seed_a_stall(tmp_path: Path) -> None:
+    disks = _Disks(tmp_path, queue_size=64)
+    handler = disks.advertiser()
+    _drive(tmp_path, "lane", 0, 50)
+    handler.handle(PROBE)
+    disks.time += 1
+    _drive(tmp_path, "lane", 0, 65)
+    bad = handler.handle(PROBE)
+    assert "write_drop=lane:inflight" in bad.slot_cap_record
+    assert _place(bad).placed
+    disks.time += 1
+    _drive(tmp_path, "lane", 0, 50)
+    first = handler.handle(PROBE)
+    assert _place(first).placed
+    disks.time += 1
+    stalled = handler.handle(PROBE)
+    assert "lane write depth 50" in stalled.capacity_refusal
+
+
+def test_queue_size_counts_hardware_queues_and_elapsed_time(tmp_path: Path) -> None:
+    disks = _Disks(tmp_path, queue_size=64)
+    for name in ("0", "1"):
+        (tmp_path / "lane/mq" / name).mkdir(parents=True)
+    handler = disks.advertiser()
+    handler.handle(PROBE)
+    disks.time += 0.5
+    _drive(tmp_path, "lane", 64000)
+    full = handler.handle(PROBE)
+    assert "lane write depth 128" in full.capacity_refusal
+    assert "write_sample=lane:128/128" in full.slot_cap_record
+    disks.time += 0.5
+    _drive(tmp_path, "lane", 128001)
+    jump = handler.handle(PROBE)
+    assert "write_drop=lane:counter_jump" in jump.slot_cap_record
+    assert _place(jump).placed
+
+
+@pytest.mark.parametrize("size", ["", "garbled", "0", "-1"])
+def test_unreadable_queue_size_refuses_by_name(tmp_path: Path, size: str) -> None:
+    disks = _Disks(tmp_path)
+    handler = disks.advertiser()
+    handler.handle(PROBE)
+    disks.time += 1
+    (tmp_path / "lane/queue/nr_requests").write_text(size)
+    ad = handler.handle(PROBE)
+    assert "lane invalid queue/nr_requests" in ad.capacity_refusal
+    assert not _place(ad, pinned=True).placed
+
+
+@pytest.mark.parametrize("total", [None, 64 * 1024**3])
+def test_jump_cannot_bypass_missing_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, total: int | None
+) -> None:
+    limits = dict(ADMIT_LIMITS)
+    del limits["max_lane_write_depth"]
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document",
+        lambda: {"admit": limits},
+    )
+    disks = _Disks(tmp_path, queue_size=64)
+    disks.run_dev = os.makedev(8, 0)
+    handler = disks.advertiser(total=total)
+    handler.handle(PROBE)
+    disks.time += 1
+    _drive(tmp_path, "parent", 205482905)
+    ad = handler.handle(PROBE)
+    assert "write_drop=parent:counter_jump" in ad.slot_cap_record
+    assert "admit.max_lane_write_depth" in ad.capacity_refusal
+    assert not _place(ad, pinned=True).placed
 
 
 @pytest.mark.parametrize(

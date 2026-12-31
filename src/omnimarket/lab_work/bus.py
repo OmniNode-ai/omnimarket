@@ -287,7 +287,9 @@ class LabWorkHost:
     async def _beat(self) -> None:
         while True:
             await self.advertise_once()
-            await asyncio.sleep(self._topics.cadence_seconds)
+            await self.advertiser.wait_for_beat(
+                self._advertise, self._topics.cadence_seconds
+            )
 
     async def _watch(self) -> None:
         while True:
