@@ -176,11 +176,9 @@ class HandlerPrLandingTickOrchestrator:
         self._emission_backend = emission_backend
         self._drill = drill
         self._cutover_repository = cutover_repository
-        # each controller tick is compared once (OMN-23757): in this object's memory, and across
-        # passes when a ledger is injected
+        # with a ledger injected, observe mode compares each controller tick once (OMN-23757)
         self._tick_ledger = tick_ledger
         self._overlay = overlay
-        self._compared_here: set[tuple[int, datetime]] = set()
         self._script_out_of_scope = script_out_of_scope
         self._compared_topic, self._failed_topic = contract_topics()
         # the per-head limit comes from the overlay; with none declared nothing is granted (OMN-23830)
@@ -284,34 +282,39 @@ class HandlerPrLandingTickOrchestrator:
         return str(Path(overlay.emission_journal).with_name(COMPARED_LEDGER_NAME))
 
     def _is_repeat(self, request: ModelTickRequest) -> bool:
+        """Whether this observe tick's controller tick is in the ledger. Act and replay never skip."""
         controller = request.controller
-        if controller is None:
+        ledger = self._tick_ledger
+        if (
+            controller is None
+            or ledger is None
+            or request.mode is not EnumTickMode.OBSERVE
+        ):
             return False
-        key = (controller.controller_tick, controller.observed_at)
-        if key in self._compared_here:
-            return True
-        if self._tick_ledger is None:
-            return False
-        held = self._tick_ledger.handle(
+        held = ledger.handle(
             ModelControllerTickLedgerRequest(journal_path=self._compared_journal())
         )
+        key = (controller.controller_tick, controller.observed_at)
         return key in {(t.controller_tick, t.observed_at) for t in held.compared}
 
     def _remember(self, request: ModelTickRequest) -> None:
         controller = request.controller
-        if controller is None:
+        ledger = self._tick_ledger
+        if (
+            controller is None
+            or ledger is None
+            or request.mode is not EnumTickMode.OBSERVE
+        ):
             return
-        self._compared_here.add((controller.controller_tick, controller.observed_at))
-        if self._tick_ledger is not None:
-            self._tick_ledger.handle(
-                ModelControllerTickLedgerRequest(
-                    journal_path=self._compared_journal(),
-                    record=ModelComparedTick(
-                        controller_tick=controller.controller_tick,
-                        observed_at=controller.observed_at,
-                    ),
-                )
+        ledger.handle(
+            ModelControllerTickLedgerRequest(
+                journal_path=self._compared_journal(),
+                record=ModelComparedTick(
+                    controller_tick=controller.controller_tick,
+                    observed_at=controller.observed_at,
+                ),
             )
+        )
 
     def _skipped(self, request: ModelTickRequest) -> ModelTickResult:
         """A repeated record: nothing compared or published; its rerun requests are still answered."""
