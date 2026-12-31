@@ -98,7 +98,7 @@ _RULES: tuple[_Rule, ...] = (
 
 _LIMIT_NAME = (
     r"(?<!\w)(?:(?:admit|default)_)?"
-    r"(?:max_load_per_core|max_cpu_psi|max_io_psi|max_swap_out_kb_s|headroom_gb)"
+    r"(?:max_load_per_core|max_cpu_psi|max_io_psi|max_lane_write_depth|max_swap_out_kb_s|headroom_gb)"
 )
 _LIMIT_VALUE = re.compile(
     _LIMIT_NAME + r"(?:"

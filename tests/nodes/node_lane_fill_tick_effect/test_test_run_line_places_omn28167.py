@@ -44,6 +44,7 @@ BARS = ModelAdmitBars(
     max_load_per_core=1.0,
     max_cpu_psi=50.0,
     max_io_psi=50.0,
+    max_lane_write_depth=12.0,
     max_swap_out_kb_s=1000.0,
     headroom_gb=4.0,
 )

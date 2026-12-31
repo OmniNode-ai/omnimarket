@@ -13,7 +13,8 @@ memory, and the cap follows headroom:
   ``memory_per_slot_gb``.
 - CPU or I/O pressure (PSI some avg60) over its bar refuses the host when the reading carries both; load per
   core refuses only a reading that does not (OMN-24927).
-- swap activity over either swap bar refuses the host.
+- Write depth over its stored limit refuses the host independently of pressure.
+- Swap activity over either swap bar refuses the host.
 - A host that passes every bar has ``free_slots`` of the smaller headroom, at least one; a refused host
   has none, whatever the floor says, so admission and the floor's slots number are one answer.
   ``slot_cap`` is the running lanes plus the headroom (refused or not), held between the floor and the
@@ -27,7 +28,20 @@ import math
 from omnimarket.models.model_host_capacity import (
     ModelHostCapacityRequest,
     ModelHostCapacityVerdict,
+    ModelLaneWriteDepth,
 )
+
+
+def lane_write_refusal(
+    host: str, reading: ModelLaneWriteDepth | None, limit: float
+) -> str:
+    """A measured queue can refuse even when both pressure readings are low."""
+    if reading is None or reading.depth <= limit:
+        return ""
+    return (
+        f"{host} {reading.device} write depth {reading.depth} > {limit} "
+        f"over {reading.window_seconds:g}s"
+    )
 
 
 class HandlerHostCapacity:
@@ -36,6 +50,10 @@ class HandlerHostCapacity:
         load_per_core = r.load_one_minute / r.logical_cores
         free_ratio = r.mem_avail_gb / r.mem_total_gb
         reasons: list[str] = []
+        if refusal := lane_write_refusal(
+            r.host, r.lane_write_depth, lim.max_lane_write_depth
+        ):
+            reasons.append(refusal)
 
         # Pressure judges a host that reads both CPU and I/O pressure (the remote-lane runner's rule, OMN-26462):
         # load counts tasks blocked in I/O as CPU load. Load per core judges only a reading without pressure.

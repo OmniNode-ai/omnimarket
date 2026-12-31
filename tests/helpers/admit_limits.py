@@ -11,6 +11,7 @@ ADMIT_LIMITS: dict[str, float] = {
     "max_load_per_core": 1.5,
     "max_cpu_psi": 60.0,
     "max_io_psi": 40.0,
+    "max_lane_write_depth": 8.0,
     "max_swap_out_kb_s": 100000.0,
     "headroom_gb": 2.0,
 }

@@ -41,7 +41,10 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.errors import RuntimeHostError
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
-from omnimarket.handlers.admit_bars_overlay import AdmitLimitsUnreadError
+from omnimarket.handlers.admit_bars_overlay import (
+    AdmitLimitsUnreadError,
+    load_admit_bars,
+)
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lane_toolchain import load_lane_toolchain_table
@@ -50,9 +53,11 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
+    ModelLaneWriteDepth,
 )
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
+    lane_write_refusal,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelHostCapacityAdvertisement,
@@ -80,6 +85,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runne
 #: value names the needs and kinds that stay refused. Placement reads this prefix. It stays short: a longer
 #: ``disk-watermark-`` name matches the public boundary check's key pattern.
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
+_SYS_BLOCK = Path("/sys/dev/block")
 
 
 def _watermark_tools(host_name: str) -> tuple[str, ...]:
@@ -125,6 +131,21 @@ def _device_of(path: Path) -> int | None:
     return None
 
 
+def _lane_folders(
+    work_root: Path, environ: Mapping[str, str], rule: Mapping[str, list[str]]
+) -> tuple[Path, ...]:
+    """Resolve the declared work and cache folders separately, including nested mounts."""
+    return (
+        *(work_root / name for name in rule["unit_work_folders"]),
+        *(Path(environ["HOME"]) / name for name in rule["unit_home_folders"]),
+        *(
+            Path(v)
+            for name in rule["unit_folder_variables"]
+            if (v := environ.get(name))
+        ),
+    )
+
+
 def _spare_tool(
     work_root: Path,
     mark: tuple[str, ...],
@@ -147,14 +168,8 @@ def _spare_tool(
     rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
     folders = (
         work_root,
-        *(work_root / name for name in rule["unit_work_folders"]),
-        *(Path(home) / name for name in rule["unit_home_folders"]),
+        *_lane_folders(work_root, environ, rule),
         *(Path(name) for name in rule["unit_fixed_folders"]),
-        *(
-            Path(v)
-            for name in rule["unit_folder_variables"]
-            if (v := environ.get(name))
-        ),
     )
     marked = {device_of(Path(mount)) for mount, _, _ in lines}
     written = {device_of(folder) for folder in folders}
@@ -176,6 +191,8 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
+        block_root: Path | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -186,6 +203,13 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
+        # Never read the caller's disks for a remote or replayed reading.
+        self._sample_writes = block_root is not None or (
+            sys.platform == "linux" and isinstance(self._reader, LocalHostReader)
+        )
+        self._block_root = block_root or _SYS_BLOCK
+        self._monotonic = monotonic
+        self._previous_writes: tuple[float, dict[Path, tuple[int, int]]] | None = None
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -204,11 +228,13 @@ class HandlerHostCapacityAdvertiseEffect:
         tools = set(reading.tools)
         mark = self._watermark(request.host_name)
         tools.update(mark)
-        if mark and (root := self._work_root()) is not None:
+        root = self._work_root()
+        if mark and root is not None:
             spare = _spare_tool(root, mark, unit_environment(), self._device_of)
             if spare:
                 tools.add(spare)
-        writable = read_run_root_writable(self._run_root())
+        run_root = self._run_root()
+        writable = read_run_root_writable(run_root)
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
         registry_root = self._registry_root()
@@ -217,7 +243,26 @@ class HandlerHostCapacityAdvertiseEffect:
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
-        max_units, record, refusal = self._slot_cap(request, reading)
+        writes = None
+        try:
+            if self._sample_writes:
+                rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
+                env = unit_environment()
+                if not env.get("HOME"):
+                    raise ValueError("lane home unread")
+                folders = _lane_folders(root or run_root.parent, env, rule)
+                writes = self._measure_writes(folders, request.cadence_seconds)
+        except (OSError, ValueError) as exc:
+            max_units = request.max_units
+            refusal = f"{request.host_name} lane write depth unread: {exc}"
+            record = f"fixed max_units={max_units} free=0: {refusal}"
+        else:
+            max_units, record, refusal = self._slot_cap(request, reading, writes)
+            if writes is not None:
+                record += (
+                    f" write_device={writes.device} write_depth={writes.depth}"
+                    f" write_window_s={writes.window_seconds:g}"
+                )
         return ModelHostCapacityAdvertisement(
             host_name=request.host_name,
             cores=reading.cores,
@@ -238,8 +283,95 @@ class HandlerHostCapacityAdvertiseEffect:
             capacity_refusal=refusal,
         )
 
+    def _lane_disks(self, folders: tuple[Path, ...]) -> set[Path]:
+        devices = {self._device_of(folder) for folder in folders}
+        disks: set[Path] = set()
+        for dev in devices:
+            if dev is None:
+                raise ValueError("lane device unread")
+            link = self._block_root / f"{os.major(dev)}:{os.minor(dev)}"
+            device = link.resolve(strict=True)
+            disks.add(device.parent if (device / "partition").exists() else device)
+        if not disks:
+            raise ValueError("no lane device")
+        return disks
+
+    @staticmethod
+    def _write_counters(disk: Path) -> tuple[int, int]:
+        # Block stat field 8 is cumulative time spent writing, in milliseconds.
+        # The separate inflight file splits reads from writes even during a stall.
+        fields = (disk / "stat").read_text().split()
+        inflight = (disk / "inflight").read_text().split()
+        if len(fields) < 11 or len(inflight) != 2:
+            raise ValueError(f"{disk.name} incomplete write counters")
+        write_ms, writes = int(fields[7]), int(inflight[1])
+        if write_ms < 0 or writes < 0:
+            raise ValueError(f"{disk.name} negative write counters")
+        return write_ms, writes
+
+    def _measure_writes(
+        self, folders: tuple[Path, ...], cadence_seconds: int
+    ) -> ModelLaneWriteDepth:
+        """Compare complete beats only. A failed read invalidates the whole baseline."""
+        previous, self._previous_writes = self._previous_writes, None
+        current = {
+            disk: self._write_counters(disk)
+            for disk in sorted(self._lane_disks(folders))
+        }
+        now = self._monotonic()
+        self._previous_writes = now, current
+        if previous is None:
+            raise ValueError("awaiting a second write sample")
+        stamp, before = previous
+        elapsed = now - stamp
+        if elapsed <= 0 or elapsed > 2 * cadence_seconds:
+            raise ValueError(f"invalid write sample interval {elapsed:g}s")
+        if before.keys() != current.keys():
+            raise ValueError("lane devices changed")
+        depths: dict[str, float] = {}
+        for disk, (write_ms, outstanding) in current.items():
+            prev_ms, prev_out = before[disk]
+            delta_ms = write_ms - prev_ms
+            if delta_ms < 0:
+                raise ValueError(f"{disk.name} write counter reset")
+            # Completed writes can be flat during a stall. Only count outstanding
+            # writes seen at both boundaries, not a burst at just one end.
+            depths[disk.name] = max(
+                delta_ms / (elapsed * 1000),
+                min(prev_out, outstanding),
+            )
+        device = max(depths, key=depths.__getitem__)
+        return ModelLaneWriteDepth(
+            device=device,
+            depth=depths[device],
+            window_seconds=elapsed,
+        )
+
+    @staticmethod
+    def _fixed_cap(
+        request: ModelHostCapacityProbeRequest,
+        writes: ModelLaneWriteDepth | None,
+        reason: str,
+    ) -> tuple[int, str, str]:
+        """The worker count is fixed, but the drive still has to pass admission."""
+        refusal = ""
+        if writes is not None:
+            try:
+                limit = load_admit_bars().max_lane_write_depth
+            except AdmitLimitsUnreadError as exc:
+                refusal = str(exc)
+            else:
+                refusal = lane_write_refusal(request.host_name, writes, limit)
+        record = f"fixed max_units={request.max_units}: {reason}"
+        if refusal:
+            record += f" free=0: {refusal}"
+        return request.max_units, record, refusal
+
     def _slot_cap(
-        self, request: ModelHostCapacityProbeRequest, reading: HostReading
+        self,
+        request: ModelHostCapacityProbeRequest,
+        reading: HostReading,
+        writes: ModelLaneWriteDepth | None,
     ) -> tuple[int, str, str]:
         """The advertised slot cap, the line recording its inputs, and the refusal ('' when the host is admitted).
 
@@ -248,29 +380,21 @@ class HandlerHostCapacityAdvertiseEffect:
         the worker pool as before and says so in the record instead of a computed cap.
         """
         if reading.mem_total_bytes is None:
-            return (
-                request.max_units,
-                f"fixed max_units={request.max_units}: total memory unread",
-                "",
-            )
+            return self._fixed_cap(request, writes, "total memory unread")
         try:
             limits = self._limits()
         except AdmitLimitsUnreadError as exc:  # no unit is placed on an unjudged host
             logger.warning("shared admission limits unread: %s", exc)
             return (
                 request.max_units,
-                f"fixed max_units={request.max_units}: shared admission limits unread",
+                f"fixed max_units={request.max_units} free=0: shared admission limits unread",
                 str(exc),
             )
         except (
             NodeOverlayError
         ) as exc:  # the advertisement says the cap was not computed
             logger.warning("host_capacity overlay unavailable: %s", exc)
-            return (
-                request.max_units,
-                f"fixed max_units={request.max_units}: host_capacity overlay unavailable",
-                "",
-            )
+            return self._fixed_cap(request, writes, "host_capacity overlay unavailable")
         verdict = HandlerHostCapacity().handle(
             ModelHostCapacityRequest(
                 reading=ModelHostCapacityReading(
@@ -284,6 +408,7 @@ class HandlerHostCapacityAdvertiseEffect:
                     running_lanes=request.running_units,
                     cpu_psi_avg60=reading.cpu_psi_avg60,
                     io_psi_avg60=reading.io_psi_avg60,
+                    lane_write_depth=writes,
                 ),
                 limits=limits,
             )
