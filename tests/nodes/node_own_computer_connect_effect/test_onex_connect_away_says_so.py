@@ -770,6 +770,69 @@ def test_onex_connect_away_says_so_not_for_a_task_during_one_bad_answer_of_the_c
         assert len(server.asked()) == 1
 
 
+def test_onex_connect_away_says_so_not_for_a_task_that_waits_when_a_pull_is_refused(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cloud has a task for this computer and refuses the pull that would fetch it. onex knows nothing of
+    the task, and a detach at that moment would end it."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        sent: list[str] = []
+        answer = cloud.answer
+
+        def refused_with_a_task(method: str, path: str, *rest: Any) -> Any:
+            if "batch-pull" in path and not sent:
+                sent.append(cloud.send_task(computer.name))
+                return 503, b"{}"
+            return answer(method, path, *rest)
+
+        monkeypatch.setattr(cloud, "answer", refused_with_a_task)
+        assert until(lambda: bool(sent), 10)
+        assert until(lambda: cloud.answer_to(sent[0]) is not None, 15), cloud.story
+        assert "Paris" in json.dumps(cloud.answer_to(sent[0]))
+        assert len(server.asked()) == 1
+
+
+def test_onex_connect_away_says_so_when_the_cloud_refuses_each_pull(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """No task runs, and the next try fails too: tasks must not wait for a computer that cannot fetch them."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.refuse["batch-pull"] = 503
+        assert until(lambda: cloud.offered() == [], 10), cloud.story
+        time.sleep(2)
+        assert cloud.offered() == []
+        del cloud.refuse["batch-pull"]
+        assert until(lambda: cloud.offered() == ["m"], 15)
+
+
+@pytest.mark.parametrize("fails", ["gateway-token", "token"])
+def test_onex_connect_away_says_so_when_there_is_no_new_token(
+    computer: Computer, cloud: StandInCloud, fails: str
+) -> None:
+    """The cloud gives no new token, or the sign-in is not renewed, and all else answers. A try then fails
+    before it opens a session. The broken one must not stay on offer for that; later all works again."""
+    cloud.attach_token_seconds = 9
+    if fails == "token":
+        cloud.sign_in_seconds = 5
+        computer.sign_in()
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.refuse[fails] = 503
+        assert until(lambda: computer.state() != "connected", 15), cloud.story
+        assert until(lambda: cloud.offered() == [], 5), cloud.story
+        time.sleep(2)
+        assert cloud.offered() == []
+        del cloud.refuse[fails]
+        assert until(lambda: cloud.offered() == ["m"], 15), cloud.story
+        task = cloud.send_task(computer.name)
+        assert until(lambda: cloud.answer_to(task) is not None, 15)
+
+
 def test_onex_connect_away_says_so_not_for_an_answer_that_a_broken_session_took_along(
     computer: Computer, cloud: StandInCloud
 ) -> None:

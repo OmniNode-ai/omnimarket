@@ -834,11 +834,19 @@ class _Connection:
 
     @contextlib.asynccontextmanager
     async def _session(self, *, model: str | None) -> AsyncIterator[_Session]:
-        """An opened session. Leaving it detaches, unless the cloud broke it while a task runs: then it
-        stays until the next one is attached, or until ``_let_go``."""
+        """An opened session. Leaving it detaches, unless the cloud broke it: the cloud can have a task for
+        this computer that no pull has brought yet. Then it stays until the next one is attached, until
+        the next try fails too while no task runs, or until ``_let_go``."""
         self._unsaved = None
         self._token.opening()
-        config = await self._config(model)
+        try:
+            config = await self._config(model)
+        except Exception:
+            # There is no new token, so this try opens no session that could detach the broken one.
+            if not self._asking:
+                await self._let_go()
+                self._left_open = None
+            raise
         inbound, outbound = config.https_inbound, config.https_ingest
         assert inbound is not None
         assert outbound is not None
@@ -876,6 +884,7 @@ class _Connection:
             await container.service_registry.register_instance(side, bus)
         local = await resolve_gateway_container_bus(container, config)
         sender = httpx.AsyncClient()
+        opened = False
         await bus.start()
         try:
             await source.start()
@@ -885,6 +894,7 @@ class _Connection:
                 raise self._unsaved
             if model is not None:
                 self._left_open = None  # this attach detaches the earlier ones
+            opened = True
             yield _Session(
                 config=config,
                 keeper=keeper,
@@ -904,12 +914,12 @@ class _Connection:
         except (ServerAwayError, ConnectionEndedError):
             raise
         except Exception:
-            if not self._asking:
-                self._left_open = None
             # The first session of a try announces no model, so no task waits for it.
-            elif model is not None:
+            if model is not None and (opened or self._asking):
                 keeper.leave_open = True
                 self._left_open = inbound.session_url("detach")
+            elif not self._asking:
+                self._left_open = None
             raise
         finally:
             self._token.closing()
