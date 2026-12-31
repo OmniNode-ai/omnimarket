@@ -746,8 +746,8 @@ def test_queue_room_from_store_tick_reads_back_the_record_and_leases_per_place(
     monkeypatch.setattr(
         runtime_fill_tick,
         "pass_memory_settings",
-        lambda: ModelPassMemorySettings(
-            runner_mib=260, reserve_mib=768, cgroup_dir=str(cgroup)
+        lambda _store: ModelPassMemorySettings(
+            runner_mib=260, reserve_mib=768, max_runners=40, cgroup_dir=str(cgroup)
         ),
     )
     run_result = lab.run(_limits({"max_parallel": 2}, room=room))
