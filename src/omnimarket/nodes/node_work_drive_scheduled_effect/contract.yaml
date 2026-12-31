@@ -16,7 +16,7 @@ runtime_profiles: [effects]
 
 description: >
   On the runtime's tick, reads the work record's claim, end, hold and release rows of a window, reads the state of each
-  change they name from the pull request state projection, and publishes one list of changes with the next step and owner
+  change they name from the pull request state projection, reads which lane runs are alive on the lab hosts over ssh, and publishes one list of changes with the next step and owner
   of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes nothing.
 
 handler:
@@ -54,6 +54,7 @@ descriptor:
   timeout_ms: 120000
   side_effects:
     - reads the work record and the pull request state projection on the runtime tick
+    - reads the live lane runs of the lab hosts over ssh on the runtime tick
 
 input_subscriptions:
   - topic: "onex.intent.platform.runtime-tick.v1"
@@ -134,6 +135,11 @@ chain_scenarios:
       attribute: _address
       role: DEPENDENCY
       in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_address
+    - name: worker_hosts
+      target: ATTRIBUTE
+      attribute: _read_workers
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_scheduled_effect.tests.test_chain_doubles:work_drive_workers
   cases:
     - case_name: golden_a_finished_draft_waits_for_a_reader
       kind: GOLDEN

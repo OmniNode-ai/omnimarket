@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from omnimarket.handlers.chain_scenarios.doubles import BindingContext
 from omnimarket.handlers.schedule_gate import ScheduleGate
+from omnimarket.models.lane_settlement import ModelHostRuns
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -110,3 +111,9 @@ def work_drive_change_client(_ctx: BindingContext) -> Callable[..., _ChangeClien
 
 def work_drive_address(_ctx: BindingContext) -> dict[str, str]:
     return {"projection_api_url": "projection.invalid"}
+
+
+def work_drive_workers(
+    _ctx: BindingContext,
+) -> Callable[..., tuple[ModelHostRuns, ...]]:
+    return lambda _environ: ()
