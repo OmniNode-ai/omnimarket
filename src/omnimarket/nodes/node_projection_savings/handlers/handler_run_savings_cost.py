@@ -1,0 +1,388 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""What a run cost, or that nobody knows it (OMN-26688 AC17).
+
+The final event of a cloud run states cost 0 for a run whose price nobody knows, for a
+really free model, and for a run whose price only the price list knows. A saving counted
+against that zero is the whole comparison price. ``HandlerRunSavingsCost`` answers the
+one question behind it, for the savings record and for the delegation record.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from decimal import Decimal
+from typing import Final, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from omnimarket.handlers.model_catalog import models_dev_price_with_read_time
+from omnimarket.handlers.routing.byok_provider_backends import (
+    byok_model_price_with_source,
+    resolve_byok_backend_by_endpoint,
+    resolve_byok_backend_by_id,
+)
+from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
+    EnumDelegationBackendKind,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillAttemptRecord,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
+    CounterfactualBuilder,
+    ModelDelegateSkillSavingsProjection,
+    ModelDelegateSkillTerminalProjection,
+    ModelTaskDelegatedSavingsSource,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
+)
+from omnimarket.pricing import recompute_actual_cost_and_savings
+
+#: The source of an unknown cost.
+UNPRICED: Final = "no_cost_model"
+FREE_LOCAL: Final = "free_local"
+METERED: Final = "metered"
+#: The tier that the harness-delegate skill writes into the attempts of its terminal.
+HARNESS_TIER: Final = EnumDelegationBackendKind.HARNESS.value
+
+_PER_1M = 1_000_000
+#: The orchestrator rounds a cost to ten places. The same here, so that the rest of a
+#: subtraction never reads as a cost.
+_PLACES = Decimal("1e-10")
+
+
+class PriceOfCall(Protocol):
+    """The cost of one call on a customer's key by the price list, or None."""
+
+    def __call__(
+        self,
+        *,
+        backend_id: str | None,
+        model_name: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        endpoint_url: str | None = None,
+    ) -> float | None: ...
+
+
+class ModelRunCall(BaseModel):
+    """One call that a provider answered, as the run's final event states it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stated_usd: Decimal = Decimal(0)
+    measured: bool | None = None
+    tier: str = ""
+    backend_id: str = ""
+    endpoint_url: str = ""
+    model: str = ""
+    tokens: tuple[int, int] | None = None
+
+
+class ModelRunSavingsCostRequest(BaseModel):
+    """The calls of one run, each once."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    calls: tuple[ModelRunCall, ...]
+
+
+class ModelRunSavingsCost(BaseModel):
+    """The cost of the run, ``None`` when it is unknown, and how it is known.
+
+    ``source`` is empty when every amount is the one that the event stated.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    cost_usd: Decimal | None
+    source: str = ""
+
+
+class HandlerRunSavingsCost:
+    """Answers what a run cost, and builds its savings row from the answer."""
+
+    def handle(self, request: ModelRunSavingsCostRequest) -> ModelRunSavingsCost:
+        """The sum of the calls. One unknown call makes the whole run unknown."""
+        return _sum(request.calls, _price_of_call)
+
+    def of_first_event(
+        self,
+        *,
+        history: Iterable[object],
+        tier: str,
+        route: str | None,
+        backend_id: str | None,
+        endpoint_url: str | None,
+        model: str,
+        tokens: tuple[int, int],
+        total_usd: object,
+        final_usd: object,
+        price_of_call: PriceOfCall | None = None,
+    ) -> ModelRunSavingsCost:
+        """The run of a ``delegation-completed`` event. ``final_usd`` is what its last
+        call cost; an older event states only the total."""
+        earlier = _earlier_calls(history)
+        stated = _amount(final_usd)
+        last = ModelRunCall(
+            stated_usd=_rest(total_usd, earlier) if stated is None else stated,
+            tier=tier,
+            backend_id=route if route == OWN_MACHINE_ROUTE else backend_id or "",
+            endpoint_url=endpoint_url or "",
+            model=model,
+            tokens=tokens,
+        )
+        return _sum((*earlier, last), price_of_call or _price_of_call)
+
+    def of_second_event(
+        self,
+        event: ModelDelegateSkillTerminalProjection,
+        *,
+        price_of_call: PriceOfCall | None = None,
+    ) -> ModelRunSavingsCost:
+        """The run of a ``delegate-skill-completed`` event.
+
+        An event whose attempts name no accepted call says nothing about the last one.
+        """
+        earlier = _earlier_calls(one.model_dump(mode="json") for one in event.attempts)
+        deciding = next((one for one in event.attempts if _is_accepted(one)), None)
+        measured = event.metrics.cost_measured
+        if deciding is not None and deciding.usage_source is not None:
+            measured = deciding.usage_source.value == "measured"
+        last = ModelRunCall(
+            stated_usd=_rest(event.metrics.cost_usd, earlier),
+            measured=measured,
+            tier=deciding.tier if deciding else "",
+            backend_id=deciding.backend_id if deciding else "",
+            model=(deciding.model_id if deciding else "") or event.model_name or "",
+            tokens=(event.metrics.input_tokens, event.metrics.output_tokens),
+        )
+        return _sum((*earlier, last), price_of_call or _price_of_call)
+
+    def row_of_first_event(
+        self,
+        payload: Mapping[str, object],
+        *,
+        counterfactual_builder: CounterfactualBuilder,
+        baseline_model: str,
+    ) -> ModelDelegateSkillSavingsProjection | None:
+        """The savings row of a ``delegation-completed`` event, or None."""
+        source = ModelTaskDelegatedSavingsSource.from_canonical_payload(
+            payload, counterfactual_builder=counterfactual_builder
+        )
+        if source.premium_counterfactual is None:
+            return None
+        history = payload.get("escalation_history")
+        run = self.of_first_event(
+            history=history if isinstance(history, list | tuple) else (),
+            tier=str(payload.get("cost_tier_name") or ""),
+            route=str(payload.get("route") or ""),
+            backend_id=str(payload.get("backend_id") or ""),
+            endpoint_url=str(payload.get("endpoint_url") or ""),
+            model=source.model_name,
+            tokens=(
+                _count(payload.get("prompt_tokens")),
+                _count(payload.get("completion_tokens")),
+            ),
+            total_usd=source.cost_usd,
+            final_usd=payload.get("final_attempt_cost"),
+        )
+        if run.cost_usd is None:
+            return None
+        return ModelDelegateSkillSavingsProjection.from_task_delegated_event(
+            source.model_copy(update={"cost_usd": run.cost_usd}),
+            baseline_model=baseline_model,
+        )
+
+    def row_of_second_event(
+        self,
+        event: ModelDelegateSkillTerminalProjection,
+        *,
+        baseline_model: str,
+        harness_row: Callable[
+            [ModelDelegateSkillTerminalProjection],
+            ModelDelegateSkillSavingsProjection | None,
+        ],
+    ) -> ModelDelegateSkillSavingsProjection | None:
+        """The savings row of a ``delegate-skill-completed`` event, or None.
+
+        ``harness_row`` builds the row of an event that states no saving (OMN-21208).
+        """
+        row = ModelDelegateSkillSavingsProjection.from_terminal_event(
+            event, baseline_model=baseline_model
+        ) or harness_row(event)
+        if row is None:
+            return None
+        cost = self.of_second_event(event).cost_usd
+        if cost is None or cost >= row.cloud_cost_usd:
+            return None
+        if cost == row.local_cost_usd:
+            return row
+        return row.model_copy(
+            update={"local_cost_usd": cost, "savings_usd": row.cloud_cost_usd - cost}
+        )
+
+
+def _sum(
+    calls: Iterable[ModelRunCall], price_of_call: PriceOfCall
+) -> ModelRunSavingsCost:
+    answers = [_cost_of(call, price_of_call) for call in calls]
+    total = Decimal(0)
+    for cost, _ in answers:
+        if cost is None:
+            return ModelRunSavingsCost(cost_usd=None, source=UNPRICED)
+        total += cost
+    sources = sorted({source for _, source in answers if source})
+    source = METERED if METERED in sources else "".join(sources[:1])
+    return ModelRunSavingsCost(cost_usd=total.quantize(_PLACES), source=source)
+
+
+def _is_accepted(attempt: ModelDelegateSkillAttemptRecord) -> bool:
+    return attempt.quality_gate_passed or attempt.acceptance_decision == "accept"
+
+
+def _earlier_calls(history: Iterable[object]) -> tuple[ModelRunCall, ...]:
+    """The answered calls before the last one. The accepted call stands in the history a
+    second time, at no cost on purpose, and is left out."""
+    calls: list[ModelRunCall] = []
+    for entry in history:
+        if not isinstance(entry, Mapping):
+            continue
+        if (
+            entry.get("acceptance_decision") == "accept"
+            or entry.get("quality_gate_passed") is True
+        ):
+            continue
+        status = entry.get("http_status")
+        answered = isinstance(status, int) and 200 <= status < 300
+        if not (answered or entry.get("finish_reason")):
+            continue
+        source = entry.get("usage_source")
+        calls.append(
+            ModelRunCall(
+                stated_usd=_amount(entry.get("cost_usd")) or Decimal(0),
+                measured=None if source is None else str(source) == "measured",
+                tier=str(entry.get("tier_name") or entry.get("tier") or ""),
+                backend_id=str(
+                    entry.get("backend_ref") or entry.get("backend_id") or ""
+                ),
+                model=str(entry.get("model_used") or entry.get("model_id") or ""),
+                tokens=(
+                    (
+                        _count(entry.get("prompt_tokens")),
+                        _count(entry.get("completion_tokens")),
+                    )
+                    if "prompt_tokens" in entry
+                    else None
+                ),
+            )
+        )
+    return tuple(calls)
+
+
+def _cost_of(
+    call: ModelRunCall, price_of_call: PriceOfCall
+) -> tuple[Decimal | None, str]:
+    """One call's cost, None when nobody knows it, and what it is known by. The first
+    rule that matches wins."""
+    if call.stated_usd > 0:
+        return call.stated_usd, ""
+    if call.tier == HARNESS_TIER:
+        # A harness run states its own 0, and its saving counts (OMN-21208).
+        return Decimal(0), ""
+    if call.measured is not None:
+        return (Decimal(0) if call.measured else None), ""
+    if call.backend_id == OWN_MACHINE_ROUTE:
+        # The customer's own machine costs nothing at a provider.
+        return Decimal(0), FREE_LOCAL
+    if not call.tier:
+        return Decimal(0), ""
+    if call.tier == TENANT_OVERLAY_TIER_NAME:
+        return _price_list_cost(call, price_of_call), METERED
+    prompt, completion = call.tokens or (0, 0)
+    house = recompute_actual_cost_and_savings(
+        tier_name=call.tier,
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        premium_counterfactual=None,
+    )
+    source = house.cost_measurement_source
+    if source == UNPRICED or (source == METERED and not prompt + completion):
+        return None, source
+    return Decimal(str(house.cash_cost_usd)), source
+
+
+def _price_list_cost(call: ModelRunCall, price_of_call: PriceOfCall) -> Decimal | None:
+    """The cost of a call on a customer's key. Without tokens only a price of 0 is known."""
+
+    def priced(prompt: int, completion: int) -> Decimal | None:
+        cost = price_of_call(
+            backend_id=call.backend_id or None,
+            endpoint_url=call.endpoint_url or None,
+            model_name=call.model,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+        )
+        return None if cost is None else Decimal(str(cost))
+
+    if call.tokens is not None and any(call.tokens):
+        return priced(*call.tokens)
+    return None if priced(_PER_1M, _PER_1M) else priced(0, 0)
+
+
+def _price_of_call(
+    *,
+    backend_id: str | None,
+    model_name: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    endpoint_url: str | None = None,
+) -> float | None:
+    """The catalogue, the model registry, then models.dev, as the delegation record asks."""
+    backend = (
+        resolve_byok_backend_by_id(backend_id)
+        if backend_id
+        else resolve_byok_backend_by_endpoint(endpoint_url)
+        if endpoint_url
+        else None
+    )
+    if backend is None:
+        return None
+    found = byok_model_price_with_source(
+        backend.backend_id,
+        backend.endpoint_url,
+        model_name,
+        models_dev_price=models_dev_price_with_read_time,
+    )
+    if found is None:
+        return None
+    price_in, price_out = found[0]
+    return float((prompt_tokens * price_in + completion_tokens * price_out) / _PER_1M)
+
+
+def _rest(total_usd: object, earlier: tuple[ModelRunCall, ...]) -> Decimal:
+    """What the last call cost: the total without the earlier calls, never below 0."""
+    spent = sum((call.stated_usd for call in earlier), Decimal(0))
+    rest = ((_amount(total_usd) or Decimal(0)) - spent).quantize(_PLACES)
+    return max(rest, Decimal(0))
+
+
+def _amount(value: object) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        return None
+    amount = Decimal(str(value))
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+__all__ = [
+    "HandlerRunSavingsCost",
+    "ModelRunCall",
+    "ModelRunSavingsCost",
+    "ModelRunSavingsCostRequest",
+]

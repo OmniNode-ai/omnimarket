@@ -150,7 +150,7 @@ def _one_call(
     model: str, provider: str, protocol: str = "openai_chat"
 ) -> ModelLlmDelegationCallResult:
     """One call of the step that runs on the user's own computer."""
-    return HandlerLlmDelegationCall().handle(
+    result = HandlerLlmDelegationCall().handle(
         ModelLlmDelegationCallRequest(
             request_id="omn-26688",
             correlation_id="omn-26688",
@@ -166,6 +166,8 @@ def _one_call(
             temperature=1.0,
         )
     )
+    assert isinstance(result, ModelLlmDelegationCallResult)
+    return result
 
 
 @pytest.mark.parametrize("content", [[{"type": "text", "text": "Half a"}], []])
@@ -178,7 +180,7 @@ def test_a_refusal_of_claude_on_this_computer_keeps_its_tokens_and_no_text(
     result = _one_call(CLAUDE, "anthropic", "anthropic_messages")
 
     assert not result.success
-    assert "refused" in result.error_message
+    assert "refused" in (result.error_message or "")
     assert (result.tokens_in, result.tokens_out) == (9, 7)
     assert not result.content
     assert result.raw_response is None
