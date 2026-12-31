@@ -1353,3 +1353,54 @@ def test_a_message_sent_after_a_failed_pass_that_stepped_back_is_carried() -> No
     relay.node.hear(f"@{SESSION} next", "evt-next", at=-7195)
     assert clock.run(60).to_concord == ("evt-next",)
     assert clock.run(90).to_concord == ()
+
+
+@pytest.mark.parametrize("back", [60, 7200])
+def test_a_message_sent_before_the_topic_read_that_stepped_back_is_carried(
+    back: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step comes first, then listing Concord takes 3 s, and the message is sent in that time."""
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    register = relay.concord.register
+
+    def step_back() -> None:
+        register()
+        clock.at = -back
+        monkeypatch.setattr(relay.concord, "register", register)
+
+    def list_slowly() -> None:
+        relay.concord.on_drain = lambda: None
+        clock.wait(2)
+        relay.node.hear(f"@{SESSION} next", "evt-next", at=clock.at)
+        clock.wait(1)
+
+    monkeypatch.setattr(relay.concord, "register", step_back)
+    relay.concord.on_drain = list_slowly
+    relay.node.on_read = lambda: clock.wait(1)
+    clock.run(10)
+    clock.run(60)
+    clock.run(90)
+    assert _posted_ids(relay) == ["evt-next"]
+
+
+def test_a_clock_that_steps_back_while_posting_after_a_slow_listing_repeats_nothing() -> (
+    None
+):
+    """The time Concord took before the step does not make an older message look new."""
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+
+    def list_slowly() -> None:
+        relay.concord.on_drain = lambda: None
+        clock.wait(20)
+
+    relay.concord.on_drain = list_slowly
+    clock.after_prompt(-1810)
+    clock.run(21)
+    clock.run(60)
+    assert _posted_ids(relay) == ["evt-1"]

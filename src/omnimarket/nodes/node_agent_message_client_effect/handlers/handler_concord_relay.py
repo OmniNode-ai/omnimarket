@@ -214,7 +214,7 @@ class HandlerConcordRelay:
             checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
-        now = clock()
+        now, started = clock(), timer()
         state = state.model_copy(
             update={
                 "sent_to_bus_at": _within_window(state.sent_to_bus_at, now),
@@ -234,6 +234,7 @@ class HandlerConcordRelay:
             runtime,
             checkpoint,
             now,
+            started,
             clock,
             timer,
         )
@@ -312,6 +313,7 @@ class HandlerConcordRelay:
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
         now: datetime,
+        started: float,
         clock: Callable[[], datetime],
         timer: Callable[[], float],
     ) -> ModelConcordRelayReport:
@@ -404,7 +406,10 @@ class HandlerConcordRelay:
             ]
         )
         if since > earliest:
-            # It stepped back while the messages were posted.
+            # It stepped back while the messages were posted, or before the topic was read. The time
+            # is counted from the clock reading in use.
+            if earliest == now:
+                began = started
             again = _read(config, runtime, earliest)
             read_at = earliest + timedelta(seconds=timer() - began)
             handled = _with_old_ids(handled, again.messages, read_at, since)
