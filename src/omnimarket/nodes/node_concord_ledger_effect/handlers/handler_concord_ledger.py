@@ -166,6 +166,7 @@ _STYLE_MARKS = re.compile(
     r"\*+|`+|~~|</?(?:b|strong|i|em|u|code|kbd)>|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])"
     r"|(?m:^[ \t]{0,8}[-+\u2022](?=[ \t]))"
 )
+_TO_SPACE = re.compile(r"\S+")
 #: What a label rule can take for a value when a label is styled: a closing or list mark.
 _ONLY_MARKS = re.compile(rf"(?:[\s+\u2022-]|{_STYLE_MARKS.pattern})+")
 #: A dash after a password label that is styled or opens a list item, with one word left on the line.
@@ -189,6 +190,17 @@ _HASH_NAMED = re.compile(
     re.IGNORECASE,
 )
 _HASH_NAME_CHARS = 16
+#: A commit or a digest by its length; it is a key only when a word just before it says so.
+_HASH_LENGTHS = (40, 64)
+_SECRET_BEFORE = re.compile(
+    r"\b(?:password|passwd|passcode|pwd|pw|secret|token|key|apikey|api_key|bearer|credential|auth)\b",
+    re.IGNORECASE,
+)
+_SECRET_LOOKBACK_CHARS = 24
+#: A file with its line numbers (``authorization.py:52``) is no named field.
+_FILE_NAME = re.compile(
+    r"\.(?:py|md|yaml|yml|json|jsonl|txt|toml|sh|sql|log|ts|tsx)\Z", re.IGNORECASE
+)
 _RUN_CHARS = 24
 _FRAGMENT_CHARS = 2.7
 
@@ -294,8 +306,12 @@ def _random_spans(text: str) -> list[tuple[int, int]]:
             if word.isdigit() or word.isalpha():
                 continue
             start, end = run.start() + found.start(), run.start() + found.end()
-            before = text[max(0, start - _HASH_NAME_CHARS) : start]
-            if _HEX_WORD.fullmatch(word) and _HASH_NAMED.search(before):
+            before = text[max(0, start - _SECRET_LOOKBACK_CHARS) : start]
+            if _HEX_WORD.fullmatch(word) and (
+                not _SECRET_BEFORE.search(before.rsplit("\n", 1)[-1])
+                if len(word) in _HASH_LENGTHS
+                else _HASH_NAMED.search(before[-_HASH_NAME_CHARS:])
+            ):
                 continue
             spans.append((start, end))
     return spans
@@ -347,6 +363,8 @@ def _label_spans(text: str) -> list[tuple[int, int]]:
         for pattern in (_NAMED, _FLAG):
             for match in pattern.finditer(view):
                 name = match.group("name")
+                if _FILE_NAME.search(name) and match[0].rstrip().endswith(":"):
+                    continue
                 short = _is_short_password_name(name)
                 if not (short or is_credential_field_name(name)):
                     continue
@@ -354,7 +372,33 @@ def _label_spans(text: str) -> list[tuple[int, int]]:
                 if value is not None and not _is_no_login(match, value.group()):
                     spans.append(_quoted_span(view, *value.span()))
         spans.extend(_said_spans(view))
-    return [s for s in spans if not _ONLY_MARKS.fullmatch(text, *s)]
+    return [
+        _whole_value(text, start, end)
+        for start, end in spans
+        if _in_quotes(text, start, end) or not _ONLY_MARKS.fullmatch(text, start, end)
+    ]
+
+
+def _in_quotes(text: str, start: int, end: int) -> bool:
+    """Whether the message itself quotes the span: then even marks alone are a value."""
+    return (
+        start > 0
+        and text[start - 1] in "\"'"
+        and text[end : end + 1] == text[start - 1]
+    )
+
+
+def _whole_value(text: str, start: int, end: int) -> tuple[int, int]:
+    """The span widened to what a style mark cut off: the code span, or the word around the mark."""
+    if text[start - 1 : start] == "`":
+        close = text.find("`", end)
+        if close >= 0 and "\n" not in text[end:close]:
+            return start, close
+    mark = _STYLE_MARKS.match(text, end)
+    if mark and text[mark.end() : mark.end() + 1].isalnum():
+        rest = _TO_SPACE.match(text, end)
+        return start, end + len(rest.group().rstrip("*_`~.,;:!?)\"'")) if rest else end
+    return start, end
 
 
 def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
