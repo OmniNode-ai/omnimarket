@@ -186,6 +186,9 @@ class WorkLedgerAppendHost:
             self._topics.writer_command_topic(principal)
         self._mirror = HandlerWorkLedgerBusMirror()
         self._delegation_topics = load_work_ledger_delegation_topics()
+        self._delegation_command_topic: str = node_contract(
+            "node_delegate_skill_orchestrator"
+        )["runtime_dispatch"]["command_topic"]
         self._delegation_mirror = HandlerWorkLedgerDelegationMirror()
         self._landing_topics = load_work_ledger_landing_topics()
         self._landing_mirror = HandlerWorkLedgerLandingMirror()
@@ -510,7 +513,9 @@ class WorkLedgerAppendHost:
             ):
                 raise ValueError("delegation terminal has no event timestamp")
             request = self._delegation_mirror.handle_payload(
-                payload, completed_topic=topic == self._delegation_topics[0]
+                payload,
+                completed_topic=topic == self._delegation_topics[0],
+                command_topic=self._delegation_command_topic,
             )
         except (ValueError, ValidationError) as exc:
             await self._publish_failure(

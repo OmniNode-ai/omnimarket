@@ -14,7 +14,9 @@ from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
 )
 from omnibase_core.enums.enum_delegation_traffic_class import EnumDelegationTrafficClass
 
-from omnimarket.models.boundary_failure_terminal import is_boundary_failure_terminal
+from omnimarket.models.boundary_failure_terminal import (
+    PUBLISHER_MALFORMED_FAILURE_CLASS,
+)
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.delegation_failed_check_names import (
     failed_check_names,
@@ -54,20 +56,35 @@ class HandlerWorkLedgerDelegationMirror:
         return "COMPUTE"
 
     def handle_payload(
-        self, payload: Mapping[str, object], *, completed_topic: bool
+        self,
+        payload: Mapping[str, object],
+        *,
+        completed_topic: bool,
+        command_topic: str,
     ) -> ModelWorkLedgerAppendRequest:
         """Recognize a command refusal before validating ordinary run fields."""
         status = payload.get("status")
         if (status == "completed") != completed_topic:
             raise ValueError("delegation terminal status disagrees with topic")
-        if (
-            status == "failed"
-            and not payload.get("task_type")
-            and is_boundary_failure_terminal(payload)
-        ):
+        if status == "failed" and not payload.get("task_type"):
+            failure_class = payload.get("failure_class")
+            code = payload.get("failure_code")
+            if (
+                failure_class != PUBLISHER_MALFORMED_FAILURE_CLASS
+                or payload.get("origin_topic") != command_topic
+            ):
+                # The host reports consume failures separately. They can share
+                # a correlation with the run whose terminal still needs its row.
+                detail = " ".join(
+                    quote(value, safe="-_.")
+                    for value in (failure_class, code)
+                    if isinstance(value, str) and value.strip()
+                )
+                raise ValueError(
+                    f"delegation boundary failure: {detail or 'missing task_type'}"
+                )
             # Only the ledger needs a row. Keep the original terminal taskless
             # for the customer projection and copy no run or tenant attributes.
-            code = payload.get("failure_code")
             refusal = ModelDelegateSkillTerminalProjection.from_payload(
                 {
                     "status": "failed",
