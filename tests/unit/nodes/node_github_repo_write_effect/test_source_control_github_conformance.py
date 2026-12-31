@@ -239,6 +239,7 @@ async def test_get_diff_counts_every_file() -> None:
 
 async def test_create_pr_goes_through_the_write_effect() -> None:
     created = _pr(4000)
+    merge_base = "c" * 40
     adapter, fake = await _adapter(
         [
             (open_pulls_for_head_request(_REPO, "branch-4000"), _ok([])),
@@ -257,6 +258,17 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
                         ).decode(),
                     }
                 ),
+            ),
+            (
+                compare_request(_REPO, "dev", _HEAD),
+                _ok({"merge_base_commit": {"sha": merge_base}}),
+            ),
+            (
+                ModelGithubHttpRequest(
+                    method="GET",
+                    path=f"/repos/{_REPO}/contents/contracts/OMN-20864.yaml?ref={merge_base}",
+                ),
+                ModelGithubHttpResponse(status=404, headers={}, body={}),
             ),
             (git_ref_request(_REPO, "branch-4000"), _ok({"object": {"sha": _HEAD}})),
             (
@@ -277,7 +289,7 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
         _REPO, "fix(OMN-20864): t", "b", "branch-4000", base="dev"
     )
     assert pr.number == 4000
-    assert [r.method for r in fake.sent] == ["GET", "GET", "GET", "GET", "POST", "GET"]
+    assert [r.method for r in fake.sent] == ["GET"] * 6 + ["POST", "GET"]
 
 
 # --- not served ------------------------------------------------------------------

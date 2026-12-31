@@ -42,6 +42,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in_cli
 from omnimarket.nodes.node_onex_sign_in_effect import launcher
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_environment_label import (
+    HandlerEnvironmentLabel,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
     EMAIL,
     LINK,
@@ -312,10 +315,12 @@ def test_p9_the_environment_label_is_for_a_person_only(
     monkeypatch.delenv("ONEX_ENV", raising=False)
     err = _Tty(tty)
     monkeypatch.setattr("sys.stderr", err)
-    rest = launcher._take_environment(["--dev", "models", "list", "--json"])
+    rest = launcher._take_environment(
+        ["--dev", "models", "list", "--json"], HandlerEnvironmentLabel()
+    )
     assert rest == ["models", "list", "--json"]
     assert ("[DEV] onex is using dev." in err.getvalue()) is shown
     err2 = _Tty(True)
     monkeypatch.setattr("sys.stderr", err2)
-    launcher._take_environment(["--prod", "cloud", "status"])
+    launcher._take_environment(["--prod", "cloud", "status"], HandlerEnvironmentLabel())
     assert err2.getvalue() == ""  # never on prod, even at a terminal

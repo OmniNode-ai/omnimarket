@@ -12,12 +12,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
 import pytest
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.lane_settlement import ModelLaneSettlement, ModelOpenClaim
@@ -40,6 +42,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
 )
+from tests.helpers.operating_limits import FILL_POD_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -51,15 +54,20 @@ def _line(lane: str, ticket: int) -> str:
     return f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t-\tfix {lane}{FIT.format(n=ticket)}\tsonnet\n"
 
 
-def _limits(document: dict[str, object] | None) -> InMemoryOverlayStore:
+def _limits(document: Mapping[str, JsonType] | None) -> InMemoryOverlayStore:
     store = InMemoryOverlayStore()
-    if document is not None:
+    for overlay, record in (
+        ("lane_queue_limits", document),
+        ("fill_pod_limits", FILL_POD_LIMITS),
+    ):
+        if record is None:
+            continue
         asyncio.run(
             store.write_version(
                 {
-                    "overlay_id": "lane_queue_limits",
+                    "overlay_id": overlay,
                     "loaded_at": T0.isoformat(),
-                    "document": document,
+                    "document": dict(record),
                 }
             )
         )
@@ -195,7 +203,7 @@ def test_the_parallel_limit_is_the_settings_stores(
     ],
 )
 def test_an_unread_limit_is_a_named_refusal_and_leases_nothing(
-    tmp_path: Path, document: dict[str, object] | None, named: str
+    tmp_path: Path, document: Mapping[str, JsonType] | None, named: str
 ) -> None:
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_limits(document)) == 69

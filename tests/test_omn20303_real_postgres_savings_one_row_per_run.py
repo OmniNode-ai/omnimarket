@@ -31,6 +31,7 @@ import asyncpg
 import pytest
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.handlers import model_catalog
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
@@ -55,6 +56,11 @@ from tests.unit.nodes.node_projection_delegation.test_canonical_savings_counterf
     FAILED,
     _canonical,
     _shutdown,
+)
+from tests.unit.routing.test_omn26688_unknown_cost_saves_nothing import (
+    RUNS,
+    _first_event,
+    _second_event,
 )
 
 _MIGRATIONS_DIR = (
@@ -283,7 +289,9 @@ async def test_real_postgres_canonical_counterfactual_survives_shutdown(
         )
         delegation = DelegationProjectionRunner(publish_fn=_noop_publish)
         delegation._db = savings.db
-        completion = _canonical()
+        # A tier that the routing settings name: a run of an unknown tier has an
+        # unknown cost, and books no saving (OMN-26688 AC17).
+        completion = {**_canonical(), "cost_tier_name": "local"}
         shutdown = _shutdown()
         for payload in (completion, shutdown):
             payload["tenant_id"] = str(HOUSE_TENANT_UUID)
@@ -392,3 +400,86 @@ async def test_real_postgres_harness_saving_keeps_counterfactual(
     assert (
         rows[0]["savings_usd"] == rows[0]["cloud_cost_usd"] - rows[0]["local_cost_usd"]
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("second_first", [False, True], ids=["in order", "reversed"])
+@pytest.mark.parametrize(
+    ("name", "known"),
+    [
+        ("1 no price, Reflection AI", False),
+        ("1 no price, OpenRouter", False),
+        ("4 a really free model", True),
+        ("19 a paid answer without a status, then a free one", True),
+        ("20 an unpriced answer without a status, then a free one", False),
+        ("22 a key in a free tier, no record names a backend", False),
+        ("22 a priced key in a free tier, no record names a backend", True),
+        ("26 a zero with a price, then the house's own tier", True),
+    ],
+)
+async def test_real_postgres_a_run_of_unknown_cost_books_no_saving(
+    integration_postgres_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    known: bool,
+    second_first: bool,
+) -> None:
+    """OMN-26688 AC17: the real tables take an empty cost, and hold no saving for it.
+
+    A really free model is the guard: its cost is 0, and its saving is booked.
+    """
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: tmp_path)
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", model_catalog.shipped_pricing_index
+    )
+    canonical = _first_event(RUNS[name])
+    events = [
+        (CANONICAL_TOPIC, canonical),
+        (DELEGATE_SKILL_TOPIC, _second_event(canonical)),
+    ]
+    for _topic, payload in events:
+        payload["tenant_id"] = str(HOUSE_TENANT_UUID)
+    if second_first:
+        events.reverse()
+    correlation = str(canonical["correlation_id"])
+    async with _provisioned_runner(integration_postgres_dsn) as (savings, conn):
+        await conn.execute(
+            "CREATE TABLE tenant_registry_mirror "
+            "(tenant_slug text PRIMARY KEY, tenant_uuid uuid UNIQUE NOT NULL)"
+        )
+        await conn.execute(
+            "INSERT INTO tenant_registry_mirror VALUES ($1, $2)",
+            "unknown-cost-test",
+            HOUSE_TENANT_UUID,
+        )
+        delegation = DelegationProjectionRunner(publish_fn=_noop_publish)
+        delegation._db = savings.db
+        for offset, (topic, payload) in enumerate(events):
+            meta = MessageMeta(
+                topic=topic, partition=0, offset=offset, fallback_id=correlation
+            )
+            assert await delegation.project_event(topic, dict(payload), meta)
+            assert await savings.project_event(topic, dict(payload), meta)
+        (row,) = await conn.fetch(
+            "SELECT cost_usd, cost_savings_usd, cost_measurement_source "
+            "FROM delegation_events WHERE correlation_id=$1",
+            correlation,
+        )
+        booked = await conn.fetch(
+            "SELECT savings_usd, local_cost_usd FROM savings_estimates "
+            "WHERE session_id=$1",
+            correlation,
+        )
+    if known:
+        assert float(row["cost_usd"]) == pytest.approx(RUNS[name].cost)
+        assert row["cost_savings_usd"] > 0
+        assert [float(one["local_cost_usd"]) for one in booked] == [
+            pytest.approx(RUNS[name].cost, abs=1e-6)
+        ]
+        assert [one["savings_usd"] > 0 for one in booked] == [True]
+    else:
+        assert row["cost_usd"] is None
+        assert row["cost_measurement_source"] == "no_cost_model"
+        assert row["cost_savings_usd"] == 0
+        assert booked == []
