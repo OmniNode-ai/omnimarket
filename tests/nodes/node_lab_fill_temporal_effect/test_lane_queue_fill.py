@@ -556,14 +556,12 @@ def test_queue_room_from_store_requires_each_key_before_leasing(
             secret_names=(),
         ).model_dump_json(),
     )
-    assert (
-        _run(
-            ["queue-plan", "--registry-root", str(tmp_path)],
-            lab.store,
-            {fill.ENV_STEP_KEY: "run-1/plan"},
-        )
-        == fill.EXIT_INPUT_UNAVAILABLE
+    plan_result = _run(
+        ["queue-plan", "--registry-root", str(tmp_path)],
+        lab.store,
+        {fill.ENV_STEP_KEY: "run-1/plan"},
     )
+    assert plan_result == fill.EXIT_INPUT_UNAVAILABLE
     assert (
         f"LIMITS_UNREAD: record=lane_queue_room_limits keys={key}:"
         in capsys.readouterr().err
@@ -618,10 +616,10 @@ def test_queue_room_from_store_launch_refuses_an_unanswered_read(
     store.records["lane_queue_room_limits"] = TimeoutError()
     monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
     monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
-    assert (
-        _run(["queue-place", "--registry-root", str(tmp_path)], lab.store, {})
-        == fill.EXIT_INPUT_UNAVAILABLE
+    place_result = _run(
+        ["queue-place", "--registry-root", str(tmp_path)], lab.store, {}
     )
+    assert place_result == fill.EXIT_INPUT_UNAVAILABLE
     error = capsys.readouterr().err
     assert "LIMITS_UNREAD: record=lane_queue_room_limits" in error
     assert "NodeOverlayStoreUnansweredError" in error
@@ -658,9 +656,8 @@ def test_queue_room_from_store_counts_failed_sends(
     attempts: int, expected: str
 ) -> None:
     lab = _Lab(max_attempts=attempts)
-    assert lab.launch(lab.plan("run-1", room=1), lambda _: (70, "NOT-PLACED")) == {
-        "q-a": expected
-    }
+    launch_result = lab.launch(lab.plan("run-1", room=1), lambda _: (70, "NOT-PLACED"))
+    assert launch_result == {"q-a": expected}
 
 
 @pytest.mark.parametrize(("settle", "retaken"), [(700, True), (800, False)])
@@ -668,9 +665,11 @@ def test_queue_room_from_store_counts_an_unsettled_start(
     settle: int, retaken: bool
 ) -> None:
     lab = _Lab(settle_seconds=settle)
-    assert lab.launch(lab.plan("run-1", room=1), lambda _: None) == {"q-a": "unsettled"}
+    launch_result = lab.launch(lab.plan("run-1", room=1), lambda _: None)
+    assert launch_result == {"q-a": "unsettled"}
     lab.now += timedelta(seconds=750)
-    assert ("q-a" in lab.plan("run-2").take) is retaken
+    plan_result = lab.plan("run-2")
+    assert ("q-a" in plan_result.take) is retaken
 
 
 @pytest.mark.parametrize(
@@ -712,9 +711,11 @@ def test_queue_room_from_store_delays_at_the_host_refusal_count(
     assert ("q-a" in plan.take) is (threshold > 1)
     if threshold == 1:
         lab.now += timedelta(seconds=delay - 1)
-        assert "q-a" not in lab.plan("run-3").take
+        plan_result = lab.plan("run-3")
+        assert "q-a" not in plan_result.take
         lab.now += timedelta(seconds=2)
-        assert "q-a" in lab.plan("run-4").take
+        plan_result = lab.plan("run-4")
+        assert "q-a" in plan_result.take
 
 
 @pytest.mark.parametrize("factor", [1, 2, 3])
@@ -749,7 +750,8 @@ def test_queue_room_from_store_tick_reads_back_the_record_and_leases_per_place(
             runner_mib=260, reserve_mib=768, cgroup_dir=str(cgroup)
         ),
     )
-    assert lab.run(_limits({"max_parallel": 2}, room=room)) == 0
+    run_result = lab.run(_limits({"max_parallel": 2}, room=room))
+    assert run_result == 0
     until = TICK_TIME + timedelta(seconds=17)
     assert reads == [(until - timedelta(seconds=8000), until)]
     result = lab.kept()
@@ -778,7 +780,8 @@ def test_queue_room_from_store_tick_refuses_before_leasing(
     tmp_path: Path, record: dict[str, object] | None
 ) -> None:
     lab = _Pass(tmp_path, _line("q-1", 1))
-    assert lab.run(_limits({"max_parallel": 1}, room=record)) == 69
+    run_result = lab.run(_limits({"max_parallel": 1}, room=record))
+    assert run_result == 69
     detail = lab.kept()["refusal"]["detail"]
     assert "LIMITS_UNREAD: record=lane_queue_room_limits" in detail
     assert "lease_factor" in detail
