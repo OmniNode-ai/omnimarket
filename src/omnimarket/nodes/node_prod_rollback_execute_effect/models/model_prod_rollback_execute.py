@@ -13,13 +13,11 @@ though they are right there on the decision (AC4).
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate import (
-    ModelProdRollbackGateDecision,
-)
 
 __all__: list[str] = [
     "EnumProdRollbackExecuteOutcome",
@@ -51,12 +49,36 @@ class EnumProdRollbackExecuteOutcome(StrEnum):
 
 
 class ModelProdRollbackExecuteRequest(BaseModel):
-    """One decided rollback, handed to the executor for action."""
+    """One decided rollback, reduced to the verdict and the target.
+
+    This shape is the whole of AC4, enforced structurally rather than by discipline.
+    The gate (OMN-28791) weighs the rollback grant, the probed prod health, dual
+    control and what prod is serving, and returns a verdict. The executor is handed
+    that verdict and the target and NOTHING ELSE: there is no grant field, no health
+    field and no serving-digest field here, so re-deciding is not something this node
+    can do wrong, because it is not something this node can do at all. A decision
+    already made is not reopened because a fact behind it has since moved.
+
+    The dispatch reduces the gate's decision to this at the boundary. The audit
+    fields below are carried as opaque scalars for the record, never read as inputs.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    decision: ModelProdRollbackGateDecision = Field(
-        description="The gate's decision, carried whole and never re-evaluated."
+    allowed: bool = Field(
+        description="The gate's verdict. False refuses here with no cluster write."
+    )
+    rollback_target_digest: str | None = Field(
+        default=None,
+        description="The digest the gate authorized. Absent refuses, even when allowed.",
+    )
+    gate_outcome: str = Field(
+        min_length=1,
+        description="The gate's own typed outcome, recorded verbatim and never parsed.",
+    )
+    correlation_id: UUID = Field(description="Ties the action back to the decision.")
+    evaluated_at: datetime = Field(
+        description="When the gate decided. Recorded, never compared against a clock."
     )
     initiated_by: str = Field(
         min_length=1,

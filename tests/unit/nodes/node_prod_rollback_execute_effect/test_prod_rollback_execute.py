@@ -9,13 +9,12 @@ inferred from a return value.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from omnibase_core.enums.enum_runtime_lane import EnumRuntimeLane
+from pydantic import ValidationError
 
-from omnimarket.events.runtime_deployment import ModelProdPromotionGrant
 from omnimarket.nodes.node_prod_rollback_execute_effect.handlers.handler_prod_rollback_execute import (
     HandlerProdRollbackExecute,
     execute_prod_rollback,
@@ -27,7 +26,6 @@ from omnimarket.nodes.node_prod_rollback_execute_effect.models.model_prod_rollba
 )
 from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate import (
     EnumProdRollbackOutcome,
-    ModelProdRollbackGateDecision,
 )
 
 pytestmark = pytest.mark.unit
@@ -60,34 +58,28 @@ class _SpyProd:
         return self._serving
 
 
-def _decision(
+def _request(
     *,
     allowed: bool = True,
-    outcome: EnumProdRollbackOutcome = EnumProdRollbackOutcome.ALLOWED,
+    outcome: str = "allowed",
     target: str | None = TARGET,
-) -> ModelProdRollbackGateDecision:
-    return ModelProdRollbackGateDecision(
-        allowed=allowed,
-        outcome=outcome,
-        reason="fixture",
-        rollback_target_digest=target,
-        serving_image_digest=SERVING,
-        evaluated_at=datetime(2026, 12, 31, 12, 0, tzinfo=UTC),
-        correlation_id=uuid4(),
-    )
-
-
-def _request(
-    decision: ModelProdRollbackGateDecision,
 ) -> ModelProdRollbackExecuteRequest:
-    return ModelProdRollbackExecuteRequest(decision=decision, initiated_by="jake")
+    """One reduced decision: the verdict, the target, and the audit scalars."""
+    return ModelProdRollbackExecuteRequest(
+        allowed=allowed,
+        rollback_target_digest=target,
+        gate_outcome=outcome,
+        correlation_id=uuid4(),
+        evaluated_at=datetime(2026, 12, 31, 12, 0, tzinfo=UTC),
+        initiated_by="jake",
+    )
 
 
 def test_an_allowed_decision_pins_prod_and_reads_the_target_back() -> None:
     """AC1: the happy path pins the target and verifies prod serves exactly it."""
     prod = _SpyProd(serving=TARGET)
 
-    result = execute_prod_rollback(_request(_decision()), prod)
+    result = execute_prod_rollback(_request(), prod)
 
     assert result.rolled_back is True
     assert result.outcome is EnumProdRollbackExecuteOutcome.ROLLED_BACK
@@ -108,7 +100,7 @@ def test_a_refused_decision_performs_no_cluster_write(
     prod = _SpyProd()
 
     result = execute_prod_rollback(
-        _request(_decision(allowed=False, outcome=outcome, target=None)), prod
+        _request(allowed=False, outcome=outcome.value, target=None), prod
     )
 
     assert result.rolled_back is False
@@ -127,11 +119,9 @@ def test_a_refused_decision_that_still_carries_a_target_is_not_acted_on() -> Non
 
     result = execute_prod_rollback(
         _request(
-            _decision(
-                allowed=False,
-                outcome=EnumProdRollbackOutcome.EXPIRED_ROLLBACK_GRANT,
-                target=TARGET,
-            )
+            allowed=False,
+            outcome=EnumProdRollbackOutcome.EXPIRED_ROLLBACK_GRANT.value,
+            target=TARGET,
         ),
         prod,
     )
@@ -144,7 +134,7 @@ def test_an_allowed_decision_with_no_target_performs_no_cluster_write() -> None:
     """AC3: a contradictory decision (allowed, no target) is refused, not interpreted."""
     prod = _SpyProd()
 
-    result = execute_prod_rollback(_request(_decision(target=None)), prod)
+    result = execute_prod_rollback(_request(target=None), prod)
 
     assert result.rolled_back is False
     assert result.pin_attempted is False
@@ -154,26 +144,46 @@ def test_an_allowed_decision_with_no_target_performs_no_cluster_write() -> None:
     assert prod.readbacks == 0
 
 
-def test_an_expired_grant_on_an_allowed_decision_still_rolls_back() -> None:
-    """AC4: the executor does not re-evaluate the gate's inputs.
+def test_the_request_cannot_carry_the_facts_the_gate_weighed() -> None:
+    """AC4: the executor does not re-evaluate the gate's inputs, by construction.
 
-    This decision embeds a grant that expired an hour ago. The gate allowed it, so the
-    executor acts: re-deriving the verdict here is how the two halves drift apart, and
-    a decision already made is not reopened because a fact behind it has since moved.
+    The gate weighs the rollback grant, the probed prod health, dual control and what
+    prod is serving. None of those is a field here, so the executor cannot consult one
+    even by mistake: a decision already made is not reopened because a fact behind it
+    has since moved. This is the structural form of the rule, and it holds for every
+    future field too, because extra="forbid" refuses anything not declared.
     """
-    expired = ModelProdPromotionGrant(
-        grant_id="grant-expired",
-        approved_lane=EnumRuntimeLane.PROD,
-        approved_image_digest=TARGET,
-        approved_promotion_batch_id="batch-1",
-        approved_by="jonah",
-        created_at=datetime(2026, 12, 31, 10, 0, tzinfo=UTC),
-        expires_at=datetime(2026, 12, 31, 12, 0, tzinfo=UTC) - timedelta(hours=1),
-    )
-    assert expired.expires_at < datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+    fields = set(ModelProdRollbackExecuteRequest.model_fields)
+
+    assert fields == {
+        "allowed",
+        "rollback_target_digest",
+        "gate_outcome",
+        "correlation_id",
+        "evaluated_at",
+        "initiated_by",
+    }
+    for forbidden in ("grant", "health", "serving", "approver", "pinned", "dual"):
+        assert not [f for f in fields if forbidden in f], forbidden
+
+    rejected: dict[str, object] = {
+        "allowed": True,
+        "rollback_target_digest": TARGET,
+        "gate_outcome": "allowed",
+        "correlation_id": uuid4(),
+        "evaluated_at": datetime(2026, 12, 31, 12, 0, tzinfo=UTC),
+        "initiated_by": "jake",
+        "rollback_grant": {"grant_id": "g"},
+    }
+    with pytest.raises(ValidationError):
+        ModelProdRollbackExecuteRequest.model_validate(rejected)
+
+
+def test_an_allowed_verdict_is_acted_on_without_any_further_check() -> None:
+    """AC4: given allowed and a target, the executor pins. Nothing else gates it."""
     prod = _SpyProd(serving=TARGET)
 
-    result = execute_prod_rollback(_request(_decision()), prod)
+    result = execute_prod_rollback(_request(), prod)
 
     assert result.rolled_back is True
     assert prod.pins == [(TARGET, "jake")]
@@ -183,7 +193,7 @@ def test_a_readback_of_a_different_digest_fails_loudly_naming_both() -> None:
     """AC5: a third digest is a failure that names the target and what is served."""
     prod = _SpyProd(serving=THIRD)
 
-    result = execute_prod_rollback(_request(_decision()), prod)
+    result = execute_prod_rollback(_request(), prod)
 
     assert result.rolled_back is False
     assert result.outcome is EnumProdRollbackExecuteOutcome.READBACK_DIGEST_MISMATCH
@@ -196,7 +206,7 @@ def test_an_unreadable_readback_is_a_failure_not_a_pass() -> None:
     """AC5: unknown fails closed; a rollback nobody could verify is not a rollback."""
     prod = _SpyProd(serving=None)
 
-    result = execute_prod_rollback(_request(_decision()), prod)
+    result = execute_prod_rollback(_request(), prod)
 
     assert result.rolled_back is False
     assert result.outcome is EnumProdRollbackExecuteOutcome.READBACK_UNAVAILABLE
@@ -207,7 +217,7 @@ def test_a_cluster_that_refuses_the_pin_is_reported_and_not_read_back() -> None:
     """A rejected write is its own outcome, distinct from a bad readback."""
     prod = _SpyProd(accept_pin=False)
 
-    result = execute_prod_rollback(_request(_decision()), prod)
+    result = execute_prod_rollback(_request(), prod)
 
     assert result.outcome is EnumProdRollbackExecuteOutcome.PIN_REFUSED
     assert result.pin_attempted is True
@@ -217,23 +227,23 @@ def test_a_cluster_that_refuses_the_pin_is_reported_and_not_read_back() -> None:
 def test_no_refusal_reports_a_rollback() -> None:
     """Across every terminal state, rolled_back is true only for ROLLED_BACK."""
     cases = [
-        (_SpyProd(serving=TARGET), _decision()),
+        (_SpyProd(serving=TARGET), _request()),
         (
             _SpyProd(),
-            _decision(
+            _request(
                 allowed=False,
-                outcome=EnumProdRollbackOutcome.MISSING_ROLLBACK_GRANT,
+                outcome=EnumProdRollbackOutcome.MISSING_ROLLBACK_GRANT.value,
                 target=None,
             ),
         ),
-        (_SpyProd(), _decision(target=None)),
-        (_SpyProd(accept_pin=False), _decision()),
-        (_SpyProd(serving=THIRD), _decision()),
-        (_SpyProd(serving=None), _decision()),
+        (_SpyProd(), _request(target=None)),
+        (_SpyProd(accept_pin=False), _request()),
+        (_SpyProd(serving=THIRD), _request()),
+        (_SpyProd(serving=None), _request()),
     ]
     seen: set[EnumProdRollbackExecuteOutcome] = set()
-    for prod, decision in cases:
-        result = execute_prod_rollback(_request(decision), prod)
+    for prod, request in cases:
+        result = execute_prod_rollback(request, prod)
         seen.add(result.outcome)
         assert result.rolled_back is (
             result.outcome is EnumProdRollbackExecuteOutcome.ROLLED_BACK
@@ -244,9 +254,9 @@ def test_no_refusal_reports_a_rollback() -> None:
 
 async def test_the_defb_handler_returns_the_result_directly() -> None:
     """The handler is def-B: handle returns the typed result, not a wrapper."""
-    handler = HandlerProdRollbackExecute(_SpyProd(serving=TARGET))
+    handler = HandlerProdRollbackExecute(prod=_SpyProd(serving=TARGET))
 
-    result = await handler.handle(_request(_decision()))
+    result = await handler.handle(_request())
 
     assert isinstance(result, ModelProdRollbackExecuteResult)
     assert result.rolled_back is True

@@ -31,8 +31,6 @@ from omnimarket.nodes.node_prod_rollback_execute_effect.protocols import (
 
 HANDLER_ID = "prod-rollback-execute-effect"
 
-_TIMEOUT_SECONDS = 120
-
 
 def split_digest(image: str) -> str | None:
     """The ``sha256:...`` part of a pinned image reference, or None when it is not pinned."""
@@ -52,12 +50,15 @@ class KubectlProdRuntimePin:
         deployment: str,
         container: str,
         image_repository: str,
+        *,
+        timeout_seconds: int,
     ) -> None:
         self._kubeconfig = kubeconfig
         self._namespace = namespace
         self._deployment = deployment
         self._container = container
         self._image_repository = image_repository
+        self._timeout = timeout_seconds
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         try:
@@ -72,7 +73,7 @@ class KubectlProdRuntimePin:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=_TIMEOUT_SECONDS,
+                timeout=self._timeout,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -160,20 +161,19 @@ def execute_prod_rollback(
     prod: ProtocolProdRuntimePin,
 ) -> ModelProdRollbackExecuteResult:
     """Pin prod to the decision's target and read back that it serves exactly that."""
-    decision = request.decision
 
     # AC2: a refused decision performs no cluster write, whatever its outcome, and
     # the executor does not inspect that outcome to find out why.
-    if not decision.allowed:
+    if not request.allowed:
         return _refuse(
             EnumProdRollbackExecuteOutcome.REFUSED_DECISION_NOT_ALLOWED,
-            f"the gate refused this rollback ({decision.outcome}); nothing was written to production",
+            f"the gate refused this rollback ({request.gate_outcome}); nothing was written to production",
             None,
         )
 
     # AC3: no target means no write, even on a decision that says allowed. Such a
     # decision contradicts OMN-28791 AC3 and is refused rather than interpreted.
-    target = decision.rollback_target_digest
+    target = request.rollback_target_digest
     if target is None:
         return _refuse(
             EnumProdRollbackExecuteOutcome.REFUSED_NO_ROLLBACK_TARGET,
@@ -228,7 +228,7 @@ def execute_prod_rollback(
 class HandlerProdRollbackExecute:
     """def-B effect: carry out one decided production rollback."""
 
-    def __init__(self, prod: ProtocolProdRuntimePin) -> None:
+    def __init__(self, *, prod: ProtocolProdRuntimePin) -> None:
         self._prod = prod
 
     async def handle(
