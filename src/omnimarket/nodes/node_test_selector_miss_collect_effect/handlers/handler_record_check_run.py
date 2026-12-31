@@ -25,6 +25,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
 )
 from omnimarket.models.model_repo_write_io import (
+    EnumRepoWriteMode,
     EnumRepoWriteOperation,
     ModelCheckRunOutput,
     ModelRepoWriteRequest,
@@ -107,6 +108,8 @@ class HandlerRecordCheckRun:
             raise GatewayWriteError(
                 f"check_run_create answered {body.get('outcome') or body.get('status')}"
             )
+        if body.get("mode") != EnumRepoWriteMode.ENFORCE:
+            raise GatewayWriteError("check_run_create did not confirm enforce mode")
         return ModelCheckRunHeld(outcome="created")
 
     async def _send(

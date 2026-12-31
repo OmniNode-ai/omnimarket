@@ -8,8 +8,10 @@ Each pass builds new handlers over the same state directory, as each tick is a n
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -20,6 +22,7 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.delegated_test_loop.lab_run_bus import envelope_bytes_for
+from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.models.model_gateway_node_skew import GatewayReadError
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
@@ -30,6 +33,13 @@ from omnimarket.models.model_github_gateway_io import (
 from omnimarket.models.model_repo_write_io import (
     EnumRepoWriteOperation,
     ModelRepoWriteRequest,
+)
+from omnimarket.nodes.node_test_selector_miss_collect_effect import (
+    runtime_collect_serve as runtime,
+)
+from omnimarket.nodes.node_test_selector_miss_collect_effect.adapters import (
+    adapter_bus_serve,
+    gateway_adapter,
 )
 from omnimarket.nodes.node_test_selector_miss_collect_effect.adapters.file_alarm_store import (
     FileAlarmStore,
@@ -43,6 +53,7 @@ from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers import (
     HandlerFileRecordStore,
     HandlerPublishAttributionRecord,
     HandlerRecordCheckRun,
+    handler_record_store,
 )
 from omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record import (
     ModelPublishedAttributionRecord,
@@ -71,6 +82,7 @@ from tests.nodes.node_test_selector_miss_collect_effect.test_attribution_record 
     SLOT,
     _night,
 )
+from tests.unit.handlers.scm.test_onex_scm_command import WRITE, FakeBus
 
 pytestmark = pytest.mark.unit
 
@@ -132,7 +144,10 @@ class _GitHub:
             self.refuse_writes -= 1
             return SimpleNamespace(failed=True, payload={"outcome": "failed"})
         self.check_runs.append(request)
-        return SimpleNamespace(failed=False, payload={"outcome": "completed"})
+        return SimpleNamespace(
+            failed=False,
+            payload={"result": {"outcome": "completed", "mode": "enforce"}},
+        )
 
 
 class _Bus:
@@ -214,8 +229,8 @@ class _Lab:
         self.tick()
         return self.bus.answers[terminal_topic]
 
-    def publish(self, collected: dict[str, Any]) -> Any:
-        """The command as the nightly sender builds it, then one pass."""
+    def send_publish(self, collected: dict[str, Any]) -> None:
+        """Queue the command as the nightly sender builds it."""
         self.bus.send(
             load_routes()[1].command_topic,
             {
@@ -227,6 +242,9 @@ class _Lab:
                 "stage_entry_counted": 0,
             },
         )
+
+    def publish(self, collected: dict[str, Any]) -> Any:
+        self.send_publish(collected)
         return self.tick()
 
     def answer(self) -> dict[str, Any]:
@@ -239,6 +257,62 @@ def test_served_record_route_is_the_one_the_sender_sends_and_awaits() -> None:
     route = load_routes()[1]
     assert route.command_topic == sent["command_topic"]
     assert route.terminal_topic == sent["terminal_topic"]
+
+
+def test_served_record_route_main_sends_to_the_write_node_on_the_overlay_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the scheduled entry point with the real container and SCM caller."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RECORD_ROOT", str(tmp_path))
+    serve = _serve(tmp_path).model_copy(
+        update={
+            "state_dir": "$RECORD_ROOT/state",
+            "workspace_root": "$RECORD_ROOT/workspace",
+            "bus_lane": "record-test",
+        }
+    )
+    lab = _Lab(tmp_path / "state", serve=serve)
+    lab.send_publish(lab.collect())
+    writes = FakeBus()
+    opened: list[dict[str, object]] = []
+
+    @contextlib.asynccontextmanager
+    async def open_bus(**options: object) -> AsyncIterator[FakeBus]:
+        opened.append(options)
+        yield writes
+
+    monkeypatch.setattr(
+        runtime, "load_structured_overlay", lambda *_, **_kw: lab.settings
+    )
+    monkeypatch.setattr(runtime, "open_lane_bus", open_bus)
+    monkeypatch.setattr(runtime, "HandlerGatewayReadClient", lambda: lab.github)
+    monkeypatch.setattr(
+        gateway_adapter, "GatewayNightlyGateway", lambda **_kw: lab.night
+    )
+    monkeypatch.setattr(adapter_bus_serve, "BusCommandReader", lambda _: lab.bus)
+    monkeypatch.setattr(adapter_bus_serve, "BusAnswerPublisher", lambda _: lab.bus)
+
+    code = runtime.main([])
+    assert code == 0
+    assert lab.answer()["status"] == "published"
+    assert opened == [
+        {
+            "bus": "kafka",
+            "lane": serve.bus_lane,
+            "kafka_bootstrap": None,
+            "root": tmp_path / "workspace",
+        }
+    ]
+    ((topic, envelope),) = writes.published
+    assert topic == WRITE.command
+    request = ModelRepoWriteRequest.model_validate(envelope["payload"])
+    assert request.operation is EnumRepoWriteOperation.CHECK_RUN_CREATE
+    assert request.requested_by_lane == runtime.NODE_NAME
+    assert (request.repo, request.head_sha) == (REPO, HEAD)
+    assert str(request.correlation_id) == envelope["correlation_id"]
+    store = HandlerFileRecordStore(lab.container())
+    assert store.is_published(REPO, SLOT)
 
 
 def test_served_publish_writes_one_check_run_holding_only_the_record(
@@ -269,6 +343,29 @@ def test_served_publish_rerun_over_the_same_night_writes_nothing_more(
     assert len(lab.github.check_runs) == 1
 
 
+def test_served_publish_holds_an_exclusive_lock_for_both_record_updates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = _Lab(tmp_path)
+    collected = lab.collect()
+    updates: list[Path] = []
+
+    def replace(source: Path, target: Path) -> None:
+        # A second reader must be excluded at both the pending and delivered writes.
+        with (
+            (tmp_path / handler_record_store.LOCK).open("rb") as reader,
+            pytest.raises(BlockingIOError),
+        ):
+            fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        source.replace(target)
+        updates.append(target)
+
+    monkeypatch.setattr(handler_record_store, "os", SimpleNamespace(replace=replace))
+    lab.publish(collected)
+    assert lab.answer()["status"] == "published"
+    assert updates == [tmp_path / handler_record_store.DOCUMENT] * 2
+
+
 def test_served_publish_keeps_a_refused_write_pending_and_delivers_it_once(
     tmp_path: Path,
 ) -> None:
@@ -283,6 +380,43 @@ def test_served_publish_keeps_a_refused_write_pending_and_delivers_it_once(
     assert len(lab.github.check_runs) == 1
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"outcome": "completed", "mode": "dry_run"}, id="dry_run"),
+        pytest.param(
+            {"result": {"outcome": "completed", "mode": "dry_run"}},
+            id="nested_dry_run",
+        ),
+        pytest.param({"outcome": "completed"}, id="missing_mode"),
+        pytest.param({"outcome": "completed", "mode": "unknown"}, id="unknown_mode"),
+    ],
+)
+def test_served_publish_keeps_an_unconfirmed_write_pending_until_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]
+) -> None:
+    lab = _Lab(tmp_path)
+    collected = lab.collect()
+    store = HandlerFileRecordStore(lab.container())
+
+    async def unconfirmed(**_: object) -> SimpleNamespace:
+        return SimpleNamespace(failed=False, payload=payload)
+
+    with monkeypatch.context() as plan:
+        plan.setattr(lab.github, "call", unconfirmed)
+        lab.publish(collected)
+    assert lab.answer()["status"] == "write_pending"
+    assert len(store.unpublished()) == 1
+    assert lab.github.check_runs == []
+
+    lab.publish(collected)
+    assert lab.answer()["status"] == "published"
+    assert store.is_published(REPO, SLOT)
+    lab.publish(collected)
+    assert lab.answer()["status"] == "already_published"
+    assert len(lab.github.check_runs) == 1
+
+
 def test_served_publish_after_a_crash_past_the_write_finds_the_check_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,7 +428,8 @@ def test_served_publish_after_a_crash_past_the_write_finds_the_check_run(
 
     with monkeypatch.context() as crash:
         crash.setattr(HandlerFileRecordStore, "mark_published", _crash)
-        assert lab.publish(collected).failed == 1
+        evidence = lab.publish(collected)
+        assert evidence.failed == 1
     lab.publish(collected)
     assert len(lab.github.check_runs) == 1
     assert HandlerFileRecordStore(record_container(_serve(tmp_path))).is_published(
@@ -339,6 +474,10 @@ def test_served_publish_of_an_incomplete_night_says_incomplete(tmp_path: Path) -
 
 
 def test_served_handlers_resolve_from_the_serve_container(tmp_path: Path) -> None:
-    container = record_container(_serve(tmp_path))
+    serve = _serve(tmp_path)
+    container = record_container(serve)
+    route = container.get_service(ModelRecordWriteRoute)
+    assert route.caller is ScmBusCaller
+    assert route.timeout_s == serve.read_timeout_s
     assert HandlerFileRecordStore(container).unpublished() == ()
     assert HandlerRecordCheckRun(container) is not None
