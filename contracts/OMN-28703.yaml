@@ -32,7 +32,7 @@ requirements:
         statement: >-
           AC5: given a connected computer, when it disconnects, signs out, closes onex or its model server stops, then it is no longer
           offered, and a task that needed it says so in one plain sentence. -- falsifier: uv run pytest
-          tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov
+          tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov -n 4
 evidence_requirements:
   - kind: tests
     description: Real HTTP on this computer, against a stand-in cloud and a stand-in model server.
@@ -98,5 +98,5 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: >-
-          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov -n 4
         cwd: .
