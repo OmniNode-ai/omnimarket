@@ -45,9 +45,15 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_approved_work_f
     ApprovedWorkFileError,
     parse_approved_work_file,
 )
+from omnimarket.nodes.node_linear_comments_decision_compute.handlers.handler_linear_comments_decision import (
+    HandlerLinearCommentsDecision,
+)
 from omnimarket.nodes.node_linear_comments_decision_compute.models.model_held_draft import (
     HeldDraftListError,
     read_held_drafts,
+)
+from omnimarket.nodes.node_linear_comments_decision_compute.models.model_linear_comments_decision import (
+    ModelLinearCommentsDecisionRequest,
 )
 
 pytestmark = pytest.mark.unit
@@ -520,3 +526,44 @@ def test_bundle_held_not_array_and_error_rows_reader_reads_the_one_and_refuses_t
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "held" in captured.err
+
+
+def _held_entry() -> dict[str, Any]:
+    return {
+        "ticket": "OMN-1",
+        "comment_id": "c-1",
+        "comment_url": "",
+        "author_role": "a human collaborator",
+        "stage": "verify",
+        "reason_class": "unsourced",
+        "reason": "the draft cites no source",
+        "asks": ["is it done?"],
+    }
+
+
+def _check_held(value: Any) -> int | None:
+    request = ModelLinearCommentsDecisionRequest.model_validate(
+        {"kind": "check_held", "held_drafts": value}
+    )
+    return HandlerLinearCommentsDecision().handle(request).held_count
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_scheduled_job_contract_check_held_counts_a_valid_list(count: int) -> None:
+    assert _check_held([_held_entry()] * count) == count
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("held", "OMN-1"),
+        ("held[0].reason_class", [{**_held_entry(), "reason_class": "x"}]),
+        ("held[0].asks.0", [{**_held_entry(), "asks": [7]}]),
+    ],
+)
+def test_bundle_held_not_array_check_held_refuses_naming_the_field(
+    field: str, value: Any
+) -> None:
+    with pytest.raises(HeldDraftListError) as caught:
+        _check_held(value)
+    assert field in caught.value.fields

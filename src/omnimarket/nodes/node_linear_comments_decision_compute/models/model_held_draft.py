@@ -3,9 +3,9 @@
 """A held draft of the hourly Linear-comments sweep (OMN-26223).
 
 A human ask that reached drafting and came back without an accepted draft is a held entry in
-the sweep's file. The producer builds each entry through this model; the renderer and the
-tick read the list with it, so a held list that is not a list of these is refused with the
-field named, never counted as zero.
+the sweep's file. The sweep script runs the node's ``check_held`` operation, which reads the
+list with this model, before the renderer's output is accepted: a held list that is not a list
+of these is refused with the field named, never counted as zero.
 """
 
 from __future__ import annotations

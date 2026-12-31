@@ -41,7 +41,7 @@ inputs:
   kind:
     type: str
     required: true
-    enum: [decide_items, build_prompt, check_draft, detect_truncation, classify_held, tally, metrics_row]
+    enum: [decide_items, build_prompt, check_draft, detect_truncation, classify_held, tally, metrics_row, check_held]
   items: {type: array, required: false, description: Collected comments, for decide_items.}
   item: {type: object, required: false, description: One collected comment, for build_prompt and check_draft.}
   facts: {type: str, required: false, description: Ground-truth facts table, for build_prompt and check_draft.}
@@ -51,6 +51,7 @@ inputs:
   needing_count: {type: int, required: false, description: Items that reached drafting, for tally.}
   accepted_count: {type: int, required: false, description: Drafts accepted, for tally.}
   receipt: {type: object, required: false, description: onex delegate receipt, for metrics_row.}
+  held_drafts: {type: array, required: false, description: The sweep's held drafts, for check_held.}
 outputs:
   status: {type: str, enum: [decided]}
   kind: {type: str}
@@ -63,6 +64,7 @@ outputs:
   held_by_class: {type: object}
   degraded: {type: bool}
   metrics: {type: object}
+  held_count: {type: int}
 terminal_event: onex.evt.omnimarket.linear-comments-decision-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.linear-comments-decision-requested.v1

@@ -28,6 +28,9 @@ from collections.abc import Sequence
 
 from omnibase_core.types import JsonType
 
+from omnimarket.nodes.node_linear_comments_decision_compute.models.model_held_draft import (
+    read_held_drafts,
+)
 from omnimarket.nodes.node_linear_comments_decision_compute.models.model_linear_comments_decision import (
     EnumAuthorKind,
     EnumHeldClass,
@@ -500,4 +503,10 @@ class HandlerLinearCommentsDecision:
             return ModelLinearCommentsDecisionResult(
                 kind=kind, metrics=metrics_row(request.receipt)
             )
+        if (
+            kind is EnumLinearCommentsDecisionKind.CHECK_HELD
+            and request.held_drafts is not None
+        ):
+            held = read_held_drafts(request.held_drafts, file="held_drafts")
+            return ModelLinearCommentsDecisionResult(kind=kind, held_count=len(held))
         raise ValueError(f"{kind.value}: request is missing its inputs")

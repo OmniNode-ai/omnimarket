@@ -8,6 +8,7 @@ summary: "The closeout sweep's scope files, the hourly comment sweep's held draf
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1, AC2, AC3]
 requirements:
   - id: req-omn26223-scheduled-job-contracts
     statement: "A scheduled job's input or output is never a file that producer and reader each check by hand: the producer validates a model before it writes, and every reader parses with the same model."
@@ -70,6 +71,14 @@ dod_evidence:
         reason: "The live ticket carries AC1, AC2 and AC3. It no longer carries AC4."
         retired_by: q-auto6561-0056
         retired_at: "2026-12-04T01:52:00Z"
+  - id: dod-omn26223-check-held-ac1
+    description: "The sweep's held drafts are read through ModelHeldDraft by the check-held command, which refuses a malformed list naming the file and the field."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/test_scheduled_job_contract.py -q --no-cov -k check_held
+        cwd: .
   - id: dod-omn26223-integration-proof
     description: "Run the scheduled-job contract tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual

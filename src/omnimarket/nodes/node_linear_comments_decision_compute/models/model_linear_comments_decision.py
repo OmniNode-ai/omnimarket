@@ -21,6 +21,7 @@ class EnumLinearCommentsDecisionKind(StrEnum):
     CLASSIFY_HELD = "classify_held"
     TALLY = "tally"
     METRICS_ROW = "metrics_row"
+    CHECK_HELD = "check_held"
 
 
 class EnumAuthorKind(StrEnum):
@@ -109,6 +110,9 @@ class ModelLinearCommentsDecisionRequest(BaseModel):
     needing_count: int | None = Field(default=None, ge=0)
     accepted_count: int | None = Field(default=None, ge=0)
     receipt: dict[str, JsonType] | None = None
+    # Deliberately untyped: the handler reads it with ModelHeldDraft, so a value that is
+    # not a list of held drafts is refused there with the field named (OMN-26223).
+    held_drafts: JsonType = None
 
     @model_validator(mode="after")
     def _kind_needs_its_fields(self) -> Self:
@@ -124,6 +128,7 @@ class ModelLinearCommentsDecisionRequest(BaseModel):
                 "accepted_count",
             ),
             EnumLinearCommentsDecisionKind.METRICS_ROW: ("receipt",),
+            EnumLinearCommentsDecisionKind.CHECK_HELD: ("held_drafts",),
         }
         wanted = needs[self.kind]
         supplied = {
@@ -138,6 +143,7 @@ class ModelLinearCommentsDecisionRequest(BaseModel):
                 "needing_count",
                 "accepted_count",
                 "receipt",
+                "held_drafts",
             )
             if getattr(self, name) is not None
         }
@@ -228,5 +234,6 @@ class ModelLinearCommentsDecisionResult(BaseModel):
     held_classes: tuple[EnumHeldClass, ...] | None = None
     held_by_class: dict[str, int] | None = None
     degraded: bool | None = None
+    held_count: int | None = None
     metrics: ModelMetricsRow | None = None
     status: Literal["decided"] = "decided"
