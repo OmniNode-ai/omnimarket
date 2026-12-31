@@ -390,25 +390,27 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel = self.query_one("#providers-panel", Panel)
         damaged = panel.has_class("-damaged")
-        if self._stand == "beside" or damaged:
-            panel.styles.height = "100%" if self._stand == "beside" else "auto"
+        beside = self._stand == "beside"
+        if beside or damaged:
+            panel.styles.height = "100%" if beside else "auto"
         if damaged:
             return
         search = self.query_one("#provider-search", Input)
         tight = self._tight
         search.display = not tight or self.focused is search or bool(search.value)
         self.call_after_refresh(self._say_details_below)
-        if self._stand == "beside":
+        if beside:
             return
         table = self.query_one("#providers", _ProviderRows)
         note = self.query_one("#note")
-        said = note.outer_size.height if note.display else 0
+        # Asked, not looked up: a busy computer comes here before a new message is laid out.
+        width = self.query_one("#details-panel").size.width - 5  # as in _show_details
+        said = note.display and note.get_content_height(self.size, self.size, width)
         if self._reading is not None:
             said += self.query_one("#details").outer_size.height
-        said = max(said - _DETAILS_LEAST[self._stand], 0)
-        room = self._room() - said - (tight and search.display)
+        said = max(said - _DETAILS_LEAST[self._stand], 0) + (tight and search.display)
         lines = sum(row.height for row in table.ordered_rows)
-        shown = max(_LIST_LEAST, min(lines, room))
+        shown = max(_LIST_LEAST, min(lines, self._room() - said))
         panel.styles.height = shown + (2 + search.display if tight else 4)
         if shown < lines:  # the bar stays in sight when the list gives rows away
             # Where it is by then: a server that answers meanwhile takes the bar (AC190).
@@ -811,13 +813,13 @@ class ProvidersScreen(_TabbedScreen[None]):
         still runs or the removal it tells of can be undone."""
         busy = self._busy or self._onex.can_undo()
         if self._said_on not in (None, self._row_key()) and not busy:
-            self._put_note(self.query_one("#note", Static), "")
+            self._note("")
 
     def action_refresh(self) -> None:
         if self._busy:
             self._note(_say("still_working"), "warning")
             return
-        self._put_note(self.query_one("#note", Static), "")
+        self._note("")
         self.refresh_selection()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
         self._look_here()
