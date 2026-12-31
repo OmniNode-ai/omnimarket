@@ -72,7 +72,7 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py -q -p no:randomly --no-cov -k "ahead"
     cwd: .
 - id: dod-omn26500-ac3-lint-check-readable
-  description: 'AC3: the lint check of the local Done gate names the rebuilt release head by its full commit id and exits non-zero unless every lint check run there completed with success.'
+  description: 'AC3: the recorded live read of the lint check run on the rebuilt release head is completed with success and started after the train change merged, and the Done-gate command, run as written against that read, exits zero only for that repository, head commit id and check name and only on success. This hosted item checks the recorded read; the local Done gate item reads the check run again.'
   source: manual
   binds_ac:
   - AC3
