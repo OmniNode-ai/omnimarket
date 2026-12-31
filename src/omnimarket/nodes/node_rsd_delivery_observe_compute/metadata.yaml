@@ -1,0 +1,30 @@
+# Written by node_node_frame_compute (frame and layout handlers) from the frozen frame request of OMN-28839.
+# The same request gives the same bytes. The closed list of exceptions and its step table stand in the contract.
+name: node_rsd_delivery_observe_compute
+version: 1.0.0
+description: 'Pure decision: the next step of one change from its frozen evidence record.'
+omnibase_core_compat: '>=0.47.100,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_rsd_delivery_observe_compute: omnimarket.nodes.node_rsd_delivery_observe_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - omnibase-core
+  - pydantic
+authors:
+  - OmniNode Platform Team
+license: MIT
+tags:
+  - rsd
+  - compute
+  - delivery
+pack: rsd_delivery
+display_name: RSD Delivery Observe Compute
+node_role: compute

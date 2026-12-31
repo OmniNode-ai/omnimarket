@@ -1,0 +1,118 @@
+{
+  "delivery": {
+    "ticket": "EX-1",
+    "repo": "example/factory",
+    "pr": 1,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+    "command_prefix": [
+      "env",
+      "EXAMPLE=1",
+      "uv",
+      "run"
+    ],
+    "independent_reader": "reader",
+    "events": [
+      {
+        "subject": "example/factory#1/EX-1",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "event_id": "demo-1",
+        "parent": null,
+        "kind": "check_red",
+        "observed_at": "2026-01-01T00:00:00Z",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "actor": "ci",
+        "source": "fixture://synthetic/1",
+        "reason": "Lint failed",
+        "failed_check": "Lint"
+      },
+      {
+        "subject": "example/factory#1/EX-1",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "event_id": "demo-2",
+        "parent": "demo-1",
+        "kind": "head_replaced",
+        "observed_at": "2026-01-01T00:01:00Z",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "actor": "writer",
+        "source": "fixture://synthetic/2",
+        "reason": "Repair submitted",
+        "new_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "kind": "reading_accepted",
+        "subject": "example/factory#1/EX-1",
+        "event_id": "demo-2r",
+        "parent": "demo-2",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "observed_at": "2026-01-01T00:01:30Z",
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "source": "fixture://demo-2r",
+        "actor": "reader",
+        "reason": "independent reading accepted",
+        "reader": "reader",
+        "accepted_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "proof_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "subject": "example/factory#1/EX-1",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "event_id": "demo-3",
+        "parent": "demo-2r",
+        "kind": "check_green",
+        "observed_at": "2026-01-01T00:02:00Z",
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actor": "ci",
+        "source": "fixture://synthetic/3",
+        "reason": "All required checks passed",
+        "complete": true,
+        "passed": 3,
+        "required": 3
+      },
+      {
+        "subject": "example/factory#1/EX-1",
+        "correlation_id": "5b929be5-96c9-4119-815f-e1f771656ba9",
+        "event_id": "demo-4",
+        "parent": "demo-3",
+        "kind": "merged",
+        "observed_at": "2026-01-01T00:03:00Z",
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actor": "land",
+        "source": "fixture://synthetic/4",
+        "reason": "Merge recorded",
+        "merge_sha": "cccccccccccccccccccccccccccccccccccccccc"
+      }
+    ],
+    "evidence_mode": "simulation",
+    "declared_command": [
+      "env",
+      "EXAMPLE=1",
+      "uv",
+      "run",
+      "pytest"
+    ],
+    "contract_source": "fixture://synthetic/test-command",
+    "repair_limit": 2
+  },
+  "owners": {
+    "ci_owner": "ci",
+    "repair_owner": "Claude",
+    "merge_owner": "land",
+    "rollout_owner": "rollout"
+  },
+  "work": {
+    "actor": "Claude",
+    "lab_hold": true,
+    "assignments": [
+      {
+        "owner": "Claude",
+        "ticket": "DEMO-2",
+        "message_id": "e725fd0d-475e-4d5c-bdf7-60952c1fac45",
+        "rank": 2,
+        "step": "Check an invented fixture offline",
+        "state": "ready",
+        "needs_lab": false
+      }
+    ]
+  }
+}
