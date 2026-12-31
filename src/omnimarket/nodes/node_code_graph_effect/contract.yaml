@@ -40,6 +40,8 @@ description: >
   import and resolved against the version's definition index; a reference it cannot place is marked UNRESOLVED and
   an operation with no command topic and no subscribed topic with an observable output is NO_ROUTE. An unreadable
   repository, pull request source or an append that does not land are typed failures.
+  The inventory operation (OMN-24916) lists every node contract and host unit across the registry clones with its
+  layer, what should run it and the last evidence that it ran; a row reads none only when every source was read.
 
 handler:
   module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
@@ -82,6 +84,12 @@ handler_routing:
         module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
       input_model: omnimarket.models.model_code_graph_selection_verdict.ModelSelectionVerdictRequest
       output_model: omnimarket.models.model_code_graph_selection_verdict.ModelSelectionVerdict
+    - operation: code_graph_inventory
+      handler:
+        name: HandlerCodeGraphInventory
+        module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_inventory
+      input_model: omnimarket.models.model_code_graph_inventory.ModelCodeGraphInventoryCommand
+      output_model: omnimarket.models.model_code_graph_inventory.ModelCodeGraphInventoryResult
 
 descriptor:
   node_archetype: effect

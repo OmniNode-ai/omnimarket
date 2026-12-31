@@ -119,6 +119,7 @@ def report_of(
         local_command=["python"],
         local_names=["driver"],
         roots=["/srv/registry"],
+        reach=["h1"],
     )
     target = ModelHostUnitsTarget(name="h1", names=("h1",), routes=(("ssh", "h1"),))
     return sweep.host(target, repair=repair)
@@ -328,6 +329,12 @@ def test_the_host_verb_passes_the_row_name_to_the_installer(
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(host_units, "contract_text", lambda: CONTRACT)
     monkeypatch.setattr(runtime_host_units, "HandlerRegistryUnits", Installer)
+    monkeypatch.setattr(
+        host_units, "read_reach", lambda *_a, **_k: (frozenset({"h1"}), "")
+    )
+    table = tmp_path / "hosts.yaml"
+    table.write_text("hosts: [{name: h1, target: h1}]\n", encoding="utf-8")
+    monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(table))
 
     code = runtime_host_units.main(
         ["install", "everywhere", "--host-name", "h1", "--omni-home", str(tmp_path)]

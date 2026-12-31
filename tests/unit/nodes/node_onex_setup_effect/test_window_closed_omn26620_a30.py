@@ -116,6 +116,7 @@ def _open(case: str, folder: Path) -> None:
     for part in modules():  # each looks it up where it is itself
         if "signed_in_account" in vars(part):
             part.signed_in_account = lambda: "a@b.test"
+    cli_tui.who_and_how = lambda _node: ("a@b.test", "")
     runner = HandlerOnexCommand()
     runner._onex = [str(folder / "onex")]
     app = cli_tui.OnexTui(root=click.Group(), runner=runner, load_status=status)

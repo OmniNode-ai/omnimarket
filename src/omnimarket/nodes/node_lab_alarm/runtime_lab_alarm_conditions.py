@@ -19,6 +19,10 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+from omnibase_infra.nodes.node_dlq_depth_monitor_effect.handlers.handler_dlq_depth_monitor import (
+    HandlerDlqDepthMonitor,
+)
+
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
@@ -160,12 +164,19 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait impo
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     HandlerDeploymentNotReady,
+    deployment_delivery,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     events_for as deployment_not_ready_events_for,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     load_topics as deployment_not_ready_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_dlq_depth import (
+    HandlerDlqDepth,
+    dlq_transport_for,
+    load_bounds,
+    run_tick,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     HandlerFailedJobs,
@@ -385,7 +396,6 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
-    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
     load_deployment_not_ready_bound,
 )
@@ -756,48 +766,33 @@ _RESTART_SOURCES: dict[
     "runtime": _runtime_restart_sources,
 }
 
+_POD_RESTART_READERS: dict[
+    str, Callable[[tuple[str, ...]], ProtocolPodRestartReader]
+] = {
+    "inmemory": lambda _command: InMemoryPodRestartReader(),
+    "runtime": KubectlPodRestartReader,
+}
+
 
 def build_container_restarts_handler(
     overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
 ) -> HandlerContainerRestarts:
     """The restarts handler wired to the overlay's backend: the lane manifest and ssh docker on the runtime backend, fixtures in memory."""
-    bounds, reader = _RESTART_SOURCES[overlay.bus.backend](settings)
+    bounds, reader = (
+        _RESTART_SOURCES[overlay.bus.backend](settings)
+        if settings.docker_command
+        else [None] * 2
+    )
     return HandlerContainerRestarts(
         settings=settings,
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
-        pods=_pod_restart_reader(overlay, settings),
+        # A cluster API read needs no reader: the handler does it itself.
+        pods=None
+        if not (cluster := settings.kubernetes) or cluster.cluster_api
+        else _POD_RESTART_READERS[overlay.bus.backend](cluster.kubectl_command),
     )
-
-
-def _inmemory_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return InMemoryPodRestartReader()
-
-
-def _runtime_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return KubectlPodRestartReader(settings.kubectl_command)
-
-
-_POD_RESTART_READERS: dict[
-    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
-] = {
-    "inmemory": _inmemory_pod_restart_reader,
-    "runtime": _runtime_pod_restart_reader,
-}
-
-
-def _pod_restart_reader(
-    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
-) -> ProtocolPodRestartReader | None:
-    """None when the settings declare no cluster; else the reader of the overlay's backend."""
-    if settings.kubernetes is None:
-        return None
-    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
@@ -889,7 +884,7 @@ def run_deployment_not_ready(
                 )
             ),
             clock=lambda: datetime.now(UTC),
-            delivery=_delivery_for(overlay),
+            delivery=deployment_delivery(overlay),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(
@@ -2180,6 +2175,41 @@ CONDITION_VERBS: tuple[str, ...] = (
     "hygiene-last-run-stale-probe",
     "delegation-queue-wait",
     "delegation-queue-wait-probe",
+    "dlq-depth",
+    "dlq-depth-probe",
+)
+
+_NO_FAULT_VERBS: tuple[str, ...] = (
+    "dev-image-stale",
+    "dev-image-stale-probe",
+    "failed-jobs",
+    "failed-jobs-probe",
+    "db-standby",
+    "db-standby-probe",
+    "k3s-datastore",
+    "k3s-datastore-probe",
+    "delegation-consumer-live",
+    "delegation-consumer-live-probe",
+    "node-unreachable",
+    "node-unreachable-probe",
+    "rollout-no-room",
+    "rollout-no-room-probe",
+    "deployment-not-ready",
+    "deployment-not-ready-probe",
+    "host-down",
+    "host-down-probe",
+    "handoff-refusal-unanswered",
+    "handoff-refusal-unanswered-probe",
+    "house-route-drift",
+    "house-route-drift-probe",
+    "idle-runner-waiting-job",
+    "idle-runner-waiting-job-probe",
+    "hygiene-last-run-stale",
+    "hygiene-last-run-stale-probe",
+    "delegation-queue-wait",
+    "delegation-queue-wait-probe",
+    "dlq-depth",
+    "dlq-depth-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -2221,60 +2251,8 @@ def add_condition_parsers(
                 default="none",
                 help="Fault to inject for this tick",
             )
-    # The dev-image-stale condition has no fault to inject: its drill is the overlay's own bounds.
-    for verb in ("dev-image-stale", "dev-image-stale-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("failed-jobs", "failed-jobs-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("db-standby", "db-standby-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("k3s-datastore", "k3s-datastore-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("delegation-consumer-live", "delegation-consumer-live-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("node-unreachable", "node-unreachable-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("rollout-no-room", "rollout-no-room-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("deployment-not-ready", "deployment-not-ready-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("host-down", "host-down-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("handoff-refusal-unanswered", "handoff-refusal-unanswered-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("house-route-drift", "house-route-drift-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("idle-runner-waiting-job", "idle-runner-waiting-job-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("hygiene-last-run-stale", "hygiene-last-run-stale-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("delegation-queue-wait", "delegation-queue-wait-probe"):
+    # These conditions have no fault to inject: their drill is the overlay's or the contract's own bounds.
+    for verb in _NO_FAULT_VERBS:
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
@@ -2323,6 +2301,15 @@ def run_condition_verb(
         )
     if base == "k3s-datastore":
         return run_k3s_datastore(verb, overlay=overlay)
+    if base == "dlq-depth":
+        transport = dlq_transport_for(overlay.bus, lane_client_kwargs)
+        dlq_depth = HandlerDlqDepth(
+            monitor=HandlerDlqDepthMonitor(transport=transport),
+            transport=transport,
+            bounds=load_bounds(),
+            delivery=_delivery_for(overlay),
+        )
+        return run_tick(verb, dlq_depth, sys.stdout.write)
     if base == "delegation-consumer-live":
         return journal_exit(
             verb,

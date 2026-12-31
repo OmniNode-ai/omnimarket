@@ -733,9 +733,9 @@ def test_registry_installer_points_alarm_unit_at_the_clean_branch(
         marketplace_root=str(tmp_path / "market"),
         workspace_config_root=str(tmp_path / "overlay"),
         runtime_ssh_host="lab-user@runtime.example.test",
-        hook_events_psql="psql-under-test -d events",
         appender_root=str(tmp_path / "appender"),
         host_table_path=str(tmp_path / "hosts.yaml"),
+        hook_events_database_file=str(tmp_path / "declared/overlay.yaml"),
         project_path=str(branch),
         expected_revision=revision,
         path_overrides={

@@ -8,7 +8,8 @@ place it is written. A number missing from the list is refused, a line with no n
 list may hold no line the merge base's list lacks, so listing a new number does not admit it.
 
 A number under a limit's name is one assigned to, defaulted for, passed as or keyed by a name with a limit word in it,
-in the node's Python or YAML. Two things are not counted, because neither is an operating limit: the length of a
+in the node's Python or YAML. Click defaults take their name from the option, including in the landing workflow's
+rerun command outside the node tree. Two things are not counted, because neither is an operating limit: the length of a
 string or a list (``min_length``, ``max_length``), and an ``*.example.yaml`` file, which no process reads.
 
 Rewrite the list after removing numbers: ``uv run python -m tests.ci.test_code_written_limit_list``.
@@ -31,6 +32,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 NODES = "src/omnimarket/nodes"
+RERUN_COMMAND = "src/omnimarket/handlers/scm/scm_rerun_request.py"
 LIST = "tests/ci/code_written_limit_list.txt"
 
 _FACTORY = re.compile(
@@ -113,6 +115,26 @@ def _name_of(node: ast.expr) -> str | None:
     return None
 
 
+def _option_limits(tree: ast.AST) -> Iterator[tuple[str, str]]:
+    """A Click default belongs to its flag or destination, once per option."""
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or _name_of(call.func) != "option":
+            continue
+        default = next((kw.value for kw in call.keywords if kw.arg == "default"), None)
+        number = _number(default)
+        if number is None:
+            continue
+        for arg in call.args:
+            if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                continue
+            flag = arg.value
+            if flag.startswith("--") or flag.isidentifier():
+                name = flag.removeprefix("--").replace("-", "_")
+                if _is_limit_name(name):
+                    yield name, number
+                    break
+
+
 def _written(tree: ast.AST) -> Iterator[tuple[str | None, ast.expr | None]]:
     """Every (name, value) pair the module writes."""
     for node in ast.walk(tree):
@@ -171,9 +193,9 @@ def code_written_limits(root: Path) -> Counter[str]:
                 continue
             pairs: list[tuple[str, str]] = []
             if path.suffix == ".py":
-                for name, value in _written(
-                    ast.parse(path.read_text(encoding="utf-8"))
-                ):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                pairs.extend(_option_limits(tree))
+                for name, value in _written(tree):
                     number = _number(value)
                     if name is not None and number is not None:
                         pairs.append((name, number))
@@ -185,6 +207,13 @@ def code_written_limits(root: Path) -> Counter[str]:
                 for name, number in pairs
                 if _is_limit_name(name)
             )
+    # The landing workflow's request options are declared by its SCM caller.
+    command = root / RERUN_COMMAND
+    if command.is_file():
+        tree = ast.parse(command.read_text(encoding="utf-8"))
+        found.update(
+            f"{RERUN_COMMAND} {name}={number}" for name, number in _option_limits(tree)
+        )
     return found
 
 
@@ -275,6 +304,29 @@ def test_code_written_limit_list_sees_a_planted_number(tmp_path: Path) -> None:
     ]
 
 
+def test_code_written_limit_list_sees_a_planted_option_default(tmp_path: Path) -> None:
+    node = tmp_path / NODES / "node_planted_landing_effect"
+    node.mkdir(parents=True)
+    (node / "cli.py").write_text(
+        '@click.option("-w", "--wait-seconds", "wait_s", default=75)\n'
+        "def issue(): pass\n",
+        encoding="utf-8",
+    )
+    command = tmp_path / "src/omnimarket/handlers/scm/scm_rerun_request.py"
+    command.parent.mkdir(parents=True)
+    command.write_text(
+        'options = (click.option("--timeout-s", default=60.0, type=click.FloatRange(min=0.1)),\n'
+        '           click.option("--job", default=1), click.option("--wait", default=None))\n',
+        encoding="utf-8",
+    )
+    assert code_written_limits(tmp_path) == Counter(
+        {
+            "node_planted_landing_effect/cli.py wait_seconds=75": 1,
+            "src/omnimarket/handlers/scm/scm_rerun_request.py timeout_s=60.0": 1,
+        }
+    )
+
+
 def test_code_written_limit_list_hook_runs_for_exactly_the_factory_nodes() -> None:
     config = yaml.safe_load(
         (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
@@ -285,6 +337,7 @@ def test_code_written_limit_list_hook_runs_for_exactly_the_factory_nodes() -> No
         for hook in repo["hooks"]
         if hook["id"] == "code-written-limit-list"
     ]
+    assert re.search(files, RERUN_COMMAND)
     differs = [
         node.name
         for node in (ROOT / NODES).iterdir()

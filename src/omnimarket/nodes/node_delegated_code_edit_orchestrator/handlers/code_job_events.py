@@ -23,6 +23,9 @@ from omnimarket.models.model_code_job_event import (
     ModelCodeJobPlanned,
 )
 from omnimarket.nodes.contract_topics import code_job_topic
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.final_tests import (
+    final_tests_of_suite,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_record import (
     ModelCodeJobRecord,
 )
@@ -105,8 +108,12 @@ class CodeJobAnnouncer:
         status: EnumCodeEditStatus,
         replies: Sequence[ModelTurnReply],
         checks: Sequence[ModelCheckResult],
+        kept_suite: Sequence[ModelCheckResult] | None,
     ) -> None:
-        """``checks`` are the last run of the parent tests, not the one at the join."""
+        """``checks`` are the last run of the parent tests, not the one at the join.
+
+        ``kept_suite`` is the last whole suite that still belongs to the code, or None.
+        """
         passed = all(check.status == "passed" for check in checks)
         served = next((r for r in reversed(replies) if r.model), None)
         end = {
@@ -125,6 +132,7 @@ class CodeJobAnnouncer:
                     else ("passed" if passed else "failed"),
                     "end": end,
                     "status": status,
+                    "final_tests": final_tests_of_suite(kept_suite),
                     "cut_off_calls": sum(
                         r.cut_off + r.earlier_cut_off for r in replies
                     ),

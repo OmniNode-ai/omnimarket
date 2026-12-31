@@ -130,6 +130,12 @@ class ModelReplayRequest(BaseModel):
     """The selection stage replayed: 0 (the module-level selector) or the closure's stage or above."""
     closure: ModelReplayClosure | None = None
     """The file-level closure's settings; required above stage 0, because the frozen snapshot predates them."""
+    root_test_rule: Literal["select_importers", "full_suite"] = "select_importers"
+    """What a changed root-level ``tests/*.py`` file does in a stage 0 replay.
+
+    ``select_importers`` is the selector's current rule. ``full_suite`` is the earlier rule: the merge takes
+    the full suite with reason ``changed_test_unnarrowable``. The baseline the plan measured used it.
+    """
     flag_enabled: bool = True
     full_split_count: int = Field(ge=1, le=40)
     """Shards of a full-suite decision."""
@@ -146,6 +152,12 @@ class ModelReplayRequest(BaseModel):
     data_file_paths: tuple[str, ...] = ("pyproject.toml",)
     """The declared data files whose changed sections are reported."""
     merges: tuple[ModelReplayMerge, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _root_test_rule_stage(self) -> ModelReplayRequest:
+        if self.stage != 0 and self.root_test_rule == "full_suite":
+            raise ValueError("root_test_rule full_suite applies at stage 0 only")
+        return self
 
     @model_validator(mode="after")
     def _stage_has_a_rule_set(self) -> ModelReplayRequest:

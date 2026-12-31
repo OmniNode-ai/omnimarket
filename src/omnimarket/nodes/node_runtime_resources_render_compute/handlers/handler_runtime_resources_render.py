@@ -4,9 +4,9 @@
 
 A workload annotated ``omninode/runtime-resources-node`` names the node whose contract holds its containers' defaults.
 Every container's ``resources`` block carries one placeholder per quantity, ``${runtime_resources.<container>.<bound>.
-<resource>}``; the value is the contract default with the store's override for the environment laid over it. A literal
-quantity, a missing or extra placeholder, a container the contract does not declare, a limit under the declared need and
-a placeholder left unfilled are each refused, and nothing is rendered.
+<resource>}``. The environment's stored quantities override the defaults. A declared memory need
+without a default limit requires a stored memory limit. The renderer refuses literals, missing or
+extra placeholders, undeclared containers and limits below the declared need.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.runtime_resources import (
     ModelContainerResources,
     ModelNodeResources,
@@ -33,6 +34,7 @@ from omnimarket.models.runtime_resources.model_runtime_resources_settings import
 NODE_ANNOTATION = "omninode/runtime-resources-node"
 _PLACEHOLDER_OPEN = "${runtime_resources."
 _BOUNDS = ("requests", "limits")
+_NODE_PACKAGE = "omnimarket.nodes."
 
 
 def annotated_node(document: Any) -> str | None:
@@ -71,10 +73,15 @@ def _resolve(
         raise RuntimeResourcesRefusedError(f"{name}: {reasons}") from None
 
 
+def _requires_memory_limit(container: ModelContainerResources) -> bool:
+    return container.need.memory is not None and container.limits.memory is None
+
+
 def _fill(
     container: dict[str, Any],
     declared: ModelNodeResources,
     overrides: ContainerOverrides,
+    setting_prefix: str,
 ) -> tuple[int, list[str]]:
     name = str(container.get("name"))
     default = declared.containers.get(name)
@@ -83,6 +90,12 @@ def _fill(
             f"the node contract declares no container {name!r}"
         )
     resolved = _resolve(name, default, overrides.get(name, {}))
+    if _requires_memory_limit(resolved):
+        raise LimitsUnreadError(
+            "runtime_resources",
+            (f"{setting_prefix}.{name}.limits.memory",),
+            "the store holds no memory limit for this container",
+        )
     values = {
         bound: getattr(resolved, bound).model_dump(exclude_none=True)
         for bound in _BOUNDS
@@ -109,6 +122,39 @@ def _fill(
 class HandlerRuntimeResourcesRender:
     """Fill a manifest's resource placeholders from the request's defaults and overrides; no I/O."""
 
+    @staticmethod
+    def node_name(module: str) -> str:
+        """Only a node directly under the package may supply a contract."""
+        name = module.removeprefix(_NODE_PACKAGE)
+        if name == module or not name.isidentifier():
+            raise RuntimeResourcesRefusedError(
+                f"{module!r} is not a node of {_NODE_PACKAGE}*"
+            )
+        return name
+
+    @staticmethod
+    def annotated_modules(manifest: str) -> list[str]:
+        """Read each annotated contract once, even across a multi-document manifest."""
+        return sorted(
+            {
+                module
+                for document in yaml.safe_load_all(manifest)
+                if (module := annotated_node(document)) is not None
+            }
+        )
+
+    @classmethod
+    def required_memory_keys(
+        cls, defaults: Mapping[str, ModelNodeResources], environment: str
+    ) -> tuple[str, ...]:
+        """A declared need without a limit must be satisfied by this environment's store."""
+        return tuple(
+            f"{environment}.{cls.node_name(module)}.{name}.limits.memory"
+            for module, node in defaults.items()
+            for name, container in node.containers.items()
+            if _requires_memory_limit(container)
+        )
+
     def handle(
         self, request: ModelRuntimeResourcesRenderRequest
     ) -> ModelRuntimeResourcesRenderResult:
@@ -124,7 +170,7 @@ class HandlerRuntimeResourcesRender:
                 raise RuntimeResourcesRefusedError(
                     f"no runtime_resources default was given for {module}"
                 )
-            node = module.rsplit(".", 1)[-1]
+            node = self.node_name(module)
             overrides = request.overrides.for_node(request.environment, node)
             unknown = sorted(set(overrides) - set(declared.containers))
             if unknown:
@@ -137,7 +183,9 @@ class HandlerRuntimeResourcesRender:
                     f"the workload annotated {module} holds no container"
                 )
             for container in containers:
-                count, names = _fill(container, declared, overrides)
+                count, names = _fill(
+                    container, declared, overrides, f"{request.environment}.{node}"
+                )
                 filled += count
                 overridden.extend(names)
         rendered = yaml.safe_dump_all(documents, sort_keys=False, width=4096)

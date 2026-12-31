@@ -19,18 +19,29 @@ from importlib.resources.abc import Traversable
 
 import yaml
 
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError,
+)
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
     ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.routed_delivery_adapters import (
+    build_routed_delivery,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_deployment_not_ready import (
     EnumDeploymentNotReadyOutcome,
     ModelDeploymentNotReadyCommand,
     ModelDeploymentNotReadyResult,
 )
-from omnimarket.nodes.node_lab_alarm.overlay import ModelDeploymentNotReadySettings
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelDeploymentNotReadySettings,
+    ModelLabAlarmOverlay,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     JobsUnreadableError,
     NotReadyBoundUnreadableError,
@@ -38,10 +49,61 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolDeploymentReader,
     ProtocolGrowthStreakStore,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
+    NODE_NAME as DELIVERY_RECORD,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
+    ModelDeliveryOverlay,
+    load_overlay,
+)
 
 CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 
 CONDITION = "deployment_not_ready"
+
+
+class _LiveDeploymentDelivery:
+    """Read the delivery record only after a scheduled tick has saved its first-seen times."""
+
+    def __init__(self, overlay: ModelLabAlarmOverlay) -> None:
+        self._overlay = overlay
+
+    def handle(
+        self, request: ModelLabAlarmDeliveryRequest
+    ) -> ModelLabAlarmDeliveryResult:
+        from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+        try:
+            store, _ = open_live_settings_table()
+        except Exception:
+            raise NodeOverlayStoreUnansweredError(
+                "Cannot open the delivery settings store", overlay_id=DELIVERY_RECORD
+            ) from None
+        settings = load_store_setting(
+            DELIVERY_RECORD, ModelDeliveryOverlay, store=store
+        )
+        return build_routed_delivery(settings, alarm_overlay=self._overlay).handle(
+            request
+        )
+
+
+def _fixture_delivery(overlay: ModelLabAlarmOverlay) -> ProtocolAlarmDelivery:
+    return build_routed_delivery(load_overlay(), alarm_overlay=overlay)
+
+
+_DELIVERY_BUILDERS: dict[
+    str, Callable[[ModelLabAlarmOverlay], ProtocolAlarmDelivery]
+] = {
+    "inmemory": _fixture_delivery,
+    "runtime": _LiveDeploymentDelivery,
+}
+
+
+def deployment_delivery(overlay: ModelLabAlarmOverlay) -> ProtocolAlarmDelivery | None:
+    """A scheduled deployment check reads the live bus snapshot even without a process-declared store."""
+    if overlay.alarm_delivery is None or not overlay.alarm_delivery.enabled:
+        return None
+    return _DELIVERY_BUILDERS[overlay.bus.backend](overlay)
 
 
 def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
@@ -206,9 +268,8 @@ class HandlerDeploymentNotReady:
                 )
             )
         except (ValueError, OSError) as exc:
-            return self._with_delivery_failure(
-                result, (), f"delivery-unavailable:{type(exc).__name__}"
-            )
+            failure = f"delivery-unavailable:{type(exc).__name__}"
+            return self._with_delivery_failure(result, (failure,), failure)
         entries = tuple(d.line() for d in reply.deliveries)
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
@@ -239,7 +300,7 @@ def events_for(
     cid = result.correlation_id
     final = topics[
         "deployment_not_ready_run_completed"
-        if result.outcome is EnumDeploymentNotReadyOutcome.OK
+        if result.outcome is EnumDeploymentNotReadyOutcome.OK and not result.failure
         else "deployment_not_ready_run_failed"
     ]
     return [
@@ -259,6 +320,7 @@ def events_for(
 __all__ = [
     "CONDITION",
     "HandlerDeploymentNotReady",
+    "deployment_delivery",
     "events_for",
     "load_topics",
 ]

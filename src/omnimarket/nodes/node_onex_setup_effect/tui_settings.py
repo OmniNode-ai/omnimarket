@@ -23,7 +23,11 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from omnimarket.handlers.shown_values import shown_money
 from omnimarket.handlers.update_record import Choice, chosen, keep
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_ready, team_run
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    cloud_key_page,
+    cloud_ready,
+    team_run,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import onex_root
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
@@ -167,10 +171,16 @@ class CloudSetupScreen(ModalScreen[bool]):
         self._busy = False
 
     def compose(self) -> ComposeResult:
-        name = _environment_badge() or "OmniNode"
         with Vertical(id="cs-box") as box:
             box.border_title = _say("cloud_setup_title")
-            yield Static(_say("cloud_setup_about", where=name), id="cs-about")
+            yield Static(
+                _say(
+                    "cloud_setup_about",
+                    where=_environment_badge() or "OmniNode",
+                    page=cloud_key_page(),
+                ),
+                id="cs-about",
+            )
             yield Input(
                 placeholder=_say("cloud_setup_placeholder"),
                 password=True,

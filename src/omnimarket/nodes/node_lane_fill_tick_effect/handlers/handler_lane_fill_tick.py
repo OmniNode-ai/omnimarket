@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.models.model_operating_limits import ModelFillPodLimits
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     LaneQueueError,
@@ -56,6 +57,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 SETTINGS_ABSENT_TEXT = "holds none"
 #: A placer factory that finds this host without the runner starts its text with this.
 RUNNER_ABSENT_PREFIX = "runner:"
+_MIB = 1024 * 1024
 
 
 def _not_a_worker(name: str, prefixes: tuple[str, ...]) -> bool:
@@ -261,6 +263,41 @@ class HandlerLaneFillTick:
         self._read_stored = read_stored
         self._not_workers = not_workers
         self._load_readers = load_readers
+
+    @staticmethod
+    def runner_capacity(
+        limits: ModelFillPodLimits,
+        *,
+        limit_bytes: int | None,
+        used_bytes: int | None,
+    ) -> int:
+        """Each placement leaves a runner in this pod, including across queue waves."""
+        if limit_bytes is None or used_bytes is None:
+            return limits.max_runners
+        left = limit_bytes - used_bytes - limits.reserve_mib * _MIB
+        return min(limits.max_runners, max(0, left // (limits.runner_mib * _MIB)))
+
+    @staticmethod
+    def memory_fields(
+        stage: str,
+        limits: ModelFillPodLimits,
+        *,
+        used_bytes: int | None,
+        peak_bytes: int | None,
+        limit_bytes: int | None,
+    ) -> str:
+        """Report the budget once and the current working set at each stage."""
+        fields = "" if used_bytes is None else f" mem_mib={used_bytes // _MIB}"
+        if peak_bytes is not None:
+            fields += f" peak_mib={peak_bytes // _MIB}"
+        if stage.startswith("settings-read "):
+            fields += (
+                f" runner_mib={limits.runner_mib} reserve_mib={limits.reserve_mib}"
+                f" max_runners={limits.max_runners}"
+            )
+            if limit_bytes is not None:
+                fields += f" memory_limit_bytes={limit_bytes}"
+        return fields
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""

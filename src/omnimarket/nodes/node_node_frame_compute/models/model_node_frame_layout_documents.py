@@ -81,8 +81,8 @@ class ModelFrameLayoutContractMetadata(BaseModel):
     tags: tuple[str, ...]
 
 
-class ModelFrameLayoutContract(BaseModel):
-    """Every contract value that is not read from the frame."""
+class ModelFrameLayoutContractFacts(BaseModel):
+    """Every contract value that neither the frame nor one operation supplies."""
 
     model_config = _STRICT
 
@@ -94,12 +94,31 @@ class ModelFrameLayoutContract(BaseModel):
     input_description: str
     output_description: str
     routing_strategy: str
-    operation: str
     descriptor: ModelFrameLayoutDescriptor
     runtime_dispatch: ModelFrameLayoutDispatch
     event_bus: ModelFrameLayoutEventBus
     replay: ModelFrameLayoutReplay
     metadata: ModelFrameLayoutContractMetadata
+
+
+class ModelFrameLayoutContract(ModelFrameLayoutContractFacts):
+    """The contract facts of a node with one operation."""
+
+    operation: str
+
+
+class ModelFrameLayoutRoute(BaseModel):
+    """One routed operation with its handler and its input and output models."""
+
+    model_config = _STRICT
+
+    operation: str
+    handler_class: str
+    handler_module: str
+    request_name: str
+    request_module: str
+    result_name: str
+    result_module: str
 
 
 class ModelFrameLayoutCapabilities(BaseModel):

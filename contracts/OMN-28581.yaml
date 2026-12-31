@@ -7,8 +7,10 @@ summary: >-
   The host reconcile node asks each lab host to compare every unit of the registry units contract with what the installer
   renders, sends one ledger MSG for each host with a difference or an unread unit, and installs a stale unit only when the
   contract lets it be restarted by itself. A host is read by its resolved registry root, and a unit declared for a host
-  that lacks it is reported as missing. AC2, the scheduled run on the sweeping host, stays open and is not listed under requirements.
-delivers: [AC3]
+  that lacks it is reported as missing. A unit a merge changed is read with the inputs the lab host table declares, read as
+  different, and installed on the hosts the stored reach record names. AC2, AC5 and AC6 stay open and are not listed under
+  requirements.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +36,8 @@ requirements:
         statement: "AC1: isolated: the host reconcile compares every unit of the registry units contract on every lab host, reports each difference to an inbox as a ledger MSG, installs a stale unit through the declared installer only when that unit may be restarted by itself, never installs a unit that carries other work, and says unread (not equal) for a host it could not read"
       - id: AC3
         statement: "AC3: isolated: the unit sweep reads a host by its resolved registry root, so a linked folder is not reported as a different unit, and a unit declared for a host that does not have it is reported as missing"
+      - id: AC4
+        statement: "AC4: isolated: a merge that changes a host unit names the hosts that carry it and an installer runs on each of them"
 evidence_requirements:
   - kind: tests
     description: Run the comparison with fake hosts and a fake installer.
@@ -43,6 +47,18 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28581-unit-change-installs
+    description: >-
+      Invented old unit files read by the real installer, fake hosts and service manager: a new variable reads different
+      and is installed in reach with the old file kept; ordered steps, a missing input, a host out of reach, no reach
+      record, another contract digest install nothing; a failed install alarms once. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_unit_change_installs_omn28581.py -q
+        cwd: .
   - id: dod-omn28581-paths-and-hosts
     description: Linked registry root and declared-but-absent units, with fake hosts. Fails at the merge base.
     source: manual
@@ -67,5 +83,5 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28581 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_reconcile_every_unit_omn28381.py tests/nodes/node_host_installer_registry_units/test_unit_sweep_paths_and_hosts_omn28581.py -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28581 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_reconcile_every_unit_omn28381.py tests/nodes/node_host_installer_registry_units/test_unit_sweep_paths_and_hosts_omn28581.py tests/nodes/node_host_installer_registry_units/test_unit_change_installs_omn28581.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

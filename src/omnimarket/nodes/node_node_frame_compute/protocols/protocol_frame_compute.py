@@ -18,4 +18,5 @@ class ProtocolFrameCompute(Protocol):
 
     def handle(
         self, request: ModelNodeFrameComputeRequest
-    ) -> ModelNodeFrameComputeResult: ...
+    ) -> ModelNodeFrameComputeResult:
+        """Answer the written frame, or the refusals."""

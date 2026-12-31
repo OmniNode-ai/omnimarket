@@ -398,7 +398,7 @@ model_table:
     "yes": "Yes"
     "no": "No"
   # After a row's provider once its kept list (24 hours) has expired: the row's
-  # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
+  # facts still come from that list, and its date follows these words (OMN-26688 AC20).
   listing_expired: "provider list expired"
   # A model written in the settings file, not added in onex (OMN-26620 AC189).
   kept: "settings file"
@@ -752,7 +752,16 @@ words:
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
   # onex cloud: a key file with nothing in it, and a run that ended without a result
   cloud_key_file_empty: "{path} is empty — it must contain the onxk_ API key."
+  cloud_machine_credential: "this computer holds a client-credential pair, not the dashboard API key this command presents. {fix}"
   cloud_run_ended: "delegation {run} reached terminal status '{status}'{code} — {detail} The receipt above records what the platform did; it was NOT retried."
+  # onex cloud: a gateway that does not answer (OMN-27629 AC7). Only the first two say to try again.
+  cloud_cli_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_cli_no_answer_at_address: "{where} did not answer: check that address and your internet connection, then try again."
+  # an address that a person typed can hold a password: it is never shown
+  cloud_cli_typed_gateway: "The gateway at the address you typed (not shown)"
+  cloud_cli_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_cli_stopped_answering: "{where} stopped answering, but your task may still finish: get it later with {command}."
+  cloud_cli_stopped_answering_typed: "{where} stopped answering, but your task may still finish: get it later with {command}, and add the same --base-url."
   # onex setup: what in the shell stands against the setup
   shell_conflict_line: "{place} line {line}"
   shell_conflict_profile: "{where}: {setting} is set by this profile line; {remedy}"
@@ -1198,8 +1207,13 @@ words:
   # OMN-27629 AC15: a short sign-in that ended after a break.
   cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
-  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  # OMN-27629 AC13: short, or /login is cut off at 80 columns.
+  cloud_off_signed_out: "Cloud is off: not signed in to {where}. Type /login."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC7: a gateway that does not answer, in the TUI's own words (no terminal command).
+  cloud_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_stopped_answering: "{where} stopped answering, but your task may still finish: look for it on your dashboard before you send it again."
   # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
   in_cloud_question: "Also use this key in the cloud?"
   in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
@@ -1213,18 +1227,20 @@ words:
   in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
   # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
   in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  # A 503: the cloud may have stored the key before it failed (Amendment 20).
+  in_cloud_unfinished: "The cloud could not finish saving your {provider} key, so it may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
-  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
+  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from {page} here. onex checks it with the cloud and keeps it safe on this computer."
   cloud_setup_placeholder: "API key (starts with onxk_)"
   cloud_setup_save: Save
   cloud_setup_cancel: Cancel
   cloud_setup_checking: Checking the key with the cloud...
   cloud_setup_empty: Paste your API key first.
-  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
+  cloud_setup_failed: "That key didn't work: check it on the page named above and try again."
   cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
   card_where: "  ·  {where}"
   # Where the text of a finished task went (OMN-26620 AC218).
@@ -1782,7 +1798,11 @@ words:
   gate_signing: Sign in to OmniNode
   gate_about: onex sends each task to the model that fits it and shows what you saved.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Your work stays on this computer until you add a model or sign in."
+  gate_please: "Not signed in. Your work stays here until you add a model or sign in."
+  # OMN-27629 AC13: once for each sign-out there, never for one here.
+  gate_other_window: "You signed out in another window."
+  # A long-lived sign-in that is gone: onex cannot tell a sign-out from a refusal by the server.
+  signed_in_no_more: "You are no longer signed in. Type /login to sign in again."
   # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
   gate_local: On this computer
   gate_local_text: No account needed. Also works without internet.

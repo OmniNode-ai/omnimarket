@@ -52,7 +52,7 @@ def _canonical(*, passed: bool = True, tokens: bool = True) -> dict[str, Any]:
         "prompt_tokens": 727 if tokens else 0,
         "completion_tokens": 607 if tokens else 0,
         "cumulative_attempt_cost": 0.0,
-        "cost_tier_name": "local_qwen",
+        "cost_tier_name": "local",
         "timestamp": "2026-10-20T03:40:12+00:00",
     }
 
