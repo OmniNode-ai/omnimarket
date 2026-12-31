@@ -18,7 +18,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from functools import partial
 from itertools import starmap
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from omnibase_core.container import ModelONEXContainer
 
@@ -37,6 +37,7 @@ from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
 from omnimarket.nodes.node_enola_graph_effect.handlers.graph_facts import (
     CodeGraph,
     is_test_path,
+    reached_by_tests,
     read_graph,
 )
 from omnimarket.nodes.node_enola_graph_effect.handlers.graph_findings import (
@@ -141,17 +142,28 @@ def _names_in(text: str, name: str, first: int, last: int) -> int | None:
     return None
 
 
+class _Dismissed(NamedTuple):
+    """What the hints took out of the graph, so that no claim rests on it."""
+
+    used: frozenset[str]
+    used_by_production: frozenset[str]
+    reached_by_tests: frozenset[str]
+
+
 def _split_call_hints(
     graph: CodeGraph, held: str, repo: ModelEnolaRepo
-) -> tuple[CodeGraph, tuple[ModelEnolaCallHint, ...]]:
+) -> tuple[CodeGraph, tuple[tuple[str, ModelEnolaCallHint], ...], _Dismissed]:
     """Take the links of kind calls whose targets are classes out of the uses.
 
     They are carried as hints instead: a class is only called by constructing
     it, and the kind of the target comes from the graph's own row, never from
-    text. No use, and so no finding, rests on such a link alone.
+    text. Only the caller's own link goes, and only while the caller has no
+    link of another kind to that class.
     """
-    hinted: dict[str, set[tuple[str, str, bool]]] = defaultdict(set)
-    sites: list[ModelEnolaCallHint] = []
+    proven: set[tuple[str, str]] = set()
+    called: set[tuple[str, str]] = set()
+    by_test: set[tuple[str, str]] = set()
+    sites: list[tuple[str, ModelEnolaCallHint]] = []
     for raw in held.splitlines():
         if not raw.strip():
             continue
@@ -160,47 +172,86 @@ def _split_call_hints(
         at = int(fact.get("line") or 1)
         test = str(fact["kind"]) == "test_ref" or is_test_path(path)
         for relation in fact.get("relations") or ():
-            if relation.get("kind") != "calls" or not relation.get("target_id"):
+            if not relation.get("target_id"):
                 continue
             target = str(relation["target"])
             symbol = graph.symbols.get(target)
             if symbol is None or symbol.kind != "class":
                 continue
-            hinted[target].add((name, path, test))
-            sites.append(
-                ModelEnolaCallHint(
-                    repo=repo.name,
-                    symbol=symbol.short,
-                    caller=name,
-                    file_path=path,
-                    line=at,
-                    note=(
-                        "the graph links this place to the class by a call; a "
-                        "class is only called by constructing it"
-                    ),
-                )
+            if relation.get("kind") != "calls":
+                proven.add((name, target))
+                continue
+            called.add((name, target))
+            if test:
+                by_test.add((name, target))
+            hint = ModelEnolaCallHint(
+                repo=repo.name,
+                symbol=symbol.short,
+                caller=name,
+                file_path=path,
+                line=at,
+                note=(
+                    "the graph links this place to the class by a call; a "
+                    "class is only called by constructing it"
+                ),
             )
+            sites.append((target, hint))
+    alone = called - proven
     users = {
-        target: tuple(user for user in found if user not in hinted.get(target, set()))
+        target: tuple(user for user in found if (user[0], target) not in alone)
         for target, found in graph.users.items()
     }
     uses = {
-        caller: tuple(t for t in found if t not in hinted)
+        caller: tuple(t for t in found if (caller, t) not in alone)
         for caller, found in graph.uses.items()
     }
-    hints = tuple(
-        sorted(
-            sites,
-            key=lambda hint: (hint.symbol, hint.file_path, hint.line, hint.caller),
-        )
+    stripped = graph._replace(users=users, uses=uses)
+    dismissed = _Dismissed(
+        used=frozenset(target for _, target in alone),
+        used_by_production=frozenset(target for _, target in alone - by_test),
+        reached_by_tests=frozenset(reached_by_tests(graph))
+        - reached_by_tests(stripped),
     )
-    return graph._replace(users=users, uses=uses), hints
+    sites.sort(key=lambda s: (s[1].symbol, s[1].file_path, s[1].line, s[1].caller))
+    return stripped, tuple(sites), dismissed
+
+
+def _doubt_dismissed(
+    claims: Iterable[ModelEnolaFinding], graph: CodeGraph, dismissed: _Dismissed
+) -> Iterator[ModelEnolaFinding]:
+    """A claim of absence that holds only because a hint was set aside is unknown.
+
+    A hint proves no call, and it does not prove that there is none.
+    """
+    names = {(s.path, s.line, s.short): s.name for s in graph.symbols.values()}
+    for claim in claims:
+        name = names.get((claim.file_path, claim.line, claim.symbol))
+        rests = False
+        if name is None or claim.unknown_reason is not None:
+            pass
+        elif claim.finding_type == "HANDLER_WITHOUT_TEST":
+            rests = not dismissed.reached_by_tests.isdisjoint(graph.with_members(name))
+        elif claim.finding_type == "CODE_UNREACHED":
+            rests = name in dismissed.used
+        elif claim.finding_type in {"CODE_TESTS_ONLY", "HANDLER_WITHOUT_CONTRACT"}:
+            rests = name in dismissed.used_by_production
+        if rests:
+            yield claim.model_copy(
+                update={
+                    "unknown_reason": (
+                        "only a call hint on a class stands against this: it is "
+                        "not a proven call, and not proof that there is none"
+                    )
+                }
+            )
+        else:
+            yield claim
 
 
 def _hinted_callers(
     base: CodeGraph,
     head: CodeGraph,
-    hints: tuple[ModelEnolaCallHint, ...],
+    hints: tuple[tuple[str, ModelEnolaCallHint], ...],
     repo: ModelEnolaRepo,
     read_base: ReadText,
     read_head: ReadText,
@@ -211,10 +262,8 @@ def _hinted_callers(
     back unknown with the reason instead of a proven call.
     """
     by_target: dict[str, list[ModelEnolaCallHint]] = defaultdict(list)
-    for hint in hints:
-        name = next((n for n, s in head.symbols.items() if s.short == hint.symbol), "")
-        if name:
-            by_target[name].append(hint)
+    for target, hint in hints:
+        by_target[target].append(hint)
     for target, found in by_target.items():
         owner = head.symbols.get(target)
         init, before = f"{target}.__init__", base.symbols.get(f"{target}.__init__")
@@ -321,14 +370,22 @@ class HandlerEnolaGraph:
         repo: ModelEnolaRepo,
         sha: str,
         work: Path,
-    ) -> tuple[Path, CodeGraph, tuple[ModelEnolaCallHint, ...], dict[str, Any]]:
+    ) -> tuple[
+        Path,
+        CodeGraph,
+        tuple[tuple[str, ModelEnolaCallHint], ...],
+        _Dismissed,
+        dict[str, Any],
+    ]:
         tree = work / sha / repo.name
         copy_commit(repo, sha, tree, settings.limits.timeout_seconds)
         output = generate(settings, tree, work / "home", self._ports.run)
         receipt = _receipt(output, settings)
         held = (output / "facts.jsonl").read_text(encoding="utf-8")
-        graph, hints = _split_call_hints(read_graph(held.splitlines()), held, repo)
-        return tree, graph, hints, receipt
+        graph, hints, dismissed = _split_call_hints(
+            read_graph(held.splitlines()), held, repo
+        )
+        return tree, graph, hints, dismissed, receipt
 
     def _read(
         self,
@@ -342,13 +399,12 @@ class HandlerEnolaGraph:
         base_sha = None
         if request.base is not None:
             base_sha = resolve_commit(repo, request.base, limits.timeout_seconds)
-        tree, graph, hints, receipt = self._graph(settings, repo, sha, work)
+        tree, graph, hints, dismissed, receipt = self._graph(settings, repo, sha, work)
         if not graph.symbols:
             raise EnolaFailedError("the graph holds no symbol")
         read = partial(read_text, tree)
         mentions = partial(_mentions, tree, settings.release.output_dir)
-        claims = [
-            *contract_handlers(graph, repo, read),
+        absences = [
             *settle_against_users(
                 absent_uses(graph, repo, mentions),
                 partial(
@@ -358,10 +414,14 @@ class HandlerEnolaGraph:
                 ),
             ),
             *untested_handlers(graph, repo, mentions),
+        ]
+        claims = [
+            *contract_handlers(graph, repo, read),
+            *_doubt_dismissed(absences, graph, dismissed),
             *dispatch_targets(graph, repo),
         ]
         if base_sha is not None:
-            base_tree, base, _, _ = self._graph(settings, repo, base_sha, work)
+            base_tree, base, _, _, _ = self._graph(settings, repo, base_sha, work)
             read_base = partial(read_text, base_tree)
             claims += broken_callers(base, graph, repo, read_base, read)
             claims += _hinted_callers(base, graph, hints, repo, read_base, read)
@@ -408,6 +468,6 @@ class HandlerEnolaGraph:
             unknown_totals=unknown_totals,
             findings=findings,
             unknowns=unknowns,
-            call_hints=hints,
+            call_hints=tuple(hint for _, hint in hints),
             part_reading=parts,
         )

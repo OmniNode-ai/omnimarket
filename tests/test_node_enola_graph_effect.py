@@ -701,3 +701,85 @@ def test_a_call_to_a_class_is_a_hint_and_never_a_proven_call(
         ("src/shop/bill.py", 8)
     ]
     assert all("hint" in (claim.unknown_reason or "") for claim in hidden)
+
+
+def _with_links(*links: tuple[str, str, str]) -> Callable[[str], str]:
+    """The recorded facts with links of this test's own: (source, kind, target)."""
+
+    def edit(text: str) -> str:
+        facts = [json.loads(line) for line in text.splitlines()]
+        for source, kind, target in links:
+            fact = next(f for f in facts if f["name"] == source)
+            fact["relations"] = [
+                *(fact.get("relations") or ()),
+                {"kind": kind, "target": target, "target_id": "made-by-this-test"},
+            ]
+        return "".join(f"{json.dumps(fact)}\n" for fact in facts)
+
+    return edit
+
+
+def test_a_call_to_a_class_is_a_hint_and_the_same_row_s_construction_stays(
+    settings: ModelEnolaSettings,
+) -> None:
+    facts = _with_links(("src/shop/bill.bill", "calls", "src/shop/prices.Rate"))
+    result = _read(settings, _recorded(facts=facts), base="base")
+    assert result.status == "completed", result.reason
+    assert ("Rate", "src/shop/bill.bill") in {
+        (hint.symbol, hint.caller) for hint in result.call_hints
+    }
+    # bill also constructs Rate, so the broken construction stays proven.
+    assert ("src/shop/bill.py", "Rate") in {
+        (claim.file_path, claim.symbol)
+        for claim in result.findings
+        if claim.finding_type == "SIGNATURE_BREAKS_CALLER"
+    }
+
+
+def test_a_call_to_a_class_is_a_hint_and_takes_no_other_caller_s_use(
+    settings: ModelEnolaSettings,
+) -> None:
+    quiet = "src/shop/nodes/node_quiet_effect/handlers/handler_quiet.HandlerQuiet"
+    facts = _with_links(
+        ("tests/test_shop.py", "calls", "src/shop/bill.bill"),
+        ("src/shop/bill.bill", "instantiates", quiet),
+        ("src/shop/bill.plan", "calls", quiet),
+    )
+    result = _read(settings, _recorded(facts=facts))
+    assert result.status == "completed", result.reason
+    # A test reaches bill, which constructs the handler: another place's hint
+    # does not undo that.
+    assert "HandlerQuiet" not in _named(result.findings, "HANDLER_WITHOUT_TEST")
+    assert "HandlerQuiet" not in _named(result.unknowns, "HANDLER_WITHOUT_TEST")
+
+
+@pytest.mark.parametrize(
+    ("source", "kind_of_claim", "module", "symbol"),
+    [
+        (
+            "src/shop/bill.plan",
+            "HANDLER_WITHOUT_CONTRACT",
+            "src/shop/nodes/node_price_effect/handlers/handler_lost",
+            "HandlerLost",
+        ),
+        (
+            "tests/test_shop.py",
+            "HANDLER_WITHOUT_TEST",
+            "src/shop/nodes/node_quiet_effect/handlers/handler_quiet",
+            "HandlerQuiet",
+        ),
+    ],
+)
+def test_a_call_to_a_class_is_a_hint_and_proves_no_absence_either(
+    settings: ModelEnolaSettings,
+    source: str,
+    kind_of_claim: str,
+    module: str,
+    symbol: str,
+) -> None:
+    facts = _with_links((source, "calls", f"{module}.{symbol}"))
+    result = _read(settings, _recorded(facts=facts))
+    assert result.status == "completed", result.reason
+    assert symbol not in _named(result.findings, kind_of_claim)
+    doubted = _named(result.unknowns, kind_of_claim)[symbol]
+    assert "call hint" in (doubted.unknown_reason or "")
