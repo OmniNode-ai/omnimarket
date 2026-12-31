@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_delivery_evidence_effect
+version: "1.0.0"
+description: "Collect delivery evidence for one pull request through injected readers."
+omnibase_core_compat: ">=0.47.100,<0.48.0"
+pack: core
+display_name: "RSD Delivery Evidence"
+entry_points:
+  onex.nodes:
+    node_rsd_delivery_evidence_effect: "omnimarket.nodes.node_rsd_delivery_evidence_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - omnibase-core>=0.47.100
+  - pydantic>=2.11.0
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["rsd", "delivery", "effect"]
+node_role: "effect"
