@@ -52,6 +52,12 @@ description: >
   The rule of the reading texts and of the session is that a head with owed files is not called
   ready until each was run and named. A map entry that names nothing in the tree is named as not
   completed.
+  Every pytest command that a hosted job of the tree's workflows runs on a ready pull request
+  against the base is decided from the event, branch, draft and path conditions, the changed paths
+  and the pytest runs finished here at this head: ran, owed or not for this change. It is ran only
+  when its conditions were read and every test it names was run with none deselected; a condition,
+  a command line or a workflow that cannot be read makes it owed. The verdict line names each owed
+  command after hosted-owed=<count>. It changes no verdict.
   Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
   complete contract; the hand-over does not call it.
 input_model:

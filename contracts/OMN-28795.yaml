@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28795
+title: "The hand-over check names every hosted test command it did not run at this head"
+summary: >-
+  The hand-over check reads the workflows of the tree and answers, for every pytest command a hosted job runs on a ready
+  pull request, whether it ran here, is owed or is not for this change. Owed commands are named in the verdict line and
+  change no verdict. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28795-hosted-commands
+    statement: The hand-over check names every hosted test command it did not run at this head.
+    acceptance:
+      - id: AC1
+        statement: "AC1: for every test command a hosted job runs on a ready pull request against the base, the hand-over check decides from the command, the job's event, branch, draft and path conditions, the changed paths and the commands it really ran at this head whether the command ran here, is still owed or is not for this change; a command that was only selected, ran at another head, or whose conditions could not be read is owed -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k hosted_command_ran_or_owed` fails at the merge base"
+      - id: AC2
+        statement: "AC2: the recorded case is told: with the tree, the changed paths and the runs of omnimarket#9331 at d255c264 the answer names the command of key-grain-declared as owed in the verdict line -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k recorded_ready_names_the_missed_hosted_command` fails at the merge base"
+      - id: AC3
+        statement: "AC3: a workflow file that cannot be read or parsed is named and its commands count as owed, never as absent -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k unread_workflow_is_owed` turns red when such a file is skipped silently"
+evidence_requirements:
+  - kind: tests
+    description: Run the hosted command tests of the hand-over check.
+    command: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_hosted_commands.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28795-ran-or-owed
+    description: Each hosted test command is ran, owed or not for this change.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k hosted_command_ran_or_owed
+        cwd: .
+  - id: dod-omn28795-recorded-case
+    description: The recorded pull request's missed command is named in the verdict line.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k recorded_ready_names_the_missed_hosted_command
+        cwd: .
+  - id: dod-omn28795-unread-workflow
+    description: A workflow that cannot be read is named and owed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k unread_workflow_is_owed
+        cwd: .
+  - id: dod-omn28795-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      function that decides the hosted commands.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/handlers/handler_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def hosted_commands(' > /dev/null"
+        cwd: .
+  - id: dod-omn28795-integration-proof
+    description: Run the node tests of the hand-over check at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28795 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q'
+        cwd: .
