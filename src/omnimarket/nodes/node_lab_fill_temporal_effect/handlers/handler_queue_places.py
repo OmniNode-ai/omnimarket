@@ -5,11 +5,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from omnimarket.handlers.operating_limits import read_limits
-from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
@@ -17,6 +16,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     NO_TICKET,
+    ModelLaneQueueBounds,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
@@ -207,16 +207,12 @@ class HandlerQueuePlaces:
             return f"not taken: no room left (room {room})"
         return f"{HELD_PR if second else HELD_TICKET}, or took its lease"
 
-    @staticmethod
-    def read_queue_limits(
-        overlay_id: str,
-        environ: Mapping[str, str],
-        store: ProtocolOverlayStore | None,
-    ) -> ModelLaneQueueLimits:
-        """Read the placement settings only for a pass that places work."""
-        return load_store_setting(
-            overlay_id, ModelLaneQueueLimits, environ, store=store
-        )
+    def claim_window(
+        self, bounds: ModelLaneQueueBounds, now: datetime
+    ) -> tuple[datetime, datetime]:
+        """The ledger stretch a pass reads; its end is ahead of ``now`` for a host whose clock runs fast."""
+        until = now + timedelta(seconds=bounds.clock_skew_seconds)
+        return until - timedelta(seconds=bounds.claim_lookback_seconds), until
 
     def with_limits(
         self,

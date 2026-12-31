@@ -202,6 +202,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
     ModelEmptyEndingsSettings,
     ModelJobEnding,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
 )
@@ -348,7 +351,13 @@ def ended_appender(
     )
 
 
-read_queue_limits = HandlerQueuePlaces.read_queue_limits
+def read_queue_limits(
+    overlay_id: str,
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> ModelLaneQueueLimits:
+    """The settings store's limits, with no default: an absent, bad or unanswering record is a named refusal."""
+    return load_store_setting(overlay_id, ModelLaneQueueLimits, environ, store=store)
 
 
 def with_store_limits(
@@ -1554,8 +1563,7 @@ def _recent_lanes(
     now: datetime,
 ) -> ModelLaneRows:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
-    until = now + timedelta(seconds=bounds.clock_skew_seconds)
-    since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+    since, until = HandlerQueuePlaces().claim_window(bounds, now)
     return lane_rows(config["lane_rows"], since, until, env, cache=queue)
 
 
@@ -2289,9 +2297,7 @@ def _answer(
             readings_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
         for why in readings_unread:
             sys.stderr.write(f"lane-queue OWED-READING-UNREAD {why}\n")
-        # Include rows stamped by a host whose clock runs fast.
-        until = now() + timedelta(seconds=bounds.clock_skew_seconds)
-        since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+        since, until = HandlerQueuePlaces().claim_window(bounds, now())
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
