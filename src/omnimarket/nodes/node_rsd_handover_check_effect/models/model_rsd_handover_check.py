@@ -112,6 +112,10 @@ class ModelRsdHandoverCheckRequest(BaseModel):
         default="",
         description="This change's own pull request as [owner/]repo#n, when the caller names it.",
     )
+    store_unread: str = Field(
+        default="",
+        description="Why the lab's settings store was not read; empty when it was, or when there is none.",
+    )
 
 
 class ModelRsdOwedTest(BaseModel):
