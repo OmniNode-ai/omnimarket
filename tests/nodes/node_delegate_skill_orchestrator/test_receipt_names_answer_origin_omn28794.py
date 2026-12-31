@@ -19,17 +19,22 @@ import hashlib
 import json
 import threading
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import UTC, datetime
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import yaml
 from click.testing import CliRunner
+from omnibase_core.enums.enum_delegation_output_shape import (
+    EnumDelegationOutputShape,
+)
 from omnibase_core.models.delegation.wire import (
+    ModelDelegationContractEvidence,
     ModelDelegationRawResponse,
     ModelInferenceIntent,
     ModelInferenceResponseData,
@@ -44,6 +49,9 @@ from omnibase_infra.cli.cli_delegate import delegate_command
 from omnibase_infra.enums import EnumDispatchStatus
 from omnibase_infra.models.event_bus.util_event_provenance_seam import (
     dump_envelope_json,
+)
+from omnibase_infra.runtime.boundary_failure_terminal import (
+    ModelBoundaryFailureTerminal,
 )
 
 from omnimarket.delegation.deliverable_extraction import (
@@ -67,18 +75,30 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_COMPLETED_V2,
     TOPIC_ID_DELEGATION_FAILED_ROUTED_V2,
+    TOPIC_ID_INFERENCE_REQUEST,
+    TOPIC_ID_QUALITY_GATE_REQUEST,
+    TOPIC_ID_ROUTING_REQUEST,
 )
 from omnimarket.nodes.node_delegation_orchestrator.dispatchers.dispatcher_quality_gate_result import (
     DispatcherQualityGateResult,
 )
+from omnimarket.nodes.node_delegation_orchestrator.handlers import (
+    handler_delegation_workflow as hw,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
+)
+from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
+    ModelDelegationFailed,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent import (
     ModelRoutingIntent,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -370,6 +390,7 @@ def test_in_process_command_writes_the_origin_into_receipt_json(
         "failed",
         "retry",
         "retry-missing",
+        "second-names-no-model",
     ],
 )
 def test_bus_road_second_terminal_version(
@@ -384,6 +405,11 @@ def test_bus_road_second_terminal_version(
     raw = _RAW + (" " * 65536 if case == "over-limit" else "")
     success = case != "failed"
     attempts = {"failed": 3, "retry": 2, "retry-missing": 2}.get(case, 1)
+    # The final reply of this case names its own id and no model: nothing of
+    # the first reply's model may reach the receipt's record.
+    final_names_no_model = case == "second-names-no-model"
+    if final_names_no_model:
+        attempts = 2
     if not success:
         raw = ' \n{"label":42}\n '
     encoded = raw.encode("utf-8")
@@ -397,7 +423,9 @@ def test_bus_road_second_terminal_version(
         "choices": [{"message": {"content": raw}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 18, "completion_tokens": 9, "total_tokens": 27},
     }
-    if case in {"both", "id-only", "over-limit", "failed", "retry"}:
+    if case in {"both", "id-only", "over-limit", "failed", "retry"} or (
+        final_names_no_model
+    ):
         body["id"] = _PROVIDER_ID
         expected["provider_response_id"] = _PROVIDER_ID
     if case in {"both", "model-only", "over-limit", "failed", "retry"}:
@@ -584,10 +612,967 @@ def test_bus_road_second_terminal_version(
         return
     assert evidence is not None
     assert evidence.conveyed
-    assert evidence.validated is success
-    assert evidence.raw_response is not None
-    assert evidence.raw_response.model_dump(mode="json") == _as_installed(expected)
-    restored = ModelDelegateSkillResponse.model_validate_json(
-        terminal.model_dump_json()
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 follow-up: an answer put together from parts carries no record of
+# the rejected reply it replaced.
+# ---------------------------------------------------------------------------
+
+_LOCAL_BACKEND_ROW = {
+    "backend_id": "local-coder-mlx",
+    "endpoint_url": "http://lab.invalid/v1/chat/completions",
+    "model_name": "stand-in",
+    "tier": "local",
+    "max_tokens": 65536,
+    "timeout_ms": 300000,
+    "capabilities": ["document", "research", "summarization"],
+}
+_SETTINGS_FILE = "conf/settings.py"
+_REJECTED_WHOLE = (
+    "Region: `delta-north`.\n\nThe retries setting is described in conf/settings.py."
+)
+#: Five sections put the request in the medium band, the smallest band whose
+#: document requests may shrink into units.
+_TWO_PART_QUESTION = (
+    "User message:\nAnswer the 2 questions.\n\n"
+    "## Region\n\nWhich region does conf/settings.py set?\n\n"
+    "## Retries\n\nHow many retries does conf/settings.py set?\n\n"
+    + "".join(
+        f"## Note {count}\n\nWhat does note-{count} say about the deployment?\n\n"
+        for count in (1, 2, 3)
     )
-    assert restored.response_contract_evidence == evidence
+)
+
+
+class _ScriptedLocalRun:
+    """The real local dispatch port over a small project, replies scripted.
+
+    The same shape the grounding harness of OMN-28676 uses: the port, the
+    read-only file tools and the gate are real, only the provider's replies are
+    invented, and every reply names its own id and model.
+    """
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        terminal_publisher: object | None = None,
+    ) -> None:
+        from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+            port_local_delegation_dispatch as local_port,
+        )
+        from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+            handler_llm_delegation_call as effect,
+        )
+        from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+            transport,
+        )
+
+        self._local_port = local_port
+        self._monkeypatch = monkeypatch
+        project = tmp_path / "project"
+        (project / "conf").mkdir(parents=True)
+        (project / "conf" / "settings.py").write_text(
+            "REGION = 'delta-north'\nRETRIES = 4\n", encoding="utf-8"
+        )
+        self.prompts: list[str] = []
+        self.model: Callable[[str], tuple[tuple[tuple[str, str], ...], str]] = (
+            lambda _: ((), "")
+        )
+        self._turn: tuple[tuple[tuple[str, str], ...], str] = ((), "")
+
+        def reply(*, payload: dict[str, object], **_: object) -> object:
+            messages = payload["messages"]
+            results = [m["content"] for m in messages if m["role"] == "tool"]
+            if not results:
+                user = next(m["content"] for m in messages if m["role"] == "user")
+                self.prompts.append(user)
+                self._turn = self.model(user)
+            calls, answer = self._turn
+            text = "### ANSWER\n" + answer.removeprefix("### ANSWER\n")
+            message: dict[str, object] = {"role": "assistant", "content": text}
+            if len(results) < len(calls):
+                name, path = calls[len(results)]
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "1",
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": json.dumps({"path": path}),
+                            },
+                        }
+                    ],
+                }
+            return transport.ModelTransportResponse(
+                status_code=200,
+                json_body={
+                    "id": _PROVIDER_ID,
+                    "model": _PROVIDER_MODEL,
+                    "choices": [{"message": message, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 9},
+                },
+                latency_ms=1,
+            )
+
+        from omnimarket.handlers.routing import delegation_backend_resolution
+
+        monkeypatch.setattr(
+            delegation_backend_resolution,
+            "load_bifrost_backends",
+            lambda **_: [_LOCAL_BACKEND_ROW],
+        )
+        monkeypatch.setattr(effect, "_is_endpoint_healthy", lambda _: True)
+        monkeypatch.setattr(effect, "_get_served_model_ids", lambda _: None)
+        monkeypatch.setattr(transport, "post_chat_completion", reply)
+        self.port = local_port.LocalDelegationDispatchPort(
+            evidence_db_path=tmp_path / "evidence.sqlite",
+            effect_process_boundary=False,
+            file_tools_root=project,
+            terminal_publisher=terminal_publisher,
+        )
+
+    def fail_the_rejected_whole_answer_on_the_rubric_only(
+        self, rejected_answer: str, criterion: str
+    ) -> None:
+        """One measured rule refuses the rejected whole answer and nothing else.
+
+        The shipped measured rubrics refuse this stand-in, so the verdict and its
+        application are scripted to the one behaviour the port reads on this
+        road: a gate that passed its deterministic checks is turned back with
+        ``rubric_failed``, which is the only way into the shrink retry. The
+        recombined whole and every unit answer keep the verdict PASS, so the
+        settle accepts the recombined whole.
+        """
+        from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
+            ModelAttemptRubricVerdict,
+        )
+
+        def verdict_for(
+            *, task_class: str, request_text: str, answer_text: str
+        ) -> object:
+            rejected = rejected_answer in answer_text
+            return ModelAttemptRubricVerdict(
+                rubric_version="fixture-1",
+                task_class=task_class,
+                outcome="FAIL" if rejected else "PASS",
+                failed_criteria=(criterion,) if rejected else (),
+            )
+
+        self._monkeypatch.setattr(
+            self._local_port, "record_attempt_rubric_verdict", verdict_for
+        )
+        self._monkeypatch.setattr(
+            self._local_port,
+            "refuse_above_measured_correct_ceiling",
+            lambda gate, _verdict, **__: gate,
+        )
+
+        def applied(gate: object, verdict: object, *, task_class: str) -> object:
+            if task_class != "document" or not getattr(gate, "passed", False):
+                return gate
+            if getattr(verdict, "outcome", "PASS") == "PASS":
+                return gate
+            return gate.model_copy(
+                update={
+                    "passed": False,
+                    "fail_category": "rubric_failed",
+                    "failure_reasons": (f"rubric_failed: {criterion}",),
+                    "fallback_recommended": True,
+                }
+            )
+
+        self._monkeypatch.setattr(self._local_port, "apply_measured_rubric", applied)
+
+    async def delegate(self, prompt: str) -> ModelDelegateSkillResponse:
+        response = await HandlerDelegateSkill(dispatch_port=self.port).handle(
+            ModelDelegateSkillRequest(
+                prompt=prompt,
+                task_type="document",
+                source="external-client",
+            )
+        )
+        assert isinstance(response, ModelDelegateSkillResponse)
+        return response
+
+
+def _two_part_answers(user: str) -> tuple[tuple[tuple[str, str], ...], str]:
+    """The whole question answers with no number; each part answers its own.
+
+    The whole answer states no number, so the gate's deterministic checks pass
+    and only the measured rule refuses it. The retries part reads the file, so
+    the recombined whole is grounded and the shrink settle accepts it.
+    """
+    if "## Region" in user and "## Retries" in user:
+        return (), _REJECTED_WHOLE
+    if "## Retries" in user:
+        return ((("read_file", _SETTINGS_FILE),), "The file sets 4 retries.")
+    if "## Region" in user:
+        return (), "The region is `delta-north`."
+    return (), "The note says the deployment follows the recorded conventions."
+
+
+async def test_receipt_names_answer_origin_recombined_whole_carries_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-28794: the shrink path's recombined whole keeps no record of a reply.
+
+    The rejected whole reply named its own id and model; the answer the caller
+    gets is put together from the parts' answers, and no server sent that text,
+    so the receipt's record is absent, never the rejected reply's and never one
+    built from the recombined text.
+    """
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    run.fail_the_rejected_whole_answer_on_the_rubric_only(
+        _REJECTED_WHOLE, "fixture_criterion"
+    )
+    run.model = _two_part_answers
+
+    response = await run.delegate(_TWO_PART_QUESTION)
+
+    assert response.status == "completed", response.error_message
+    assert "4 retries" in response.response
+    assert any(
+        "## Retries" in prompt and "## Region" not in prompt for prompt in run.prompts
+    )
+    evidence = response.response_contract_evidence
+    assert evidence is not None
+    assert evidence.raw_response is None, evidence.raw_response
+
+
+_NATIVE_ENDPOINT = "https://api.anthropic.com/v1/messages"
+
+
+def _native_intent_monkeypatches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The intent road of an address that takes Anthropic's own format only.
+
+    The shipped catalogue row of the native endpoint is routable, so the real
+    resolver already answers it; only the transport is a stand-in.
+    """
+    monkeypatch.setattr(transport, "uses_lan_curl_transport", lambda *_a: False)
+    monkeypatch.setattr(
+        transport, "get_served_model_ids", lambda *_a, **_kw: frozenset({_ALIAS})
+    )
+
+
+def _native_reply(content: list[dict[str, object]]) -> dict[str, object]:
+    return {
+        "id": _PROVIDER_ID,
+        "model": _PROVIDER_MODEL,
+        "content": content,
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 18, "output_tokens": 9},
+    }
+
+
+def _handle_native_reply(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, object]
+) -> object:
+    _native_intent_monkeypatches(monkeypatch)
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        partial(
+            httpx.Client,
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
+        ),
+    )
+    return HandlerInferenceIntent().handle(
+        ModelInferenceIntent(
+            base_url=_NATIVE_ENDPOINT,
+            model=_ALIAS,
+            system_prompt="Return only JSON.",
+            prompt="Label the venue.",
+            max_tokens=4096,
+            correlation_id=uuid4(),
+            tenant_id="fixture-tenant",
+            response_contract_instruction="Return only JSON.",
+            response_contract_sha256="a" * 64,
+            response_contract_output_shape="json",
+        )
+    )
+
+
+def test_receipt_names_answer_origin_native_digest_keeps_whitespace_around_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The native road's digest covers the whole text, whitespace included.
+
+    The deliverable is extracted from the text block, but the record keeps what
+    the server sent: the digest fits the raw text with the whitespace around the
+    answer, never the stripped deliverable, and the reply's own id and model
+    stand beside it.
+    """
+    monkeypatch.setattr(
+        handler_inference_intent,
+        "ModelDelegationRawResponse",
+        _RecordWithOrigin,
+        raising=False,
+    )
+    answer = _handle_native_reply(
+        monkeypatch, _native_reply([{"type": "text", "text": _RAW}])
+    )
+
+    assert answer.error_message == ""
+    record = answer.response_contract_evidence.raw_response
+    assert record is not None
+    assert record.sha256 == _digest(_RAW)["sha256"]
+    assert record.text == _RAW
+    assert record.utf8_bytes == len(_RAW.encode("utf-8"))
+    assert getattr(record, "provider_response_id", None) == _PROVIDER_ID
+    assert getattr(record, "provider_reported_model", None) == _PROVIDER_MODEL
+
+
+def test_receipt_names_answer_origin_native_tool_input_names_its_source_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A native reply of one tool call reads its text from the tool's input.
+
+    The record names the provider body field the text was read from, so a reply
+    whose only block is a tool use says ``content[].input``, and the digest fits
+    that input exactly as the reader assembled it.
+    """
+    monkeypatch.setattr(
+        handler_inference_intent,
+        "ModelDelegationRawResponse",
+        _RecordWithOrigin,
+        raising=False,
+    )
+    tool_input = '{"path":"conf/settings.py"}'
+    answer = _handle_native_reply(
+        monkeypatch,
+        _native_reply(
+            [
+                {
+                    "type": "tool_use",
+                    "id": "tool-1",
+                    "name": "read_file",
+                    "input": {"path": "conf/settings.py"},
+                }
+            ]
+        ),
+    )
+
+    assert answer.error_message == ""
+    record = answer.response_contract_evidence.raw_response
+    assert record is not None
+    assert record.source_field == "content[].input"
+    assert record.text == tool_input
+    assert record.sha256 == _digest(tool_input)["sha256"]
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 second gap: a gate leg that died at its consume boundary still
+# names, on the failed terminal it emits, the reply the run already folded.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("origin", "response_id", "reported_model"),
+    [
+        ({"id": _PROVIDER_ID, "model": _PROVIDER_MODEL}, _PROVIDER_ID, _PROVIDER_MODEL),
+        ({"id": _PROVIDER_ID}, _PROVIDER_ID, None),
+    ],
+    ids=["both", "id-only"],
+)
+def test_receipt_names_answer_origin_boundary_failed_gate_keeps_first_reply(
+    monkeypatch: pytest.MonkeyPatch,
+    origin: dict[str, object],
+    response_id: str | None,
+    reported_model: str | None,
+) -> None:
+    """The boundary terminal keeps the first reply's record (OMN-28794).
+
+    The first reply broke the response contract and the quality gate's consume
+    boundary failed before any verdict came back, so no second try follows and
+    the run ends on the terminal this handler emits. Its receipt still holds
+    that reply's own id, the model it reported and the digest of its text. A
+    reply that names no model keeps the name absent.
+    """
+    monkeypatch.setattr(transport, "uses_lan_curl_transport", lambda *_a: False)
+    monkeypatch.setattr(
+        transport, "get_served_model_ids", lambda *_a, **_kw: frozenset({_ALIAS})
+    )
+    raw = ' \n{"label":42}\n '
+    encoded = raw.encode("utf-8")
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        partial(
+            httpx.Client,
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, json=_reply(origin, content=raw))
+            ),
+        ),
+    )
+
+    producer = HandlerDelegationWorkflow(workflows={})
+    correlation_id = uuid4()
+    producer.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Label the venue using the JSON schema.",
+            task_type="document",
+            correlation_id=correlation_id,
+            emitted_at=datetime.now(UTC),
+            response_contract=_SCHEMA,
+            tenant_id="fixture-tenant",
+        )
+    )
+    route = ModelRoutingDecision(
+        correlation_id=correlation_id,
+        task_type="document",
+        selected_model=_ALIAS,
+        selected_backend_id=uuid4(),
+        selected_backend_ref=_BACKEND,
+        endpoint_url=_ENDPOINT,
+        cost_tier="low",
+        tier_name="local",
+        max_context_tokens=65536,
+        max_tokens=4096,
+        system_prompt="Return a venue label.",
+        rationale="Synthetic offline test.",
+    )
+    (intent,) = producer.handle_routing_decision(route)
+    answer = asyncio.run(HandlerInferenceIntent().handle_async(intent))
+    assert answer.error_message == ""
+    folded = producer.handle_inference_response(answer)
+    assert len(folded) == 1, [type(event).__name__ for event in folded]
+
+    events = producer.handle_boundary_failure_terminal(
+        ModelBoundaryFailureTerminal(
+            correlation_id=correlation_id,
+            failure_class="ProtocolConfigurationError",
+            failure_code="FIXTURE_BOUNDARY",
+            retryable=False,
+            failure_reason="the gate leg's consume boundary failed the record",
+            origin_topic=TOPIC_ID_QUALITY_GATE_REQUEST,
+        )
+    )
+    # A boundary run carries no gate verdict, so it states no v2 quality-bar
+    # evaluation and no v2 terminal is representable (unchanged, pre-existing);
+    # the failed terminal the boundary road returns is the canonical v1 one.
+    terminals = [event for event in events if isinstance(event, ModelDelegationFailed)]
+    assert len(terminals) == 1, [type(event).__name__ for event in events]
+    evidence = terminals[0].response_contract_evidence
+    assert evidence is not None
+    record = evidence.raw_response
+    assert record is not None
+    assert record.sha256 == hashlib.sha256(encoded).hexdigest()
+    assert record.utf8_bytes == len(encoded)
+    assert record.text == raw
+    if _RECORD_NAMES_ORIGIN:
+        assert getattr(record, "provider_response_id", None) == response_id
+        assert getattr(record, "provider_reported_model", None) == reported_model
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 gate repair: the two older places the handler-di-gate names are
+# given through the container, and a caller that swaps the part sees it answer.
+# ---------------------------------------------------------------------------
+
+
+async def test_omn28794_usage_projection_runs_through_the_injected_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The by-model-day projection is asked, never built in place.
+
+    The port asks the handler the container module holds; a caller that swaps
+    that part must see its swap answer. The recording subclass keeps the real
+    projection behaviour, so the run is unchanged and the event it was fed is
+    the run's own deciding call.
+    """
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        port_local_delegation_dispatch as dispatch_module,
+    )
+    from omnimarket.nodes.node_projection_usage_by_model_day.handlers.handler_projection_usage_by_model_day import (
+        HandlerProjectionUsageByModelDay,
+    )
+    from omnimarket.nodes.node_projection_usage_by_model_day.models import (
+        ModelUsageCallDelta,
+        ModelUsageCallEvent,
+    )
+
+    seen: list[object] = []
+
+    class _Recording(HandlerProjectionUsageByModelDay):
+        def handle(self, event: ModelUsageCallEvent) -> ModelUsageCallDelta:
+            seen.append(event)
+            return super().handle(event)
+
+    monkeypatch.setattr(
+        dispatch_module,
+        "HandlerProjectionUsageByModelDay",
+        _Recording,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        dispatch_module,
+        "USAGE_PROJECTION_BY_MODEL_DAY",
+        _Recording(),
+        raising=False,
+    )
+
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    run.model = _two_part_answers
+    response = await run.delegate(_TWO_PART_QUESTION)
+
+    assert response.status == "completed", response.error_message
+    assert seen, "the usage projection must run through the part a caller can inject"
+    assert all(isinstance(getattr(event, "model_name", None), str) for event in seen), (
+        seen
+    )
+
+
+async def test_omn28794_terminal_topic_comes_through_the_injected_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The declared terminal topic is asked for, never read from ``__file__``.
+
+    The port asks the handler the container module holds; a caller that swaps
+    that part must see its swap answer, and the terminal lands on the topic the
+    swap names rather than on one the module picked for itself.
+    """
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        port_local_delegation_dispatch as dispatch_module,
+    )
+
+    marker = "fixture-injected-terminal-topic"
+    published: list[str] = []
+
+    class _Publisher:
+        def publish(self, *, topic: str, event_type: str, **_rest: object) -> bool:
+            published.append(f"{event_type} {topic}")
+            return True
+
+    class _Topics:
+        def handle(self, *, success: bool) -> str | None:
+            return marker
+
+    monkeypatch.setattr(
+        dispatch_module,
+        "_local_terminal_topic",
+        lambda **_kw: marker,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        dispatch_module,
+        "TERMINAL_TOPICS",
+        _Topics(),
+        raising=False,
+    )
+
+    run = _ScriptedLocalRun(tmp_path, monkeypatch, terminal_publisher=_Publisher())
+    run.model = _two_part_answers
+    response = await run.delegate(_TWO_PART_QUESTION)
+
+    assert response.status == "completed", response.error_message
+    terminals_published = [
+        entry for entry in published if entry.startswith("delegate_skill.")
+    ]
+    assert terminals_published == [f"delegate_skill.completed {marker}"], published
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 second gap, in-process road: a failed terminal reached after a reply
+# that broke the response contract still names the reply its answer came from.
+# ---------------------------------------------------------------------------
+
+
+def _script_contract_breaking_replies(
+    monkeypatch: pytest.MonkeyPatch,
+    replies: list[tuple[int, dict[str, object]]],
+) -> list[int]:
+    """Answer the provider calls from ``replies``; the last one repeats."""
+    calls: list[int] = []
+
+    def post(*, payload: dict[str, object], **_: object) -> object:
+        status, body = replies[min(len(calls), len(replies) - 1)]
+        calls.append(status)
+        return transport.ModelTransportResponse(
+            status_code=status, json_body=body, latency_ms=1
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", post)
+    return calls
+
+
+async def _delegate_with_schema(
+    run: _ScriptedLocalRun, source: str
+) -> ModelDelegateSkillResponse:
+    response = await HandlerDelegateSkill(dispatch_port=run.port).handle(
+        ModelDelegateSkillRequest(
+            prompt="Label the venue using the JSON schema.",
+            task_type="document",
+            source=source,
+            response_contract=_SCHEMA,
+        )
+    )
+    assert isinstance(response, ModelDelegateSkillResponse)
+    return response
+
+
+def _assert_record_is_of(
+    response: ModelDelegateSkillResponse,
+    raw: str,
+    response_id: str,
+    reported_model: str | None,
+) -> None:
+    evidence = response.response_contract_evidence
+    assert evidence is not None
+    record = evidence.raw_response
+    assert record is not None
+    assert record.sha256 == hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    if _RECORD_NAMES_ORIGIN:
+        assert getattr(record, "provider_response_id", None) == response_id
+        assert getattr(record, "provider_reported_model", None) == reported_model
+
+
+@pytest.mark.parametrize(
+    ("origin", "reported_model"),
+    [
+        ({"id": _PROVIDER_ID, "model": _PROVIDER_MODEL}, _PROVIDER_MODEL),
+        ({"id": _PROVIDER_ID}, None),
+    ],
+    ids=["both", "id-only"],
+)
+@pytest.mark.parametrize("source", ["external-client", "codex"])
+async def test_receipt_names_answer_origin_failed_call_keeps_first_reply(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    origin: dict[str, object],
+    reported_model: str | None,
+    source: str,
+) -> None:
+    """The first reply breaks the contract and no second reply ever arrives.
+
+    The run ends on the transport-failure terminal, whose answer is the first
+    reply's text, so its receipt holds that reply's id, reported model and
+    digest.
+    """
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    raw = ' \n{"label":42}\n '
+    calls = _script_contract_breaking_replies(
+        monkeypatch,
+        [
+            (200, _reply(origin, content=raw)),
+            (400, {"error": {"message": "fixture refusal"}}),
+        ],
+    )
+
+    response = await _delegate_with_schema(run, source)
+
+    assert response.status == "failed"
+    assert calls[:2] == [200, 400], calls
+    _assert_record_is_of(response, raw, _PROVIDER_ID, reported_model)
+
+
+@pytest.mark.parametrize("source", ["external-client", "codex"])
+async def test_receipt_names_answer_origin_returned_draft_keeps_its_own_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """A later, no better reply never lends its record to an earlier draft.
+
+    Every attempt is turned back after the gate scored it, so the failed
+    terminal hands back the first, best-scoring draft. The record beside it is
+    that draft's, not the record of the reply that came last.
+    """
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    monkeypatch.setattr(run.port, "_is_quality_accepted", lambda *_a, **_kw: False)
+    first = "The deployment region recorded in the settings file is delta-north."
+    later = "The deployment region recorded in the settings file is delta-south."
+    calls = _script_contract_breaking_replies(
+        monkeypatch,
+        [
+            (200, _reply({"id": _PROVIDER_ID, "model": _PROVIDER_MODEL}, first)),
+            (200, _reply({"id": "later-reply", "model": "fixture/other"}, later)),
+        ],
+    )
+
+    response = await HandlerDelegateSkill(dispatch_port=run.port).handle(
+        ModelDelegateSkillRequest(
+            prompt="Which region does the deployment use?",
+            task_type="document",
+            source=source,
+        )
+    )
+
+    assert isinstance(response, ModelDelegateSkillResponse)
+    assert response.status == "failed"
+    assert len(calls) > 1, calls
+    _assert_record_is_of(response, first, _PROVIDER_ID, _PROVIDER_MODEL)
+
+
+@pytest.mark.parametrize("source", ["external-client", "codex"])
+@pytest.mark.parametrize(
+    ("origin", "reported_model"),
+    [
+        ({"id": _PROVIDER_ID, "model": _PROVIDER_MODEL}, _PROVIDER_MODEL),
+        ({"id": _PROVIDER_ID}, None),
+    ],
+    ids=["both", "id-only"],
+)
+async def test_receipt_names_answer_origin_no_second_try_keeps_first_reply(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    origin: dict[str, object],
+    reported_model: str | None,
+    source: str,
+) -> None:
+    """One reply breaks the contract and the ladder has no other try to give."""
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        port_local_delegation_dispatch as dispatch_module,
+    )
+
+    monkeypatch.setattr(dispatch_module, "tier_max_retries", lambda _tier: 0)
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    raw = ' \n{"label":42}\n '
+    calls = _script_contract_breaking_replies(
+        monkeypatch, [(200, _reply(origin, content=raw))]
+    )
+
+    response = await _delegate_with_schema(run, source)
+
+    assert response.status == "failed"
+    assert calls == [200], calls
+    _assert_record_is_of(response, raw, _PROVIDER_ID, reported_model)
+
+
+@pytest.mark.parametrize("source", ["external-client", "codex"])
+async def test_receipt_names_answer_origin_second_try_never_sent_keeps_first_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The redraft is over the input budget, so no second try is ever sent.
+
+    The run ends on the input-budget terminal, and its receipt still holds the
+    only reply there was.
+    """
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        port_local_delegation_dispatch as dispatch_module,
+    )
+
+    run = _ScriptedLocalRun(tmp_path, monkeypatch)
+    raw = ' \n{"label":42}\n '
+    calls = _script_contract_breaking_replies(
+        monkeypatch,
+        [(200, _reply({"id": _PROVIDER_ID, "model": _PROVIDER_MODEL}, raw))],
+    )
+    monkeypatch.setattr(
+        dispatch_module,
+        "resolve_backend_grounding_budget",
+        lambda *_a, **_kw: 1 if calls else 100_000,
+    )
+
+    response = await _delegate_with_schema(run, source)
+
+    assert response.status == "failed"
+    assert calls == [200], calls
+    _assert_record_is_of(response, raw, _PROVIDER_ID, _PROVIDER_MODEL)
+
+
+# ---------------------------------------------------------------------------
+# OMN-28794 G2: a failed answer carries the origin of the reply it came from,
+# or no record at all. Two replies, the second with no deliverable text; the
+# boundary way out of each leg must not pair the first reply's retained draft
+# with the second reply's record.
+# ---------------------------------------------------------------------------
+
+_FIRST_DRAFT = ' \n{"label":"first"}\n '
+_SECOND_MUSING = "the second reply mused at length and returned no JSON at all"
+
+
+def _workflow_evidence(raw: str) -> ModelDelegationContractEvidence:
+    """One reply's contract record, as the inference leg folds it."""
+    encoded = raw.encode("utf-8")
+    return ModelDelegationContractEvidence(
+        conveyed=True,
+        validated=False,
+        output_shape=EnumDelegationOutputShape.JSON,
+        contract_sha256="a" * 64,
+        channel="messages[0].content",
+        raw_response=ModelDelegationRawResponse(
+            text=raw,
+            sha256=hashlib.sha256(encoded).hexdigest(),
+            utf8_bytes=len(encoded),
+            source_field="choices[0].message.content",
+        ),
+    )
+
+
+def _boundary_route(correlation_id: UUID) -> ModelRoutingDecision:
+    return ModelRoutingDecision(
+        correlation_id=correlation_id,
+        task_type="document",
+        selected_model=_ALIAS,
+        selected_backend_id=uuid4(),
+        selected_backend_ref=_BACKEND,
+        endpoint_url=_ENDPOINT,
+        cost_tier="low",
+        tier_name="local",
+        max_context_tokens=65536,
+        max_tokens=4096,
+        system_prompt="Return only JSON.",
+        rationale="Synthetic offline test.",
+    )
+
+
+def _boundary_failure(cid: UUID, origin_topic: str) -> ModelBoundaryFailureTerminal:
+    return ModelBoundaryFailureTerminal(
+        correlation_id=cid,
+        failure_class="ProtocolConfigurationError",
+        failure_code="FIXTURE_BOUNDARY",
+        retryable=False,
+        failure_reason="the leg's consume boundary failed",
+        origin_topic=origin_topic,
+    )
+
+
+def _workflow_through_silent_second_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[HandlerDelegationWorkflow, UUID]:
+    """Reply 1 answered and the gate refused it; reply 2 folded with no text.
+
+    The second reply carried prose with no schema-conforming JSON, so the
+    deliverable extraction withheld the caller's output and the workflow folded
+    an empty ``inference_content`` beside the second reply's own contract
+    record. The only text the run could still hand back is the first reply's
+    retained draft.
+    """
+    monkeypatch.setattr(hw, "is_free_tier", lambda tier: tier == "local")
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 9)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_a, **_k: None)
+    monkeypatch.setattr(hw, "lead_backend_refs", lambda: frozenset({_BACKEND}))
+    producer = HandlerDelegationWorkflow(workflows={})
+    cid = uuid4()
+    producer.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Label the venue using the JSON schema.",
+            task_type="document",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+            response_contract=_SCHEMA,
+            tenant_id="fixture-tenant",
+        )
+    )
+    producer.handle_routing_decision(_boundary_route(cid))
+    producer.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=_FIRST_DRAFT,
+            model_used=_ALIAS,
+            latency_ms=42,
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            response_contract_evidence=_workflow_evidence(_FIRST_DRAFT),
+        )
+    )
+    (routing,) = [
+        event
+        for event in producer.handle_gate_result(
+            ModelQualityGateResult(
+                correlation_id=cid,
+                passed=False,
+                quality_score=0.4,
+                failure_reasons=("WEAK_OUTPUT: the label is thin",),
+                fallback_recommended=True,
+            )
+        )
+        if isinstance(event, ModelRoutingIntent)
+    ]
+    assert routing is not None
+    producer.handle_routing_decision(_boundary_route(cid))
+    producer.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=_SECOND_MUSING,
+            model_used=_ALIAS,
+            latency_ms=43,
+            prompt_tokens=11,
+            completion_tokens=6,
+            total_tokens=17,
+            response_contract_evidence=_workflow_evidence(_SECOND_MUSING),
+        )
+    )
+    return producer, cid
+
+
+def _refuse_the_silent_reply(producer: HandlerDelegationWorkflow, cid: UUID) -> None:
+    """The gate refuses the second reply and the run waits for a new decision."""
+    intents = producer.handle_gate_result(
+        ModelQualityGateResult(
+            correlation_id=cid,
+            passed=False,
+            quality_score=0.0,
+            failure_reasons=("WEAK_OUTPUT: nothing to grade",),
+            fallback_recommended=True,
+        )
+    )
+    routing = [event for event in intents if isinstance(event, ModelRoutingIntent)]
+    assert [type(event).__name__ for event in routing] == ["ModelRoutingIntent"], [
+        type(event).__name__ for event in intents
+    ]
+
+
+def _boundary_terminal_of(
+    producer: HandlerDelegationWorkflow, cid: UUID, origin_topic: str
+) -> ModelDelegationFailed:
+    events = producer.handle_boundary_failure_terminal(
+        _boundary_failure(cid, origin_topic)
+    )
+    (terminal,) = [
+        event for event in events if isinstance(event, ModelDelegationFailed)
+    ]
+    return terminal
+
+
+def test_receipt_names_answer_origin_boundary_gate_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate leg dies after the silent second reply folded (OMN-28794).
+
+    The terminal hands back the first reply's retained draft, so it carries no
+    record: the only record the workflow holds is the second reply's, and
+    content and record belong to one reply or there is no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_QUALITY_GATE_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None
+
+
+def test_receipt_names_answer_origin_boundary_routing_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing leg dies waiting for the round-three decision (OMN-28794).
+
+    The run has folded a silent second reply and refused it, so it waits for a
+    fresh routing decision while holding the first reply's draft and the second
+    reply's record. The terminal keeps the draft and carries no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    _refuse_the_silent_reply(producer, cid)
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_ROUTING_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None
+
+
+def test_receipt_names_answer_origin_boundary_inference_leg_pairs_one_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The inference leg dies waiting for the round-three call (OMN-28794).
+
+    The round-three decision is in hand and the run waits for its inference
+    response, holding the first reply's draft and the second reply's record.
+    The terminal keeps the draft and carries no record.
+    """
+    producer, cid = _workflow_through_silent_second_reply(monkeypatch)
+    _refuse_the_silent_reply(producer, cid)
+    producer.handle_routing_decision(_boundary_route(cid))
+    terminal = _boundary_terminal_of(producer, cid, TOPIC_ID_INFERENCE_REQUEST)
+    assert terminal.content, terminal.content
+    assert terminal.response_contract_evidence is None

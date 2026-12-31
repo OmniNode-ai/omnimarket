@@ -261,7 +261,7 @@ metadata:
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"
         class: "HandlerSetupAccountWatch"
-      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment."
+      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment, and what it says when the person is gone."
     - operation: "tui_settings_page"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page"

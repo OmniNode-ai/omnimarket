@@ -18,7 +18,12 @@ from click.testing import CliRunner
 
 from omnimarket.handlers import operating_limits
 from omnimarket.handlers.mcp_adapter import mcp_adapter_cli
-from omnimarket.handlers.scm import scm_cli, scm_duplicate_guard, scm_git_credential
+from omnimarket.handlers.scm import (
+    scm_cli,
+    scm_duplicate_guard,
+    scm_git_credential,
+    scm_rerun_request,
+)
 from omnimarket.handlers.ticket import ticket_cli
 from omnimarket.models.model_operating_limits import (
     ModelCommandTimeout,
@@ -29,6 +34,9 @@ from omnimarket.nodes.node_ci_checkout_effect.handlers import (
 )
 from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
     contract_config,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect import (
+    runtime_overlay_setting_set as setting_runtime,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingValueInvalidError,
@@ -264,6 +272,40 @@ def test_scm_command_limits_from_store(
     result = runner.invoke(scm_cli.scm_group, [*args, "--timeout-s", "7.5"])
     assert result.exit_code == 0
     assert send.call_args.args[5] == 7.5
+
+
+def test_rerun_command_limits_from_store(
+    store: LimitsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caller = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(
+        scm_rerun_request,
+        "ScmBusCaller",
+        Mock(return_value=Mock(call_topics=caller)),
+    )
+    monkeypatch.setattr(
+        scm_rerun_request.NodePrLandingTickOrchestrator,
+        "rerun_request_refusal",
+        Mock(return_value=None),
+    )
+    command = scm_rerun_request.rerun_request_command(
+        Mock(return_value=AsyncMock()), Mock()
+    )
+    args = [f"{REPO}#1", "--job", "sample", "--reason", "sample", *LANE]
+    args += ["--head-sha", "a" * 40]
+    record = "scm_rerun_request_limits"
+    for expected in (RECORDS[record]["timeout_s"], 73.25):
+        store.records[record] = {"timeout_s": expected}
+        result = CliRunner().invoke(command, args)
+        assert result.exit_code == 75, (result.output, result.exception)
+        assert caller.await_args
+        assert caller.await_args.kwargs["timeout_s"] == expected
+        caller.reset_mock()
+    store.records.pop(record)
+    result = CliRunner().invoke(command, args)
+    assert result.exit_code != 0
+    assert f"LIMITS_UNREAD: record={record} keys=timeout_s" in result.output
+    caller.assert_not_called()
 
 
 def test_pr_create_command_limits_from_store(
@@ -1311,6 +1353,15 @@ def test_store_choice_command_limits_from_store_refuses_on_a_lab_host(
         "bus: inmemory\nloaded_by: test\n", encoding="utf-8"
     )
     _host(monkeypatch, tmp_path)
+    # The store read is real. An empty topic is listened to for the whole declared
+    # longest window, so only the two window lengths are shortened here.
+    declared = setting_runtime._contract()
+    short = {"read_window_s": 0.05, "read_max_window_s": 0.2}
+    monkeypatch.setattr(
+        setting_runtime,
+        "_contract",
+        lambda: {**declared, "config": {**declared["config"], **short}},
+    )
     with pytest.raises(operating_limits.LimitsUnreadError, match="holds no record"):
         operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
 

@@ -98,6 +98,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 #: The rule that reads the stored sign-in, taken before the folder's conftest pins it.
 STORED_ACCOUNT = cli_tui.signed_in_account
+WHO_AND_HOW = cli_tui.who_and_how
 KEY = "sk-canary-" + "z9" * 16
 MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
 HANGS_UP = -1
@@ -686,6 +687,7 @@ def looks(gateway: _Gateway, monkeypatch: pytest.MonkeyPatch) -> None:
     (AC13)."""
     monkeypatch.delenv("ONEX_ENV")
     monkeypatch.setattr(cli_tui, "signed_in_account", STORED_ACCOUNT)
+    monkeypatch.setattr(cli_tui, "who_and_how", WHO_AND_HOW)
     monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
 
 

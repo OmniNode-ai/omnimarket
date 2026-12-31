@@ -247,13 +247,13 @@ def test_scratch_outcomes_planted_runs_violate() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "detail",
-    [
-        "REFUSED (OMN-19856): gh api GET {path} is a PR-state read; GitHub is for mutations",
-        "REFUSED lane=example raw GitHub read budget=0. Use the gateway.",
-    ],
+GUARD_REFUSALS = (
+    "REFUSED (OMN-19856): gh api GET {path} is a PR-state read; GitHub is for mutations",
+    "REFUSED lane=example raw GitHub read budget=0. Use the gateway.",
 )
+
+
+@pytest.mark.parametrize("detail", GUARD_REFUSALS)
 def test_guard_refusal_replays_recorded_payloads(
     monkeypatch: pytest.MonkeyPatch, detail: str
 ) -> None:
@@ -265,6 +265,19 @@ def test_guard_refusal_replays_recorded_payloads(
     recording = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
     for path, expected in recording.items():
         assert _read(path) == expected
+
+
+@pytest.mark.parametrize("detail", GUARD_REFUSALS)
+def test_guard_refusal_hosted_refusal_stays_red(
+    monkeypatch: pytest.MonkeyPatch, detail: str
+) -> None:
+    def refused(argv: list[str], timeout: int) -> tuple[None, str]:
+        return None, detail.format(path=argv[-1])
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(sys.modules[__name__], "_gh_json", refused)
+    with pytest.raises(pytest.fail.Exception, match="GitHub read of"):
+        _read(f"repos/{REPO}/rules/branches/{BRANCH}")
 
 
 @pytest.mark.parametrize(
