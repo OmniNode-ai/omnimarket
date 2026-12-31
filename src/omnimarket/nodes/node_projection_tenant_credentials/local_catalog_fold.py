@@ -30,11 +30,9 @@ def fold_registered_tenant_key(
 ) -> None:
     """Catalogue the key on this machine too (OMN-21014).
 
-    The value is in this machine's store; the credential-registered event goes
-    to the bus for the central catalog. The host's own review gateway reads its
-    keys from this machine's catalog, so the same row is folded into the local
-    store the value lives beside, the way ``onex secret set`` folds its events.
-    The fold is an idempotent upsert by reference; no value is written.
+    After publication, record the reference and routing metadata in the
+    catalog the host's review gateway reads. Only the selected secret store
+    holds the value.
     """
     payload: dict[str, object] = {
         "tenant_id": tenant,

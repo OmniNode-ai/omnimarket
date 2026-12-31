@@ -30,9 +30,11 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_creden
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     CREDENTIALS_TABLE,
     OVERLAY_TABLE,
+    HandlerHostKeyList,
     apply_credential_registered,
     apply_credential_revoked,
 )
+from omnimarket.projection.credential_publisher import ModelCredentialRevokedEvent
 from omnimarket.projection.postgres_sync_database import PostgresSyncProjectionAdapter
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
@@ -448,3 +450,36 @@ def test_node_package_export_makes_no_import_cycle(first_import: str) -> None:
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_host_key_list_revoke_marks_only_the_named_key(
+    tmp_path: Path,
+) -> None:
+    """OMN-28814: the revoke mark of a host's key catalogs, written on real Postgres."""
+    async with _provisioned_runner() as (runner, conn, schema):
+        pg = _Pg(runner, conn)
+        await pg.send(TOPIC_REGISTERED, _registered(_KEY_A, ["vendor/a"]))
+        await pg.send(TOPIC_REGISTERED, _registered(_KEY_B, ["vendor/b"]))
+        adapter = PostgresSyncProjectionAdapter(_base_dsn(), schema=schema)
+        # The handler opens only catalog files that exist; this one stands for Postgres.
+        catalog_file = tmp_path / "delegation.sqlite"
+        catalog_file.touch()
+
+        marked = await asyncio.to_thread(
+            HandlerHostKeyList().handle,
+            ModelCredentialRevokedEvent(tenant_id=BYOK_TENANT, api_key_ref=_KEY_A),
+            catalog_file,
+            lambda _path: adapter,
+        )
+
+        rows = await conn.fetch(
+            "SELECT api_key_ref, revoked_at IS NULL AS live "
+            "FROM tenant_inference_credentials"
+        )
+        assert marked is True
+        assert {row["api_key_ref"]: row["live"] for row in rows} == {
+            _KEY_A: False,
+            _KEY_B: True,
+        }

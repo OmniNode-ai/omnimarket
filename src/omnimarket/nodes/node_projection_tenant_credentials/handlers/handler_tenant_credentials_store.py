@@ -27,8 +27,11 @@ Every rule the runner's SQL encodes is kept here, in the same order:
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from omnimarket.handlers.routing.registered_endpoint_backend import (
     registered_endpoint_backend,
@@ -56,6 +59,9 @@ from omnimarket.protocols.protocol_credential_row_write import (
     ProtocolCredentialRowWrite,
 )
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
+
+if TYPE_CHECKING:
+    from omnimarket.projection.credential_publisher import ModelCredentialRevokedEvent
 
 CREDENTIALS_TABLE = "tenant_inference_credentials"
 OVERLAY_TABLE = "delegation_routing_tenant_overlay"
@@ -370,6 +376,109 @@ def apply_credential_last_used(
     return db.record_credential_last_used(
         str(api_key_ref), utc_used_at, tenant_id=tenant_id
     )
+
+
+class HandlerHostKeyList:
+    """The keys this host's review gateway reads beside the local store (OMN-28814).
+
+    A central registration is listed in a sibling of the local store file, which
+    leaves the local store file as it was. The gateway reads both files, and a
+    published revoke marks the key revoked in each file that lists it.
+    """
+
+    def store_for(self, store: Any, store_choice: str) -> Any:
+        """The store whose catalog records a registration made with ``--store``."""
+        if store_choice != "central":
+            return store
+        return type(store)(db_path=self._list_path(store.db_path))
+
+    def fold(
+        self,
+        record: Callable[..., None],
+        key_store: Callable[[], Any],
+        response: Any,
+        tenant: str,
+        store_choice: str = "local",
+    ) -> None:
+        """Record a registration in the catalog its ``--store`` choice belongs to."""
+        record(response, tenant, self.store_for(key_store(), store_choice))
+
+    def catalog(
+        self, db_path: Path, open_catalog: Callable[[Path], Any]
+    ) -> SimpleNamespace:
+        """The local catalog's rows, followed by the host key list's key rows."""
+        listed = self._list_path(db_path)
+
+        def query(
+            table: str, filters: dict[str, object] | None = None
+        ) -> list[dict[str, object]]:
+            rows = list(open_catalog(db_path).query(table, filters))
+            if table == CREDENTIALS_TABLE and listed.exists():
+                rows += open_catalog(listed).query(table, filters)
+            return rows
+
+        return SimpleNamespace(query=query)
+
+    def handle(
+        self,
+        request: ModelCredentialRevokedEvent,
+        db_path: Path,
+        open_catalog: Callable[[Path], Any],
+    ) -> bool:
+        """Mark the key revoked in each catalog file on this host that lists it."""
+        from omnimarket.projection.credential_publisher import CredentialStoreError
+
+        marked = False
+        try:
+            for path in (db_path, self._list_path(db_path)):
+                if not path.exists():
+                    continue
+                catalog = open_catalog(path)
+                if catalog.query(
+                    CREDENTIALS_TABLE, {"api_key_ref": request.api_key_ref}
+                ):
+                    apply_credential_revoked(request.model_dump(), catalog)
+                    marked = True
+        except Exception as error:
+            raise CredentialStoreError(
+                "the revoke was published, but this host's key catalog was not "
+                f"marked: {type(error).__name__}: {error}"
+            ) from error
+        return marked
+
+    def marking(
+        self,
+        register_on_bus: Callable[..., Awaitable[Any]],
+        api_key_ref: str,
+        tenant_id: str,
+        db_path: Path,
+        open_catalog: Callable[[Path], Any],
+    ) -> Callable[..., Awaitable[Any]]:
+        """``register_on_bus`` for a revoke: mark this host once it is published."""
+        from omnimarket.projection.credential_publisher import (
+            CredentialStoreDeleteRejectedError,
+            ModelCredentialRevokedEvent,
+        )
+
+        async def publish_then_mark(
+            register: Callable[..., Awaitable[Any]], *, lane: str | None
+        ) -> Any:
+            revoked = ModelCredentialRevokedEvent(
+                tenant_id=tenant_id, api_key_ref=api_key_ref
+            )
+            try:
+                response = await register_on_bus(register, lane=lane)
+            except CredentialStoreDeleteRejectedError:
+                # Raised only after the broker acknowledged the revoke.
+                self.handle(revoked, db_path, open_catalog)
+                raise
+            self.handle(revoked, db_path, open_catalog)
+            return response
+
+        return publish_then_mark
+
+    def _list_path(self, db_path: Path) -> Path:
+        return db_path.with_name(f"{db_path.stem}-host-keys{db_path.suffix}")
 
 
 __all__ = [

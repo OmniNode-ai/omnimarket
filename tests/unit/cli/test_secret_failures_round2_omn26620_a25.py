@@ -15,6 +15,7 @@ Failure modes this catches:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -30,18 +31,43 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnimarket.cli import cli_secret
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers.cli_failure import LOG_NAME
+from omnimarket.handlers.routing.central_tenant_key_store import (
+    CentralTenantKeyStore,
+)
 from omnimarket.handlers.routing.gateway_tenant_key_client import (
     refusals_as_click_messages,
 )
+from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_result import (
     EnumCapturedSecretStoreOutcome,
     ModelCapturedSecretStoreResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_projection_tenant_credentials import local_catalog_fold
+from omnimarket.nodes.node_projection_tenant_credentials.handlers import (
+    handler_tenant_credentials_store,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers import delegation_key_store
+from omnimarket.nodes.node_secret_store_effect.handlers.handler_key_revocation_record import (
+    HandlerKeyRevocationRecord,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
+    HandlerSecretStore,
+)
 from omnimarket.projection.credential_publisher import (
     CredentialStoreConfigurationError,
+    CredentialStoreError,
+    ModelCredentialRevokedEvent,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from tests.unit.cli.test_omn20994_register_tenant_key_central import (
+    FakeBus,
+    FakeSecretStore,
+    _overlay,
+    central,
+)
+
+__all__ = ["central"]
 
 _YAML = (
     Path(__file__).resolve().parents[3]
@@ -94,6 +120,322 @@ def test_w2_1_a_credential_store_error_shows_one_sentence(home: Path) -> None:
     assert raised.value.message == _word("cli_failed_try_doctor")
     _plain(raised.value.message, home)
     assert "Underlying error type: ValueError" in _log(home)
+
+
+_CENTRAL_VALUE = "synthetic-central-input"
+_HOST_OPTIONS = ["--tenant", "acme", "--host", "worker", "--model", "claude-test"]
+
+
+@pytest.fixture
+def worker_host(
+    home: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """A lab host named ``worker`` whose gateway reads the same fake central store."""
+    hosts = home / "hosts.yaml"
+    hosts.write_text("hosts: [{name: worker}]\n", encoding="utf-8")
+    monkeypatch.setattr(cli_secret, "_lab_host_table", lambda: hosts)
+    monkeypatch.setattr(
+        delegation_key_store,
+        "HandlerSecretStore",
+        lambda **_kwargs: cli_secret._central_secret_handler(),
+    )
+    policy = home / "policy.yaml"
+    policy.write_text(
+        "key_set_aside_ttl_seconds: 17\ncloud_review_refused_repositories: [acme/hidden]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_REVIEW_GATEWAY_OVERLAY", str(policy))
+    return policy
+
+
+def _host_key_list_path(local: LocalByokCredentialStore) -> Path:
+    listed = handler_tenant_credentials_store.HandlerHostKeyList()
+    return Path(listed.store_for(local, "central").db_path)
+
+
+def _register_central(name: str) -> str:
+    registered = CliRunner().invoke(
+        cli_secret.secret_group,
+        [
+            "register-tenant-key",
+            "anthropic",
+            "--store",
+            "central",
+            "--name",
+            name,
+            *_HOST_OPTIONS,
+        ],
+        input=_CENTRAL_VALUE + "\n",
+    )
+    assert registered.exit_code == 0, registered.output
+    assert _CENTRAL_VALUE not in registered.output
+    return str(json.loads(registered.stdout)["api_key_ref"])
+
+
+def _revoke(ref: str, store: str, *extra: str) -> Any:
+    return CliRunner().invoke(
+        cli_secret.secret_group,
+        [
+            "revoke-tenant-key",
+            ref,
+            "--tenant",
+            "acme",
+            "--host",
+            "worker",
+            "--store",
+            store,
+            *extra,
+        ],
+    )
+
+
+def _gateway_plan(policy: Path) -> dict[str, Any]:
+    review = CliRunner().invoke(
+        cli_secret.models_group,
+        [
+            "review-gateway",
+            *_HOST_OPTIONS,
+            "--privacy-overlay",
+            str(policy),
+            "--repository",
+            "acme/example",
+            "--dry-run",
+        ],
+    )
+    assert review.exit_code == 0, review.output
+    assert _CENTRAL_VALUE not in review.output
+    return dict(json.loads(review.stdout))
+
+
+def test_central_registration_gives_the_host_gateway_only_the_reference(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    remote, bus, local = central
+    ref = _register_central("first")
+
+    assert not local.db_path.exists()
+    listed = _host_key_list_path(local)
+    assert _CENTRAL_VALUE.encode() not in listed.read_bytes()
+    assert list(remote.secrets.values()) == [_CENTRAL_VALUE]
+    assert [json.loads(event)["payload"]["api_key_ref"] for event in bus.events] == [
+        ref
+    ]
+    assert _CENTRAL_VALUE not in bus.events[0]
+
+    plan = _gateway_plan(worker_host)
+    assert plan["candidate_key_refs"] == [ref]
+    assert plan["chosen_key_ref"] == ref
+    assert asyncio.run(local.get_secret(ref)) is None
+
+
+@pytest.mark.parametrize("revoke_store", ["central", "local"])
+def test_the_gateway_never_chooses_a_revoked_central_key(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    revoke_store: str,
+) -> None:
+    _remote, bus, local = central
+    revoked = _register_central("a-first")
+    kept = _register_central("b-second")
+    assert _gateway_plan(worker_host)["chosen_key_ref"] == revoked
+    local.db_path.unlink()
+
+    result = _revoke(revoked, revoke_store)
+
+    assert json.loads(bus.events[-1])["payload"] == {
+        "tenant_id": "acme",
+        "api_key_ref": revoked,
+    }
+    if revoke_store == "central":
+        assert result.exit_code == 0, result.output
+        assert not local.db_path.exists()
+    plan = _gateway_plan(worker_host)
+    assert plan["candidate_key_refs"] == [kept]
+    assert plan["chosen_key_ref"] == kept
+
+
+@pytest.mark.parametrize("revoke_store", ["central", "local"])
+def test_a_key_revoked_on_a_second_machine_is_not_chosen_on_the_first(
+    tmp_path: Path,
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+    revoke_store: str,
+) -> None:
+    """The two machines share the central store and the bus, and no local file."""
+    _remote, _bus, first = central
+    second = LocalByokCredentialStore(db_path=tmp_path / "second" / "keys.sqlite")
+    revoked = _register_central("a-first")
+    kept = _register_central("b-second")
+    assert _gateway_plan(worker_host)["chosen_key_ref"] == revoked
+
+    monkeypatch.setattr(cli_secret, "_tenant_key_store", lambda: second)
+    result = _revoke(revoked, revoke_store)
+    if revoke_store == "central":
+        assert result.exit_code == 0, result.output
+    monkeypatch.setattr(cli_secret, "_tenant_key_store", lambda: first)
+
+    plan = _gateway_plan(worker_host)
+    assert plan["candidate_key_refs"] == [kept]
+    assert plan["chosen_key_ref"] == kept
+
+
+def test_revoking_a_central_key_twice_is_accepted(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    ref = _register_central("first")
+
+    assert _revoke(ref, "central").exit_code == 0
+    again = _revoke(ref, "central")
+
+    assert again.exit_code == 0, again.output
+    assert _gateway_plan(worker_host)["chosen_key_ref"] is None
+
+
+def test_a_revoke_in_an_environment_without_the_key_is_an_error(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each store environment is its own fake; the key is held in the default one."""
+    remote, _bus, _local = central
+    other = FakeSecretStore()
+    monkeypatch.setattr(
+        cli_secret,
+        "_central_secret_handler",
+        lambda environment=None: HandlerSecretStore(
+            store=other if environment else remote, overlay=_overlay()
+        ),
+    )
+    ref = _register_central("first")
+
+    result = _revoke(ref, "central", "--secret-environment", "stability")
+
+    assert result.exit_code != 0, result.output
+    assert _word("secret_revoke_not_in_effect", ref=ref) in result.output
+    assert other.secrets == {}
+    again = _revoke(ref, "central")
+    assert again.exit_code == 0, again.output
+    assert _gateway_plan(worker_host)["chosen_key_ref"] is None
+
+
+def test_a_listed_key_whose_revoke_record_cannot_be_read_is_not_chosen(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    remote, _bus, _local = central
+    ref = _register_central("first")
+    read = remote.get_secret
+
+    async def only_the_value(key: str) -> str | None:
+        if key.endswith(ref):
+            return await read(key)
+        raise ConnectionError("store unreachable")
+
+    monkeypatch.setattr(remote, "get_secret", only_the_value)
+
+    plan = _gateway_plan(worker_host)
+
+    assert plan["candidate_key_refs"] == []
+    assert plan["chosen_key_ref"] is None
+
+
+def test_a_revoke_the_shared_store_does_not_record_says_so(
+    home: Path,
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    remote, _bus, _local = central
+    ref = _register_central("first")
+    remote.raise_on_set = ConnectionError("store unreachable")
+
+    result = _revoke(ref, "central")
+
+    assert result.exit_code != 0
+    assert _word("cli_failed_try_doctor") in result.output
+    _plain(result.output, home)
+
+
+def test_a_revoke_that_is_not_published_leaves_the_listed_key(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _remote, bus, _local = central
+    ref = _register_central("first")
+
+    async def refused(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("broker refused the publish")
+
+    monkeypatch.setattr(bus, "publish_envelope", refused)
+
+    assert _revoke(ref, "central").exit_code != 0
+    assert _gateway_plan(worker_host)["chosen_key_ref"] == ref
+
+
+def test_a_revoke_that_cannot_mark_the_host_list_says_so(
+    home: Path,
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ref = _register_central("first")
+
+    def broken(*_: object) -> None:
+        raise sqlite3.OperationalError("unable to open database file /srv/x.db")
+
+    monkeypatch.setattr(
+        handler_tenant_credentials_store, "apply_credential_revoked", broken
+    )
+
+    result = _revoke(ref, "central")
+
+    assert result.exit_code != 0
+    assert _word("cli_failed_try_doctor") in result.output
+    _plain(result.output, home)
+    assert "unable to open database file /srv/x.db" in _log(home)
+
+
+def test_revoking_a_local_key_marks_its_catalog_row(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    _remote, _bus, local = central
+    registered = CliRunner().invoke(
+        cli_secret.secret_group,
+        ["register-tenant-key", "anthropic", *_HOST_OPTIONS],
+        input=_CENTRAL_VALUE + "\n",
+    )
+    assert registered.exit_code == 0, registered.output
+    ref = str(json.loads(registered.stdout)["api_key_ref"])
+
+    result = _revoke(ref, "local")
+
+    assert result.exit_code == 0, result.output
+    (row,) = SqliteDatabaseAdapter(local.db_path).query(
+        "tenant_inference_credentials", {"api_key_ref": ref}
+    )
+    assert row["revoked_at"] is not None
+    assert not _host_key_list_path(local).exists()
+    assert list(_remote.secrets.values()) == []
+
+
+def test_a_machine_with_no_central_store_has_nothing_to_record(
+    tmp_path: Path,
+) -> None:
+    """A laptop's own local revoke that cannot delete keeps its own refusal."""
+    revoked = ModelCredentialRevokedEvent(tenant_id="acme", api_key_ref="cred_x")
+    none_declared = CentralTenantKeyStore(HandlerSecretStore(onex_home=tmp_path))
+    records = HandlerKeyRevocationRecord()
+
+    asyncio.run(records.handle(revoked, none_declared, holds_value=False))
+    with pytest.raises(CredentialStoreError):
+        asyncio.run(records.handle(revoked, none_declared, holds_value=True))
 
 
 def test_w2_2_a_catalog_write_failure_hides_the_sqlite_class(
@@ -306,6 +648,7 @@ _MINE = {
     "secret_credentials_file_refused",
     "secret_review_gateway_options",
     "secret_catalog_not_recorded",
+    "secret_revoke_not_in_effect",
     "secret_captured_not_configured",
     "secret_captured_misconfigured",
     "secret_captured_unreachable",
