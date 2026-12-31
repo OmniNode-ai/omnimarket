@@ -436,6 +436,7 @@ class _FolderReader:
                 ignored += self._take(reading, relative)
             elif _matches(Path(relative).parts, self.secret):
                 reading.secrets += 1
+                reading.secret_in_commits = True
             else:
                 changed += 1
                 if os.path.lexists(path):
@@ -467,7 +468,7 @@ class _FolderReader:
                     "--remotes",
                 )
             )
-            reading.secret_in_commits = any(
+            reading.secret_in_commits = reading.secret_in_commits or any(
                 _matches(Path(name.strip()).parts, self.secret) for name in names
             )
         return self._finish(reading)

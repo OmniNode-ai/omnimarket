@@ -22,7 +22,8 @@ receipt_min_age_seconds: 600
 # these six absent nothing is removed, and the record names the missing ones.
 saved_dir: /srv/example/lane-saved
 throwaway_names: [.venv, __pycache__, "*.pyc", node_modules, .mypy_cache, .pytest_cache, .ruff_cache]
-secret_names: [.env, ".env.*", "*.pem", "*.key"]
-secret_action: remove
+# A secret-named file nobody saved is worth more than a folder: keep it instead of removing it.
+secret_names: [.env, ".env.*", "*.env", auth.json, "*.pem", "*.key"]
+secret_action: keep
 outbox_names: [ledger-outbox.rows]
 save_max_bytes: 209715200

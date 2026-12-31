@@ -552,3 +552,47 @@ def test_settings_written_before_these_keys_still_load(tmp_path: Path) -> None:
         }
     )
     assert ModelLaneCloseoutSweepSettings.model_validate(fields).saved_dir is None
+
+
+def test_changed_tracked_secret_named_file_keeps_folder(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    commit(host.canon, "key.pem")
+    git(host.canon, "push", "-q", "origin", "HEAD:main")
+    folder = as_tree(host, lane(tmp_path, host))
+    (folder / "key.pem").write_text("edited\n", encoding="utf-8")
+    sweep(tmp_path)
+    assert folder.exists()
+    assert (folder / "key.pem").read_text(encoding="utf-8") == "edited\n"
+    assert entry(host, "run-folder")["reason"] == "secret-named-file"
+
+
+def test_staged_secret_named_file_keeps_folder(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    folder = as_tree(host, lane(tmp_path, host))
+    (folder / "key.pem").write_text("staged\n", encoding="utf-8")
+    git(folder, "add", "key.pem")
+    sweep(tmp_path)
+    assert folder.exists()
+    assert (folder / "key.pem").read_text(encoding="utf-8") == "staged\n"
+    assert entry(host, "run-folder")["reason"] == "secret-named-file"
+
+
+def test_untracked_secret_named_file_is_removed_with_folder(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    folder = as_tree(host, lane(tmp_path, host))
+    (folder / "key.pem").write_text("untracked\n", encoding="utf-8")
+    sweep(tmp_path)
+    assert not folder.exists()
+
+
+def test_unpushed_clean_commit_secret_named_file_keeps_folder(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    commit(host.canon, "key.pem")
+    git(host.canon, "push", "-q", "origin", "HEAD:main")
+    folder = as_tree(host, lane(tmp_path, host))
+    commit(folder, "notes.txt")
+    (folder / "key.pem").write_text("edited\n", encoding="utf-8")
+    sweep(tmp_path)
+    assert folder.exists()
+    assert (folder / "key.pem").read_text(encoding="utf-8") == "edited\n"
+    assert entry(host, "run-folder")["reason"] == "secret-named-file"
