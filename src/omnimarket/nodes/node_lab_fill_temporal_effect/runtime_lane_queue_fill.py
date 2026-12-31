@@ -123,6 +123,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_read
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
+    ENDED_UNREAD,
     AlreadyMet,
     EmptyEndings,
     LaneQueueError,
@@ -884,7 +885,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 13
+_DIGEST_SHAPE = 14
 
 
 class ModelLaneRows(NamedTuple):
@@ -1390,6 +1391,8 @@ def _end_why(row: Mapping[str, Any]) -> str:
         return "ended-failed"
     if outcome == "blocked" and _gate_blocked_with_saved_work(raw):
         return "ended-blocked"
+    if queue_places.unread_end(_cells(row), raw):
+        return ENDED_UNREAD
     return ""
 
 

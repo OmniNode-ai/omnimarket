@@ -10,20 +10,24 @@ ledger append effect over the ledger writer command and the ledger file, the rec
 from __future__ import annotations
 
 import functools
-import json
 import socket
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from omnibase_spi.protocols.lane import ProtocolLaneHostPool
 
+from omnimarket.handlers.handler_lane_places import HandlerLanePlaces
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.engine_login import (
     ModelEngineLoginPool,
+)
+from omnimarket.models.lane_place.model_lane_place import (
+    EnumLanePlaceOperation,
+    ModelLanePlaceRequest,
+    ModelLanePlaceResult,
 )
 from omnimarket.models.remote_lane_placement.model_remote_lane_placement import (
     EnumRemoteLaneOutcome,
@@ -35,18 +39,8 @@ from omnimarket.models.remote_lane_placement.model_remote_lane_placement import 
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering import (
     lane_start_steer,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_live_settings import (
-    LIVE_OVERLAY_SECTION,
-)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
-    FloorFillUnreadableError,
     ProtocolFloorStateStore,
-)
-from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_orchestrator import (
-    overlay_from_roots,
-)
-from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
-    live_store,
 )
 from omnimarket.nodes.node_lane_guard_unit_effect.lane_guard_host_source import (
     lane_guard_host_source,
@@ -61,11 +55,6 @@ from omnimarket.nodes.node_remote_lane_start_effect.handlers.handler_remote_lane
 from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.adapter_host_availability import (
     HostAvailability,
     lab_host_table_unavailable,
-)
-from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_lane_place import (
-    EnumLanePlaceOperation,
-    ModelLanePlaceRequest,
-    ModelLanePlaceResult,
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start import (
     EnumRemoteLaneStartOutcome,
@@ -97,81 +86,6 @@ _ENGINE_MAY_RUN = frozenset(
 )
 
 
-class LanePlaces:
-    """The one owner of the hosts' free places: one row per host of live leases, under a conditional write.
-
-    ``store`` answers None where the deployment declares no shared store; every launcher then places from its own
-    reading alone. A store that is declared and cannot be read leaves no room.
-    """
-
-    def __init__(
-        self,
-        *,
-        store: Callable[[], ProtocolFloorStateStore | None],
-        now: Callable[[], datetime],
-        unseen_seconds: float,
-    ) -> None:
-        self._store = store
-        self._now = now
-        #: How long after its take a lane may still be missing from a reading a launcher places from.
-        self._unseen = timedelta(seconds=unseen_seconds)
-
-    def handle(self, request: ModelLanePlaceRequest) -> ModelLanePlaceResult:
-        try:
-            return self._judge(request)
-        except (FloorFillUnreadableError, ValueError, KeyError, OSError) as exc:
-            return ModelLanePlaceResult(
-                host=request.host, room=0, unreadable=f"{type(exc).__name__}: {exc}"
-            )
-
-    def _judge(self, request: ModelLanePlaceRequest) -> ModelLanePlaceResult:
-        free = request.slots
-        if request.cap > 0:
-            free = min(free, request.cap - request.placed)
-        store = self._store()
-        if store is None:
-            room = max(0, free)
-            return ModelLanePlaceResult(
-                host=request.host,
-                room=room,
-                taken=request.operation is EnumLanePlaceOperation.TAKE and room > 0,
-            )
-        key = f"lane-place:{request.host}"
-        # A lost conditional write means another launcher wrote the row: read it again and judge again.
-        for _ in range(64):
-            read = store.load(key)
-            now = self._now()
-            rows = json.loads(read.payload) if read.payload else {}
-            live = {
-                holder: (taken, until)
-                for holder, (taken, until) in rows.items()
-                if datetime.fromisoformat(until) > now
-            }
-            unseen = sum(
-                datetime.fromisoformat(taken) > now - self._unseen
-                for taken, _until in live.values()
-            )
-            room = max(0, free - unseen)
-            if request.cap > 0:
-                room = max(0, min(room, request.cap - len(live)))
-            taken = False
-            if request.operation is EnumLanePlaceOperation.READ:
-                return ModelLanePlaceResult(host=request.host, room=room)
-            if request.operation is EnumLanePlaceOperation.TAKE:
-                if not room:
-                    return ModelLanePlaceResult(host=request.host, room=0)
-                until = now + timedelta(seconds=request.lease_seconds)
-                live[request.holder] = (now.isoformat(), until.isoformat())
-                taken = True
-            elif live.pop(request.holder, None) is None:
-                return ModelLanePlaceResult(host=request.host, room=room)
-            if store.compare_and_set(
-                key, read.version, read.version + 1, json.dumps(live, sort_keys=True)
-            ):
-                return ModelLanePlaceResult(host=request.host, room=room, taken=taken)
-        raise ValueError("place-row-contended")
-
-
 class LeasedPlacement:
     """The placement step over the shared places, for one lane start: it chooses among the room that is left and
     takes a lease on the chosen host, so a launcher with the same reading cannot take the same place."""
@@ -179,15 +93,19 @@ class LeasedPlacement:
     def __init__(
         self,
         inner: LanePlacementStep,
-        places: LanePlaces,
+        places: HandlerLanePlaces,
         *,
         lease_seconds: int,
         echo: Callable[[str], None] = print,
+        lane: str = "",
+        launcher: str = "",
     ) -> None:
         self._inner = inner
         self._places = places
         self._lease_seconds = lease_seconds
         self._echo = echo
+        self._lane = lane
+        self._launcher = launcher
         self._host = ""
         self._holder = uuid.uuid4().hex
 
@@ -209,6 +127,29 @@ class LeasedPlacement:
     def handle(
         self, request: ModelRemoteLanePlacementRequest
     ) -> ModelRemoteLanePlacementResult:
+        if self._lane and self._launcher:
+            answer = self._places.handle(
+                ModelLanePlaceRequest(
+                    operation=EnumLanePlaceOperation.WAITING,
+                    lane=self._lane,
+                    launcher=self._launcher,
+                )
+            )
+            if answer.unreadable:
+                return self._unreadable(
+                    request, answer.model_copy(update={"host": self._launcher})
+                )
+            if answer.waiting_on:
+                return ModelRemoteLanePlacementResult(
+                    host=None,
+                    engine=request.engine,
+                    verdicts=(
+                        ModelRemoteLaneHostVerdict(
+                            host=answer.waiting_on,
+                            reason=f"lane-waiting: queued by {answer.waiting_on}",
+                        ),
+                    ),
+                )
         lost: set[str] = set()
         while True:
             judged: list[ModelRemoteLaneHostReading] = []
@@ -232,6 +173,14 @@ class LeasedPlacement:
                 return self._unreadable(request, took)
             if took.taken:
                 self._host = chosen.name
+                if self._lane and self._launcher:
+                    self._places.handle(
+                        ModelLanePlaceRequest(
+                            operation=EnumLanePlaceOperation.CLEAR,
+                            lane=self._lane,
+                            launcher=self._launcher,
+                        )
+                    )
                 return decision
             # Another launcher took the last place since the room was read: choose again without this host.
             lost.add(chosen.name)
@@ -321,20 +270,17 @@ def build_real(
     ``places_store`` holds the hosts' place leases that every launcher shares. By default it is the fill's live store,
     where the deployment's overlay declares one; an observe-mode start takes no place.
     """
-    timeouts = load_node_timeouts("node_remote_lane_start_orchestrator")
 
-    def open_places_store() -> ProtocolFloorStateStore | None:
+    def places_opened() -> ProtocolFloorStateStore | None:
         if places_store is not None:
             return places_store
-        if LIVE_OVERLAY_SECTION not in (overlay_from_roots() or {}):
-            echo("REMOTE-LANE-PLACES-UNLEASED: no shared place store is declared here")
-            return None
-        return live_store(process_environment())
+        return HandlerLanePlaces.declared_store(echo)
 
-    places = LanePlaces(
-        store=functools.cache(open_places_store),
+    places = HandlerLanePlaces(
+        store=functools.cache(places_opened),
         now=lambda: datetime.now(UTC),
-        unseen_seconds=timeouts.get("place_unseen"),
+        # OMN-28003: declared once, by the node that owns the places.
+        unseen_seconds=load_node_timeouts("node_lane_place_effect").get("place_unseen"),
     )
 
     def build(request: ModelRemoteLaneStartRequest) -> RemoteLaneStartOrchestrator:
@@ -403,6 +349,8 @@ def build_real(
                 places,
                 lease_seconds=int(lease_hours * 3600),
                 echo=echo,
+                lane=request.lane,
+                launcher=socket.gethostname(),
             )
         return orchestrator
 

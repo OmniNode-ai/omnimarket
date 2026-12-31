@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane Place Effect (OMN-28003)
+#
+# WHO HOSTS THIS NODE. A host that starts lanes asks it one operation at a time.
+# Shared runtimes must NOT attach it, so the contract declares runtime_dispatch
+# and NO event_bus block, as node_remote_lane_effect does.
+#
+# OVERLAY. The shared store is the one the deployment's overlay declares; no host,
+# address or path lives in this node.
+name: "node_lane_place_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+description: >
+  The one door a lane launcher uses to the places every launcher shares. It reads the room left on a host,
+  takes one lease for a place under a conditional write and gives it back, and records, reads and removes the
+  entry of a lane that waits on one launching host, so a start from another launching host sees it. A store
+  that is declared and cannot be read answers with the reason and takes nothing.
+input_model:
+  name: "ModelLanePlaceRequest"
+  module: "omnimarket.models.lane_place.model_lane_place"
+  description: "The operation, and either a host with the launcher's reading of it or a lane with its launching host."
+output_model:
+  name: "ModelLanePlaceResult"
+  module: "omnimarket.models.lane_place.model_lane_place"
+  description: "The room left, whether the lease or entry is held, another launching host the lane waits on, or why the store could not answer."
+handler:
+  module: "omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place"
+  class: "HandlerLanePlace"
+  input_model: "omnimarket.models.lane_place.model_lane_place.ModelLanePlaceRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place:HandlerLanePlace"
+  handlers:
+    - operation: "lane_place"
+      handler:
+        name: "HandlerLanePlace"
+        module: "omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place"
+      input_model: "omnimarket.models.lane_place.model_lane_place.ModelLanePlaceRequest"
+      output_model: "omnimarket.models.lane_place.model_lane_place.ModelLanePlaceResult"
+# The class that judges every operation, shared with the lane start node, which builds it with its own store.
+shared_handlers:
+  - name: "HandlerLanePlaces"
+    module: "omnimarket.handlers.handler_lane_places"
+# Seconds after a place is taken that a launcher may still place from a reading that does not show the lane (a pool
+# reading is at most 480 s old and a started lane shows in it within 120 s of the take). Within it a lease is counted on
+# top of the reading.
+timeouts:
+  place_unseen: 600
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 60000
+lab_proof_surface:
+  runs_by: command
+  reason: "A lane launcher asks this node one operation at a time; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and the changed operation run there over a scratch store"
+    host_classes: [lab]
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.lane-place-requested.v1"
+  # A launcher asks one operation at a time from a request file; no bus subscription starts it.
+  on_demand:
+    command: uv run onex node node_lane_place_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+  terminal_events:
+    success: "onex.evt.omnimarket.lane-place-completed.v1"
+    failure: "onex.evt.omnimarket.lane-place-failed.v1"
+published_events:
+  - event_type: ModelLanePlaceResult
+    topic: onex.evt.omnimarket.lane-place-completed.v1
+    description: "The typed answer of one place operation."
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-place-completed.v1
+  - onex.evt.omnimarket.lane-place-failed.v1
+metadata:
+  transport_type: kafka
+  ticket: OMN-28003
+  description: "Lane places and waiting lanes shared by every launching host"
+  author: "OmniNode Team"
+  tags:
+    - "effect"
+    - "lab"
+    - "remote-lane"

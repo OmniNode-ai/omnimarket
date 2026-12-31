@@ -53,10 +53,21 @@ _FULL_HEAD = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 _VERDICT_CELL = re.compile(r"(?:not-)?(?:accept|refus)", re.IGNORECASE)
 _CELL = re.compile(r"[A-Za-z][A-Za-z0-9_-]*=")
 #: The reading itself did not happen or did not end; other work left undone does not count.
-_NOT_READ = re.compile(
-    r"\bread(?:er|ing)?\b\s*(?:is\s+|was\s+|:\s*)?(?:not|never)\s+(?:yet\s+)?"
+_NOT_READ_SAID = (
+    r"\bread(?:er|ing)?\b\s*(?:is\s+|was\s+|:\s*)?(?:(?:not|never|could\s+not\s+be|cannot\s+be)\s+(?:yet\s+)?"
     r"(?:done|finished|ended|given|completed|made|run|taken)\b"
-    r"|\bwants a second read|\b(?:reader|reading)\s+(?:is\s+)?(?:still\s+)?owed\b",
+    r"|no\s+(?:free\s+|test\s+)?(?:place|slot)\b)"
+)
+_UNREAD = re.compile(_NOT_READ_SAID, re.IGNORECASE)
+#: As above, and a reading that is still to come.
+_NOT_READ = re.compile(
+    _NOT_READ_SAID
+    + r"|\bwants a second read|\b(?:reader|reading)\s+(?:is\s+)?(?:still\s+)?owed\b",
+    re.IGNORECASE,
+)
+#: A writer's own refusal (a hook or a gate turned its work away) judges no change.
+_WRITERS_REFUSAL = re.compile(
+    r"refuse[ds]?\b.*\b(?:commit hook|my (?:repair|push|commit|fix|change|edit))\b",
     re.IGNORECASE,
 )
 _CRITERIA = r"ac\d+(?:(?:\s*,\s*|\s+and\s+|\s+to\s+)ac\d+)*"
@@ -67,7 +78,7 @@ _READING_RESULT = re.compile(
     r"|(?:(?:change|content|draft) )?accepted at (?:this|that|the) head\b"
     rf"|(?:{_CRITERIA}\s+)?(?:second[- ]lane\s+|second\s+)?"
     r"(?:read(?:ing|er)?|verdict|reader verdict)\b[^.;|]{0,80}?"
-    r"\b(?:accept(?:s|ed)?|refus(?:e|es|ed|al)|finished|done|ended|proven|pass(?:ed)?)\b"
+    r"\b(?:accept(?:s|ed)?|refus(?:e|es|ed|al)|proven|pass(?:ed)?)\b"
     rf"|{_CRITERIA}\s+(?:accepted|refused|accept|acceptance (?:recorded|stands))\b"
     r"|ready-for-mark sent\b)",
     re.IGNORECASE,
@@ -100,11 +111,33 @@ class HandlerQueuePlaces:
         if _NOT_READ.search(raw):
             return None
         said = (part for part in raw.split(" | ") if not _CELL.match(part))
-        if cells.get("kind") == "review-readiness" or any(
-            _READING_RESULT.match(part) for part in said
+        # Only a verdict finishes a reading: the words done or ended alone, or the lane's kind, say nothing of one.
+        if any(
+            _READING_RESULT.match(part) and not _WRITERS_REFUSAL.match(part)
+            for part in said
         ):
             return key
         return None
+
+    def unread_end(self, cells: Mapping[str, str], raw: str) -> bool:
+        """Whether a lane ended done while its own words say the reading did not happen."""
+        return (
+            cells.get("outcome") == "done"
+            and not _VERDICT_CELL.match(cells.get("verdict", ""))
+            and _UNREAD.search(raw) is not None
+        )
+
+    def is_reading_line(self, document: str, end_mark: str) -> bool:
+        """Whether a stored line's current brief asks for a reading of one change at one head."""
+        return self._line_reading(document, end_mark) is not None
+
+    def _line_reading(self, document: str, end_mark: str) -> tuple[str, str] | None:
+        """The change and head of the current brief, excluding a previous attempt's quoted history."""
+        cells = document.split("\t")
+        if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
+            return None
+        brief = cells[5].replace("\\n", "\n").partition("\n\n" + end_mark)[0]
+        return self.reading_key(cells[4], brief)
 
     @staticmethod
     def reading_key(pr: str, brief: str) -> tuple[str, str] | None:
@@ -129,14 +162,10 @@ class HandlerQueuePlaces:
     def finished_reading_reason(
         self, document: str, finished: Collection[tuple[str, str]], end_mark: str
     ) -> str | None:
-        """Match only the current brief, excluding a previous attempt's quoted history."""
+        """The reason a line ends without a start, when its reading has already finished."""
         if not finished:
             return None
-        cells = document.split("\t")
-        if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
-            return None
-        brief = cells[5].replace("\\n", "\n").partition("\n\n" + end_mark)[0]
-        key = self.reading_key(cells[4], brief)
+        key = self._line_reading(document, end_mark)
         if key is None:
             return None
         pr_named, head = key

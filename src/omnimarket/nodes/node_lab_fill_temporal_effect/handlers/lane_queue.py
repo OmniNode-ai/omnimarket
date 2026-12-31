@@ -287,6 +287,8 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
+#: Why a reader's line is sent again: its lane ended done and no reading happened.
+ENDED_UNREAD = "ended-unread"
 #: The reason prefix of a line that ended done because its criteria already pass: it is never reopened and holds no label.
 ALREADY_MET_REASON_PREFIX = "already-met"
 ALREADY_MET = "already-met"
@@ -743,9 +745,16 @@ def plan_tick(
     with no attempt counted. ``holders`` names the running lane that holds each busy ticket and pull request, so the
     reason names it; a holding line or a line taken earlier in the plan is named the same way.
     """
-    crashed = crashed or {}
-    every_claim = set(claimed)
     why = why or {}
+    # A lane ended without reading is sent again only where its line asks for a reading: a writer that says a reading
+    # is still to come has done its own work.
+    crashed = {
+        lane: at
+        for lane, at in (crashed or {}).items()
+        if why.get(lane) != ENDED_UNREAD
+        or places.is_reading_line(queue.document(lane) or "", END_MARK)
+    }
+    every_claim = set(claimed)
     notes = notes or {}
     claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
@@ -833,6 +842,7 @@ def plan_tick(
             continue
         if (
             reason.startswith("ended-")
+            and reason != ENDED_UNREAD
             and _is_analysis_line(queue, lane)
             and queue.lease(lane, placer)
         ):
