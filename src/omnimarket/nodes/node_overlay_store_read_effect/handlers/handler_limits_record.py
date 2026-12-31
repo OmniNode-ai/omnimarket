@@ -100,11 +100,11 @@ class HandlerLimitsRecord:
             path.parent.mkdir(parents=True, exist_ok=True)
             with contextlib.closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute(
-                    "CREATE TABLE IF NOT EXISTS runs(record TEXT, field TEXT, "
+                    "CREATE TABLE IF NOT EXISTS limit_reads(record TEXT, field TEXT, "
                     "n INTEGER NOT NULL, PRIMARY KEY(record, field))"
                 )
                 connection.executemany(
-                    "INSERT INTO runs(record, field, n) VALUES (?, ?, 1) "
+                    "INSERT INTO limit_reads(record, field, n) VALUES (?, ?, 1) "
                     "ON CONFLICT(record, field) DO UPDATE SET n = n + 1",
                     [(record, field) for field in fields],
                 )
@@ -117,7 +117,9 @@ class HandlerLimitsRecord:
         if not path.exists():
             return {}
         with contextlib.closing(sqlite3.connect(path)) as connection:
-            rows = connection.execute("SELECT record, field, n FROM runs").fetchall()
+            rows = connection.execute(
+                "SELECT record, field, n FROM limit_reads"
+            ).fetchall()
         return {(str(record), str(field)): int(n) for record, field, n in rows}
 
 

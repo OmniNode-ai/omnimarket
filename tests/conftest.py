@@ -264,7 +264,9 @@ def operating_limits_store(
     """
     monkeypatch.setattr(
         "omnimarket.nodes.node_overlay_store_read_effect.HandlerLimitsRecord.count_path",
-        staticmethod(lambda: tmp_path / "limit-runs" / "runs.sqlite"),
+        staticmethod(
+            lambda: tmp_path.with_name(f"{tmp_path.name}-limit-reads") / "reads.sqlite"
+        ),
     )
     store = LimitsStore()
     monkeypatch.setattr(
