@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from omnimarket.github_landing.github_landing_requests import (
+    compare_request,
     create_pull_request_request,
     git_ref_request,
     open_pulls_for_head_request,
@@ -44,6 +45,7 @@ from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers import (
 
 pytestmark = pytest.mark.unit
 SHA = "a" * 40
+MERGE_BASE = "c" * 40
 TICKET = "OMN-20864"
 TITLE = f"fix({TICKET}): require a contract before creation"
 
@@ -114,8 +116,14 @@ def _setup(
             (content, blob),
         ]
     )
-    if text is not None:  # a head contract is always judged against the base
-        path = f"/repos/{slug}/contents/contracts/{TICKET}.yaml?ref=dev"
+    if text is not None:
+        transport.exchanges.append(
+            (
+                compare_request(slug, "dev", SHA),
+                _response({"merge_base_commit": {"sha": MERGE_BASE}}),
+            )
+        )
+        path = f"/repos/{slug}/contents/contracts/{TICKET}.yaml?ref={MERGE_BASE}"
         transport.exchanges.append(
             (
                 ModelGithubHttpRequest(method="GET", path=path),

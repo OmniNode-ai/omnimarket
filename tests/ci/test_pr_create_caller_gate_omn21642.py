@@ -47,6 +47,7 @@ from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lab_
 pytestmark = pytest.mark.unit
 
 SHA = "a" * 40
+MERGE_BASE = "b" * 40
 TICKET = "OMN-20864"
 TITLE = f"fix({TICKET}): x"
 REPO = "omnibase_spi"
@@ -166,12 +167,24 @@ def _head_contract_exchange(
     return (req, _file_response(text) if text is not None else _not_found())
 
 
+def _comparison() -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
+    return (
+        compare_request(SLUG, "dev", SHA),
+        _response(
+            {
+                "merge_base_commit": {"sha": MERGE_BASE},
+                "files": [{"filename": "src/a.py"}],
+            }
+        ),
+    )
+
+
 def _base_contract_exchange(
     text: str | None,
 ) -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
     req = ModelGithubHttpRequest(
         method="GET",
-        path=f"/repos/{SLUG}/contents/{CONTRACT_PATH}?ref=dev",
+        path=f"/repos/{SLUG}/contents/{CONTRACT_PATH}?ref={MERGE_BASE}",
     )
     return (req, _file_response(text) if text is not None else _not_found())
 
@@ -278,6 +291,7 @@ async def test_head_contract_equals_base_contract_refuses() -> None:
         *_base_exchanges(),
         _head_sha_exchange(),
         _head_contract_exchange(contract_text),
+        _comparison(),
         _base_contract_exchange(contract_text),
     ]
     transport = Recorded(exchanges)
@@ -307,6 +321,7 @@ async def test_head_contract_changed_vs_base_completes() -> None:
         *_base_exchanges(),
         _head_sha_exchange(),
         _head_contract_exchange(head_text),
+        _comparison(),
         _base_contract_exchange(base_text),
         _head_sha_exchange(),
         _create_exchange(),
@@ -417,16 +432,8 @@ async def test_pr_create_verdict_parity_with_the_shared_function() -> None:
             *_base_exchanges(),
             _head_sha_exchange(),
             _head_contract_exchange(text),
+            _comparison(),
             _base_contract_exchange(text),
-            (
-                compare_request(SLUG, "dev", SHA),
-                _response(
-                    {
-                        "merge_base_commit": {"sha": SHA},
-                        "files": [{"filename": "src/a.py"}],
-                    }
-                ),
-            ),
         ]
     )
     handler = HandlerGithubRepoWriteEffect(

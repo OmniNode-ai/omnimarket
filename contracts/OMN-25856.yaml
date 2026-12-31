@@ -570,7 +570,7 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-ceiling --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q --no-cov -n 0 -p no:randomly
 - id: dod-omn25856-ac31-create-diff
-  description: In an exempt repository a source change whose contract carries no item of its own is refused at creation; a pin-only or release change opens; an unread diff keeps the earlier answer and says so. The source-change tests fail at the merge base.
+  description: Compare evidence against the merge base even when the target branch edits a check. For source changes with inherited evidence, the write handler returns the verifier sentence before creating a pull request. The same tests exercise eligible pin, version and release changes and distinguish unread comparisons.
   source: manual
   binds_ac:
   - AC31
