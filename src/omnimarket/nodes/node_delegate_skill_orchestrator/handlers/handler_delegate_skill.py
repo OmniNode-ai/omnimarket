@@ -128,6 +128,9 @@ from omnimarket.models.delegation.wire.model_response_source_attempt import (
 )
 from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_traffic_stop import (
+    TRAFFIC_STOP,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
     current_dispatch_progress,
@@ -157,6 +160,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_exec
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_bound import (
     load_prompt_size_bound,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_traffic_stop import (
+    ModelTrafficStopRequest,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ModelDelegationClaimOutcome,
     ProtocolDelegationCorrelationGuardPort,
@@ -173,6 +179,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delega
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     DispatchOptionRefusedError,
     ProtocolDelegationEventBus,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.protocols.protocol_traffic_stop import (
+    ProtocolTrafficStop,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.session_model import (
     bind_session_model,
@@ -1887,6 +1896,25 @@ def _attributed_terminal(
     return terminal.model_copy(update=attribution)
 
 
+def _refused_before_dispatch(
+    request: ModelDelegateSkillRequest, error_message: str
+) -> ModelDelegateSkillFailed:
+    """The typed terminal of a request the door refused before any rung ran."""
+    return ModelDelegateSkillFailed(
+        status="failed",
+        prompt_text=request.prompt,
+        correlation_id=request.correlation_id,
+        task_type=request.task_type,
+        tenant_id=_request_tenant_id(request),
+        provenance=request.provenance,
+        error_message=error_message,
+        terminal_failure_cause=(
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        ),
+        attempts_count=0,
+    )
+
+
 class HandlerDelegateSkill:
     """Translate a typed delegation request to a runtime command via the port."""
 
@@ -1898,7 +1926,10 @@ class HandlerDelegateSkill:
         idempotency_port: ProtocolDelegationIdempotencyPort | None = None,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
         probe_admission: ProbeAdmission | None = None,
+        traffic_stop: ProtocolTrafficStop = TRAFFIC_STOP,
     ) -> None:
+        # OMN-28808: a standing traffic stop ends a held lane's request here.
+        self._traffic_stop = traffic_stop
         # OMN-18925: probe-provenance requests run through a per-check single
         # flight behind lane work; organic requests are never gated.
         self._probe_admission = (
@@ -2015,26 +2046,22 @@ class HandlerDelegateSkill:
         progress: ModelDelegationDispatchProgress,
         claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
-        """Admit the request (OMN-18925), then dispatch it and build its terminal."""
+        """Admit the request (OMN-28808, OMN-18925), then dispatch it and build its terminal."""
+        stop = await self._traffic_stop.handle(
+            ModelTrafficStopRequest(caller_lane=_request_caller_lane(request))
+        )
+        if stop.refusal is not None:
+            return _attributed_terminal(
+                request, _refused_before_dispatch(request, stop.refusal)
+            )
         verdict = self._probe_admission.admit(request)
         if not verdict.admitted:
-            return ModelDelegateSkillFailed(
-                status="failed",
-                prompt_text=request.prompt,
-                correlation_id=request.correlation_id,
-                task_type=request.task_type,
-                tenant_id=_request_tenant_id(request),
-                provenance=request.provenance,
-                error_message=(
-                    f"{PROBE_NOT_ADMITTED_PREFIX}: reason={verdict.reason}; "
-                    "a probe request runs once per check per minimum interval "
-                    "and never ahead of lane work, so no rung was run "
-                    "(OMN-18925)"
-                ),
-                terminal_failure_cause=(
-                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-                ),
-                attempts_count=0,
+            return _refused_before_dispatch(
+                request,
+                f"{PROBE_NOT_ADMITTED_PREFIX}: reason={verdict.reason}; "
+                "a probe request runs once per check per minimum interval "
+                "and never ahead of lane work, so no rung was run "
+                "(OMN-18925)",
             )
         if is_probe(request):
             return await self._dispatch_and_build_terminal_admitted(
