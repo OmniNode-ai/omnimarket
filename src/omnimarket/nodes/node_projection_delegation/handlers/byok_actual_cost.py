@@ -23,10 +23,10 @@ from omnimarket.handlers.model_catalog import (
     models_dev_price_with_read_time,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
-    ModelByokProviderBackend,
     resolve_byok_backend_by_endpoint,
     resolve_byok_backend_by_id,
 )
+from omnimarket.models.provider_price_lists import ModelPriceTable
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,7 @@ def byok_priced_actual_cost(
     prompt_tokens: int,
     completion_tokens: int,
     endpoint_url: str | None = None,
+    table: ModelPriceTable | None = None,
 ) -> float | None:
     """Return the catalogue-priced USD cost of one BYOK call, or ``None``.
 
@@ -67,12 +68,12 @@ def byok_priced_actual_cost(
     Every ``None`` logs one INFO line that names which arm it was, so a runtime
     log shows why a BYOK call stayed unpriced. Otherwise the measured tokens
     are priced at the declared ``(input, output)`` USD-per-1M rates, computed in ``Decimal`` and
-    returned as a ``float``. One INFO line per priced call names the source that
+    returned as a ``float``. ``table`` holds the rows of the cloud's price table, which
+    come before every other price. One INFO line per priced call names the source that
     priced it (the provider's own list, catalogue, model registry or models.dev) and,
     for a list or models.dev, the time it was read, so a runtime log shows which leg
     of the lookup ran.
     """
-    backend: ModelByokProviderBackend | None = None
     if backend_id:
         backend = resolve_byok_backend_by_id(backend_id)
         if backend is None:
@@ -93,6 +94,7 @@ def byok_priced_actual_cost(
         backend.endpoint_url,
         model_name,
         models_dev_price=models_dev_price_with_read_time,
+        table=table,
     )
     if priced is None:
         _log_unpriced(backend_id, endpoint_url, model_name, "model_has_no_price")
@@ -105,10 +107,10 @@ def byok_priced_actual_cost(
         price_source,
         price_read_at,
     )
-    cost = (
-        Decimal(prompt_tokens) * price_in + Decimal(completion_tokens) * price_out
-    ) / _PER_1M
-    return float(cost)
+    return float(
+        (Decimal(prompt_tokens) * price_in + Decimal(completion_tokens) * price_out)
+        / _PER_1M
+    )
 
 
 __all__: list[str] = ["byok_priced_actual_cost"]

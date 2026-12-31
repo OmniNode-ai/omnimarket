@@ -90,6 +90,9 @@ KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
         # runtime's read seam refuses an undeclared table fail-closed and
         # quarantines the event.
         "tenant_registry_mirror",
+        # OMN-26688: READ-ONLY. node_provider_price_refresh_effect writes the prices of the
+        # providers' public lists; this runner counts a saving at them.
+        "provider_price_lists",
     }
 )
 
@@ -651,8 +654,9 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         onto the single canonical stream (OMN-13629).
         """
         try:
-            projection = savings_node.HandlerRunSavingsCost().row_of_first_event(
+            projection = await savings_node.HandlerRunSavingsCost().first_row_at_table(
                 data,
+                self.db_for,
                 counterfactual_builder=build_premium_counterfactual,
                 baseline_model=self._delegate_skill_baseline_model,
             )
@@ -672,7 +676,6 @@ class SavingsProjectionRunner(BaseProjectionRunner):
             projection,
             write_tenant=write_tenant,
             meta=meta,
-            source_event_id=str(projection.session_id),
         )
         logger.info(
             "Projected canonical delegation savings for %s (savings=$%s)",
@@ -740,8 +743,9 @@ class SavingsProjectionRunner(BaseProjectionRunner):
                 meta,
             )
 
-        projection = savings_node.HandlerRunSavingsCost().row_of_second_event(
+        projection = await savings_node.HandlerRunSavingsCost().second_row_at_table(
             terminal,
+            self.db_for,
             baseline_model=self._delegate_skill_baseline_model,
             harness_row=modelled_terminal_savings,
         )
@@ -752,7 +756,6 @@ class SavingsProjectionRunner(BaseProjectionRunner):
             projection,
             write_tenant=write_tenant,
             meta=meta,
-            source_event_id=str(terminal.correlation_id),
         )
         logger.info(
             "Projected delegate-skill savings for %s (savings=$%s)",
@@ -767,7 +770,6 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         *,
         write_tenant: str,
         meta: MessageMeta,
-        source_event_id: str,
     ) -> None:
         """Upsert one delegation run's saving under the run's folded identity.
 
@@ -816,7 +818,7 @@ class SavingsProjectionRunner(BaseProjectionRunner):
                 else None
             ),
             meta=meta,
-            source_event_id=source_event_id,
+            source_event_id=session_id,
             task_type=projection.task_type or None,
             prompt_tokens=projection.prompt_tokens,
             completion_tokens=projection.completion_tokens,

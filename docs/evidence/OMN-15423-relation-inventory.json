@@ -11077,6 +11077,8 @@
     },
     {
       "accessor_nodes": [
+        "node_projection_delegation",
+        "node_projection_savings",
         "node_provider_price_refresh_effect",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -11089,6 +11091,8 @@
       "constraints": [],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_projection_delegation/contract.yaml",
+        "src/omnimarket/nodes/node_projection_savings/contract.yaml",
         "src/omnimarket/nodes/node_provider_price_refresh_effect/contract.yaml"
       ],
       "current_schema": [
@@ -11123,6 +11127,8 @@
       "producer": "node_provider_price_refresh_effect",
       "readers": [
         "node_model_setup_effect",
+        "node_projection_delegation",
+        "node_projection_savings",
         "node_provider_price_refresh_effect",
         "service:omnimarket_projection_migration_runner"
       ],

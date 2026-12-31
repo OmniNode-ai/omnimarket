@@ -31,12 +31,13 @@ import hashlib
 import json
 import logging
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
+from functools import partial
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 import yaml
@@ -99,6 +100,9 @@ from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
 from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED, priced_spend
+from omnimarket.nodes.node_model_setup_effect.container.container_provider_price_lists import (
+    PROVIDER_PRICE_LISTS,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
 )
@@ -2018,6 +2022,7 @@ def _tenant_overlay_cost_usd(event: ModelProjectionTaskDelegatedEvent) -> float:
 
 def _measure_actual_cost(
     event: ModelProjectionTaskDelegatedEvent,
+    price_of_call: Callable[..., float | None] = byok_priced_actual_cost,
 ) -> ModelActualCostProjection:
     """Resolve the MEASURED actual cost + honest savings for one delegation row.
 
@@ -2047,9 +2052,14 @@ def _measure_actual_cost(
     re-measures the served tokens through the SAME ``recompute_actual_cost_and_savings``
     the completed/savings path uses, so ``cost_usd > 0`` whenever metered tokens
     were served. The terminal cost is the source of truth; this re-measurement is
-    its honest floor, not a second estimate path. The saving stays 0 with no
+    its honest floor, not a second estimate path. On a customer's key the sum in
+    escalation_history counts instead when it is larger: the event then left out a charge
+    (OMN-26688). The saving stays 0 with no
     counterfactual baseline, but the measured cost is honest — closing the
     dual-path (tokens-carry, cost-does-not) inconsistency the ticket forbids.
+
+    ``price_of_call`` prices a call on a customer's key. The cloud writer hands on one
+    that knows the rows of its price table (OMN-26688 AC20).
     """
     if not event.cost_tier_name:
         # Unknown serving tier (e.g. legacy zero-token golden-chain rows, or a
@@ -2070,7 +2080,7 @@ def _measure_actual_cost(
         # OMN-26688 AC17: every answered call is asked, not only the last one. The
         # customer's own machine costs nothing at a provider.
         run = HandlerRunSavingsCost().of_first_event(
-            price_of_call=byok_priced_actual_cost,
+            price_of_call=price_of_call,
             history=event.escalation_history,
             tier=event.cost_tier_name,
             route=event.answering_backend,
@@ -2118,18 +2128,40 @@ def _measure_actual_cost(
     # returned None for it and the zero stood. On the tenant overlay tier, a terminal
     # that carries no cost of its own is priced from the endpoint it names; a positive
     # terminal cost is still kept by ``_tenant_overlay_cost_usd`` below.
-    byok_cost_usd = byok_priced_actual_cost(
-        backend_id=event.backend_id,
-        model_name=event.model_name,
-        prompt_tokens=event.tokens_input,
-        completion_tokens=event.tokens_output,
-        endpoint_url=(
-            event.endpoint_url
-            if event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
-            and event.cost_usd <= 0.0
-            else None
-        ),
-    )
+    #
+    # OMN-26688 AC20: a failed run that states a cost keeps it, with that of its earlier
+    # calls. A list price is only added for a last call that stated none itself. After a
+    # last call without an answer the event names the call before it, but leaves out the
+    # charge of that call. Only the history states it then, and so more than the event.
+    stated_usd, last_usd = 0.0, event.final_attempt_cost_usd
+    if not event.quality_gate_passed:
+        stated_usd = max(event.cost_usd, 0.0)
+        in_history_usd = round(
+            _sum_escalation_attempt_costs(event.escalation_history), 10
+        )
+        if in_history_usd > round(stated_usd, 10):
+            stated_usd, last_usd = in_history_usd, None
+    if stated_usd > 0.0 and (last_usd is None or last_usd > 0.0):
+        on_own_key = (
+            event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            or resolve_byok_backend_by_id(event.backend_id) is not None
+        )
+        byok_cost_usd = stated_usd if on_own_key else None
+    else:
+        byok_cost_usd = price_of_call(
+            backend_id=event.backend_id,
+            model_name=event.model_name,
+            prompt_tokens=event.tokens_input,
+            completion_tokens=event.tokens_output,
+            endpoint_url=(
+                event.endpoint_url
+                if event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+                and event.cost_usd <= stated_usd
+                else None
+            ),
+        )
+        if byok_cost_usd is not None:
+            byok_cost_usd = round(byok_cost_usd + stated_usd, 10)
     if byok_cost_usd is not None:
         # The saving stays auditable the same way the recompute's completed path
         # is: counterfactual - measured actual, against the pinned premium
@@ -2430,7 +2462,9 @@ def _settle_first_write(row: dict[str, object]) -> None:
 
 
 def _state_run_cost(
-    row: dict[str, object], event: ModelDelegateSkillTerminalProjection
+    row: dict[str, object],
+    event: ModelDelegateSkillTerminalProjection,
+    price_of_call: Callable[..., float | None] = byok_priced_actual_cost,
 ) -> None:
     """What the run of a delegate-skill terminal cost, unless the canonical one said it.
 
@@ -2443,9 +2477,7 @@ def _state_run_cost(
         or event.quality_gate_passed is False
     ):
         return
-    run = HandlerRunSavingsCost().of_second_event(
-        event, price_of_call=byok_priced_actual_cost
-    )
+    run = HandlerRunSavingsCost().of_second_event(event, price_of_call=price_of_call)
     if run.cost_usd is None:
         row.update(
             cost_usd=None, cost_savings_usd=0.0, cost_measurement_source=run.source
@@ -2624,6 +2656,7 @@ def _stamp_not_routed(
     event: _TurnCountSource,
     *,
     stored_ran_inference: bool = False,
+    price_of_call: Callable[..., float | None] = byok_priced_actual_cost,
 ) -> None:
     """Name a failed run that carried no try as not routed, with the reason (OMN-19448).
 
@@ -2645,7 +2678,7 @@ def _stamp_not_routed(
     any terminal reported is kept as it is.
     """
     if isinstance(event, ModelDelegateSkillTerminalProjection):
-        _state_run_cost(row, event)
+        _state_run_cost(row, event, price_of_call)
     if row.get("terminal_ok") is not False:
         return
     cause = row.get("terminal_failure_cause")
@@ -2677,6 +2710,44 @@ def _stamp_not_routed(
     for key in ("backend_id", "host"):
         if _is_blank(row.get(key)):
             row[key] = NOT_ROUTED
+
+
+async def _price_of_call(
+    count: Callable[[Callable[..., float | None]], object], db_for: Callable[..., Any]
+) -> Callable[..., float | None]:
+    """What prices a call of the run that ``count`` counts, for the cloud writer: the
+    price table first (OMN-26688 AC20)."""
+    table = await PROVIDER_PRICE_LISTS.prices_in_table(
+        count, db_for("provider_price_lists", operation="read")
+    )
+    return partial(byok_priced_actual_cost, table=table)
+
+
+async def _measure_at_table_prices(
+    event: ModelProjectionTaskDelegatedEvent, db_for: Callable[..., Any]
+) -> ModelActualCostProjection:
+    """``_measure_actual_cost`` for the cloud writer."""
+    price_of_call = await _price_of_call(partial(_measure_actual_cost, event), db_for)
+    return _measure_actual_cost(event, price_of_call)
+
+
+async def _stamp_run_at_table_prices(
+    row: dict[str, object],
+    event: ModelDelegateSkillTerminalProjection,
+    db_for: Callable[..., Any],
+    stored_ran_inference: bool,
+) -> None:
+    """``_stamp_not_routed`` for the cloud writer, then what the run took."""
+    price_of_call = await _price_of_call(
+        partial(_state_run_cost, dict(row), event), db_for
+    )
+    _stamp_not_routed(
+        row,
+        event,
+        stored_ran_inference=stored_ran_inference,
+        price_of_call=price_of_call,
+    )
+    _stamp_unmeasured_latency(row, event.execution_duration_ms)
 
 
 def _stamp_caller_lane(row: dict[str, object], lane: str | None) -> None:

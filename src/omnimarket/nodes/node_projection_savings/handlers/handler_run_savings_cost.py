@@ -10,9 +10,11 @@ one question behind it, for the savings record and for the delegation record.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
-from typing import Final, Protocol
+from functools import partial
+from typing import Any, Final, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -44,7 +46,13 @@ from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
+from omnimarket.models.provider_price_lists import ModelPriceTable
+from omnimarket.nodes.node_model_setup_effect.container.container_provider_price_lists import (
+    PROVIDER_PRICE_LISTS,
+)
 from omnimarket.pricing import recompute_actual_cost_and_savings
+
+logger = logging.getLogger(__name__)
 
 #: The source of an unknown cost.
 UNPRICED: Final = "no_cost_model"
@@ -119,7 +127,7 @@ class HandlerRunSavingsCost:
 
     def handle(self, request: ModelRunSavingsCostRequest) -> ModelRunSavingsCost:
         """The sum of the calls. One unknown call makes the whole run unknown."""
-        return _sum(request.calls, _price_of_call)
+        return _sum(request.calls, price_list_price_of_call)
 
     def of_first_event(
         self,
@@ -148,7 +156,7 @@ class HandlerRunSavingsCost:
             model=model,
             tokens=tokens,
         )
-        price = price_of_call or _price_of_call
+        price = price_of_call or price_list_price_of_call
         run = _sum((*earlier, last), price)
         known = _sum(earlier, price).cost_usd
         if run.cost_usd is None or known is None:
@@ -188,7 +196,7 @@ class HandlerRunSavingsCost:
             model=(deciding.model_id if deciding else "") or event.model_name or "",
             tokens=(event.metrics.input_tokens, event.metrics.output_tokens),
         )
-        return _sum((*earlier, last), price_of_call or _price_of_call)
+        return _sum((*earlier, last), price_of_call or price_list_price_of_call)
 
     def row_of_first_event(
         self,
@@ -196,6 +204,7 @@ class HandlerRunSavingsCost:
         *,
         counterfactual_builder: CounterfactualBuilder,
         baseline_model: str,
+        price_of_call: PriceOfCall | None = None,
     ) -> ModelDelegateSkillSavingsProjection | None:
         """The savings row of a ``delegation-completed`` event, or None."""
         source = ModelTaskDelegatedSavingsSource.from_canonical_payload(
@@ -217,6 +226,7 @@ class HandlerRunSavingsCost:
             ),
             total_usd=source.cost_usd,
             final_usd=payload.get("final_attempt_cost"),
+            price_of_call=price_of_call,
         )
         if run.cost_usd is None:
             return None
@@ -234,6 +244,7 @@ class HandlerRunSavingsCost:
             [ModelDelegateSkillTerminalProjection],
             ModelDelegateSkillSavingsProjection | None,
         ],
+        price_of_call: PriceOfCall | None = None,
     ) -> ModelDelegateSkillSavingsProjection | None:
         """The savings row of a ``delegate-skill-completed`` event, or None.
 
@@ -244,7 +255,7 @@ class HandlerRunSavingsCost:
         ) or harness_row(event)
         if row is None:
             return None
-        cost = self.of_second_event(event).cost_usd
+        cost = self.of_second_event(event, price_of_call=price_of_call).cost_usd
         if cost is None or cost >= row.cloud_cost_usd:
             return None
         if cost == row.local_cost_usd:
@@ -252,6 +263,59 @@ class HandlerRunSavingsCost:
         return row.model_copy(
             update={"local_cost_usd": cost, "savings_usd": row.cloud_cost_usd - cost}
         )
+
+    async def first_row_at_table(
+        self,
+        payload: Mapping[str, object],
+        db_for: Callable[..., Any],
+        *,
+        counterfactual_builder: CounterfactualBuilder,
+        baseline_model: str,
+    ) -> ModelDelegateSkillSavingsProjection | None:
+        """``row_of_first_event`` with the cloud's price table before every other price
+        (OMN-26688 AC20)."""
+        return await _at_table_prices(
+            partial(
+                self.row_of_first_event,
+                payload,
+                counterfactual_builder=counterfactual_builder,
+                baseline_model=baseline_model,
+            ),
+            db_for,
+        )
+
+    async def second_row_at_table(
+        self,
+        event: ModelDelegateSkillTerminalProjection,
+        db_for: Callable[..., Any],
+        *,
+        baseline_model: str,
+        harness_row: Callable[
+            [ModelDelegateSkillTerminalProjection],
+            ModelDelegateSkillSavingsProjection | None,
+        ],
+    ) -> ModelDelegateSkillSavingsProjection | None:
+        """``row_of_second_event`` in the same way."""
+        return await _at_table_prices(
+            partial(
+                self.row_of_second_event,
+                event,
+                baseline_model=baseline_model,
+                harness_row=harness_row,
+            ),
+            db_for,
+        )
+
+
+async def _at_table_prices(
+    row_of_event: Callable[..., ModelDelegateSkillSavingsProjection | None],
+    db_for: Callable[..., Any],
+) -> ModelDelegateSkillSavingsProjection | None:
+    table = await PROVIDER_PRICE_LISTS.prices_in_table(
+        lambda price_of_call: row_of_event(price_of_call=price_of_call),
+        db_for("provider_price_lists", operation="read"),
+    )
+    return row_of_event(price_of_call=partial(price_list_price_of_call, table=table))
 
 
 def _sum(
@@ -434,15 +498,17 @@ def _price_list_cost(call: ModelRunCall, price_of_call: PriceOfCall) -> Decimal 
     return None if priced(_PER_1M, _PER_1M) else priced(0, 0)
 
 
-def _price_of_call(
+def price_list_price_of_call(
     *,
     backend_id: str | None,
     model_name: str,
     prompt_tokens: int,
     completion_tokens: int,
     endpoint_url: str | None = None,
+    table: ModelPriceTable | None = None,
 ) -> float | None:
-    """The provider's own kept list, then the fixed price, as the delegation record asks."""
+    """The cloud's price table, the provider's own kept list, then the fixed price, as the
+    delegation record asks. One INFO line names the source and the time of its list."""
     backend = (
         resolve_byok_backend_by_id(backend_id)
         if backend_id
@@ -457,10 +523,18 @@ def _price_of_call(
         backend.endpoint_url,
         model_name,
         models_dev_price=models_dev_price_with_read_time,
+        table=table,
     )
     if found is None:
         return None
-    price_in, price_out = found[0]
+    (price_in, price_out), price_source, price_read_at = found
+    logger.info(
+        "Saving priced: backend_id=%s model=%s price_source=%s price_read_at=%s",
+        backend.backend_id,
+        model_name,
+        price_source,
+        price_read_at,
+    )
     return float((prompt_tokens * price_in + completion_tokens * price_out) / _PER_1M)
 
 
@@ -487,4 +561,5 @@ __all__ = [
     "ModelRunCall",
     "ModelRunSavingsCost",
     "ModelRunSavingsCostRequest",
+    "price_list_price_of_call",
 ]
