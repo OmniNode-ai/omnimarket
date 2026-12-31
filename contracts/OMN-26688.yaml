@@ -108,6 +108,18 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn26688_recorded_price.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26688-other-model-answered
+  description: 'Two whole test files behind one part of AC3: when another model than the one asked answers a run on a saved key and states no charge, the price of the asked model is not shown as a measured cost. With the test files of this change laid over the merge base, 29 of the 43 cases of the first file fail there. The usage table and the receipt count that price as measured, the local dashboard shows it as the cost of the run, and its summary counts a saving from it; two of the 29 fail only because the code whose errors they cause does not exist there. In the second file 2 of 18 cases fail there: the result line of the TUI shows an amount for a cost that is recorded and not measured. The other cases pass there too and are regression guards, among them: the asked model, a dated name of it and a stated charge stay measured, a free model that answers stays free, a run from before keeps its cost on the dashboard, and the fields that the test compares in the record for the platform and in a shared store are unchanged.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_another_model_answered.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26688-no-key-outside-the-ten
   description: 'The two whole test files behind the rest of AC7. At the merge base onex secret set, onex secret register-tenant-key, onex models default-model and the key windows of the TUI asked for the key of a provider outside the ten, and deleting a ClinePass or DevPass key left a copy of it, so this item fails there. The tests that also pass there are regression guards for the names and keys that stay allowed. onex models add and onex setup already refused such a provider, which the first item proves.'
   source: manual

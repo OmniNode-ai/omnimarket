@@ -2418,12 +2418,17 @@ class LocalDelegationDispatchPort:
         # string is refused instead of routed as its ``str()``.
         prompt = _required_prompt(kwargs)
         prompt_token = _ACTIVE_PROMPT.set(prompt)
+        attempt_usage: list[_AttemptUsage] = []
         try:
             token = _RUNG_SKIPS.set(skipped_rungs)
             local_notes: list[str] = []
             notes_token = _LOCAL_NOTES.set(local_notes)
             try:
-                result = await self._dispatch_rungs(**kwargs)
+                result = await _RUN_PRICE_SOURCE.receipt_of(
+                    self._dispatch_rungs(attempt_usage=attempt_usage, **kwargs),
+                    attempt_usage,
+                    current_dispatch_progress.get(),
+                )
             finally:
                 _RUNG_SKIPS.reset(token)
                 _LOCAL_NOTES.reset(notes_token)
@@ -2462,6 +2467,7 @@ class LocalDelegationDispatchPort:
         named_tests: ModelNamedTestSpec | None = None,
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
+        attempt_usage: list[_AttemptUsage],
     ) -> dict[str, object]:
         dispatch_started = time.monotonic()
         # OMN-24061: the overlay's sampling values for this task class stand in for a
@@ -3022,10 +3028,9 @@ class LocalDelegationDispatchPort:
         # a rejected metered tier's real cost is never dropped (bus
         # ``_bank_attempt_spend`` parity). Projected as the row's cost_usd.
         cumulative_cost_usd = Decimal("0")
-        # OMN-20006: what each banked call consumed, on the model that served
-        # it, so the usage rows split the run's cost per model. Appended
-        # wherever cumulative_cost_usd is, so the two always agree.
-        attempt_usage: list[_AttemptUsage] = []
+        # OMN-20006: ``attempt_usage`` takes what each banked call consumed, on the
+        # model that served it, so the usage rows split the run's cost per model.
+        # Appended wherever cumulative_cost_usd is, so the two always agree.
         # OMN-17427: the ladder is kept on the request's dispatch progress, so
         # a run the handler's budget cancels still reports every rung settled
         # so far. The list is the port's own, appended in place.
@@ -3956,11 +3961,7 @@ class LocalDelegationDispatchPort:
                 if local_next is not None:
                     cumulative_cost_usd += transport_result.actual_cost_usd
                     attempt_usage.append(
-                        _AttemptUsage.of(
-                            transport_result,
-                            model_id=backend.model_id,
-                            backend=backend,
-                        )
+                        _AttemptUsage.of(transport_result, backend=backend)
                     )
                     attempts.append(
                         _local_rung_attempt(
@@ -4064,11 +4065,7 @@ class LocalDelegationDispatchPort:
                 # post-success banking below without requiring a gate verdict.
                 cumulative_cost_usd += transport_result.actual_cost_usd
                 attempt_usage.append(
-                    _AttemptUsage.of(
-                        transport_result,
-                        model_id=backend.model_id,
-                        backend=backend,
-                    )
+                    _AttemptUsage.of(transport_result, backend=backend)
                 )
                 attempts.append(
                     {
@@ -4345,13 +4342,7 @@ class LocalDelegationDispatchPort:
             # BEFORE deciding pass/fail so a rejected metered tier's spend is
             # counted even if we escalate away from it (OMN-13849).
             cumulative_cost_usd += result.actual_cost_usd
-            attempt_usage.append(
-                _AttemptUsage.of(
-                    result,
-                    model_id=result.served_model_id or backend.model_id,
-                    backend=backend,
-                )
-            )
+            attempt_usage.append(_AttemptUsage.of(result, backend=backend))
 
             attempt_tier = _routing_tier_name(backend)
 
@@ -7161,11 +7152,8 @@ class LocalDelegationDispatchPort:
                 "total_tokens": result.tokens_in + result.tokens_out,
                 "latency_ms": result.latency_ms,
                 "cost_usd": float(cost_usd),
-                "cost_measured": (
-                    any(
-                        call.cost_usage_source is EnumUsageSource.MEASURED
-                        for call in [u.result for u in attempt_usage] or [result]
-                    )
+                "cost_measured": _RUN_PRICE_SOURCE.recorded_as_measured(
+                    attempt_usage, result
                 ),
                 "cost_savings_usd": (
                     baseline_savings.savings_usd
@@ -7340,7 +7328,9 @@ class LocalDelegationDispatchPort:
                     prompt_tokens=result.tokens_in,
                     completion_tokens=result.tokens_out,
                     total_tokens=result.tokens_in + result.tokens_out,
-                    estimated_cost_usd=float(cost_usd),
+                    estimated_cost_usd=_RUN_PRICE_SOURCE.run_cost(
+                        cost_usd, attempt_usage, self._evidence_db
+                    ),
                     # Token telemetry; unknown pricing remains separate in the
                     # terminal's cost_measured and cost usage rollup below.
                     usage_source=result.usage_source,
@@ -7603,7 +7593,9 @@ class LocalDelegationDispatchPort:
                     prompt_tokens=usage.result.tokens_in if is_deciding else 0,
                     completion_tokens=usage.result.tokens_out if is_deciding else 0,
                     estimated_cost_usd=float(usage.result.actual_cost_usd),
-                    usage_source=usage.result.cost_usage_source,
+                    usage_source=_RUN_PRICE_SOURCE.usage_source(
+                        usage, self._evidence_db
+                    ),
                     cost_tier_name=run_cost_tier_name,
                     backend=usage.backend,
                     timestamp=emitted_at,
@@ -7733,6 +7725,8 @@ class _AttemptUsage:
     """What one banked effect call consumed, on the model that served it."""
 
     model_id: str
+    # OMN-26688 AC3: the model the call was priced as, which the provider need not serve.
+    asked_model_id: str
     # OMN-25861: the alias the attempt reached its model through: the backend_id of a
     # customer's own BYOK route (byok-reflection, a registered named connection), else
     # the model itself, which the usage row counts as direct and lists nothing for (D1).
@@ -7749,9 +7743,9 @@ class _AttemptUsage:
         cls,
         result: ModelLlmDelegationCallResult,
         *,
-        model_id: str,
         backend: ModelResolvedDelegationBackend,
     ) -> _AttemptUsage:
+        model_id = result.served_model_id or backend.model_id
         # The provider has answered and its cost is banked by now: classifying the route
         # (which may read the credential store) must not break the run (OMN-25861).
         alias: str | None
@@ -7767,6 +7761,7 @@ class _AttemptUsage:
             alias = None
         return cls(
             model_id=model_id,
+            asked_model_id=backend.model_id,
             backend=alias,
             tier=_routing_tier_name(backend),
             result=result,

@@ -39,8 +39,12 @@ _KEY_REFUSED: Final = "the gateway refused the key: "
 #: How the command says that the key would go to another cloud or team now.
 _ANOTHER_CLOUD: Final = "the cloud set up on this computer has changed"
 _NOTHING_STORED: Final = ". Nothing was stored."
-#: How the command says that the answer was lost after the key went out.
-_LOST: Final = "so the key may or may not be saved"
+#: How the command says that the key may be saved, and the page's words for it: the
+#: answer was lost after the key went out, or the cloud could not finish.
+_MAYBE_SAVED: Final = {
+    "so the key may or may not be saved": "in_cloud_lost",
+    "so it may or may not be saved": "in_cloud_unfinished",
+}
 #: The code in front of a provider's refusal, as in "PROVIDER_BILLING (HTTP 402): ".
 _CODE: Final = re.compile(r"^[A-Z][A-Z_]+ \([^)]*\): ")
 #: The longest reason that leaves room for its sentence on the page at 80 columns.
@@ -115,17 +119,19 @@ class HandlerSetupCloudKey:
                 refused = await self._send(key, cloud, runner)
                 if refused is None or _ANOTHER_CLOUD not in refused:
                     break
-            lost = refused is not None and _LOST in refused
+            maybe = next(
+                (_MAYBE_SAVED[s] for s in _MAYBE_SAVED if s in (refused or "")), ""
+            )
             reason = None if refused is None else _refusal(refused, where)
         except Exception as error:
             _LOG.warning("the cloud offer failed: %s", type(error).__name__)
-            lost, reason = False, say("in_cloud_problem")
+            maybe, reason = "", say("in_cloud_problem")
         glyphs = tui_design().glyphs
         if reason is None:
             done = say("in_cloud_done", provider=key.label)
             line = Text(f"{glyphs.done} {done}", style("success"))
-        elif lost:
-            words = say("in_cloud_lost", provider=key.label)
+        elif maybe:
+            words = say(maybe, provider=key.label)
             line = Text(f"{glyphs.failed} {words}", style("error"))
         else:
             words = say("in_cloud_refused", provider=key.label, reason=reason)

@@ -146,8 +146,6 @@ def register_signed_in(
     expected_version: int | None,
     expires_at: datetime | None,
     workspace_id: str | None,
-    base_url: str | None,
-    connection_id: str | None,
 ) -> str:
     """Register through the signed-in gateway; the non-secret view as JSON text."""
     view = register_through_gateway(
@@ -163,8 +161,6 @@ def register_signed_in(
         expected_version=expected_version,
         expires_at=expires_at,
         workspace_id=workspace_id,
-        base_url_override=base_url,
-        connection_id=connection_id,
     )
     return json.dumps(view)
 
@@ -181,8 +177,6 @@ def register_through_gateway(
     expected_version: int | None = None,
     expires_at: datetime | None = None,
     workspace_id: str | None = None,
-    base_url_override: str | None = None,
-    connection_id: str | None = None,
     http_client: httpx.Client | None = None,
     read_answer: ReadAnswer,
 ) -> dict[str, Any]:
@@ -196,8 +190,6 @@ def register_through_gateway(
         "expected_version": expected_version,
         "expires_at": expires_at.isoformat() if expires_at is not None else None,
         "workspace_id": workspace_id,
-        "base_url": base_url_override,
-        "connection_id": connection_id,
     }
     body = {k: v for k, v in payload.items() if v is not None}
     # The runtime declares the same route that onex-api serves.
