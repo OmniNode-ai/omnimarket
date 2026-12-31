@@ -19,6 +19,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults 
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
+    ModelRsdBoundaryExample,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdOwedTest,
@@ -158,6 +160,18 @@ _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
 )
 _BINDS_MODULE = f"{_NODES}node_dod_evidence_binds_check_compute"
+
+# The two late gates (OMN-28852 AC1): the deployment-fact gate against the merge base, and
+# the CI check for handlers nothing imports. Both are reused as they stand; this check only
+# asks them and names their exit. A repository that holds neither says so and is never red
+# for it.
+_FACT_GATE_MODULE = f"{_NODES}node_deployment_fact_gate_effect"
+_FACT_GATE_ENTRY = "src/omnimarket/nodes/node_deployment_fact_gate_effect/__init__.py"
+_UNIMPORTED_SCRIPT = "scripts/ci/check_unimported_handlers.py"
+_FACT_GATE_NAME = "deployment-fact-gate"
+_UNIMPORTED_NAME = "check-unimported-handlers"
+# The environment this check runs the change's tests in, whose own bytes are judged.
+_ENVIRONMENT = ".venv"
 
 
 # Variables a hook exports that would point git at another repository than ``-C`` names.
@@ -1211,6 +1225,115 @@ class _ReadNotDoneError(_UnreadListError):
     """A read the list needs did not complete: CANNOT-CHECK, not only a note."""
 
 
+def _fact_gate_command(root: Path, base: str) -> list[str] | None:
+    """The deployment-fact gate's own command against one base; None where there is no gate.
+
+    The base is the merge base the check already computed, never the base ref's tip: a
+    gate that compared with the tip would judge commits the change never made.
+    """
+    if not (root / _FACT_GATE_ENTRY).is_file():
+        return None
+    return [
+        sys.executable,
+        "-m",
+        _FACT_GATE_MODULE,
+        "--base",
+        base,
+        "--repo-root",
+        str(root),
+    ]
+
+
+def _unimported_command(root: Path) -> list[str] | None:
+    """The CI script for handlers nothing imports; None where the repository has no script."""
+    script = root / _UNIMPORTED_SCRIPT
+    if not script.is_file():
+        return None
+    return [sys.executable, str(script)]
+
+
+def _read_boundary_examples(
+    root: Path, named: str
+) -> tuple[ModelRsdBoundaryExample, ...]:
+    """The examples the caller's file holds; an unreadable file ends the check, never guesses."""
+    if not named:
+        return ()
+    path = Path(named)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CannotCheckError(
+            f"the boundary examples file was not read: {type(exc).__name__}: {exc}"
+        ) from exc
+    try:
+        document = json.loads(text)
+        if not isinstance(document, list):
+            raise ValueError("the file does not hold a JSON list")
+        return tuple(ModelRsdBoundaryExample.model_validate(item) for item in document)
+    except (ValueError, ValidationError, TypeError) as exc:
+        raise CannotCheckError(
+            f"the boundary examples file was not read: {exc}"
+        ) from exc
+
+
+def _own_bytes(environment: Path, ceiling: int) -> int:
+    """Disk blocks of the regular files with exactly one link under one environment.
+
+    One walker; it stops as soon as the ceiling is passed, because the answer above the
+    ceiling is already refused and the rest of the tree needs no reading.
+    """
+
+    def refused(exc: OSError) -> None:
+        # A folder that was not read would be counted as owning nothing.
+        raise CannotCheckError(f"the environment's own bytes were not read: {exc}")
+
+    total = 0
+    for folder, _dirs, files in os.walk(environment, onerror=refused):
+        for name in files:
+            try:
+                info = os.lstat(Path(folder) / name)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                total += info.st_blocks * 512
+                if total > ceiling:
+                    return total
+    return total
+
+
+def _criteria_without_example(
+    delivered: Sequence[str], examples: Sequence[ModelRsdBoundaryExample]
+) -> tuple[str, ...]:
+    """Return delivered labels not named by any complete boundary example."""
+    named = {
+        example.criterion.strip()
+        for example in examples
+        if example.criterion.strip()
+        and example.caller.strip()
+        and example.input.strip()
+        and example.observed_answer.strip()
+    }
+    return tuple(label for label in delivered if label.strip() not in named)
+
+
+def _judge_gate_runs(
+    runs: Sequence[tuple[str, int, str]],
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Classify gate runs into reds and could-not-run results, preserving order."""
+    reds: list[tuple[str, str]] = []
+    could_not: list[str] = []
+    for name, code, output in runs:
+        if code == 0:
+            continue
+        if code == 1 and "Traceback (most recent call last)" not in output:
+            reds.append((name, output))
+        else:
+            could_not.append(f"the {name} could not run: exited {code}: {output}")
+    return tuple(reds), tuple(could_not)
+
+
 class HandlerRsdHandoverCheck:
     """Refuse an unpushed or dirty tree, then run the change's checks side by side."""
 
@@ -1286,6 +1409,10 @@ class HandlerRsdHandoverCheck:
             request, root / contract, contract, notes, unlisted, uncompleted
         )
         self._static_contract_checks(request.ticket, runner, contract, before)
+        # The two late gates (OMN-28852 AC1) run here, first and alone with the static
+        # contract checks: they take seconds, so the time limit never keeps them unasked.
+        self._late_gates(runner, base, notes)
+        self._boundary_examples(request, root, contract, notes)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
         unread: CannotCheckError | None = None
@@ -1309,6 +1436,9 @@ class HandlerRsdHandoverCheck:
                 raise CannotCheckError(
                     f"the environment sync exited {code}: {runner.tail(output)}"
                 )
+        # The environment's own bytes (OMN-28852 AC3) are judged on the environment the
+        # check itself uses, after the sync that fills it.
+        self._environment_own_bytes(request, root, notes)
         with tempfile.TemporaryDirectory(prefix="rsd-handover-") as scratch:
             parts = _SelectedFileParts(
                 runner, base, checks, Path(scratch).resolve(), notes
@@ -1622,6 +1752,127 @@ class HandlerRsdHandoverCheck:
         if violations:
             raise NotReadyError(
                 f"{rel}:evidence-binds", runner.tail("\n".join(violations))
+            )
+
+    def _late_gates(self, runner: BoundedCommands, base: str, notes: list[str]) -> None:
+        """Ask the two gates nothing else asked (OMN-28852 AC1); each keeps its own name.
+
+        A red of either is NOT-READY with the gate's name and is never hidden by the other
+        gate's answer; one that could not run is CANNOT-CHECK with its name. A repository
+        that holds no gate or no script says ``not asked`` and is never red for it.
+        """
+        gates: list[tuple[str, list[str]]] = []
+        fact = _fact_gate_command(runner.root, base)
+        if fact is None:
+            notes.append(
+                f"{_FACT_GATE_NAME}: not asked: this repository holds no "
+                f"{_FACT_GATE_ENTRY}"
+            )
+        else:
+            gates.append((_FACT_GATE_NAME, fact))
+        unimported = _unimported_command(runner.root)
+        if unimported is None:
+            notes.append(
+                f"{_UNIMPORTED_NAME}: not asked: this repository holds no "
+                f"{_UNIMPORTED_SCRIPT}"
+            )
+        else:
+            gates.append((_UNIMPORTED_NAME, unimported))
+        runs: list[tuple[str, int, str]] = []
+        for name, argv in gates:
+            started = time.monotonic()
+            code, output = runner.run(argv, f"gate {name}")
+            runs.append((name, code, runner.tail(output)))
+            said = "green" if code == 0 else f"exited {code}"
+            notes.append(f"{name}: {said} in {time.monotonic() - started:.1f}s")
+        reds, could_not = _judge_gate_runs(runs)
+        # Every red is named in a note, so the second is never hidden behind the first.
+        notes += [f"red: {name}" for name, _ in reds]
+        if reds:
+            raise NotReadyError(reds[0][0], "\n".join(tail for _, tail in reds))
+        if could_not:
+            raise CannotCheckError("; ".join(could_not))
+
+    def _boundary_examples(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        root: Path,
+        rel: str,
+        notes: list[str],
+    ) -> None:
+        """Name every delivered criterion with no boundary example (OMN-28852 AC2).
+
+        The answer always lists the missing ones, whatever the settings record says; the
+        hand-over is refused only when the record of this node says examples are required.
+        The examples are the writer's record of what ran: this check reads them and never
+        runs one.
+        """
+        try:
+            document = yaml.safe_load((root / rel).read_text(encoding="utf-8")) or {}
+            delivered = _delivered_labels(request, document)
+        except _UnreadListError as exc:
+            if request.boundary_examples_required:
+                raise CannotCheckError(f"boundary examples: {exc}") from exc
+            notes.append(f"boundary examples: {exc}")
+            return
+        examples = _read_boundary_examples(root, request.boundary_examples_file)
+        missing = _criteria_without_example(delivered, examples)
+        if missing:
+            notes.append("boundary examples: missing=" + ",".join(missing))
+        else:
+            notes.append("boundary examples: every delivered criterion has one")
+        notes.append(
+            "boundary examples: "
+            + ("required" if request.boundary_examples_required else "not required")
+        )
+        notes.append(
+            "boundary examples: the writer's record; the check does not run them"
+        )
+        if missing and request.boundary_examples_required:
+            raise NotReadyError(
+                f"boundary-examples:missing={','.join(missing)}",
+                "A delivered criterion needs one boundary example: the criterion, a real "
+                "caller, the input and the observed answer. Write them into the file the "
+                f"caller names ({request.boundary_examples_file or 'none was named'}).",
+            )
+
+    def _environment_own_bytes(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        root: Path,
+        notes: list[str],
+    ) -> None:
+        """Judge the environment's own bytes against the record's ceiling (OMN-28852 AC3).
+
+        Own bytes are the disk blocks of the regular files with exactly one link under the
+        environment this check uses: a linked environment owns nothing of its own. The
+        ceiling comes from the settings record; unset reads as not judged, never as zero.
+        """
+        ceiling = request.environment_own_bytes_ceiling_bytes
+        if ceiling is None:
+            notes.append(
+                "environment own bytes: not judged: the ceiling is not in the settings "
+                "record"
+            )
+            return
+        environment = root / _ENVIRONMENT
+        if not environment.is_dir():
+            notes.append(
+                f"environment own bytes: no environment under {_ENVIRONMENT}: nothing to "
+                "judge"
+            )
+            return
+        size = _own_bytes(environment, ceiling)
+        notes.append(
+            f"environment own bytes: {size} bytes of files with one link "
+            f"(ceiling {ceiling})"
+        )
+        if size > ceiling:
+            raise NotReadyError(
+                "environment-own-bytes",
+                f"the environment under {_ENVIRONMENT} owns {size} bytes of files with "
+                f"one link, above the ceiling {ceiling} of the settings record. Link the "
+                "packages into one environment instead of copying them.",
             )
 
 
