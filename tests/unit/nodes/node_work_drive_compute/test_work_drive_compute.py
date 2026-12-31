@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute import (
     HandlerWorkDriveCompute,
+    step_owner,
 )
 from omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute import (
     EnumChangeState,
@@ -228,7 +229,44 @@ def test_work_drive_next_step_reader_is_due(draft: bool | None) -> None:
 def test_work_drive_next_step_not_needed_keeps_the_reason() -> None:
     answer = ask((WRITTEN, PICKED))
     assert (answer.step.due, answer.step.reason) == (False, "claimed")
-    assert answer.obligation_id is None
+    assert answer.obligation_id == ask((WRITTEN,)).obligation_id
+
+
+def test_work_drive_next_step_id_needs_a_read_head() -> None:
+    assert ask((WRITTEN,), now(head=None)).obligation_id is None
+
+
+@pytest.mark.parametrize(
+    ("reason", "owner"),
+    [
+        ("reader_due", "reader"),
+        ("claimed", "reader"),
+        ("reading_unclear", "reader"),
+        ("no_head", "writer"),
+        ("writer_unseen", "writer"),
+        ("writer_not_finished", "writer"),
+        ("head_moved", "writer"),
+        ("held", "holder"),
+        ("change_unread", "observer"),
+        ("read", "nobody"),
+        ("closed", "nobody"),
+    ],
+)
+def test_work_drive_next_step_owner_of_each_reason(reason: str, owner: str) -> None:
+    assert step_owner(reason) == owner
+
+
+@pytest.mark.parametrize("word", ["", "Reader_due", "unknown_word"])
+def test_work_drive_next_step_owner_refuses_another_word(word: str) -> None:
+    with pytest.raises(ValueError, match=word or "reason"):
+        step_owner(word)
+
+
+def test_work_drive_next_step_answer_names_its_owner() -> None:
+    assert ask((WRITTEN,)).owner == "reader"
+    assert ask((WRITTEN,), now(head=NEXT_HEAD)).owner == "writer"
+    assert ask((WRITTEN,), now(holds=("wait",))).owner == "holder"
+    assert ask((START,)).owner == "writer"
 
 
 @pytest.mark.parametrize(

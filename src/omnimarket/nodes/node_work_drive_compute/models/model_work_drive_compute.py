@@ -1,97 +1,27 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Models of node_work_drive_compute."""
+"""Models of node_work_drive_compute (shared definitions live in omnimarket.models)."""
 
 from __future__ import annotations
 
-from enum import StrEnum
-from typing import Annotated
+from omnimarket.models.work_drive.model_work_drive_compute import (
+    EnumChangeState,
+    ModelChangeNow,
+    ModelReaderNeeded,
+    ModelStepDue,
+    ModelWorkDriveAnswer,
+    ModelWorkDriveComputeRequest,
+    ModelWorkDriveComputeResult,
+    ModelWorkRow,
+)
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class EnumChangeState(StrEnum):
-    """One closed set of the protocol."""
-
-    OPEN = "OPEN"
-    MERGED = "MERGED"
-    CLOSED = "CLOSED"
-
-
-class ModelWorkRow(BaseModel):
-    """A record of the protocol."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    stamp: str
-    row_id: str
-    kind: str
-    lane: str
-    outcome: str | None
-    head: Annotated[str, Field(min_length=7)] | None
-    verdict: str | None
-
-
-class ModelReaderNeeded(BaseModel):
-    """A record of the protocol."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    needed: bool
-    reason: str
-    head: str | None
-    writer: str | None
-    since: str | None
-    row_id: str | None
-
-
-class ModelChangeNow(BaseModel):
-    """A record of the protocol."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    state: EnumChangeState | None
-    draft: bool | None
-    head: Annotated[str, Field(min_length=7)] | None
-    fresh: bool
-    holds: tuple[str, ...] | None
-
-
-class ModelStepDue(BaseModel):
-    """A record of the protocol."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    due: bool
-    reason: str
-
-
-class ModelWorkDriveAnswer(BaseModel):
-    """A record of the protocol."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    reader: ModelReaderNeeded
-    step: ModelStepDue
-    obligation_id: str | None
-
-
-class ModelWorkDriveComputeRequest(BaseModel):
-    """The declared input of the node."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    rows: tuple[ModelWorkRow, ...]
-    ended_with_draft: frozenset[str]
-    now: ModelChangeNow
-    repository: str
-    number: int
-    generation: int
-
-
-class ModelWorkDriveComputeResult(BaseModel):
-    """The declared output of the node."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    answer: ModelWorkDriveAnswer
+__all__: list[str] = [
+    "EnumChangeState",
+    "ModelChangeNow",
+    "ModelReaderNeeded",
+    "ModelStepDue",
+    "ModelWorkDriveAnswer",
+    "ModelWorkDriveComputeRequest",
+    "ModelWorkDriveComputeResult",
+    "ModelWorkRow",
+]

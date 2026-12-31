@@ -19,6 +19,21 @@ from omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute im
 )
 
 
+def step_owner(reason: str) -> str:
+    """Name who acts next for one reason word of the step."""
+    if reason in ("reader_due", "claimed", "reading_unclear"):
+        return "reader"
+    if reason in ("no_head", "writer_unseen", "writer_not_finished", "head_moved"):
+        return "writer"
+    if reason == "held":
+        return "holder"
+    if reason == "change_unread":
+        return "observer"
+    if reason in ("read", "closed"):
+        return "nobody"
+    raise ValueError(f"unknown reason: {reason}")
+
+
 class HandlerWorkDriveCompute:
     """Handler of the node."""
 
@@ -187,12 +202,15 @@ def answer(
     number: int,
     generation: int,
 ) -> ModelWorkDriveAnswer:
-    """Join the two answers and name the obligation when the step is due."""
+    """Join the two answers, name the owner and name the obligation of a read head."""
     obligation_id = None
-    if step_due.due:
+    if now.head is not None:
         facts = [repository, number, now.head, "reader", generation]
         text = dumps(facts, separators=(",", ":"), ensure_ascii=False)
         obligation_id = sha256(text.encode("utf-8")).hexdigest()
     return ModelWorkDriveAnswer(
-        reader=reader_needed, step=step_due, obligation_id=obligation_id
+        reader=reader_needed,
+        step=step_due,
+        owner=step_owner(step_due.reason),
+        obligation_id=obligation_id,
     )
