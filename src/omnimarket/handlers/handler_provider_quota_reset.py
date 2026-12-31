@@ -69,7 +69,7 @@ def parse_reset_instant(
 ) -> datetime | None:
     """Return the stated instant in UTC, honoring an explicit offset first.
 
-    Only an offset-free wall clock uses the code rule's zone, defaulting to UTC.
+    Only an offset-free wall clock uses the declared zone, defaulting to UTC.
     """
     match = _RESET_PATTERN.search(message)
     if not match:
@@ -108,7 +108,7 @@ class HandlerProviderQuotaReset:
     ) -> ModelProviderQuotaResetResult:
         reset = None
         if request.reset_from == "message_reset_timestamp":
-            reset = parse_reset_instant(request.message, request.naive_reset_timezone)
+            reset = parse_reset_instant(request.message, request.zone)
         elif request.reset_from == "message_retry_delay":
             reset = parse_retry_delay(request.message, reference=request.reference)
         elif request.reset_from == "rate_limit_reset_milliseconds":

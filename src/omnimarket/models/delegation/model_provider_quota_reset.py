@@ -16,7 +16,7 @@ class ModelProviderQuotaResetRequest(BaseModel):
 
     reset_from: str | None
     reference: datetime
-    naive_reset_timezone: ZoneInfo | None = None
+    zone: ZoneInfo | None = None
     message: str = ""
     body: dict[str, Any] | None = None
     headers: dict[str, str] | None = None

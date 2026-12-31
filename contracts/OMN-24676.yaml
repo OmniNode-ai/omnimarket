@@ -6,7 +6,7 @@ title: "A stored usage refusal of the coding plan keeps its models out of the ch
 summary: >-
   The Claude Code road to the coding plan records an explicit window refusal as a provider quota observation and reads
   the stored state before each launch. A reset time stated without an offset is read in the zone the packaged quota
-  policy declares for that provider. The other criteria of the ticket belong to an older gate and stay open.
+  declarations name for that provider. The other criteria of the ticket belong to an older gate and stay open.
 delivers: [AC6]
 is_seam_ticket: false
 interface_change: false

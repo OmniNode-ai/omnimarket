@@ -853,8 +853,6 @@ provider_quota_policy:
         - code: "1308"
           disposition: disable_until_reset
           reset_from: message_reset_timestamp
-          # OMN-24676: the five-hour window states its local reset in Beijing time.
-          naive_reset_timezone: "Asia/Shanghai"
           fallback_cooldown_seconds: 3600
           alert: false
         # 1302 "Rate limit reached for requests" and 1305 "The service may be
