@@ -40,10 +40,10 @@ from omnimarket.enums.enum_sibling_premise import (
 )
 from omnimarket.lab_work.bus import _bytes
 from omnimarket.models.dev_merge_redeploy import (
-    EnumDevMergeMode,
     EnumDevMergeOutcome,
     ModelDevMergeRedeployReceipt,
 )
+from omnimarket.models.dev_merge_redeploy_overlay import EnumDevMergeMode
 from omnimarket.models.sibling_premise_verdict import (
     ModelSiblingPremiseVerdict,
 )
@@ -306,12 +306,13 @@ def _golden_history(
     *, descendants: dict[str, tuple[str, ...]] | None = None
 ) -> FakeHistory:
     """The walk of the golden facts; its first sha is runtime-affecting."""
-    planted = {SHA_CANDIDATE: (SHA_REBUILD,)} if descendants is None else descendants
+    if descendants is None:
+        descendants = {SHA_CANDIDATE: (SHA_REBUILD,)}
     return FakeHistory(
         head=SHA_CANDIDATE,
         walk=(SHA_CANDIDATE, SHA_DOCS, SHA_OLDER),
         times={SHA_CANDIDATE: MERGED_AT},
-        descendants=planted,
+        descendants=descendants,
     )
 
 
@@ -749,15 +750,15 @@ def _commit(clone: Path, message: str) -> str:
 def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A later merge covers a revision only when it contains it. A pull request head
-    that was squash-merged, or a commit merged in as a side parent, is contained by
-    no first-parent commit before the merge that brought it in."""
+    """Both side commits first reach the branch at the merge. The original
+    revision of a squash-merged pull request never reaches the branch."""
     _git(tmp_path, "init", "-q", "-b", BASE)
     first = _commit(tmp_path, "first")
     _git(tmp_path, "checkout", "-q", "-b", "unmerged")
     unmerged = _commit(tmp_path, "pull request head, squash-merged later")
     _git(tmp_path, "checkout", "-q", "-b", "side", first)
-    side = _commit(tmp_path, "side commit")
+    side_first = _commit(tmp_path, "first side commit")
+    side_tip = _commit(tmp_path, "second side commit")
     _git(tmp_path, "checkout", "-q", BASE)
     second = _commit(tmp_path, "second")
     _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge side", "side")
@@ -775,6 +776,8 @@ def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
         second,
     )
     assert history.descendants(str(tmp_path), BASE, first) == (last, merge, second)
-    assert history.descendants(str(tmp_path), BASE, side) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, side_tip) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, side_first) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, merge) == (last,)
     assert history.descendants(str(tmp_path), BASE, unmerged) == ()
     assert history.descendants(str(tmp_path), BASE, last) == ()
