@@ -253,6 +253,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command"
         class: "HandlerOnexCommand"
       description: "Runs the installed onex for the TUI: palette commands, delegations and setup, streamed or captured; a cancelled run stops its process."
+    - operation: "cloud_call_failure_line"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure"
+        class: "HandlerCloudCallFailure"
+      description: "OMN-27629 AC7: the one line for a failed cloud call; for a gateway that does not answer, by whether the task was sent or accepted."
     - operation: "tui_account_watch"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"
