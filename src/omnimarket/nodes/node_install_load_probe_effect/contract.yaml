@@ -36,7 +36,10 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: onex node node_install_load_probe_effect, run by an installer on the host whose tree it installed.
+  # Run by an installer on the host whose tree it installed; the request is a file it writes.
+  on_demand:
+    command: onex node node_install_load_probe_effect --input <request json file>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
