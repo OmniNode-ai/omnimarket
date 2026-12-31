@@ -192,7 +192,7 @@ output_model:
 # table) read. Names are stable and match the gh verb each one replaces.
 operations:
   - name: pr_create
-    description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr create. POST /repos/{o}/{r}/pulls; an open PR for the head is returned replayed instead."
+    description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr create. An existing pull request for the head is replayed. Before POST /repos/{o}/{r}/pulls the handler checks cited contracts against the merge base and evaluates evidence exemptions on that comparison."
     transport: rest
   - name: pr_edit
     description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr edit. GET the PR (expected head), PATCH title/body/base, GraphQL convertPullRequestToDraft or markPullRequestReadyForReview for draft."
@@ -284,6 +284,12 @@ lab_parity:
   compare_files: 300
   pull_files: 3000
   pull_file_pages: 30
+
+# The empty-release title and exact compose artifact admitted by the hosted
+# evidence workflow. Pin the path by digest to keep installation names local.
+evidence_diff:
+  release_ticket: OMN-18595
+  runner_compose_path_sha256: "4a044b587fc35efdafc28ab66deef1e2b7ad61d5e00ec2600a49198060585ea2"
 
 # OMN-28340: who may mark a pull request ready, and which automations keep the draft state they ask.
 ready_right:

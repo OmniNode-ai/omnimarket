@@ -10,6 +10,8 @@ Failure modes, listed before the tests:
       the Config tab, Ctrl+K on its Models page, a click on that page's key line, or
       "add another"; or nothing says why it does not
   R6  a key window no longer opens for one of the ten
+  R9  the window for a Z.AI key does not say that only a Standard API Key may be used
+      and why, or another provider's window says it (AC14)
 """
 
 from __future__ import annotations
@@ -18,16 +20,15 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from textual.widgets import Static
 
 from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import ProviderModelTable
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelTuiSelection,
 )
-from omnimarket.nodes.node_onex_setup_effect.tui_models import (
-    ProviderModelsScreen,
-    ProviderModelTable,
-)
+from omnimarket.nodes.node_onex_setup_effect.tui_models import ProviderModelsScreen
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
@@ -39,6 +40,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     until,
+)
+from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
+    _app,
 )
 
 __all__ = ["offline"]  # an autouse fixture
@@ -157,3 +161,26 @@ async def test_ac7_the_key_window_still_opens_for_one_of_the_ten(way: Any) -> No
     """R6, and the control for R4: each way in is a real one."""
     opened, words, _ = await _after(way, "openai")
     assert opened, words
+
+
+@pytest.mark.parametrize("change", [False, True], ids=["new-key", "changed-key"])
+@pytest.mark.parametrize(("provider", "said"), [("glm", True), ("openai", False)])
+async def test_r9_the_zai_window_says_which_key_may_be_used(
+    provider: str, said: bool, change: bool
+) -> None:
+    new_app: Any = _app  # that older helper has no types
+    made, _backend = new_app()
+    async with made.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        window = KeyScreen(
+            provider, change=change, runner=made._runner, list_models=None
+        )
+        made.push_screen(window)
+        await settle(pilot)
+        shown = str(window.query_one("#ks-hint", Static).render())
+        assert window.query("#ks-save"), "the window that saves the key"
+
+    assert ("Standard API Key" in shown) is said
+    assert (
+        "A Coding Plan key may not be used here: Z.AI allows it only" in shown
+    ) is said

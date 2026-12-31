@@ -435,9 +435,6 @@ records:
   - record: node_integration_reading_publish_effect
     read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
     decides: no-row-yet
-  - record: node_item_owner_dispatch_effect
-    read_by: nodes/node_item_owner_dispatch_effect/overlay.py
-    decides: no-row-yet
   - record: node_job_start_source_effect
     read_by: nodes/node_job_start_source_effect/overlay.py
     decides: no-row-yet
@@ -592,7 +589,7 @@ records:
     read_by: nodes/node_pr_landing_orchestrator/overlay.py
     decides: no-row-yet
   - record: node_pr_landing_snapshot_effect
-    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
+    read_by: nodes/node_pr_landing_snapshot_effect/handlers/handler_snapshot_overlay_load.py
     decides: no-row-yet
   - record: node_pr_landing_tick_orchestrator
     read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py

@@ -9,6 +9,8 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 OVERLAY_ID = "node_pr_landing_snapshot_effect"
+# The store name of the instance whose overlay file OVERLAY_FILE_ENV pins (the contract's overlay.pinned_id).
+PINNED_OVERLAY_ID = "node_pr_landing_snapshot_effect_cutover"
 # A second instance of the step (the cutover repositories' unit, OMN-23514) pins its own overlay file here;
 # unset, the overlay is <root>/node_pr_landing_snapshot_effect/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS.
 OVERLAY_FILE_ENV = "ONEX_LANDING_SNAPSHOT_OVERLAY_FILE"
@@ -277,6 +279,7 @@ class ModelSnapshotOverlay(BaseModel):
 __all__: list[str] = [
     "OVERLAY_FILE_ENV",
     "OVERLAY_ID",
+    "PINNED_OVERLAY_ID",
     "EnumSnapshotBackend",
     "ModelSnapshotOverlay",
 ]

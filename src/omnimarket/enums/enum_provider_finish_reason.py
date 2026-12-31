@@ -30,6 +30,9 @@ class EnumProviderFinishReason(StrEnum):
     CONTENT_FILTER = "content_filter"
     """The provider's own safety filter halted generation."""
 
+    ERROR = "error"
+    """The call failed half way; the text is what came before."""
+
     TOOL_CALLS = "tool_calls"
     """The model stopped to call a tool."""
 
@@ -43,4 +46,33 @@ class EnumProviderFinishReason(StrEnum):
     """The provider reported a reason this contract does not model."""
 
 
-__all__ = ["EnumProviderFinishReason"]
+#: Every end word that is known, with those of single providers (OMN-26688 AC11):
+#: Z.AI's ``network_error`` and ``sensitive`` (docs.z.ai/api-reference/llm/chat-completion),
+#: Z.AI's and Anthropic's ``model_context_window_exceeded``, OpenRouter's ``error``.
+END_WORDS: dict[str, EnumProviderFinishReason] = {
+    "stop": EnumProviderFinishReason.STOP,
+    "length": EnumProviderFinishReason.LENGTH,
+    "model_context_window_exceeded": EnumProviderFinishReason.LENGTH,
+    "content_filter": EnumProviderFinishReason.CONTENT_FILTER,
+    "sensitive": EnumProviderFinishReason.CONTENT_FILTER,
+    "error": EnumProviderFinishReason.ERROR,
+    "network_error": EnumProviderFinishReason.ERROR,
+    "tool_calls": EnumProviderFinishReason.TOOL_CALLS,
+    "function_call": EnumProviderFinishReason.FUNCTION_CALL,
+    "absent": EnumProviderFinishReason.ABSENT,
+}
+
+#: What is said of an answer that the provider's own filter stopped.
+REFUSED_BY_PROVIDER_MESSAGE = (
+    "The provider refused to finish this answer: finish_reason=content_filter"
+)
+
+#: What is said of an answer that broke off with an error and no words about it.
+BROKEN_OFF_MESSAGE = "The provider broke off its answer with an error: unavailable"
+
+__all__ = [
+    "BROKEN_OFF_MESSAGE",
+    "END_WORDS",
+    "REFUSED_BY_PROVIDER_MESSAGE",
+    "EnumProviderFinishReason",
+]

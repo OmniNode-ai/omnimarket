@@ -19,7 +19,9 @@ Postgres too. Failure modes this module is written against:
   null (a total that defaults to 0 passes every mixed-tenant case);
 - F8 the backfill's helper policy outlives the migration, or the migration
   changes the tenant policy, the table's forced row-level security or the
-  dashboard's read grant.
+  dashboard's read grant;
+- F9 an unpriced call stores the whole comparison price as a saving, although its cost
+  is unknown (OMN-26688 AC17).
 
 A priced call and a free local call keep their costs. The database is the
 INTEGRATION_POSTGRES_* one CI configures; the module skips without one.
@@ -36,6 +38,10 @@ import pytest
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+    _canonical_result_to_task_delegated_payload,
+)
+from omnimarket.pricing import build_premium_counterfactual
 from omnimarket.projection.runner import MessageMeta
 from tests.test_omn15909_real_postgres_projection_write_path_gate import (
     _APP_DASHBOARD_ROLE_SQL,
@@ -101,6 +107,41 @@ async def test_a_priced_call_and_a_free_local_call_keep_their_costs() -> None:
         assert free_row["cost_measurement_source"] == "free_local"
         assert free_row["cost_usd"] is not None
         assert float(free_row["cost_usd"]) == 0
+
+
+@pytest.mark.integration
+async def test_an_unpriced_call_stores_no_saving_and_a_priced_one_keeps_it() -> None:
+    """F9. Only the ``task-delegated`` event carries the price it is compared with."""
+    comparison = build_premium_counterfactual(prompt_tokens=210, completion_tokens=480)
+    assert comparison is not None
+    saved = {}
+    async with _provisioned_runner() as (runner, admin_conn, _schema):
+        for tier in (_UNREGISTERED_TIER, "cheap_cloud"):
+            cid = str(uuid4())
+            terminal = _real_delegation_completed_payload(
+                correlation_id=cid, tenant_id=_TENANT
+            )
+            terminal.update(cumulative_attempt_cost=0.0, cost_tier_name=tier)
+            event = {
+                **_canonical_result_to_task_delegated_payload(terminal),
+                "premium_counterfactual": comparison.model_dump(mode="json"),
+            }
+            assert await runner.project_event(
+                runner._topic_delegated,
+                event,
+                MessageMeta(partition=0, offset=0, fallback_id=cid),
+            )
+            row = await admin_conn.fetchrow(
+                "SELECT cost_usd, cost_savings_usd FROM delegation_events "
+                "WHERE correlation_id = $1",
+                cid,
+            )
+            assert row is not None
+            saved[tier] = row
+    assert saved[_UNREGISTERED_TIER]["cost_usd"] is None
+    assert saved[_UNREGISTERED_TIER]["cost_savings_usd"] == 0
+    assert saved["cheap_cloud"]["cost_usd"] > 0
+    assert saved["cheap_cloud"]["cost_savings_usd"] > 0
 
 
 @pytest.mark.integration

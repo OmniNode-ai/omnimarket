@@ -431,21 +431,9 @@ providers:
       input_per_1m_usd: 0
       output_per_1m_usd: 0
       source: >-
-        docs.z.ai/guides/overview/pricing, read 2026-09-30: glm-4.5-flash input,
-        cached input and output all Free.
-    # glm-5.3-flash is the model a key on this surface resolves first (see MODEL
-    # above) and it is metered, so a call to it is booked at its own price, never
-    # left unpriced and never at the tier's rate.
-    model_prices:
-      - model_name: glm-5.3-flash
-        input_per_1m_usd: 0.15
-        output_per_1m_usd: 0.50
-        source: >-
-          docs.z.ai/guides/overview/pricing, read 2026-11-15: glm-5.3-flash $0.15
-          input and $0.50 output per 1M tokens. The page also lists cached input
-          at $0.03, which this row cannot state, so cached tokens are booked at
-          the input price. glm-5.3-flashx ($0.37 input, $1.25 output) stays
-          undeclared.
+        docs.z.ai/guides/overview/pricing, read 2026-12-30:
+        input, cached input and output all Free.
+    # The prices of the other models are in the model overlay (OMN-26688 AC18).
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -635,6 +623,10 @@ providers:
         tags: [general, large_context]
     default_models:
       - "Beam-1.0-501B-A23B"
+    # OMN-26688 AC17: Reflection's docs state no price, and models.dev lists Beam
+    # at zero (read 2026-12-30). That zero is not a free model. A price above zero
+    # there, or a charge Reflection reports in its answer, counts.
+    models_dev_zero_is_unknown: true
     max_retries: 2
     token_limit_field: max_completion_tokens
     limit_model:

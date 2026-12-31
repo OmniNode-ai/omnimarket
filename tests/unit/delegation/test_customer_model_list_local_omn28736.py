@@ -110,6 +110,7 @@ async def _run(
     models: tuple[str, ...] = (FIRST, SECOND, THIRD),
     provider_name: str = "openrouter",
     key: str = KEY,
+    file_tools_root: Path | None = None,
 ) -> tuple[ModelDelegateSkillResponse, FakeProvider]:
     _bind_effect(monkeypatch, [])
     provider = _Provider(statuses)
@@ -139,6 +140,7 @@ async def _run(
         # No pin: a pinned run never moves, on any failure.
         backend_id=None,
         sleep=_no_wait,
+        file_tools_root=file_tools_root,
     )
     return response, provider
 

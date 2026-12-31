@@ -51,6 +51,14 @@ requirements:
         statement: >-
           AC4: a factory worker that reads unconfigured for more than one hour raises one alarm naming the worker
           -- falsifier: uv run pytest tests -q -k unconfigured_worker_alarm
+  - id: req-omn25981-setting-declared
+    statement: The dispatcher's settings record is a declared setting of the set node.
+    acceptance:
+      - id: AC5
+        statement: >-
+          AC5: isolated: the item owner dispatcher's settings record is a declared setting, so the settings verb lists it,
+          validates a value of it and runs a dry run of storing it -- falsifier: uv run pytest tests -q -k
+          item_owner_dispatch_setting_is_declared fails at the merge base and passes on the change
 evidence_requirements:
   - kind: tests
     description: The node's focused unit tests.
@@ -161,6 +169,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_dispatch.py -q -k "fits_the_answer_bound or claim_counts_as_live"
+        cwd: .
+  - id: dod-omn25981-ac5-setting-declared
+    description: The set node declares the dispatcher's record, the settings list names it, a value missing a new key is refused with nothing published, and a set over the in-memory store is read back by the node's own reader.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_item_owner_dispatch_setting_omn25981.py -q -k item_owner_dispatch_setting_is_declared
         cwd: .
   - id: dod-omn25981-integration-proof
     description: Run this pull request's own tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.

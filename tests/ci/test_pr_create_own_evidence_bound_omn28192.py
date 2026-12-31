@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from omnimarket.github_landing.github_landing_requests import (
+    compare_request,
     create_pull_request_request,
     git_ref_request,
     open_pulls_for_head_request,
@@ -45,6 +46,7 @@ pytestmark = pytest.mark.unit
 
 TICKET = "OMN-26400"
 SHA = "b" * 40
+MERGE_BASE = "c" * 40
 
 
 def _item(item_id: str, **extra: object) -> dict[str, object]:
@@ -133,16 +135,34 @@ def test_bound_evidence_still_passes(
 class _Github:
     """Answers the open step's reads; the pull request POST is recorded."""
 
-    def __init__(self, repo: str, head: dict[str, object]) -> None:
+    def __init__(
+        self,
+        repo: str,
+        head: dict[str, object],
+        *,
+        changed: str = "src/a.py",
+        writer: bool = False,
+    ) -> None:
         self.repo, self.head, self.created = repo, head, 0
+        self.changed, self.writer = changed, writer
 
     async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
         path = f"/repos/{self.repo}/contents/contracts/{TICKET}.yaml"
-        contracts = {f"{path}?ref={SHA}": self.head, f"{path}?ref=dev": AT_BASE}
+        contracts = {
+            f"{path}?ref={SHA}": self.head,
+            f"{path}?ref={MERGE_BASE}": AT_BASE,
+        }
         if request == open_pulls_for_head_request(self.repo, "lane"):
             return _ok({"value": []})
         if request == git_ref_request(self.repo, "lane"):
             return _ok({"object": {"sha": SHA}})
+        if request == compare_request(self.repo, "dev", SHA):
+            return _ok(
+                {
+                    "merge_base_commit": {"sha": MERGE_BASE},
+                    "files": [{"filename": self.changed, "status": "modified"}],
+                }
+            )
         if request.path in contracts:
             text = yaml.safe_dump(contracts[request.path]).encode()
             return _ok(
@@ -174,6 +194,8 @@ async def _open(
     handler = HandlerGithubRepoWriteEffect(
         github, config=ModelRepoWriteConfig(github_mode=EnumRepoWriteMode.ENFORCE)
     )
+    if github.writer:
+        handler.identity = "onexbot-occ-writer"
     return await handler.handle(
         ModelRepoWriteRequest(
             correlation_id=uuid4(),
@@ -203,7 +225,9 @@ async def test_known_gated_repository_refuses_an_unbound_item_and_opens_nothing(
 
 async def test_known_gated_repository_opens_a_pin_only_pull_request() -> None:
     """The hosted check exempts a pin-only diff, whose contract is carried unchanged."""
-    github = _Github("OmniNode-ai/omnibase_core", AT_BASE)
+    github = _Github(
+        "OmniNode-ai/omnibase_core", AT_BASE, changed="uv.lock", writer=True
+    )
 
     result = await _open(github)
 

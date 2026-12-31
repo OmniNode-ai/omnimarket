@@ -30,9 +30,6 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 
-from omnimarket.handlers.routing.byok_provider_backends import (
-    BYOK_MODEL_UNRESOLVED,
-)
 from omnimarket.handlers.routing.registered_endpoint_backend import (
     registered_endpoint_backend,
 )
@@ -40,6 +37,9 @@ from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_credential_route_write import (
     HandlerCredentialRouteWrite,
     HandlerCredentialRowWrite,
+    registered_expected_version,
+    registered_model,
+    registered_models,
 )
 from omnimarket.projection.protocol_database import (
     ProtocolProjectionAttestedWrite,
@@ -93,40 +93,6 @@ def _metadata(data: dict[str, Any]) -> dict[str, Any]:
 def _plan(data: dict[str, Any]) -> str | None:
     plan = _metadata(data).get("plan")
     return str(plan) if plan else None
-
-
-def _model(data: dict[str, Any]) -> str:
-    model = _metadata(data).get("model")
-    if isinstance(model, str) and model.strip():
-        return model.strip()
-    return BYOK_MODEL_UNRESOLVED
-
-
-def registered_models(data: dict[str, Any]) -> list[str]:
-    models = data.get("models")
-    if models is None:
-        model = _model(data)
-        return [] if model == BYOK_MODEL_UNRESOLVED else [model]
-    if (
-        not isinstance(models, list)
-        or not models
-        or any(
-            not isinstance(model, str) or not model.strip() or len(model) > 200
-            for model in models
-        )
-        or len(set(models)) != len(models)
-    ):
-        raise ValueError(
-            "credential models must be a nonempty ordered list of distinct provider IDs"
-        )
-    return models
-
-
-def registered_expected_version(data: dict[str, Any]) -> int | None:
-    version = data.get("expected_version")
-    if version is not None and (type(version) is not int or version < 1):
-        raise ValueError("credential expected_version must be a positive integer")
-    return version
 
 
 def apply_credential_registered(
@@ -189,7 +155,7 @@ def apply_credential_registered(
         provider=str(provider),
         api_key_ref=str(api_key_ref),
         plan=_plan(data),
-        model=models[0] if models else _model(data),
+        model=models[0] if models else registered_model(data),
         models=models,
         expected_version=expected_version,
         base_url=_metadata(data).get("base_url"),
@@ -221,25 +187,31 @@ def _apply_routing_overlay(
         return False
     if isinstance(db, ProtocolCredentialRouteWrite):
         now = datetime.now(UTC).isoformat()
-        applied, current_version = _replace_credential_route(
-            db,
-            {
-                "tenant_id": tenant_id,
-                "task_type": BYOK_ALL_TASK_TYPES,
-                "backend_id": backend.backend_id,
-                "provider": backend.provider,
-                "endpoint_url": backend.endpoint_url,
-                "model_name": model,
-                "models": models,
-                "secret_ref": api_key_ref,
-                "timeout_ms": backend.timeout_ms,
-                "max_tokens": backend.max_tokens,
-                "created_at": now,
-                "updated_at": now,
-            },
-            expected_version,
-        )
-        if not applied:
+        row: dict[str, object] = {
+            "tenant_id": tenant_id,
+            "task_type": BYOK_ALL_TASK_TYPES,
+            "backend_id": backend.backend_id,
+            "provider": backend.provider,
+            "endpoint_url": backend.endpoint_url,
+            "model_name": model,
+            "models": models,
+            "secret_ref": api_key_ref,
+            "timeout_ms": backend.timeout_ms,
+            "max_tokens": backend.max_tokens,
+            "created_at": now,
+            "updated_at": now,
+        }
+        applied, current_version = _replace_credential_route(db, row, expected_version)
+        if not applied and expected_version in (None, current_version):
+            # OMN-26992: the revoked key returned above and the version is the
+            # expected one, so a newer save of the same key slot holds the route.
+            logger.info(
+                "credential-registered for tenant_id=%s provider=%s arrived after "
+                "a newer save of the same key slot; the route stays with that save.",
+                tenant_id,
+                provider,
+            )
+        elif not applied:
             logger.warning(
                 "credential_models_version_conflict tenant_id=%s current_version=%s",
                 tenant_id,
@@ -417,5 +389,5 @@ def _replace_credential_route(
 ) -> tuple[bool, int | None]:
     """Prepare domain SQL here; each driver retains its one atomic transaction."""
     return db.replace_credential_route(
-        HandlerCredentialRouteWrite.prepare(row, expected_version)
+        HandlerCredentialRouteWrite.handle(row, expected_version)
     )
