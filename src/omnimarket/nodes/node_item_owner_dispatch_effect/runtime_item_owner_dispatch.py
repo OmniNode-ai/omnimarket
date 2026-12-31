@@ -163,6 +163,7 @@ def build_handlers(
         overlay=overlay,
         clock=clock,
         tracker_items=owner.read_tracker_items,
+        live_rows=owner.live_rows,
         **{key: ports[key] for key in ("rows", "plan_owner", "appender")},
     )
     return owner, reading

@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -17,7 +18,11 @@ import yaml
 
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
+    ModelWorkLedgerStateEntity,
+    ModelWorkLedgerStatePage,
+    ModelWorkLedgerStateQuery,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryBriefPreparer,
@@ -43,6 +48,7 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.handlers import (
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch import (
     HandlerItemOwnerDispatch,
+    live_claim_rows,
     tracker_items,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_unowned_reading import (
@@ -65,11 +71,20 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.models import (
 from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelItemOwnerOverlay,
 )
+from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
+    LedgerUnreadableError,
+)
 from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll import (
     HandlerOpenWorkRoll,
 )
 from omnimarket.nodes.node_open_work_roll_compute.models import (
     ModelOpenWorkRollRequest,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
+    HandlerWorkLedgerQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_inmemory import (
+    InMemoryWorkLedgerQueryReader,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
     CORRELATION,
@@ -404,6 +419,7 @@ def _reading(
     ledger: InMemoryLedger, at: datetime, plan: InMemoryPlanOwner | None = None
 ) -> ModelUnownedReading:
     return HandlerUnownedReading(
+        live_rows=partial(live_claim_rows, policy=POLICY),
         overlay=OVERLAY,
         rows=ledger,
         plan_owner=plan or InMemoryPlanOwner(),
@@ -704,11 +720,14 @@ def test_item_owner_dispatch_tracker_next_step_outlives_ledger_window(
     placer = ClaimingPlacer(ledger, clock)
 
     def query(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if "--stdin" in argv:
-            payload = json.loads(str(kwargs["input"]))
-            assert payload["query"] == "open-claims"
-            assert not payload.get("claims_since")
-            claims = [row for row in ledger.rows if " | CLAIM | " in row]
+        payload = json.loads(str(kwargs["input"]))
+        assert "--stdin" in argv
+        if payload["query"] == "open-claims":
+            since = payload["claims_since"]
+            assert since == _stamp(clock.at - timedelta(hours=POLICY.claim_live_hours))
+            claims = [
+                row for row in ledger.rows if " | CLAIM | " in row and row[:20] >= since
+            ]
             cursor = payload.get("cursor")
             page = claims[1:] if cursor else claims[:1]
             entities = tuple(
@@ -720,8 +739,8 @@ def test_item_owner_dispatch_tracker_next_step_outlives_ledger_window(
                 ledger_request(EnumWorkLedgerQueryKind.OPEN_CLAIMS, cursor=cursor)
             )
         else:
-            kind = argv[argv.index("--kind") + 1]
-            since = argv[argv.index("--since") + 1]
+            (kind,) = payload["kinds"]
+            since = payload["since"]
             assert since == _stamp(
                 clock.at - timedelta(hours=OVERLAY.ledger.lookback_hours)
             )
@@ -782,7 +801,8 @@ def test_item_owner_dispatch_tracker_next_step_outlives_ledger_window(
 def test_item_owner_dispatch_tracker_next_step_unread_claims(fault: str) -> None:
     pages = iter([None, "same"])
 
-    def page(cursor: str | None) -> ModelWorkLedgerQueryResult:
+    def page(cursor: str | None, claims_since: str) -> ModelWorkLedgerQueryResult:
+        assert claims_since
         expected = next(pages)
         assert cursor == expected
         return ModelWorkLedgerQueryResult(
@@ -800,6 +820,7 @@ def test_item_owner_dispatch_tracker_next_step_unread_claims(fault: str) -> None
     clock = Clock(T0)
     owner = _handler(ledger, clock, ClaimingPlacer(ledger, clock), claim_page=page)
     reading = HandlerUnownedReading(
+        live_rows=partial(live_claim_rows, policy=POLICY),
         overlay=OVERLAY,
         rows=ledger,
         plan_owner=InMemoryPlanOwner(),
@@ -844,3 +865,197 @@ def test_item_owner_dispatch_tracker_next_step_unowned_reading(
     assert owned == 0
     assert "verdict=OK unowned=0 items=1 appended=yes" in output
     assert len(placer.placed) == 1
+
+
+# --- the two ledger reads stay under the read node's answer bound, and a claim has a lane's life -----------------
+
+
+class PagingClaimReader(FakeStateReader):
+    """The store's keyset page of the open claims: it honours the page size, the cursor and ``claims_since``."""
+
+    def read_state_page(
+        self, *, query: ModelWorkLedgerStateQuery
+    ) -> ModelWorkLedgerStatePage:
+        self.queries.append(query)
+        kept = [
+            e
+            for e in self.entities
+            if query.claims_since is None or e.opened_at >= query.claims_since
+        ]
+        if query.after is not None:
+            after = (query.after.opened_at, query.after.entity_key)
+            kept = [e for e in kept if (e.opened_at, e.entity_key) > after]
+        return ModelWorkLedgerStatePage(
+            entities=tuple(kept[: query.limit]),
+            watermark=T0,
+            has_more=len(kept) > query.limit,
+            total=len(kept),
+            ledger_newest=T0,
+        )
+
+
+def _wide_row(row_type: str, lane: str, at: datetime, text: str = "") -> str:
+    return (
+        f"{_stamp(at)} | {row_type} | lane={lane} | ticket=OMN-1 | actor=x | model=x | "
+        f"{text}{'w' * 1500}"
+    )
+
+
+def _ledger_answers(
+    node: HandlerWorkLedgerQuery, sent: list[dict[str, object]]
+) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """The query command as the deployed one behaves: the real read node, its answer bound included."""
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--stdin" in argv:
+            payload = json.loads(str(kwargs["input"]))
+        else:
+            payload = {
+                "query": argv[argv.index("--query") + 1],
+                "kinds": [argv[argv.index("--kind") + 1]],
+                "since": argv[argv.index("--since") + 1],
+                "limit": int(argv[argv.index("--limit") + 1]),
+            }
+        sent.append(payload)
+        answer = node.handle(
+            ModelWorkLedgerQueryRequest.model_validate(
+                {**payload, "correlation_id": CORRELATION}
+            )
+        )
+        return subprocess.CompletedProcess(argv, 0, answer.model_dump_json(), "")
+
+    return run
+
+
+def test_item_owner_dispatch_tracker_next_step_open_claims_read_fits_the_answer_bound() -> (
+    None
+):
+    claims = [
+        _wide_row("CLAIM", f"lane-{n:03d}", T0 - timedelta(hours=2, seconds=400 - n))
+        for n in range(399)
+    ]
+    claims.append(
+        _wide_row("CLAIM", "lane-last", T0 - timedelta(hours=1), "rows W101 ")
+    )
+    entities = tuple(
+        ModelWorkLedgerStateEntity(
+            entity_key=f"claim:{n:03d}",
+            kind="claim",
+            lane=row.split(" | ")[2].removeprefix("lane="),
+            ticket="OMN-1",
+            opened_at=datetime.fromisoformat(row[:20]),
+            opened_row=record(row, f"claim-{n}"),
+        )
+        for n, row in enumerate(claims)
+    )
+    sent: list[dict[str, object]] = []
+    node = HandlerWorkLedgerQuery(reader=PagingClaimReader(entities), now=lambda: T0)
+    adapter = LedgerQueryRows(
+        OVERLAY.ledger, Clock(T0), run=_ledger_answers(node, sent)
+    )
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    result = _handler(
+        ledger,
+        clock,
+        ClaimingPlacer(ledger, clock),
+        claim_page=adapter.claim_page,
+    ).handle(ModelItemOwnerRequest(run_id="r", tracker_table=TRACKER))
+    assert [(i.state, i.running_lane) for i in result.items] == [
+        (EnumItemState.OWNED, "lane-last")
+    ]
+    assert len(sent) > 1, "the read followed next_cursor"
+    assert {p["page_size"] for p in sent} == {OVERLAY.ledger.page_size}
+    assert {p["claims_since"] for p in sent} == {
+        _stamp(T0 - timedelta(hours=POLICY.claim_live_hours))
+    }
+
+
+def test_item_owner_dispatch_tracker_next_step_rows_read_fits_the_answer_bound() -> (
+    None
+):
+    reader = InMemoryWorkLedgerQueryReader(now=lambda: T0)
+    rows = [
+        _wide_row("STATUS", f"lane-{n:03d}", T0 - timedelta(seconds=600 - n))
+        for n in range(600)
+    ]
+    for n, row in enumerate(rows):
+        reader.ingest({"row_id": f"row-{n}", "raw_row": row, "row_type": "STATUS"})
+    sent: list[dict[str, object]] = []
+    node = HandlerWorkLedgerQuery(reader=reader, now=lambda: T0)
+    settings = OVERLAY.ledger.model_copy(update={"kinds": ("STATUS",)})
+    run = _ledger_answers(node, sent)
+    assert LedgerQueryRows(settings, Clock(T0), run=run).read() == tuple(rows)
+    assert len(sent) > 1, "the read followed next_cursor"
+    assert {p["page_size"] for p in sent} == {settings.page_size}
+    capped = settings.model_copy(update={"row_limit": 599})
+    with pytest.raises(LedgerUnreadableError, match="row limit 599"):
+        LedgerQueryRows(capped, Clock(T0), run=run).read()
+
+
+@pytest.mark.parametrize("live_hours", [2.0, 72.0])
+@pytest.mark.parametrize("older", [False, True], ids=["within", "past"])
+def test_item_owner_dispatch_tracker_next_step_claim_counts_as_live_for_a_lane_life(
+    live_hours: float, older: bool
+) -> None:
+    """A claim naming the row id, naming the item's cause, or binding it as owner: all age out alike."""
+    policy = POLICY.model_copy(update={"claim_live_hours": live_hours})
+    claimed = T0 - timedelta(hours=live_hours) - timedelta(seconds=1 if older else -1)
+    table = HandlerOpenWorkRoll().handle(
+        ModelOpenWorkRollRequest(table_text=TRACKER, now=_stamp(T0))
+    )
+    item = item_fold.item_id_for(EnumItemSource.TRACKER, "W101")
+    revision = tracker_items((), table.open_rows, _stamp(T0), policy)[0].revision
+    named = f"{_stamp(claimed)} | CLAIM | lane=a | ticket=OMN-1 | rows W101"
+    caused = (
+        f"{_stamp(claimed)} | CLAIM | lane=a | ticket=OMN-1 | "
+        f"cause={policy.cause_prefix}:{item} | x"
+    )
+    bound = (
+        f"{_stamp(claimed)} | STATUS | lane={policy.node_lane} | item={item} | "
+        f"state=owned | owner=a | rev={revision} | gen=1 | x"
+    )
+    owner_claim = f"{_stamp(claimed)} | CLAIM | lane=a | ticket=OMN-1 | x"
+    for rows in ((named,), (caused,), (bound, owner_claim)):
+        (found,) = tracker_items(rows, table.open_rows, _stamp(T0), policy)
+        assert found.running_lane == (None if older else "a"), rows
+        assert found.state is (EnumItemState.OPEN if older else EnumItemState.OWNED)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["never-closed", "closed"])
+def test_item_owner_dispatch_tracker_next_step_claim_counts_as_live_until_past_a_lane_life(
+    closed: bool,
+) -> None:
+    """The owner pass and the reading drop a dead claim; a closed claim of any age still handed its item on."""
+    item = item_fold.item_id_for(
+        EnumItemSource.BLOCKED_LANE, "2026-11-19T11:00:00Z fix-a-1000"
+    )
+    rows = [
+        BLOCKED,
+        "2026-11-19T11:05:00Z | CLAIM | lane=next-a | ticket=OMN-500 | actor=x | model=x | "
+        f"cause={POLICY.cause_prefix}:{item}",
+    ]
+    if closed:
+        rows.append(
+            "2026-11-19T11:30:00Z | TERMINAL | lane=next-a | ticket=OMN-500 | outcome=done | "
+            "friction=none | finished"
+        )
+    ledger = InMemoryLedger(tuple(rows))
+    clock = Clock(T0 + timedelta(hours=POLICY.claim_live_hours))
+    reading = HandlerUnownedReading(
+        live_rows=partial(live_claim_rows, policy=POLICY),
+        overlay=OVERLAY,
+        rows=ledger,
+        plan_owner=InMemoryPlanOwner(),
+        appender=None,
+        clock=clock,
+    ).read(dry_run=True)
+    result = _handler(ledger, clock, ClaimingPlacer(ledger, clock)).handle(
+        ModelItemOwnerRequest(run_id="r", dry_run=True)
+    )
+    assert [(i.state, i.running_lane) for i in result.items] == [
+        (EnumItemState.DONE if closed else EnumItemState.OPEN, None)
+    ]
+    assert reading.verdict is (
+        EnumReadingVerdict.OK if closed else EnumReadingVerdict.FINDING
+    )

@@ -22,6 +22,8 @@ description: >
   operator-capture ask until a row closes it, and an open row of the open-work tracker (its text is on the request) that
   has a next step, keyed by its row id: its owner cell is not ownership, only a live CLAIM naming the row id or the
   item's cause is, a closed or operator-parked row is no item, and its age counts from the node's kind=item row for it.
+  A CLAIM no TERMINAL closed counts as live only for the overlay's claim_live_hours. The ledger reads are paged by
+  the overlay's page_size and followed by next_cursor.
   Each item carries its source, first-seen time, revision, accountable
   owner and running lane, read from the node's own state=owned transitions, the owner lane's CLAIM and TERMINAL, and
   any live CLAIM whose cause cell names the item. An item with no running lane past the overlay's bound gets one owner

@@ -56,12 +56,14 @@ class HandlerUnownedReading:
         plan_owner: ProtocolPlanOwnerMissing,
         appender: ProtocolRowAppender | None,
         clock: Callable[[], datetime],
+        live_rows: Callable[[tuple[str, ...], str], tuple[str, ...]],
         tracker_items: Callable[
             [tuple[str, ...], str, str], tuple[ModelItemRecord, ...]
         ]
         | None = None,
     ) -> None:
         self._tracker_items = tracker_items
+        self._live_rows = live_rows
         self._overlay = overlay
         self._rows = rows
         self._plan_owner = plan_owner
@@ -79,7 +81,7 @@ class HandlerUnownedReading:
         now = stamp_of(self._clock().astimezone(UTC))
         bound = timedelta(minutes=policy.owner_after_minutes)
         try:
-            rows = self._rows.read()
+            rows = self._live_rows(self._rows.read(), now)
             rules = self._plan_owner.read()
             items = fold_items(rows, rules, now, policy).items
             if tracker_table:

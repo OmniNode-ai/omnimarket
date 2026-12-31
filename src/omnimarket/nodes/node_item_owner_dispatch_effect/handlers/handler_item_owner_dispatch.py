@@ -20,13 +20,15 @@ The open-work tracker is the fifth source: its text arrives on the request, the 
 seen for the first time gets the node's ``kind=item`` row, which is what its age is counted from. An open row with a
 next step is one item keyed by its row id. Its owner cell is not ownership: only a live lane whose CLAIM names the row
 id (or the item's cause) is. A closed row and a row parked on the operator until a later date are no items.
+
+A CLAIM that no TERMINAL closed counts as a running lane only for the settings record's ``claim_live_hours``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from omnimarket.models.open_work_roll import (
@@ -82,30 +84,75 @@ _ROW_ID = re.compile(r"[A-Za-z]+-?\d+[A-Za-z]?")
 _TRACKER_REF = "tracker row "
 
 
-ClaimPage = Callable[[str | None], ModelWorkLedgerQueryResult]
+#: One page of the open CLAIMs: the cursor and the oldest claim stamp that can still be live.
+ClaimPage = Callable[[str | None, str], ModelWorkLedgerQueryResult]
+Page = Callable[[str | None], ModelWorkLedgerQueryResult]
 
 
-def _live_claims(page: ClaimPage) -> tuple[str, ...]:
-    """Read every open CLAIM, including the original prose that can name a tracker row."""
-    claims: list[str] = []
+def _pages(
+    page: Page, kind: EnumWorkLedgerQueryKind
+) -> Iterator[ModelWorkLedgerQueryResult]:
+    """The read node bounds each answer: from the first page on, follow ``next_cursor`` until there is none."""
     seen: set[str] = set()
     cursor = None
     while True:
         answer = page(cursor)
-        if (
-            answer.query is not EnumWorkLedgerQueryKind.OPEN_CLAIMS
-            or answer.truncated
-            or answer.matched != len(answer.open_claims)
-        ):
-            raise LedgerUnreadableError("incomplete open-claims page")
-        for entry in answer.open_claims:
-            claims.append(entry.claim.raw_row or entry.claim.text)
+        if answer.query is not kind or answer.truncated:
+            raise LedgerUnreadableError(f"incomplete {kind.value} page")
+        yield answer
         cursor = answer.next_cursor
         if cursor is None:
-            return tuple(claims)
+            return
         if not cursor or cursor in seen:
-            raise LedgerUnreadableError("invalid open-claims cursor")
+            raise LedgerUnreadableError(f"invalid {kind.value} cursor")
         seen.add(cursor)
+
+
+def read_open_claims(page: Page) -> tuple[str, ...]:
+    """Every open CLAIM the query selects, as its original row, which can name a tracker row in prose."""
+    claims: list[str] = []
+    for answer in _pages(page, EnumWorkLedgerQueryKind.OPEN_CLAIMS):
+        if answer.matched != len(answer.open_claims):
+            raise LedgerUnreadableError("incomplete open-claims page")
+        claims.extend(e.claim.raw_row or e.claim.text for e in answer.open_claims)
+    return tuple(claims)
+
+
+def read_window_rows(page: Page, row_limit: int) -> list[str]:
+    """Every row of one window, oldest first; a window of more than ``row_limit`` rows is not read."""
+    lines: list[str] = []
+    matched = 0
+    for answer in _pages(page, EnumWorkLedgerQueryKind.ROWS):
+        matched = answer.matched
+        if matched > row_limit:
+            raise LedgerUnreadableError(
+                f"ledger rows hit the row limit {row_limit}: the window is not read"
+            )
+        lines.extend(row.raw_row or row.text for row in answer.rows)
+    if len(lines) != matched:
+        raise LedgerUnreadableError(
+            f"ledger rows read {len(lines)} of {matched}: the window is not read whole"
+        )
+    return lines
+
+
+def live_claim_rows(
+    rows: tuple[str, ...], now: str, policy: ModelItemOwnerPolicy
+) -> tuple[str, ...]:
+    """The rows without the CLAIMs that never closed and are past a lane's life: those name no running lane."""
+    oldest = stamp_of(moment(now) - timedelta(hours=policy.claim_live_hours))
+    parsed = _rows(rows)
+    closed = {
+        row.token("lane"): row.stamp for row in parsed if row.row_type == "TERMINAL"
+    }
+    dead = {
+        row.text
+        for row in parsed
+        if row.row_type == "CLAIM"
+        and row.stamp < oldest
+        and closed.get(row.token("lane"), "") < row.stamp
+    }
+    return tuple(line for line in rows if line.strip() not in dead)
 
 
 def tracker_items(
@@ -115,7 +162,7 @@ def tracker_items(
     policy: ModelItemOwnerPolicy,
 ) -> tuple[ModelItemRecord, ...]:
     """Pure: one item per open tracker row with a next step, with its owner state read from the ledger rows."""
-    parsed = _rows(rows)
+    parsed = _rows(live_claim_rows(rows, now, policy))
     index = _index(parsed, policy)
     at = moment(now)
     claims = [
@@ -338,6 +385,10 @@ class HandlerItemOwnerDispatch:
             # Source c is read again next pass; the other three sources still get owners.
             return ()
 
+    def live_rows(self, rows: tuple[str, ...], now: str) -> tuple[str, ...]:
+        """The rows the pass and the reading judge owners from."""
+        return live_claim_rows(rows, now, self._overlay.policy)
+
     def read_tracker_items(
         self,
         rows: tuple[str, ...],
@@ -352,9 +403,12 @@ class HandlerItemOwnerDispatch:
         )
         if not tracked:
             return ()
-        if self._claim_page is not None:
-            rows += _live_claims(self._claim_page)
-        return tracker_items(rows, tracked, now, self._overlay.policy)
+        policy = self._overlay.policy
+        claim_page = self._claim_page
+        if claim_page is not None:
+            since = stamp_of(moment(now) - timedelta(hours=policy.claim_live_hours))
+            rows += read_open_claims(lambda cursor: claim_page(cursor, since))
+        return tracker_items(rows, tracked, now, policy)
 
     def plan(self, tracker_table: str = "", *, record: bool = True) -> ModelOwnerPlan:
         """Read the rows and the plan rules, fold the items and name the due ones; raises LedgerUnreadableError."""
@@ -365,7 +419,7 @@ class HandlerItemOwnerDispatch:
     ) -> ModelOwnerPlan:
         now = self._now()
         policy = self._overlay.policy
-        rows = self._rows.read()
+        rows = self.live_rows(self._rows.read(), now)
         items = fold_items(rows, self._plan_rules(), now, policy).items
         items += self.read_tracker_items(rows, tracker, now)
         if record:
@@ -524,9 +578,12 @@ class HandlerItemOwnerDispatch:
 
 __all__ = [
     "HandlerItemOwnerDispatch",
+    "live_claim_rows",
     "owner_lane",
     "plan_owners",
+    "read_open_claims",
     "read_tracker",
+    "read_window_rows",
     "render_brief",
     "render_owned_row",
     "render_seen_row",

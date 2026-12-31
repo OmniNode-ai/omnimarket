@@ -11,6 +11,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from omnimarket.models.work_ledger_query import ModelWorkLedgerQueryResult
+from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch import (
+    read_window_rows,
+)
 from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelLedgerSettings,
     ModelPlanOwnerSettings,
@@ -32,7 +35,7 @@ def _last_line(text: str) -> str:
 
 
 class LedgerQueryRows:
-    """The rows of the lookback window, one ``onex ledger query --query rows`` per kind, rebuilt as row lines."""
+    """The rows of the lookback window, one paged ``onex ledger query --stdin`` rows read per kind, as row lines."""
 
     def __init__(
         self,
@@ -85,33 +88,31 @@ class LedgerQueryRows:
             )
         return answer
 
-    def claim_page(self, cursor: str | None) -> ModelWorkLedgerQueryResult:
+    def _page(
+        self, name: str, request: dict[str, object], cursor: str | None
+    ) -> ModelWorkLedgerQueryResult:
         return self._query(
-            "open-claims",
+            name,
             ["--stdin"],
-            payload=json.dumps({"query": "open-claims", "cursor": cursor}),
+            payload=json.dumps(
+                {**request, "page_size": self._settings.page_size, "cursor": cursor}
+            ),
+        )
+
+    def claim_page(
+        self, cursor: str | None, claims_since: str
+    ) -> ModelWorkLedgerQueryResult:
+        return self._page(
+            "open-claims",
+            {"query": "open-claims", "claims_since": claims_since},
+            cursor,
         )
 
     def _kind(self, kind: str, since: str) -> list[str]:
-        settings = self._settings
-        answer = self._query(
-            kind,
-            [
-                "--query",
-                "rows",
-                "--kind",
-                kind,
-                "--since",
-                since,
-                "--limit",
-                str(settings.row_limit),
-            ],
+        request: dict[str, object] = {"query": "rows", "kinds": [kind], "since": since}
+        return read_window_rows(
+            lambda cursor: self._page(kind, request, cursor), self._settings.row_limit
         )
-        if answer.truncated or answer.matched != len(answer.rows):
-            raise LedgerUnreadableError(
-                f"ledger query {kind} hit the row limit {settings.row_limit}: the window is not read whole"
-            )
-        return [row.raw_row or row.text for row in answer.rows]
 
     def read(self) -> tuple[str, ...]:
         since = (
