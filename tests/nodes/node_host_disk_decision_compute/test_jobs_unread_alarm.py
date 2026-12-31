@@ -172,7 +172,7 @@ def test_jobs_unread_field_survives_record_read_and_snapshot() -> None:
 
 
 def test_jobs_unread_dump_without_field_has_no_key() -> None:
-    dumped = ModelHostDiskRead(
+    read = ModelHostDiskRead(
         correlation_id="c1",
         host_name="host-a",
         read_at=NOW,
@@ -186,8 +186,16 @@ def test_jobs_unread_dump_without_field_has_no_key() -> None:
                 class_name="lab_run", volume_path="/", status="read", total_bytes=0
             ),
         ),
-    ).model_dump()
+    )
+    dumped = read.model_dump()
     assert "jobs_unread" not in dumped
+    unread = read.model_copy(update={"jobs_unread": True})
+    dumped_unread = unread.model_dump()
+    assert dumped_unread["jobs_unread"] is True
+    without_key = {
+        key: value for key, value in dumped_unread.items() if key != "jobs_unread"
+    }
+    assert without_key == dumped
 
 
 def _row() -> Any:

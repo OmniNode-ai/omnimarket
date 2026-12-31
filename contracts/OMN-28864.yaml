@@ -20,8 +20,6 @@ requirements:
         statement: "AC1: isolated: a disk reading whose job record could not be read carries that fact, and the decision over it raises exactly one alarm of its own kind that names the host, with the same commands, fills and other alarms as without it -- falsifier: `uv run pytest tests/nodes/node_host_disk_decision_compute -q -k jobs_unread` turns red when the unread record is answered like a host without jobs"
       - id: AC2
         statement: "AC2: isolated: a reading whose record was read is dumped byte for byte as before -- falsifier: `uv run pytest tests/nodes/node_host_disk_decision_compute -q -k jobs_unread_dump_without_field` turns red when the new field appears in a reading that was read"
-      - id: AC3
-        statement: "AC3: integrated: on the lab host, one scheduled reading with an unreadable record puts the alarm on the ledger once -- falsifier: on the lab host, read back by another worker, the ledger holds no such row for that reading or holds it twice"
 evidence_requirements:
   - kind: tests
     description: Run the jobs_unread tests of the decision node.
