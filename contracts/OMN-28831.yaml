@@ -6,10 +6,9 @@ title: "command and lane runner time limits are read from the settings store"
 summary: >-
   Read the time limits for command invocations from typed settings records.
   Refuse an unanswered, missing or invalid record before dispatching the operation.
-  This change delivers no acceptance criterion of the ticket. AC1 covers every such limit,
-  the lane runner's wall limits included, and that runner is in another repository; the
-  bound checks are evidence for the commands of this repository only.
-delivers: []
+  The lane runner, whose wall limits AC1 also covers, is in another repository and is
+  not changed here; the bound checks are evidence for the commands of this repository.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
