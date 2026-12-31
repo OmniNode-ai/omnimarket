@@ -15,10 +15,13 @@ Failure modes, written before the code:
 * F10 a report without an end (too many models, too long a name) is taken.
 * F12 a model is named by its file path or by a host, and the folder of a person
   or the name of a machine goes up; or a real model id is refused for its dots.
+  A word, a quote or a bracket before it, or a dot after it, hides it from the check.
 * F13 one model that may not go up stops the whole list.
 * F14 many new computers at one moment pass the largest number of an account.
 * F15 a sign-out for a computer that is not there makes a row.
 * F16 names of a computer that stopped sending stay in the database for ever.
+* F17 the refused event goes to the dead-letter topic with the key that it was refused for.
+* F18 a sign-out that arrives after a newer list takes the computer off the page.
 
 The stored row is checked on real Postgres with the migrations of the node.
 """
@@ -184,7 +187,48 @@ _NOT_A_NAME = (
     "fe80::1",
     "2001:db8:0:0:0:0:0:1",
     "alice@mail.example",
+    "file:/srv/alice/m",
+    "llama (/srv/alice/m)",
+    "home/alice/models/house3",
+    "Users/alice/house3",
+    "~/house3",
+    "~alice/models/house3",
+    "$HOME/models/x",
+    "192.0.2.5.",
+    "192\u30020\u30022\u30025",
+    "gpu-box:80",
+    "gpu-box:443",
+    "box.home:house3",
+    '"box.home"',
+    "http:box",
+    "https:/box/v1",
+    "0a:1b:2c:3d:4e:5f",
 )
+
+#: Keys in a form that no provider of ours has, and keys with a word before them.
+_KEYS = (
+    "Bearer " + "a1B2c3D4" * 4,
+    "api_key=planted0planted0",
+    "ghp_" + "a1B2c3D4" * 4,
+    "github_pat_" + "a1B2c3D4" * 4,
+    "AKIA" + "A1B2C3D4E5F6G7H8",
+    "0123456789abcdef" * 2,
+    "a1B2c3D4" * 5,
+    f"house3 {PLANTED_KEY}",
+    "fw_" + "a1B2c3D4" * 2,
+)
+
+
+@pytest.mark.parametrize("name", _KEYS)
+def test_f1_a_key_in_another_form_is_no_name(name: str) -> None:
+    for body in (
+        _one({"provider": "local", "models": [name]}),
+        _report(computer_name=name),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            ModelComputerProvidersReport.model_validate(body)
+        assert name not in str(refused.value)
+    assert model_to_send(name) is None
 
 
 @pytest.mark.parametrize("name", _NOT_A_NAME)
@@ -196,7 +240,7 @@ def test_f12_a_path_or_a_host_is_no_model_name(name: str) -> None:
     assert name not in str(refused.value)
 
 
-@pytest.mark.parametrize("name", [*_NOT_A_NAME, "my box.home pc"])
+@pytest.mark.parametrize("name", [*_NOT_A_NAME, "my box.home pc", "pc 192.0.2.5. x"])
 def test_f12_a_path_or_a_host_is_no_computer_name(name: str) -> None:
     with pytest.raises(ValidationError):
         ModelComputerProvidersReport.model_validate(_report(computer_name=name))
@@ -214,6 +258,10 @@ def test_f12_a_path_or_a_host_is_no_computer_name(name: str) -> None:
         "vendor.house-3-5-large-20241022-v2:0",
         "Big-House-3.1-8B-Instruct-Q4_K_M.gguf",
         "qwen.gguf",
+        "~vendor/house-latest",
+        "@cf/vendor/house-3.1-8b",
+        "hf.co/vendor/House-3.2-3B-GGUF:Q4_K_M",
+        "ft:house-4o-mini-2024-07-18:acme::AbC123",
     ],
 )
 def test_f12_each_form_of_a_model_id_is_taken_and_sent_as_it_is(name: str) -> None:
@@ -224,7 +272,9 @@ def test_f12_each_form_of_a_model_id_is_taken_and_sent_as_it_is(name: str) -> No
 
 
 def _real_model_ids() -> set[str]:
-    """Every model id that the provider catalogue and the test constants name."""
+    """Every model id that the catalogue, the price list and the test constants name."""
+    prices = _REPO / "src/omnimarket/data/model_prices/model_price_list.v1.json"
+    listed = json.loads(prices.read_text("utf-8"))["providers"]
     rows = model_overlay_section("rows")
     bound = (_REPO / "src/omnimarket/configs/model_bindings.v1.yaml").read_text("utf-8")
     groups = (
@@ -233,6 +283,7 @@ def _real_model_ids() -> set[str]:
         {name for row in rows for name in row.get("not_chat", {}).get("models", ())},
         set(re.findall(r'- model_id: "([^"]+)"', bound)),
         {name for key, name in vars(constants).items() if key.startswith("MODEL_")},
+        {name for models in listed.values() for name in models},
     )
     assert all(groups), "control: each source names models"
     return set().union(*groups)
@@ -243,7 +294,9 @@ def test_f12_every_real_model_id_we_know_is_taken_and_sent_as_it_is() -> None:
     assert {name: model_to_send(name) for name in names} == {n: n for n in names}
 
 
-@pytest.mark.parametrize("name", ["Alice's laptop", "Work laptop 2", "Büro-Mac"])
+@pytest.mark.parametrize(
+    "name", ["Alice's laptop", "Alice\u2019s Mac (2)", "Work laptop 2", "Büro-Mac"]
+)
 def test_f12_a_plain_computer_name_is_taken(name: str) -> None:
     ModelComputerProvidersReport.model_validate(_report(computer_name=name))
 
@@ -255,6 +308,8 @@ def test_f12_a_plain_computer_name_is_taken(name: str) -> None:
         ("C:\\Users\\alice\\qwen.gguf", "qwen.gguf"),
         ("home/alice/models/qwen.gguf", "qwen.gguf"),
         ("~/models/house3.3/", "house3.3"),
+        ("home/alice/models/house3", "house3"),
+        ("file:/srv/alice/house3", None),
         ("nas.local/v1", None),
         ("alice@mail.example", None),
         ("/srv/box.home", None),
@@ -469,6 +524,17 @@ async def test_f3_a_late_list_does_not_undo_the_sign_out() -> None:
         await _apply(runner, _event(out + timedelta(minutes=1)))
         (row,) = await _rows(conn)
         assert row["signed_out_at"] is None
+        assert len(row["providers"]) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_f18_an_old_sign_out_does_not_take_a_newer_list_away() -> None:
+    async with _database() as (runner, conn):
+        newer = NOW + timedelta(minutes=5)
+        await _apply(runner, _event(newer), _signed_out(NOW))
+        (row,) = await _rows(conn)
+        assert (row["signed_out_at"], row["reported_at"]) == (None, newer)
         assert len(row["providers"]) == 2
 
 
@@ -725,3 +791,28 @@ async def test_f1_a_forged_event_with_a_key_is_not_stored_and_not_logged(
         assert await _rows(conn) == []
         assert len(dropped) == 2
         assert PLANTED_KEY not in "".join(dropped) + caplog.text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_f17_the_dead_letter_topic_gets_no_word_of_a_refused_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _database() as (runner, conn):
+        letters: list[tuple[dict[str, Any], str]] = []
+        real = runner._route_malformed_to_dlq
+
+        async def seen(data: dict[str, Any], reason: str, meta: MessageMeta) -> bool:
+            letters.append((data, reason))
+            return await real(data, reason, meta)
+
+        monkeypatch.setattr(runner, "_route_malformed_to_dlq", seen)
+        await _apply(
+            runner,
+            _event(NOW, api_key=PLANTED_KEY),
+            _event(NOW, computer_name=PLANTED_KEY),
+            _event(NOW, signed_out=True),
+        )
+        assert await _rows(conn) == []
+    assert [data for data, _ in letters] == [{}, {}, {}]
+    assert PLANTED_KEY not in json.dumps(letters)

@@ -5,8 +5,8 @@
 Only names go up: provider ids, model ids, their order, the last test and a
 computer name. No field can hold a key, an address or a fingerprint, every
 unknown field is refused, and a name shaped like a key, an address, a host or a
-file path is refused too. A refusal never repeats the refused text. A machine name
-without a dot ("alices-laptop") looks like any other name and is not found.
+file path is refused too; ``handler_computer_names`` names what it cannot tell. A
+refusal never repeats a refused value; it names the field.
 """
 
 from __future__ import annotations
@@ -23,16 +23,21 @@ from pydantic import (
     model_validator,
 )
 
-from omnimarket.handlers.handler_computer_names import only_a_name
+from omnimarket.handlers.handler_computer_names import (
+    only_a_computer_name,
+    only_a_model_name,
+)
 from omnimarket.models.model_computer_model_name import LONGEST_MODEL_NAME
 from omnimarket.models.model_provider_name import DECLARED_PROVIDERS
 
 COMPUTER_ID_PATTERN = r"^[0-9a-f]{32}$"
 
 
-ComputerName = Annotated[str, Field(max_length=60), AfterValidator(only_a_name)]
+ComputerName = Annotated[
+    str, Field(max_length=60), AfterValidator(only_a_computer_name)
+]
 ModelName = Annotated[
-    str, Field(max_length=LONGEST_MODEL_NAME), AfterValidator(only_a_name)
+    str, Field(max_length=LONGEST_MODEL_NAME), AfterValidator(only_a_model_name)
 ]
 _STRICT = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
