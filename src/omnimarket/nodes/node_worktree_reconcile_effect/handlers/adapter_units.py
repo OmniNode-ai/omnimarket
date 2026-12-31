@@ -1,16 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Read what the installed systemd units run from (OMN-22736).
+"""The systemctl runner, the environment file read and the refusals of the unit snapshot.
 
-``systemctl list-unit-files`` names every service the user manager and the system manager know,
-``systemctl cat`` prints each definition with its drop-ins, and the environment files a unit names
-are read as well. Nothing here guesses: a manager that cannot be asked, a command that fails or a
-required environment file that cannot be read raises :class:`UnitSnapshotError`, and the facts probe
-turns that into a probe error, which keeps every tree. Three exceptions: a file the run user
-cannot open falls back to the paths the host overlay declared it holds, a regular file of zero
-bytes that cannot be opened names no path, and a transient unit that
-is not running, runs from no worktree and names a required environment file that is gone is skipped
-with a typed reason (:class:`ModelSkippedUnit`) and the scan goes on (OMN-24901).
+The reader of installed units lives in :mod:`handler_systemd_unit_roots`. Nothing here guesses: a required
+environment file that cannot be read raises :class:`UnitSnapshotError`. Two exceptions: a file the
+run user cannot open falls back to the paths the host overlay declared it holds, and a regular file
+of zero bytes that cannot be opened names no path (OMN-22736).
 """
 
 from __future__ import annotations
@@ -21,29 +16,25 @@ from contextlib import suppress
 from pathlib import Path
 from stat import S_ISREG
 
-from omnimarket.handlers.rules_unit_roots import (
-    UnitRoots,
-    environment_file_paths,
-    environment_files,
-    split_systemctl_cat,
-    under_worktrees,
-    unit_paths,
-)
-from omnimarket.models.model_skipped_unit import ModelSkippedUnit
+from omnimarket.handlers.rules_unit_roots import environment_file_paths
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 #: The service managers asked, as the flag `systemctl` takes.
 SCOPES: tuple[str, ...] = ("--user", "--system")
 _TIMEOUT_SECONDS = 120.0
-#: The state ``systemctl list-unit-files`` prints for a unit created through the manager's API.
-_TRANSIENT = "transient"
-#: ActiveState values of a unit that is not running and is not about to run.
-_NOT_RUNNING = frozenset({"failed", "inactive"})
 
 
 class UnitSnapshotError(RuntimeError):
     """The installed units cannot all be read, so no tree may be judged free of them."""
+
+
+class EnvironmentFileUnreadableError(UnitSnapshotError):
+    """The run user may not read an environment file a unit names."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"environment file {path}: PermissionError")
+        self.path = path
 
 
 class EnvironmentFileMissingError(UnitSnapshotError):
@@ -94,99 +85,8 @@ def _read_environment_file(
             info = Path(path).stat()
             if S_ISREG(info.st_mode) and not info.st_size:
                 return frozenset()
-        raise UnitSnapshotError(f"environment file {path}: PermissionError") from None
+        raise EnvironmentFileUnreadableError(path) from None
     except (OSError, UnicodeDecodeError) as exc:
         raise UnitSnapshotError(
             f"environment file {path}: {type(exc).__name__}"
         ) from exc
-
-
-class SystemdUnitRootReader:
-    """The absolute paths every installed service names, with one unit that names each."""
-
-    def __init__(
-        self,
-        *,
-        run: Runner = run_command,
-        scopes: Sequence[str] = SCOPES,
-        declared_environment_files: Mapping[str, Sequence[str]] | None = None,
-        read_file: Callable[[str], str] | None = None,
-    ) -> None:
-        self._run = run
-        self._scopes = tuple(scopes)
-        self._declared = declared_environment_files
-        self._read_file = read_file
-
-    def _systemctl(self, scope: str, verb: str, what: str, *args: str) -> str:
-        done = self._run(["systemctl", scope, verb, *args])
-        if done.returncode:
-            raise UnitSnapshotError(
-                f"systemctl {scope} {what} exited {done.returncode}"
-            )
-        return done.stdout
-
-    def _skippable(
-        self, scope: str, unit: str, state: str, paths: set[str], missing: str
-    ) -> bool:
-        """True for a transient unit that is not running and names no worktree.
-
-        An installed unit, an active or starting unit and a unit that runs from (or whose missing
-        file lies in) a worktree are never skipped: they are the cases the snapshot must refuse.
-        """
-        if state != _TRANSIENT or any(under_worktrees(p) for p in (*paths, missing)):
-            return False
-        shown = self._systemctl(
-            scope,
-            "show",
-            f"show {unit}",
-            unit,
-            "--property=ActiveState",
-            "--value",
-        )
-        return shown.strip() in _NOT_RUNNING
-
-    def read(self) -> UnitRoots:
-        per_unit: dict[str, set[str]] = {}
-        skipped: list[ModelSkippedUnit] = []
-        for scope in self._scopes:
-            listing = self._systemctl(
-                scope,
-                "list-unit-files",
-                "list-unit-files",
-                "--type=service",
-                "--no-legend",
-                "--plain",
-            )
-            states = {
-                row[0]: "".join(row[1:2])
-                for line in listing.splitlines()
-                if (row := line.split())
-            }
-            if not states:
-                continue
-            cat = self._systemctl(scope, "cat", "cat", *states)
-            units = split_systemctl_cat(cat)
-            if not units:
-                raise UnitSnapshotError(f"systemctl {scope} cat printed no unit")
-            for name, text in units.items():
-                found = set(unit_paths(text))
-                try:
-                    for file, optional in environment_files(text):
-                        found |= _read_environment_file(
-                            file, optional, self._declared, self._read_file
-                        )
-                except EnvironmentFileMissingError as gone:
-                    if not self._skippable(
-                        scope, name, states.get(name, ""), found, gone.path
-                    ):
-                        raise
-                    skipped.append(
-                        ModelSkippedUnit(
-                            unit=name,
-                            reason="environment_file_missing",
-                            path=gone.path,
-                        )
-                    )
-                    continue
-                per_unit.setdefault(name, set()).update(found)
-        return UnitRoots.from_paths(per_unit, skipped)
