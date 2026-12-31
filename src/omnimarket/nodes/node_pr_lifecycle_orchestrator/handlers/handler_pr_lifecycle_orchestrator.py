@@ -3161,11 +3161,14 @@ class HandlerPrLifecycleOrchestrator:
                 exc,
             )
             return EnumVerificationOutcome.VERIFICATION_TOOL_ERROR
-        return (
-            EnumVerificationOutcome.MERGED
-            if getattr(result, "all_critical_passed", False)
-            else EnumVerificationOutcome.VERIFICATION_FAILED
+        if getattr(result, "all_critical_passed", False):
+            return EnumVerificationOutcome.MERGED
+        logger.warning(
+            "[PR-LIFECYCLE-ORCH] verify not passed target=%s, checks not passed: %s",
+            target.value,
+            [c.name for c in getattr(result, "checks", ()) if not c.passed],
         )
+        return EnumVerificationOutcome.VERIFICATION_FAILED
 
     async def _publish_verification_completed(
         self,

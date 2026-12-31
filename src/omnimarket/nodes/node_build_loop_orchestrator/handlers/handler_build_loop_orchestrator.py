@@ -708,7 +708,16 @@ class HandlerBuildLoopOrchestrator:
                 VerifyRequest(correlation_id=correlation_id, dry_run=dry_run)
             )
             if not result.all_critical_passed:
-                return False, "Critical verification checks failed", {}
+                logger.warning(
+                    "[BUILD-LOOP-ORCH] verify not passed (correlation_id=%s, "
+                    "dry_run=%s), checks not passed: %s",
+                    correlation_id,
+                    dry_run,
+                    [c.name for c in getattr(result, "checks", ()) if not c.passed],
+                )
+                # A dry run goes on by its own flag, never by a healthy answer.
+                if not dry_run:
+                    return False, "Critical verification checks failed", {}
             return True, None, {}
 
         # 1. Publish verify command
