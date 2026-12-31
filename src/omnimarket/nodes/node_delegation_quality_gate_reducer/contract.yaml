@@ -393,7 +393,11 @@ numeric_grounding:
       material_block_pattern: '(?ms)^<document>[ \t]*$.*?^</document>[ \t]*$'
       heading_pattern: '^ {0,3}(?P<marks>#{1,6})[ \t]+(?P<title>\S.*?)[ \t#]*$'
       fence_pattern: '(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)'
-      label_pattern: '^(?P<noun>[^\W\d_]+)(?:_[^\W_]|[ \t]+\d)'
+      # A numbered label counts once per distinct number.
+      label_pattern: '^(?P<noun>[^\W\d_]+)(?:_[^\W_]|[ \t]+(?P<number>\d+(?:\.\d+)*[A-Za-z]?))'
+      # The one word between a number and a wrapper noun. Of "a/b" the first is
+      # read; "non-a" and "a-specific" are words of their own and do not match.
+      kind_pattern: '^\W*(?P<kind>[^\W\d_]+)(?=/|\W*$)'
       nouns: [section, heading]
       wrapper_nouns: [module, component, description, specification]
   # Same convention as identifier grounding: a response may state a number it

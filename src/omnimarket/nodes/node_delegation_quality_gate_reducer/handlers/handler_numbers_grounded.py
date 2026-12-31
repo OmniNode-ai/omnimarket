@@ -106,9 +106,9 @@ class HandlerNumbersGrounded:
     ) -> bool:
         """Whether the input's headings prove every use of ``number``.
 
-        The input has exactly that many headings at one level, and each place
-        the answer states the number counts them. A request that forbids a
-        derived number is obeyed.
+        Each place the answer states the number counts exactly that many of
+        what the headings at one level hold. A request that forbids a derived
+        number is obeyed.
         """
         counted = policy.counted_items
         value = int(number.value) if number.value.isdigit() else 0
@@ -123,8 +123,6 @@ class HandlerNumbersGrounded:
         ):
             return False
         titles = self._section_titles(source, policy)
-        if len(titles) != value:
-            return False
         segmented = answer_segment(
             content,
             terminator=resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator,
@@ -139,7 +137,8 @@ class HandlerNumbersGrounded:
             )
         )
         return bool(uses) and all(
-            self._counts_headings(segmented, use.end(), titles, policy) for use in uses
+            self._counts_headings(segmented, use.end(), value, titles, policy)
+            for use in uses
         )
 
     def _section_titles(
@@ -167,41 +166,55 @@ class HandlerNumbersGrounded:
         self,
         answer: str,
         end: int,
+        value: int,
         titles: list[str],
         policy: ModelNumericGroundingPolicy,
     ) -> bool:
-        """Whether the number ending at ``end`` counts the ``titles``.
+        """Whether the number ending at ``end`` counts ``value`` of the ``titles``.
 
         The counted noun is a word for a heading, or every title names it, or it
-        wraps a word every title names ("handler modules"). A title names a
-        noun as its last word or as its label ("handler_x", "Phase 4").
+        wraps the one word between the number and itself and every title names
+        that word ("handler modules"). A longer or altered modifier names
+        another kind ("billing handler modules", "non-handler modules").
         """
         counted = policy.counted_items
         noun = _counted_noun(answer, end, counted)
         if noun is None:
             return False
         if noun in counted.headings.nouns:
-            return True
+            return len(titles) == value
         names = [noun]
         if noun in counted.headings.wrapper_nouns:
-            for word in re.findall(r"[^\W\d_]+", answer[end:])[
-                : counted.noun_window_words
-            ]:
-                if _singular(word) == noun:
-                    break
-                names.append(_singular(word) or word.lower())
-        label = re.compile(counted.headings.label_pattern, re.IGNORECASE)
+            tokens = answer[end:].split()[:2]
+            if len(tokens) == 2:
+                wrapper = re.search(r"[^\W\d_]+", tokens[1])
+                kind = re.match(counted.headings.kind_pattern, tokens[0])
+                if wrapper and kind and _singular(wrapper[0]) == noun:
+                    word = kind["kind"]
+                    names.append(_singular(word) or word.lower())
+        return any(self._things_named(titles, name, policy) == value for name in names)
 
-        def _named(title: str, name: str) -> bool:
-            if _is_one(title, name):
-                return True
+    def _things_named(
+        self, titles: list[str], name: str, policy: ModelNumericGroundingPolicy
+    ) -> int:
+        """How many things called ``name`` the titles hold; 0 unless all name it.
+
+        A title names a noun as its label ("handler_x", "Phase 4") or as its
+        last word. Titles labelled with the noun and one number are one thing.
+        """
+        label = re.compile(policy.counted_items.headings.label_pattern, re.IGNORECASE)
+        things: set[str | int] = set()
+        for position, title in enumerate(titles):
             match = label.match(title)
-            if match is None:
-                return False
-            labelled = match["noun"].lower()
-            return name in (labelled, _singular(labelled))
-
-        return any(all(_named(title, name) for title in titles) for name in names)
+            labelled = match["noun"].lower() if match else ""
+            if match and name in (labelled, _singular(labelled)):
+                number = match["number"]
+                things.add(number.lower() if number else position)
+            elif _is_one(title, name):
+                things.add(position)
+            else:
+                return 0
+        return len(things)
 
 
 __all__ = ["HandlerNumbersGrounded"]

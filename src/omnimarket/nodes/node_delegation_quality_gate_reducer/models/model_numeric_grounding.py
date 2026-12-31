@@ -44,11 +44,16 @@ class ModelCountedHeadingsPolicy(BaseModel):
     heading_pattern: str = Field(..., min_length=1)
     fence_pattern: str = Field(..., min_length=1)
     label_pattern: str = Field(..., min_length=1)
+    kind_pattern: str = Field(..., min_length=1)
     nouns: tuple[str, ...] = Field(..., min_length=1)
     wrapper_nouns: tuple[str, ...] = Field(..., min_length=1)
 
     @field_validator(
-        "material_block_pattern", "heading_pattern", "fence_pattern", "label_pattern"
+        "material_block_pattern",
+        "heading_pattern",
+        "fence_pattern",
+        "label_pattern",
+        "kind_pattern",
     )
     @classmethod
     def _pattern_compiles(cls, pattern: str) -> str:

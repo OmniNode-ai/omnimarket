@@ -185,3 +185,106 @@ def test_every_use_of_the_number_has_to_count_the_headings() -> None:
     answer = "The document describes six handlers and six deployments."
 
     assert _ungrounded(_HANDLERS, answer) == ("6",)
+
+
+def test_reader_f12_every_heading_must_name_the_thing() -> None:
+    source = _document(("handler_intake", "handler_routing", "Overview"))
+
+    assert _ungrounded(source, "It has three handlers.") == ("3",)
+
+
+def test_reader_f16_a_number_with_no_counted_noun_is_refused() -> None:
+    assert _ungrounded(_HANDLERS, "The error rate is 6%.") == ("6",)
+
+
+def test_reader_f20_a_word_use_beside_a_digit_use() -> None:
+    answer = "There are 6 handlers and six deployments."
+
+    assert _ungrounded(_HANDLERS, answer) == ("6",)
+
+
+def test_reader_f21_a_capitalised_second_use() -> None:
+    answer = "There are six handlers. Six deployments run."
+
+    assert _ungrounded(_HANDLERS, answer) == ("6",)
+
+
+def test_reader_f06_the_shallowest_level_is_counted() -> None:
+    source = _document(("Intake", "Replay"), opening="### a\n\n### b\n\n### c\n\n")
+
+    assert _ungrounded(source, "It has two sections.") == ()
+    assert _ungrounded(source, "It has three sections.") == ("3",)
+
+
+def test_reader_f11_a_word_after_the_noun_wraps_nothing() -> None:
+    assert _ungrounded(_HANDLERS, "It has six modules and one handler.") == ("6",)
+
+
+def test_reader_f15_a_title_ending_in_the_noun_counts() -> None:
+    source = _document(("Intake handler", "Replay handler"))
+
+    assert _ungrounded(source, "It has two handlers.") == ()
+
+
+def test_reader_f28_numbered_titles_with_subtitles_count() -> None:
+    source = _document(("Phase 4: discovery", "Phase 5: build"))
+
+    assert _ungrounded(source, "The plan has two phases.") == ()
+
+
+def test_reader_a1_a_denied_modifier_is_not_the_thing() -> None:
+    assert _ungrounded(_HANDLERS, "It has six non-handler modules.") == ("6",)
+
+
+def test_reader_a2_one_numbered_phase_is_not_three() -> None:
+    source = _document(("Phase 4 scope", "Phase 4 risks", "Phase 4 rollout"))
+
+    assert _ungrounded(source, "The plan has three phases.") == ("3",)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It has six handler test modules.",
+        "It has six billing handler modules.",
+        "It has six handler-specific modules.",
+        "It has six handler tests modules.",
+    ],
+)
+def test_a_wrapper_counts_only_headings_of_its_own_kind(answer: str) -> None:
+    assert _ungrounded(_HANDLERS, answer) == ("6",)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It has six `handler` modules.",
+        "It has six **handler** modules.",
+    ],
+)
+def test_a_marked_up_kind_still_names_the_headings(answer: str) -> None:
+    assert _ungrounded(_HANDLERS, answer) == ()
+
+
+def test_numbered_headings_are_counted_by_distinct_number() -> None:
+    source = _document(("Phase 4 scope", "Phase 4 risks", "Phase 5"))
+
+    assert _ungrounded(source, "The plan has two phases.") == ()
+    assert _ungrounded(source, "The plan has two phase descriptions.") == ()
+    assert _ungrounded(source, "The plan has three phases.") == ("3",)
+    assert _ungrounded(source, "The plan has three sections.") == ()
+
+
+@pytest.mark.parametrize(
+    "headings",
+    [("Phase 4.1", "Phase 4.2"), ("Phase 4a", "Phase 4b")],
+)
+def test_a_subdivided_number_is_a_number_of_its_own(headings: tuple[str, ...]) -> None:
+    assert _ungrounded(_document(headings), "The plan has two phases.") == ()
+
+
+def test_a_shared_number_does_not_merge_items_named_by_their_last_word() -> None:
+    source = _document(("Phase 4 intake handler", "Phase 4 replay handler"))
+
+    assert _ungrounded(source, "It has two handlers.") == ()
+    assert _ungrounded(source, "The plan has two phases.") == ("2",)
