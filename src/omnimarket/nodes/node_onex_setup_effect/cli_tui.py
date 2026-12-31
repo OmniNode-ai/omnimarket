@@ -1291,10 +1291,15 @@ class OnexTui(OnexApp):
         self._render_status()
 
     def _start_task(
-        self, work: Callable[[], Awaitable[object]], *, verb: str = ""
+        self,
+        work: Callable[[], Awaitable[object]],
+        *,
+        verb: str = "",
+        cloud: str = "",
     ) -> None:
         """Run ``work``. It is the function, not its coroutine: onex may close before the
-        first step, and Python would say it was never awaited (K9)."""
+        first step, and Python would say it was never awaited (K9). ``cloud`` names where
+        a cloud task goes: esc ends only the wait for it."""
         #: What the live line says instead of a delegated task's words.
         self._task_verb = verb
         self._task_started = time.monotonic()
@@ -1311,7 +1316,7 @@ class OnexTui(OnexApp):
         slow = _slow_job(self._main(), "job_working", lambda: None)
         self._task_begun = False
         worker: Worker[None] = self.run_worker(
-            partial(self._guarded, work, slow),
+            partial(self._guarded, work, slow, cloud),
             group="task",
             exclusive=True,
             exit_on_error=False,
@@ -1322,20 +1327,16 @@ class OnexTui(OnexApp):
         self._render_status()
 
     async def _guarded(
-        self, work: Callable[[], Awaitable[object]], slow: SlowJob
+        self, work: Callable[[], Awaitable[object]], slow: SlowJob, cloud: str
     ) -> None:
         self._task_begun = True
         try:
             await work()
         except asyncio.CancelledError:
             seconds = int(time.monotonic() - self._task_started)
-            self._write(
-                Text(
-                    f"{tui_design().glyphs.cancelled} "
-                    + _say("task_cancelled", seconds=seconds),
-                    style=_style("warning"),
-                )
-            )
+            words = "cloud_wait_stopped" if cloud else "task_cancelled"
+            said = _say(words, seconds=seconds, where=cloud)
+            self._write(warning_text(f"{tui_design().glyphs.cancelled} {said}"))
             raise
         finally:
             slow.stop()
@@ -1595,12 +1596,7 @@ class OnexTui(OnexApp):
             # A task ends the welcome; a /command that opens a screen keeps it.
             self._finish_welcome()
             if self._active_task is not None:
-                self._write(
-                    Text(
-                        _say("task_running"),
-                        style=_style("warning"),
-                    )
-                )
+                self._write(warning_text(_say("task_running")))
                 return
             if self._cloud:  # OMN-27629 C1: the task goes to the cloud
                 blocked = self._cloud_blocked()
@@ -1613,6 +1609,7 @@ class OnexTui(OnexApp):
                 self._start_task(
                     partial(self._cloud_delegate, text),
                     verb=tui_design().activity.steps.cloud,
+                    cloud=self._cloud_where(),
                 )
                 return
             if self._status_read and self._status.models == 0:
@@ -1627,13 +1624,12 @@ class OnexTui(OnexApp):
             words = shlex.split(text[1:])
         except ValueError as error:
             self._write(
-                Text(
+                warning_text(
                     plain_message(
                         error,
                         what="read that command",
                         next_step="Type /help for commands.",
-                    ),
-                    style=_style("warning"),
+                    )
                 )
             )
             return
@@ -2244,10 +2240,7 @@ class OnexTui(OnexApp):
         await self._refresh_status()
         if not results:
             return self._warn(
-                Text(
-                    _say("model_not_tested_now", provider=label),
-                    style=_style("warning"),
-                )
+                warning_text(_say("model_not_tested_now", provider=label))
             )
         done = _say("model_tested_every", provider=label)
         if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
@@ -2271,10 +2264,7 @@ class OnexTui(OnexApp):
         await self._refresh_status()
         if not results:
             return self._warn(
-                Text(
-                    _say("model_not_tested_now", provider=label),
-                    style=_style("warning"),
-                )
+                warning_text(_say("model_not_tested_now", provider=label))
             )
         done = _say("model_tested_every", provider=label)
         if any(

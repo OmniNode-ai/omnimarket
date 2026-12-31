@@ -604,7 +604,7 @@ def _drain_pending_credential_events(db_path: Path) -> None:
     default=None,
     help=(
         "The provider product this key belongs to, for a provider that has more "
-        "than one (glm: general_api). Omit it and the key is tried to find out. "
+        "than one (glm: general_api). Omit it to find out. The key is tried in both cases. "
         "A key for a plan the provider's terms bar from third-party systems (glm "
         "Coding Plan) is refused, never stored."
     ),
@@ -629,8 +629,8 @@ def set_secret(
     for it with the input hidden.
 
     For a provider with more than one plan, the plan is detected by sending the
-    key to the provider's endpoints as a one-token request, or named with --plan
-    (which sends nothing).
+    key to the provider's endpoints as a one-token request, or named with --plan.
+    The key is tried in both cases, and only at the provider's own endpoints.
     """
     local_keys.refuse_outside(secret_ref)  # before the advice to pass --force
     store = LocalByokCredentialStore()

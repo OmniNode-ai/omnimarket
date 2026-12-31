@@ -2071,6 +2071,8 @@ words:
   update_installed: "onex {version} is installed. It opens the next time."
   update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"
+  # OMN-27629 Amendment 26: the cloud has no way to cancel a task, so it may go on
+  cloud_wait_stopped: "onex stopped waiting after {seconds}s. The task may still run on {where} and cost money: look for it on your dashboard before you send it again."
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
   not_a_tui_command: "That is an onex CLI command: run onex {command} in a terminal."

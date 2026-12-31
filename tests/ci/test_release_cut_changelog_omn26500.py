@@ -4,17 +4,33 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import subprocess
+import sys
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.models.model_github_gateway_io import ModelCommitCheckRunsResult
 from scripts.ci.post_release_dev_bump import (
     remove_cut_changelog,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_LINT_RECORDING = (
+    _REPO_ROOT
+    / "tests"
+    / "fixtures"
+    / "omn26500"
+    / "lint_read_rebuilt_release_head.json"
 )
 
 pytestmark = pytest.mark.unit
@@ -127,3 +143,90 @@ def test_a_changelog_under_another_release_heading_stays_when_the_tag_lacks_it(
 
     assert remove_cut_changelog(repo, "0.4.330", apply=True) is False
     assert (repo / "CHANGELOG.md").is_file()
+
+
+def _recording() -> dict[str, Any]:
+    return json.loads(_LINT_RECORDING.read_text(encoding="utf-8"))
+
+
+def _done_gate_command() -> str:
+    contract = yaml.safe_load(
+        (_REPO_ROOT / "contracts" / "OMN-26500.yaml").read_text(encoding="utf-8")
+    )
+    return next(
+        item["checks"][0]["check_value"]
+        for item in contract["dod_evidence"]
+        if item["id"] == "dod-omn26500-ac3-lint-success"
+    )
+
+
+def _done_gate_exit_status(recording: dict[str, Any], workdir: Path) -> int:
+    bin_dir = workdir / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (workdir / "recording.json").write_text(json.dumps(recording), encoding="utf-8")
+    stub = bin_dir / "onex"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "recording = json.loads(open('recording.json', encoding='utf-8').read())\n"
+        "if sys.argv[1:] == recording['lint_read']['argv']:\n"
+        "    print(json.dumps({'result': recording['lint_read']['result']}))\n"
+        "else:\n"
+        "    print(json.dumps({'result': {'check_runs': []}}))\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    done = subprocess.run(
+        ["sh", "-c", _done_gate_command()],
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        cwd=workdir,
+    )
+    return done.returncode
+
+
+def test_done_gate_lint_check_passes_against_the_recorded_read(tmp_path: Path) -> None:
+    assert _done_gate_exit_status(_recording(), tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        pytest.param([("completed", "failure")], id="failure"),
+        pytest.param([("in_progress", None)], id="in-progress"),
+        pytest.param(
+            [("completed", "success"), ("completed", "failure")], id="one-of-two-failed"
+        ),
+        pytest.param([], id="no-runs"),
+    ],
+)
+def test_done_gate_lint_check_fails_when_the_recorded_run_did_not_succeed(
+    runs: list[tuple[str, str | None]], tmp_path: Path
+) -> None:
+    recording = copy.deepcopy(_recording())
+    recording["lint_read"]["result"]["check_runs"] = [
+        {"status": status, "conclusion": conclusion} for status, conclusion in runs
+    ]
+    assert _done_gate_exit_status(recording, tmp_path) != 0
+
+
+def test_done_gate_lint_check_recorded_read_is_of_the_rebuilt_release_head() -> None:
+    recording = _recording()
+    read = ModelCommitCheckRunsResult.model_validate(recording["lint_read"]["result"])
+    release = recording["release_pr_read"]["result"]
+    assert release["merged"] is True
+    assert release["title"].startswith("chore: release omnimarket 0.4.325")
+    assert read.repo == release["repo"]
+    assert read.head_sha == release["head_sha"]
+    assert read.check_name == "lint"
+    assert read.check_runs
+    committed_at = datetime.fromisoformat(recording["train_change"]["committed_at"])
+    for run in read.check_runs:
+        assert run.name == "lint"
+        assert run.status == "completed"
+        assert run.conclusion == "success"
+        assert run.started_at is not None
+        assert datetime.fromisoformat(run.started_at) > committed_at

@@ -11,7 +11,7 @@ import stat
 import sys
 import textwrap
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -104,6 +104,8 @@ class FakeConcord:
         self.agents = {SESSION}
         self.down = False
         self.calls = 0
+        self.on_drain: Callable[[], None] = lambda: None
+        self.on_prompt: Callable[[], None] = lambda: None
 
     def _check(self) -> None:
         self.calls += 1
@@ -128,6 +130,7 @@ class FakeConcord:
 
     def drain(self) -> None:
         self._check()
+        self.on_drain()
         self.rows = [
             row.model_copy(update={"status": "delivered"})
             if row.recipient_agent_id == AGENT and row.status == "sent"
@@ -141,6 +144,7 @@ class FakeConcord:
 
     def prompt(self, *, to: str, content: str, idempotency_key: str) -> None:
         self._check()
+        self.on_prompt()
         if to in self.agents:
             self.prompts.append(idempotency_key)
         if idempotency_key in self.keys:
@@ -1011,3 +1015,392 @@ def test_a_position_brought_back_twice_keeps_the_first_old_one() -> None:
     relay.node.down = False
     healed = _run_at(relay, timedelta(hours=1, minutes=1))
     assert (healed.to_concord, healed.refused) == ((), ())
+
+
+class _Clock:
+    """A relay clock, in seconds from FIXED_NOW, that a test can move in the middle of a pass."""
+
+    def __init__(self, relay: Relay) -> None:
+        self.relay, self.at, self.spent = relay, 0, 0
+
+    def __call__(self) -> datetime:
+        return FIXED_NOW + timedelta(seconds=self.at)
+
+    def step_to(self, at: int, *, when: str) -> None:
+        """Move the clock once: after the pass read it and before the topic, or while the topic is read."""
+
+        def step() -> None:
+            self.at = at
+            self.relay.node.on_read = lambda: None
+            self.relay.concord.on_drain = lambda: None
+
+        if when == "topic is read":
+            self.relay.node.on_read = step
+        else:
+            self.relay.concord.on_drain = step
+
+    def slow_read(self, name: str) -> None:
+        """In the next topic read a message is sent after 5 s, and the answer comes 20 s later."""
+        node = self.relay.node
+        read = node.read
+
+        def slow(query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
+            node.read = read
+            self.wait(5)
+            node.hear(f"@{SESSION} {name}", name, at=self.at)
+            answer = read(query)
+            self.wait(20)
+            return answer
+
+        node.read = slow
+
+    def wait(self, seconds: int) -> None:
+        """Let time pass: the clock and the timer move together, and a step moves only the clock."""
+        self.at += seconds
+        self.spent += seconds
+
+    def after_prompt(self, at: int) -> None:
+        """Move the clock once, while the next message is posted."""
+
+        def step() -> None:
+            self.at = at
+            self.relay.concord.on_prompt = lambda: None
+
+        self.relay.concord.on_prompt = step
+
+    def run(self, at: int) -> ModelConcordRelayReport:
+        self.at = at
+        report = HandlerConcordRelay().handle(
+            ModelConcordRelayRequest(
+                config=self.relay.config,
+                state=ModelConcordRelayState.model_validate_json(self.relay.saved),
+            ),
+            inbox=self.relay.concord,
+            runtime=make_runtime(self.relay.node),
+            clock=self,
+            timer=lambda: self.spent,
+            checkpoint=self.relay._save,
+        )
+        self.relay._save(report.state)
+        return report
+
+
+@pytest.mark.parametrize("when", ["concord is asked", "topic is read"])
+def test_a_clock_that_steps_back_in_a_pass_hides_no_later_message(when: str) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    clock.step_to(-1, when=when)
+    kept = clock.run(1).state.bus_since
+    assert kept is not None
+    assert kept <= clock()
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=-1)
+    assert clock.run(30).to_concord == ("evt-next",)
+    assert clock.run(60).to_concord == ()
+    assert _posted_ids(relay) == ["evt-next"]
+
+
+def test_a_message_sent_after_the_clock_steps_back_goes_out_in_the_same_pass() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+
+    def step_and_hear() -> None:
+        clock.at = -1
+        relay.concord.on_drain = lambda: None
+        relay.node.hear(f"@{SESSION} next", "evt-next", at=-1)
+
+    def recover() -> None:
+        clock.at = 1
+
+    relay.concord.on_drain = step_and_hear
+    relay.node.on_read = recover
+    assert clock.run(1).to_concord == ("evt-next",)
+    assert clock.run(30).to_concord == ()
+
+
+@pytest.mark.parametrize("when", ["concord is asked", "topic is read"])
+def test_a_clock_that_steps_back_in_a_pass_repeats_no_message(when: str) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    # The position goes past evt-1 by more than the lookback, so its id is no longer kept.
+    for name, at in (("evt-1", 5400), ("evt-2", 10800)):
+        relay.node.hear(f"@{SESSION} {name}", name, at=at)
+        clock.run(at + 1)
+    clock.step_to(3600, when=when)
+    clock.run(10860)
+    for at in (3660, 3720):
+        assert clock.run(at).to_concord == ()
+    assert _posted_ids(relay) == ["evt-1", "evt-2"]
+
+
+@pytest.mark.parametrize("when", ["concord is asked", "topic is read"])
+@pytest.mark.parametrize(
+    ("old_at", "next_pass"), [(5400, 10920), (3630, 3660)], ids=["recovers", "stays"]
+)
+def test_a_clock_that_steps_back_past_the_kept_ids_prompts_no_message_again(
+    when: str, old_at: int, next_pass: int
+) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    for name, at in (("evt-1", old_at), ("evt-2", 10800)):
+        relay.node.hear(f"@{SESSION} {name}", name, at=at)
+        clock.run(at + 1)
+    clock.step_to(3600, when=when)
+    clock.run(10860)
+    relay.node.hear(f"@{SESSION} new", "evt-new", at=3610)
+    assert clock.run(next_pass).to_concord == ("evt-new",)
+    assert clock.run(next_pass + 60).to_concord == ()
+    # Concord hides a repeated key, so the prompts themselves are counted.
+    assert len(relay.concord.prompts) == 3
+
+
+def test_every_position_kept_in_a_pass_is_at_or_before_the_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    kept: list[tuple[datetime, datetime]] = []
+    save = relay._save
+
+    def note(state: ModelConcordRelayState) -> None:
+        assert state.bus_since is not None
+        kept.append((state.bus_since, clock()))
+        save(state)
+
+    monkeypatch.setattr(relay, "_save", note)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+    clock.step_to(-1, when="topic is read")
+    clock.run(21)
+    assert kept
+    assert all(position <= at for position, at in kept)
+
+
+def test_a_message_posted_before_the_clock_steps_back_is_not_posted_again() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+    clock.step_to(-1, when="topic is read")
+    assert clock.run(21).to_concord == ("evt-1",)
+    for at in (0, 30, 60):
+        assert clock.run(at).to_concord == ()
+    assert _posted_ids(relay) == ["evt-1"]
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_a_clock_that_steps_back_while_posting_hides_and_repeats_nothing(
+    recovers: bool,
+) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+    clock.after_prompt(-3600)
+    report = clock.run(21)
+    assert report.to_concord == ("evt-1",)
+    assert report.state.bus_since is not None
+    assert report.state.bus_since <= clock()
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=-3590)
+    at = 60 if recovers else -3540
+    assert clock.run(at).to_concord == ("evt-next",)
+    assert clock.run(at + 60).to_concord == ()
+    assert len(relay.concord.prompts) == 2
+
+
+@pytest.mark.parametrize("when", ["concord is asked", "topic is read"])
+def test_a_failed_pass_whose_clock_stepped_back_carries_no_older_message(
+    when: str,
+) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    clock.step_to(-3600, when=when)
+    step = relay.node.on_read
+
+    def step_and_fail() -> None:
+        step()
+        relay.node.down = True
+        relay.node.on_read = lambda: None
+
+    relay.node.on_read = step_and_fail
+    if when == "concord is asked":
+        relay.node.down = True
+    with pytest.raises(AgentMessageRefusalError):
+        clock.run(1)
+    relay.node.down = False
+    relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_clock_that_recovers_while_the_topic_is_read_carries_no_older_message() -> (
+    None
+):
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+
+    def move(at: int) -> None:
+        clock.at = at
+
+    relay.concord.on_drain = lambda: move(-7200)
+    relay.node.on_read = lambda: move(2)
+    assert clock.run(1).to_concord == ()
+    relay.concord.on_drain = relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_clock_that_steps_back_while_posting_and_recovers_in_the_lookup() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+
+    def step() -> None:
+        clock.at = -7200
+        relay.concord.on_prompt = lambda: None
+        relay.node.on_read = recover
+
+    def recover() -> None:
+        clock.at = 22
+
+    relay.concord.on_prompt = step
+    assert clock.run(21).to_concord == ("evt-1",)
+    relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_message_sent_while_the_clock_recovers_is_not_hidden() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=5)
+    clock.run(10)
+    read = relay.node.read
+
+    def late(query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
+        report = read(query)
+        relay.node.read = read
+        relay.node.hear(f"@{SESSION} two", "evt-2", at=-7200)
+        clock.at = 40
+        return report
+
+    relay.node.read = late
+    clock.run(-7200)
+    assert clock.run(70).to_concord == ("evt-2",)
+
+
+@pytest.mark.parametrize("back", [10, 7200], ids=["less than the read", "far"])
+@pytest.mark.parametrize("when", ["before the read", "while posting"])
+def test_a_clock_that_steps_back_hides_no_message_sent_during_a_slow_read(
+    when: str, back: int
+) -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    if when == "before the read":
+        clock.step_to(-back, when="concord is asked")
+        clock.slow_read("evt-next")
+        assert clock.run(1).to_concord == ("evt-next",)
+    else:
+        relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+
+        def step() -> None:
+            clock.at = -back
+            relay.concord.on_prompt = lambda: None
+            clock.slow_read("evt-next")
+
+        relay.concord.on_prompt = step
+        assert clock.run(21).to_concord == ("evt-1",)
+        assert clock.run(60).to_concord == ("evt-next",)
+    assert clock.run(90).to_concord == ()
+
+
+def test_a_clock_that_steps_back_and_recovers_in_part_carries_no_older_message() -> (
+    None
+):
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+
+    def move(at: int) -> None:
+        clock.at = at
+
+    relay.concord.on_drain = lambda: move(-7200)
+    relay.node.on_read = lambda: move(-600)
+    assert clock.run(1).to_concord == ()
+    relay.concord.on_drain = relay.node.on_read = lambda: None
+    assert clock.run(60).to_concord == ()
+
+
+def test_a_message_sent_after_a_failed_pass_that_stepped_back_is_carried() -> None:
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    relay.node.down = True
+    with pytest.raises(AgentMessageRefusalError):
+        clock.run(-7200)
+    relay.node.down = False
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=-7195)
+    assert clock.run(60).to_concord == ("evt-next",)
+    assert clock.run(90).to_concord == ()
+
+
+@pytest.mark.parametrize("back", [60, 7200])
+def test_a_message_sent_before_the_topic_read_that_stepped_back_is_carried(
+    back: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step comes first, then listing Concord takes 3 s, and the message is sent in that time."""
+    relay = Relay()
+    clock = _Clock(relay)
+    clock.run(0)
+    register = relay.concord.register
+
+    def step_back() -> None:
+        register()
+        clock.at = -back
+        monkeypatch.setattr(relay.concord, "register", register)
+
+    def list_slowly() -> None:
+        relay.concord.on_drain = lambda: None
+        clock.wait(2)
+        relay.node.hear(f"@{SESSION} next", "evt-next", at=clock.at)
+        clock.wait(1)
+
+    monkeypatch.setattr(relay.concord, "register", step_back)
+    relay.concord.on_drain = list_slowly
+    relay.node.on_read = lambda: clock.wait(1)
+    clock.run(10)
+    clock.run(60)
+    clock.run(90)
+    assert _posted_ids(relay) == ["evt-next"]
+
+
+def test_a_clock_that_steps_back_while_posting_after_a_slow_listing_repeats_nothing() -> (
+    None
+):
+    """The time Concord took before the step does not make an older message look new."""
+    relay = Relay()
+    clock = _Clock(relay)
+    relay.node.hear(f"@{SESSION} old", "evt-before-start", at=-1800)
+    clock.run(0)
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=20)
+
+    def list_slowly() -> None:
+        relay.concord.on_drain = lambda: None
+        clock.wait(20)
+
+    relay.concord.on_drain = list_slowly
+    clock.after_prompt(-1810)
+    clock.run(21)
+    clock.run(60)
+    assert _posted_ids(relay) == ["evt-1"]
