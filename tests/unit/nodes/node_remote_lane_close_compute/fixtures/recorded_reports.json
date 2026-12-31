@@ -1,0 +1,230 @@
+[
+  {
+    "report": "TERMINAL row accepted (ledger_seq 0). The HOLDs addressed to this lane cover x disk cleanup and a host lease; I acted on neither host.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL and HOLD ACK rows are queued for the launching host to append.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL and FRICTION rows are queued for the launching host to append. The delegation dispose command refused the draft's run (\"requires a lab or glm run\").\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL landed (relay-queued, a landed write). Final report:\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL accepted (ledger_seq 0). The lane is complete.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row is written (ledger_seq 0).\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL and FRICTION are on the ledger. The MSG and ACK are queued and land when this lane ends.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row is queued for the launching host to append; the lane worktree is pushed and left for that host to close.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row is queued for the launching host to append.\nLANE_RESULT outcome=handed-off",
+    "recorded": "unknown",
+    "expected": "handed-off",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row written (queued for the launching host to append).\nLANE_RESULT outcome=partial",
+    "recorded": "unknown",
+    "expected": "partial",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL and the MSG to the orchestrator are queued for the launching host to append. No code change, branch or PR.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row is queued; the launching host appends it when this lane ends.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row accepted (ledger_seq 0). No Linear comment was posted. The delegation disposition event was still publishing when I stopped.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL is queued, and the launching host appends it to the ledger when this lane ends.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row is queued for the launching host to append. The delegation disposition is recorded locally but was not published to the bus.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL is queued for the launching host to append. My worktree under the lane worktree folder is left for its closeout.\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL\nLANE_RESULT outcome=partial",
+    "recorded": "unknown",
+    "expected": "partial",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL row written (the stamp, relay queued).\nLANE_RESULT outcome=partial",
+    "recorded": "unknown",
+    "expected": "partial",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL readings:\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL written (ledger line 0, accepted).\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "",
+    "recorded": "unknown",
+    "expected": "unknown",
+    "jobs": 17
+  },
+  {
+    "report": "LANE_RESULT outcome=skipped",
+    "recorded": "unknown",
+    "expected": "unknown",
+    "jobs": 5
+  },
+  {
+    "report": "TERMINAL lane=x\nLANE_RESULT outcome=done",
+    "recorded": "unknown",
+    "expected": "unknown",
+    "jobs": 3
+  },
+  {
+    "report": "LANE_RESULT outcome=completed",
+    "recorded": "unknown",
+    "expected": "unknown",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL lane=x\nLANE_RESULT outcome=partial",
+    "recorded": "unknown",
+    "expected": "unknown",
+    "jobs": 1
+  },
+  {
+    "report": "LANE_RESULT outcome=done",
+    "recorded": "done",
+    "expected": "done",
+    "jobs": 1733
+  },
+  {
+    "report": "```\n```\nLANE_RESULT outcome=done",
+    "recorded": "done",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL: lane=x\nLANE_RESULT outcome=done",
+    "recorded": "done",
+    "expected": "done",
+    "jobs": 1
+  },
+  {
+    "report": "LANE_RESULT outcome=blocked",
+    "recorded": "blocked",
+    "expected": "blocked",
+    "jobs": 854
+  },
+  {
+    "report": "```\n```\nLANE_RESULT outcome=blocked",
+    "recorded": "blocked",
+    "expected": "blocked",
+    "jobs": 2
+  },
+  {
+    "report": "TERMINAL: the first criterion was not read; see the report.\nLANE_RESULT outcome=blocked",
+    "recorded": "blocked",
+    "expected": "blocked",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL: queued for the launching host to append.\nLANE_RESULT outcome=blocked",
+    "recorded": "blocked",
+    "expected": "blocked",
+    "jobs": 1
+  },
+  {
+    "report": "LANE_RESULT outcome=partial",
+    "recorded": "partial",
+    "expected": "partial",
+    "jobs": 643
+  },
+  {
+    "report": "```\n```\nLANE_RESULT outcome=partial",
+    "recorded": "partial",
+    "expected": "partial",
+    "jobs": 1
+  },
+  {
+    "report": "TERMINAL outcome=partial.\nLANE_RESULT outcome=partial",
+    "recorded": "partial",
+    "expected": "partial",
+    "jobs": 1
+  },
+  {
+    "report": "LANE_RESULT outcome=handed-off",
+    "recorded": "handed-off",
+    "expected": "handed-off",
+    "jobs": 491
+  },
+  {
+    "report": "LANE_RESULT:\nLANE_RESULT outcome=handed-off",
+    "recorded": "handed-off",
+    "expected": "handed-off",
+    "jobs": 1
+  },
+  {
+    "report": "LANE_RESULT outcome=skipped-owned",
+    "recorded": "skipped-owned",
+    "expected": "skipped-owned",
+    "jobs": 101
+  }
+]
