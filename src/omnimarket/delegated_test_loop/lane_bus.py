@@ -39,6 +39,10 @@ from omnimarket.handlers.bus_connect.policy import (
     load_connect_policy,
 )
 from omnimarket.handlers.container.container_inmemory import bind_infra_event_bus
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_lane_bus_effect import (
+    HandlerLabLaneBusEffect,
+    ProtocolOpenedLane,
+)
 from omnimarket.nodes.node_push_validation_effect import (
     ModelFocusedTestRunReceipt,
     ModelFocusedTestRunRequest,
@@ -54,12 +58,7 @@ def bound_lane_principal() -> str:
     Valid only inside ``open_lab_run_bus(bus="kafka", ...)``, which binds the
     lane transport for the life of the connection.
     """
-    login = environment_login.named_login()
-    if not login:
-        raise LabRunBusError(
-            "this lane resolves no broker login: the writer identity is the broker principal"
-        )
-    return login
+    return HandlerLabLaneBusEffect.principal(environment_login.named_login())
 
 
 @contextlib.asynccontextmanager
@@ -69,7 +68,7 @@ async def open_lab_run_bus(
     lane: str | None,
     kafka_bootstrap: str | None,
     omni_home: Path | None,
-) -> AsyncIterator[ProtocolLabRunBus]:
+) -> AsyncIterator[ProtocolOpenedLane]:
     """Open and start the bus; close it on exit."""
     if bus == "inmemory":
         if lane is not None or kafka_bootstrap is not None:
@@ -79,7 +78,7 @@ async def open_lab_run_bus(
         memory = bind_infra_event_bus(environment="local", group="delegated-test-loop")
         await memory.start()
         try:
-            yield memory
+            yield HandlerLabLaneBusEffect.carrying(memory, None)
         finally:
             await memory.close()
         return
@@ -104,11 +103,9 @@ async def open_lab_run_bus(
         )
     except (DelegateLaneSelectionError, DelegateLaneCredentialError) as exc:
         raise LabRunBusError(str(exc)) from exc
-    bootstrap = target.bootstrap_servers if target is not None else kafka_bootstrap
-    if not bootstrap:
-        raise LabRunBusError("no broker address was resolved")
-    declared_in = target.declared_in if target is not None else None
-    lane_id = target.lane if target is not None else None
+    bootstrap, declared_in, lane_id = HandlerLabLaneBusEffect.target(
+        target, kafka_bootstrap
+    )
     # OMN-26027: each address starts inside the declared deadline, the lane's declared second
     # address is tried after it, and a failure is a typed BusConnectError (a LabRunBusError).
     policy = load_connect_policy(declared_in, lane_id)
@@ -122,7 +119,7 @@ async def open_lab_run_bus(
             policy=policy,
             make_bus=EventBusKafka.from_bootstrap,
         ) as kafka:
-            yield kafka
+            yield HandlerLabLaneBusEffect.carrying(kafka, lane_id)
 
 
 class LabRunBridge:

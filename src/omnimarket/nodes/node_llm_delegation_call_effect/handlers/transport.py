@@ -41,6 +41,9 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
 from omnimarket.handlers.network_bindings import on_this_computer
+from omnimarket.nodes.node_llm_delegation_call_effect.container.container_ask_again_without import (
+    ASK_AGAIN_WITHOUT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +62,6 @@ _EVERY_SECONDS: Final = float(
 )
 #: How many letters may be told in a second, all reports together.
 _LETTERS_A_SECOND: Final = 20_000
-#: The statuses a server answers a request it cannot take with. 500 is llama.cpp's for
-#: parts together with tools. Not every server says what it is that it cannot take.
-_CANNOT_TAKE: Final = (400, 404, 405, 415, 422, 500, 501)
 #: How the lines of a stream begin that are no part: a comment, and what nobody needs.
 _NO_PART: Final = (":", "event:", "id:", "retry:")
 
@@ -510,7 +510,8 @@ def read_in_parts(
 
     Raises:
         PartsRefusedError: the server cannot take the request, perhaps for the parts.
-        httpx.HTTPStatusError: the server refused the call itself, with its own text.
+        httpx.HTTPStatusError: the server refused the call itself, with its own text:
+            the key, the model or the balance, or the file tools with a 404.
         httpx.HTTPError: no answer in ``timeout_seconds``, or it broke off half way.
     """
     ends_at = time.monotonic() + timeout_seconds
@@ -520,8 +521,8 @@ def read_in_parts(
     ) as sent:
         if not sent.is_success:
             sent.read()
-            if sent.status_code in _CANNOT_TAKE:
-                raise answer_parts.PartsRefusedError(sent.text[:300])
+            if ASK_AGAIN_WITHOUT.handle(sent, payload, "parts"):
+                raise answer_parts.PartsRefusedError
             sent.raise_for_status()
         reply = answer_parts.Reply()
         no_parts: list[str] = []

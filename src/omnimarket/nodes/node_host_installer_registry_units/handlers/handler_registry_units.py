@@ -25,9 +25,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -2500,3 +2501,49 @@ class HandlerRegistryUnits:
                     if loaded:
                         checked(["launchctl", "bootstrap", domain, str(plist)])
                 raise
+
+    @staticmethod
+    def node_contract(node: str) -> Mapping[str, Any]:
+        """The parsed contract.yaml of ``omnimarket.nodes.<node>``."""
+        source = resources.files(f"omnimarket.nodes.{node}").joinpath("contract.yaml")
+        return yaml.safe_load(source.read_text(encoding="utf-8")) or {}
+
+    def undeclared_blank_settings(
+        self, read_contract: Callable[[str], Mapping[str, Any]] | None = None
+    ) -> list[tuple[str, str, str]]:
+        """Sorted (variable, workflow, unit) for each setting a unit serves a workflow without.
+
+        A unit serves the node of its ``module`` and, with ``serves_workers_of``, that contract's worker entries. A
+        setting with no default needs the unit to declare it unless the contract says ``runs_while_blank``. A unit
+        declares it in ``environment``, ``required_environment_inputs``, or ``host_file_inputs`` of its environment file.
+        """
+        read = read_contract or self.node_contract
+        found: set[tuple[str, str, str]] = set()
+        for unit, spec in self.units.items():
+            served: list[tuple[str, str]] = []
+            module = str(spec.get("module") or "")
+            if module.startswith("omnimarket.nodes."):
+                served.append((module.split(".")[2], module))
+            if spec.get("serves_workers_of"):
+                owner = str(spec["serves_workers_of"]).split(".")[2]
+                worker = read(owner)["worker"]
+                served.append((worker["module"].split(".")[2], worker["module"]))
+                served += [(e["name"], e["module"]) for e in worker["also_serves"]]
+            declared = set(spec.get("environment") or {})
+            declared |= set(spec.get("required_environment_inputs") or [])
+            if spec.get("environment_file"):
+                declared |= set(spec.get("host_file_inputs") or [])
+            for workflow, served_module in served:
+                settings = read(served_module.split(".")[2]).get("env_dependencies")
+                entries = (
+                    settings.items()
+                    if isinstance(settings, Mapping)
+                    else [(e["name"], e) for e in settings or []]
+                )
+                for name, entry in entries:
+                    if str(entry.get("default") or "").strip():
+                        continue
+                    if entry.get("runs_while_blank") is True or name in declared:
+                        continue
+                    found.add((name, workflow, unit))
+        return sorted(found)

@@ -269,9 +269,9 @@ def run_tool_loop(
     ``post`` sends one chat-completion payload and returns the transport
     response. Only a request with the tools says that there are any: a model or endpoint
     that refuses the ``tools`` field is asked again with ``payload`` as it came, so it
-    still answers in text. At the call limit the model
-    is asked once more with no tools. A reply in which the server reports an error
-    is the final one. Returns the final response and every call.
+    still answers in text. One that refuses the key, the model or the balance is not.
+    At the call limit the model is asked once more with no tools. A reply in which the
+    server reports an error is the final one. Returns the final response and every call.
     """
     messages = [
         {**one, "content": one["content"].replace(RULES, RULES_WITH_FILES)}
@@ -284,8 +284,12 @@ def run_tool_loop(
     try:
         response = post(sent)
     except Exception as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        if status not in (400, 404, 422):
+        # Imported here for the reason that the comment below gives.
+        from omnimarket.nodes.node_llm_delegation_call_effect.container.container_ask_again_without import (
+            ASK_AGAIN_WITHOUT,
+        )
+
+        if not ASK_AGAIN_WITHOUT.handle(exc, payload, "tools"):
             raise
         return post(payload), ()
     # Not at the top: the onex TUI lists a project's files with this module, and starts

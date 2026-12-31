@@ -40,14 +40,16 @@ descriptor:
   purity: effectful
   idempotent: true
   timeout_ms: 3600000
-# The pin. A host names where to fetch the wheel; the wheel digest is the value the package index publishes for this file.
+# The pin. One build made from one public commit: the commit id in full and the
+# digest of the binary it produced. No wheel exists for it, so nothing is ever
+# fetched: a host gives the file it already holds, and every other binary is
+# refused. The version and the extractor are what the build's own receipt says.
 release:
-  version: "0.5.10"
-  extractor_version: "v966"
-  wheel_sha256: "6e3f5a90e2fee56a960754fedcfbaf11c0f9bff20be7255cd375b82af1e0901e"
+  version: "dev"
+  extractor_version: "v1028"
+  commit: "6c6792158aed919b80306d70348908ff0c552666"
+  binary_sha256: "ee90088c0b38c1e120e19afea1a382eb48cc8a249445d9543d773a107010951e"
   output_dir: ".enola"
-  wheel_member: "enola_cli-0.5.10.data/scripts/enola"
-  binary_sha256: "135566d4c329a37da12299d0b036c6082d41961e4579b6a6308cbeae0069b1bf"
 lab_proof_surface:
   runs_by: command
   reason: "A person, a lane or a declared sweep runs one reading on a lab host; the node subscribes to no topic."

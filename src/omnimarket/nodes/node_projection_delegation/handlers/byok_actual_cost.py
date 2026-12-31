@@ -18,10 +18,12 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
-from omnimarket.handlers.model_catalog import models_dev_price_with_read_time
+from omnimarket.handlers.model_catalog import (
+    live_model_price,
+    models_dev_price_with_read_time,
+)
 from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
-    byok_model_price_with_source,
     resolve_byok_backend_by_endpoint,
     resolve_byok_backend_by_id,
 )
@@ -66,8 +68,9 @@ def byok_priced_actual_cost(
     log shows why a BYOK call stayed unpriced. Otherwise the measured tokens
     are priced at the declared ``(input, output)`` USD-per-1M rates, computed in ``Decimal`` and
     returned as a ``float``. One INFO line per priced call names the source that
-    priced it (catalogue, model registry or models.dev) and, for models.dev, the
-    time it was read, so a runtime log shows which leg of the lookup ran.
+    priced it (the provider's own list, catalogue, model registry or models.dev) and,
+    for a list or models.dev, the time it was read, so a runtime log shows which leg
+    of the lookup ran.
     """
     backend: ModelByokProviderBackend | None = None
     if backend_id:
@@ -85,7 +88,7 @@ def byok_priced_actual_cost(
     else:
         _log_unpriced(backend_id, endpoint_url, model_name, "no_backend_or_endpoint")
         return None
-    priced = byok_model_price_with_source(
+    priced = live_model_price(
         backend.backend_id,
         backend.endpoint_url,
         model_name,

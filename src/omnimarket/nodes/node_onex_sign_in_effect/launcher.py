@@ -33,13 +33,9 @@ from typing import Final
 
 import click
 
-from omnimarket.handlers.adapter_run_environment import (
-    run_environment,
-    set_run_environment,
-)
+from omnimarket.handlers.adapter_run_environment import set_run_environment
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     EnvironmentFlagError,
-    badge_for,
     take_environment_flags,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
@@ -49,8 +45,14 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
     refuse_unknown_word,
     without_dash,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_environment_label import (
+    HandlerEnvironmentLabel,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_environment_label import (
+    ModelEnvironmentLabelRequest,
 )
 
 __all__ = [
@@ -208,24 +210,23 @@ def _signed_in() -> bool:
     return True
 
 
-def _take_environment(args: list[str]) -> list[str]:
+def _take_environment(
+    args: list[str], environment_label: HandlerEnvironmentLabel
+) -> list[str]:
     """Take ``--dev``/``--staging`` off the line into ``ONEX_ENV``; label a CLI run off prod.
 
-    The label goes to stderr, so ``--json`` output stays one object. Bare ``onex``
-    (the onex TUI) shows the environment in its own header instead.
+    The label goes to stderr, so ``--json`` output stays one object.
     """
     rest, flagged = take_environment_flags(args)
     if flagged is not None:
         set_run_environment(flagged)
-    current = run_environment()
-    if (
-        current
-        and badge_for(current)
-        and rest
-        and rest[0] not in ("tui",)
-        and _person_reads_stderr()
-    ):
-        click.echo(f"[{badge_for(current)}] onex is using {current}.", err=True)
+    label = environment_label.handle(
+        ModelEnvironmentLabelRequest(
+            words=tuple(rest), person_reads=_person_reads_stderr()
+        )
+    )
+    if label.line:
+        click.echo(label.line, err=True)
     return rest
 
 
@@ -332,11 +333,13 @@ def _settings_trouble() -> str:
 
 def _say_what_broke(error: Exception) -> None:
     """Plain words for a person, and the whole error in the log (OMN-26620 AC9)."""
-    import traceback
-
     from omnimarket.handlers.cli_failure import log_detail, say
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure import (
+        HandlerCloudCallFailure,
+    )
 
-    log_detail("onex", "".join(traceback.format_exception(error)))
+    failure = HandlerCloudCallFailure()  # an error can quote a typed address
+    log_detail("onex", failure.kept(error))
     sentence = _settings_trouble() or say("cli_failed_unexpected")
     click.echo(f"Error: {sentence}", err=True)
 
@@ -356,8 +359,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 def _main(argv: Sequence[str] | None) -> None:
     """Refuse unless signed in or on the allow list, then run the command."""
     args = list(sys.argv[1:] if argv is None else argv)
+    environment_label = HandlerEnvironmentLabel()
     try:
-        args = _take_environment(args)
+        args = _take_environment(args, environment_label)
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)

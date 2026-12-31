@@ -11,7 +11,13 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * nothing under it has a modification or change time inside the retention window,
 * its own name is no declared lock name and it contains no kernel-locked inode (a lock name inside it is not a
   lock, OMN-26097), and
-* it holds no socket, pipe or other filesystem, because a live daemon may be listening there.
+* it holds no socket, pipe or other filesystem, because a live daemon may be listening there,
+* the declared keep list holds it neither by its name nor by a path inside it, and
+* no git repository inside it holds own work: uncommitted or untracked files, or a commit that is on no
+  remote ref. A repository git cannot be asked about counts as holding work. The common Git store
+  of a registered linked worktree also stays, even when the checkout is elsewhere.
+
+An entry the keep list or the git check holds is named apart in the report with its reason.
 
 The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
 A directory is removed whole and a symlink is removed itself, never its target. A package store is
@@ -31,6 +37,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -38,9 +45,15 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.nodes.node_temp_retention_effect.models.model_temp_retention import (
+    ModelEntryClass,
+    ModelKeepList,
+    ModelKeptEntry,
     ModelRetentionBounds,
     ModelRetentionPass,
     ModelRetentionSchedule,
@@ -307,6 +320,9 @@ class _Scan:
     newest: float
     special: bool
     locked: bool = False
+    kept_path: str = ""
+    repositories: list[Path] = field(default_factory=list)
+    worktree_registry: Path | None = None
 
 
 def _scan(
@@ -316,6 +332,7 @@ def _scan(
     locks: frozenset[tuple[int, int]] = frozenset(),
     lock_patterns: tuple[re.Pattern[str], ...] = (),
     spent: Callable[[], bool] | None = None,
+    keep_paths: tuple[str, ...] = (),
 ) -> _Scan:
     """The newest of the times that apply anywhere under ``path`` (symlinks not followed), read until it
     passes ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside;
@@ -333,13 +350,23 @@ def _scan(
     locked = (info.st_dev, info.st_ino) in locks or any(
         p.fullmatch(path.name) for p in lock_patterns
     )
-    stack = [path] if stat.S_ISDIR(info.st_mode) else []
+    kept_path = keep_path_reason((path.name,), keep_paths)
+    repositories: list[Path] = []
+    worktree_registries: set[Path] = set()
+    stack: list[tuple[Path, tuple[str, ...]]] = (
+        [(path, (path.name,))] if stat.S_ISDIR(info.st_mode) else []
+    )
     while stack and newest < stop_after:
-        directory = stack.pop()
+        directory, parts = stack.pop()
         _check_deadline(spent, directory)
+        names: set[str] = set()
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
+                    names.add(entry.name)
+                    kept_path = kept_path or keep_path_reason(
+                        (*parts, entry.name), keep_paths
+                    )
                     try:
                         child = entry.stat(follow_symlinks=False)
                     except OSError:
@@ -353,10 +380,28 @@ def _scan(
                     if (child.st_dev, child.st_ino) in locks:
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
-                        stack.append(Path(entry.path))
+                        stack.append((Path(entry.path), (*parts, entry.name)))
         except OSError:
             newest = float("inf")
-    return _Scan(newest=newest, special=special, locked=locked)
+            continue
+        # A work tree holds ``.git``; a bare repository holds the three git names itself.
+        git_store = {"HEAD", "objects", "refs"} <= names
+        if ".git" in names or (".git" not in parts and git_store):
+            repositories.append(directory)
+        # Visit the store before its children. Only a real, empty directory
+        # clears the hold. Never follow a link or open the checkout it names.
+        if git_store and "worktrees" in names:
+            worktree_registries.add(directory / "worktrees")
+        if not names:
+            worktree_registries.discard(directory)
+    return _Scan(
+        newest=newest,
+        special=special,
+        locked=locked,
+        kept_path=kept_path,
+        repositories=repositories,
+        worktree_registry=min(worktree_registries, default=None),
+    )
 
 
 def _is_special(mode: int) -> bool:
@@ -478,7 +523,113 @@ def _holds_foreign(path: Path, uid: int) -> bool:
     )
 
 
+# ------------------------------------------------------------------------------------------- git
+
+
+def _git(repository: Path, timeout: float, *args: str) -> str:
+    """Ask git about one repository without writing to it.
+
+    No inherited git location variable points git elsewhere, no index refresh changes a time the age rule
+    reads, no repository hook or file-system monitor runs, and discovery never climbs above the folder.
+    """
+    env = scrub_git_location_env()
+    env.update(
+        GIT_OPTIONAL_LOCKS="0",
+        GIT_TERMINAL_PROMPT="0",
+        GIT_NO_LAZY_FETCH="1",
+        GIT_CEILING_DIRECTORIES=str(repository.parent),
+    )
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.excludesFile=/dev/null",
+            *args,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=True,
+        timeout=timeout,
+    ).stdout.strip()
+
+
+def read_git_work(
+    repository: Path, entry: Path, timeout: float
+) -> tuple[bool, int, int, int]:
+    """``(readable, changed, untracked, unpushed)`` of one repository found under ``entry``.
+
+    Every ref counts when the git directory goes away with the entry; otherwise (a linked work tree of a
+    clone that stays) only the commits of its own ``HEAD`` do.
+    """
+    try:
+        common = Path(
+            _git(
+                repository,
+                timeout,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            )
+        ).resolve()
+        changed = untracked = 0
+        if _git(repository, timeout, "rev-parse", "--is-bare-repository") != "true":
+            lines = _git(
+                repository,
+                timeout,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ).splitlines()
+            untracked = sum(1 for line in lines if line.startswith("??"))
+            changed = len(lines) - untracked
+        revisions: list[str] = []
+        if common.is_relative_to(entry.resolve()):
+            revisions.append("--all")
+        with contextlib.suppress(subprocess.CalledProcessError):
+            _git(repository, timeout, "rev-parse", "--verify", "--quiet", "HEAD")
+            revisions.append("HEAD")
+        unpushed = (
+            int(
+                _git(
+                    repository,
+                    timeout,
+                    "rev-list",
+                    "--count",
+                    *revisions,
+                    "--not",
+                    "--remotes",
+                )
+            )
+            if revisions
+            else 0
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False, 0, 0, 0
+    return True, changed, untracked, unpushed
+
+
 # ------------------------------------------------------------------------------------------ passes
+
+
+def _name_kept(
+    out: dict[str, Any], category: str, path: Path | None = None, reason: str = ""
+) -> None:
+    """Count one kept entry under its category; an entry the keep list or git holds is also named."""
+    out["kept"] += 1
+    out["reasons"][category] = out["reasons"].get(category, 0) + 1
+    if path is not None:
+        out["named"].append(
+            ModelKeptEntry(path=str(path), reason=reason, mib=tree_bytes(path) // MIB)
+        )
 
 
 def _pass_root(
@@ -497,6 +648,7 @@ def _pass_root(
     clock: Callable[[], float],
     out: dict[str, Any],
     refresh: Callable[[], ProcessReferences | None],
+    keep: ModelKeepList,
 ) -> None:
     root = _check_declared_path(
         declared.path,
@@ -524,15 +676,37 @@ def _pass_root(
             info = entry.lstat()
         except OSError:
             continue
-        if info.st_uid != uid or any(p.fullmatch(entry.name) for p in protected):
-            out["kept"] += 1
+        if info.st_uid != uid:
+            _name_kept(out, "owned by another user")
+            continue
+        if any(p.fullmatch(entry.name) for p in protected):
+            _name_kept(out, "protected name")
             continue
         if entry.name in held:
             out["busy"].append(str(entry))
             continue
-        scan = _scan(entry, device, cutoff, locks, lock_patterns)
-        if scan.special or scan.newest >= cutoff or scan.locked:
-            out["kept"] += 1
+        word = keep_word_reason(entry.name, keep.name_words)
+        if word:
+            _name_kept(out, "keep list", entry, word)
+            continue
+        scan = _scan(entry, device, cutoff, locks, lock_patterns, keep_paths=keep.paths)
+        if scan.special:
+            _name_kept(out, "socket, pipe or other filesystem inside")
+            continue
+        if scan.locked:
+            _name_kept(out, "locked")
+            continue
+        if scan.newest >= cutoff:
+            _name_kept(out, "inside the age window")
+            continue
+        if scan.kept_path:
+            _name_kept(out, "keep list", entry, scan.kept_path)
+            continue
+        work = HandlerTempRetention.git_keep_reason(
+            entry, scan, bounds.git_timeout_seconds
+        )
+        if work:
+            _name_kept(out, "git work", entry, work)
             continue
         size = tree_bytes(entry)
         if not dry_run:
@@ -549,22 +723,33 @@ def _pass_root(
             if entry.name in held:
                 out["busy"].append(str(entry))
                 continue
-            rescan = _scan(entry, device, cutoff, locks, lock_patterns)
-            if rescan.special or rescan.newest >= cutoff or rescan.locked:
-                out["kept"] += 1
+            rescan = _scan(
+                entry, device, cutoff, locks, lock_patterns, keep_paths=keep.paths
+            )
+            if (
+                rescan.special
+                or rescan.newest >= cutoff
+                or rescan.locked
+                or rescan.kept_path
+                or rescan.worktree_registry is not None
+            ):
+                _name_kept(out, "changed before removal")
                 continue
             try:
                 _remove(entry, uid)
             except OSError as exc:
                 if isinstance(exc, PermissionError) and _holds_foreign(entry, uid):
                     # A test ran a tool as root and left its files here. They are not this user's to remove (OMN-28189).
-                    out["kept"] += 1
+                    _name_kept(out, "holds files of another user")
                     continue
                 out["errors"].append(f"{entry}: {type(exc).__name__}"[:300])
                 if os.path.lexists(entry):
                     continue
         out["removed"].append(str(entry))
         out["freed"] += size
+        group = out["classes"].setdefault(name_class(entry.name), [0, 0])
+        group[0] += 1
+        group[1] += size
 
 
 def _pass_store(
@@ -637,6 +822,7 @@ def run_pass(
     list_cap: int = LIST_CAP,
     budget_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    keep: ModelKeepList | None = None,
 ) -> ModelRetentionPass:
     """One pass over one host's declared temp directories and stores."""
     deadline = clock() + budget_seconds if budget_seconds is not None else None
@@ -652,7 +838,11 @@ def run_pass(
         "budget_exhausted": False,
         "freed": 0,
         "unreadable": 0,
+        "reasons": {},
+        "named": [],
+        "classes": {},
     }
+    keep = keep or ModelKeepList()
     # Every declaration is checked before the first removal, so a refusal never follows a removal.
     protected = validate_declarations(row, bounds)
     # The references are read again before each directory and store: a process that starts during a
@@ -696,6 +886,7 @@ def run_pass(
                 clock=clock,
                 out=out,
                 refresh=references,
+                keep=keep,
             )
         else:
             _pass_store(
@@ -724,7 +915,106 @@ def run_pass(
         windows=out["windows"],
         stores=tuple(out["stores"]),
         errors=tuple(out["errors"]),
+        kept_reasons=out["reasons"],
+        kept_named=tuple(out["named"][:list_cap]),
+        kept_named_count=len(out["named"]),
+        largest_classes=tuple(
+            ModelEntryClass(name=name, count=count, mib=total // MIB)
+            for name, (count, total) in sorted(
+                out["classes"].items(), key=lambda item: (-item[1][1], item[0])
+            )[: bounds.report_class_count]
+        ),
     )
+
+
+def keep_word_reason(name: str, words: tuple[str, ...]) -> str:
+    """Why the keep list holds a temp entry by its name, or "".
+
+    ``words`` are the keep-list words. When ``name`` contains one of them as a substring, return
+    "keep list word: <word>" for the first word of ``words``, in their order, that ``name`` contains.
+    Otherwise return "". A blank word never matches.
+    """
+    for word in words:
+        if not word.strip():
+            continue
+        if word in name:
+            return f"keep list word: {word}"
+    return ""
+
+
+def keep_path_reason(parts: tuple[str, ...], patterns: tuple[str, ...]) -> str:
+    """Why the keep list holds a temp entry by a path found in it, or "".
+
+    ``parts`` are the components of one path, from the temp entry itself downwards. Each pattern of
+    ``patterns`` is one or more components joined by "/", and each component is a case-sensitive
+    fnmatch pattern. A pattern of N components matches when the last N components of ``parts`` match
+    it component by component. A path with fewer components than the pattern does not match it.
+    Return "keep list path: <pattern>" for the first matching pattern in the order of ``patterns``,
+    else "". The module ``fnmatch`` is already imported.
+    """
+    for pattern in patterns:
+        components = pattern.split("/")
+        if len(components) > len(parts):
+            continue
+        if all(
+            fnmatch.fnmatchcase(part, component)
+            for part, component in zip(
+                parts[-len(components) :], components, strict=True
+            )
+        ):
+            return f"keep list path: {pattern}"
+    return ""
+
+
+def git_work_reason(readable: bool, changed: int, untracked: int, unpushed: int) -> str:
+    """Why a temp entry holding a git repository is never removed, or "" when it holds no own work.
+
+    ``readable`` is False when git could not be asked: return "git work unreadable". Otherwise
+    ``changed`` counts tracked files with uncommitted changes, ``untracked`` counts untracked files
+    and ``unpushed`` counts commits that are on no remote ref. Return "" when all three are 0.
+    Otherwise return "git work: " followed by the non-zero parts, in this order, joined by ", ":
+    "<n> uncommitted", "<n> untracked", "<n> unpushed".
+    """
+    if not readable:
+        return "git work unreadable"
+    parts = []
+    if changed:
+        parts.append(f"{changed} uncommitted")
+    if untracked:
+        parts.append(f"{untracked} untracked")
+    if unpushed:
+        parts.append(f"{unpushed} unpushed")
+    if not parts:
+        return ""
+    return "git work: " + ", ".join(parts)
+
+
+def name_class(name: str) -> str:
+    """The class of a temp entry's name, used to group a dry list.
+
+    Split ``name`` into pieces at each "-", "_" and ".", ignoring empty pieces. When the first piece
+    is made only of lowercase ASCII letters, take the leading run of such pieces, at most three, and
+    join them with "-"; append "*" when any piece is left over. Otherwise take the first piece with
+    every run of digits replaced by "N", and append "*" when any piece is left over. A name with no
+    piece is returned unchanged. The module ``re`` is already imported.
+    """
+    pieces = [piece for piece in re.split(r"[-_.]", name) if piece]
+    if not pieces:
+        return name
+    if re.fullmatch(r"[a-z]+", pieces[0]):
+        taken: list[str] = []
+        for piece in pieces:
+            if len(taken) >= 3 or not re.fullmatch(r"[a-z]+", piece):
+                break
+            taken.append(piece)
+        result = "-".join(taken)
+        if len(taken) < len(pieces):
+            result += "*"
+        return result
+    result = re.sub(r"\d+", "N", pieces[0])
+    if len(pieces) > 1:
+        result += "*"
+    return result
 
 
 class HandlerTempRetention:
@@ -739,8 +1029,22 @@ class HandlerTempRetention:
         self.now = now or time.time
         self.references = references
 
+    @staticmethod
+    def git_keep_reason(entry: Path, scan: _Scan, timeout: float) -> str:
+        """Keep a shared Git store or the first repository with local work."""
+        if scan.worktree_registry is not None:
+            where = scan.worktree_registry.relative_to(entry.parent)
+            return f"git work: linked worktree metadata (in {where})"
+        for repository in sorted(scan.repositories):
+            reason = git_work_reason(*read_git_work(repository, entry, timeout))
+            if reason:
+                where = repository.relative_to(entry.parent)
+                return f"{reason} (in {where})"
+        return ""
+
     def handle(self, request: ModelTempRetentionRequest) -> ModelRetentionPass:
-        row = host_row(load_overlay(request.overlay_file), request.host_name)
+        overlay = load_overlay(request.overlay_file)
+        row = host_row(overlay, request.host_name)
         return run_pass(
             row,
             load_bounds(),
@@ -749,4 +1053,5 @@ class HandlerTempRetention:
             dry_run=request.dry_run,
             references=self.references,
             budget_seconds=request.budget_seconds,
+            keep=overlay.keep,
         )

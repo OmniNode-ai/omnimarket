@@ -56,6 +56,8 @@ FIRST_PLACEMENT = 22.0
 #: A run past this many seconds of the test's clock never ends.
 NEVER = 6000.0
 
+#: The bus lane of the caller, and the word a service of that lane puts in its notices.
+LANE = "bus-one"
 FULL: dict[str, Any] = {"running_units": 1}
 FREE: dict[str, Any] = {"running_units": 0}
 
@@ -136,6 +138,8 @@ class _RecordingBus(EventBusInmemory):
 
     def __init__(self) -> None:
         super().__init__(environment="local", group="lab-work-waiting-test")
+        #: The bus lane the opened bus names; a caller waits only on notices of this lane.
+        self.lane: str | None = LANE
         self.readers: dict[str, list[Callable[[Any], Awaitable[None]]]] = {}
         self.opened = 0
         self.closed = 0
@@ -212,6 +216,8 @@ class Pool:
         self.settings = _SettingsStore()
         self.sent: list[Sent] = []
         self.judged: list[dict[str, datetime]] = []
+        #: The lane whose word each scripted notice carries; None adds no word.
+        self.notice_lane: str | None = LANE
         self.down: tuple[str, ...] = ()
         #: What the serving host answers a command with: fields of the receipt, or
         #: "failure", "silent", "unreadable".
@@ -305,7 +311,7 @@ class Pool:
         self, at: float, host: str, fields: dict[str, Any], stamped: float | None
     ) -> dict[str, Any]:
         stamp = EPOCH + timedelta(seconds=at if stamped is None else stamped)
-        return {
+        body = {
             "host_name": host,
             "cores": 32,
             "load1": 0.0,
@@ -316,6 +322,9 @@ class Pool:
             "cadence_seconds": 10,
             **fields,
         }
+        if self.notice_lane is not None:
+            body["tools"] = [*body["tools"], f"bus-lane:{self.notice_lane}"]
+        return body
 
     # -- the run ------------------------------------------------------------
     def run(

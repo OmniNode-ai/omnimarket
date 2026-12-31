@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.models.work_ledger_query import MAX_POINT_PAGE_SIZE
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.overlay import (
     ModelBriefSettings,
     ModelDispatchSettings,
@@ -35,6 +36,8 @@ class ModelItemOwnerPolicy(_Frozen):
     owner_after_minutes: float = Field(gt=0)
     #: A ``state=owned`` row whose lane has written no CLAIM yet counts as running for this long (the lane starting).
     settle_minutes: float = Field(gt=0)
+    #: A CLAIM no TERMINAL closed counts as a running lane for this long after its stamp: the longest a lane lives.
+    claim_live_hours: float = Field(gt=0)
     #: At most this many owner lanes per pass.
     lane_cap: int = Field(ge=0)
     #: The node's own identity on the rows it appends (``lane=`` and ``actor=``).
@@ -63,11 +66,14 @@ class ModelItemOwnerPolicy(_Frozen):
 class ModelLedgerSettings(_Frozen):
     """How the rows are read from the rolling ledger over the bus, and how a row is appended."""
 
-    #: The ledger query command (argv); the node adds ``--query rows --kind <K> --since <S> --limit <N>``.
+    #: The ledger query command (argv); the node adds ``--stdin`` and writes one typed query to it.
     query_command: tuple[str, ...] = Field(min_length=1)
     kinds: tuple[str, ...] = Field(min_length=1)
     lookback_hours: float = Field(gt=0)
+    #: A window of one kind with more rows than this is not read, and the pass says so.
     row_limit: int = Field(ge=1)
+    #: Rows or claims asked for in one page; the read node refuses an answer over its byte bound.
+    page_size: int = Field(ge=1, le=MAX_POINT_PAGE_SIZE)
     timeout_seconds: float = Field(gt=0)
     #: The append command (argv); the node adds the row as the last argument.
     append_command: tuple[str, ...] = Field(min_length=1)

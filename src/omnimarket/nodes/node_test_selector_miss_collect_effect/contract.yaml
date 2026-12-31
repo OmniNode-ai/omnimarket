@@ -48,6 +48,25 @@ cli_handlers:
     input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record.ModelPublishRecordRequest
     output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record.ModelPublishRecordResult
 
+  - operation: serve_commands
+    handler:
+      name: HandlerServeCommands
+      module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_serve_commands
+    input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelServePassRequest
+    output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelCollectServeEvidence
+  - operation: keep_record
+    handler:
+      name: HandlerFileRecordStore
+      module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_store
+    input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_attribution_record.ModelPublishedAttributionRecord
+    output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelRecordKept
+  - operation: ensure_record_check_run
+    handler:
+      name: HandlerRecordCheckRun
+      module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_check_run
+    input_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelEnsureCheckRun
+    output_model: omnimarket.nodes.node_test_selector_miss_collect_effect.models.model_collect_serve.ModelCheckRunHeld
+
 handler:
   module: omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_collect_nightly
   class: HandlerCollectNightly
@@ -82,16 +101,26 @@ input_subscriptions:
 
 terminal_event: onex.evt.omnimarket.test-selector-collect-completed.v1
 
+# The operations the serve tick answers, in the order one pass reads them.
+serve_routes:
+  - operation: collect_nightly
+    command_topic: onex.cmd.omnimarket.test-selector-collect-nightly-requested.v1
+    terminal_topic: onex.evt.omnimarket.test-selector-collect-completed.v1
+  - operation: publish_attribution_record
+    command_topic: onex.cmd.omnimarket.test-selector-publish-record-requested.v1
+    terminal_topic: onex.evt.omnimarket.test-selector-record-published.v1
+
 # Both handlers take their ports (gateway, alarm store, receiver) and the overlay's settings as constructor parameters,
 # which the runtime's auto-wiring cannot supply, so the runtime subscribes to nothing for this node: its own serve
 # process (runtime_collect_serve, started by the registry unit test-selector-collect-serve-systemd on the host the overlay's
 # serve block names) reads the collect_nightly command topic, builds the handler with real ports and publishes the
-# terminal event. The slot check and the record publication are not served yet. Its command topics are declared under
-# externally_produced_topics below.
+# terminal event, and likewise serves publish_attribution_record. The slot check is not served yet. Its command topics
+# are declared under externally_produced_topics below.
 event_bus:
   subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.test-selector-collect-completed.v1
+    - onex.evt.omnimarket.test-selector-record-published.v1
 
 runtime_dispatch:
   external_trigger: true
@@ -139,6 +168,14 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.test-selector-collect-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.test-selector-record-published.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.test-selector-record-published.v1, operation: DESCRIBE}
+
+# No runtime consumes this node: its own serve process on a host unit does.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-test-selector-collect-serve timer of a lab host runs the serve tick; the runtime subscribes to nothing for this node."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
 
 metadata:
   description: "Nightly red results attributed to merged pull requests, with a completeness check, a keyed alarm and a declared owner role"

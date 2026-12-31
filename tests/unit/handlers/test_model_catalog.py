@@ -408,7 +408,7 @@ def test_stored_entries_keep_the_users_order_and_test_status() -> None:
 
 
 @pytest.mark.parametrize("fresh", [True, False])
-def test_saved_model_facts_follow_the_fresh_provider_listing(
+def test_saved_model_facts_follow_the_kept_provider_listing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh: bool
 ) -> None:
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import selected_models
@@ -452,17 +452,17 @@ def test_saved_model_facts_follow_the_fresh_provider_listing(
     assert [entry.model_id for entry in entries] == ["other", model.id]
     saved = entries[1]
     assert (saved.status, saved.status_reason) == ("failed", "timeout")
-    if fresh:
-        assert (saved.display_name, saved.context_tokens) == (
-            "Provider display",
-            16_000,
-        )
-        assert (saved.input_usd_per_million, saved.output_usd_per_million) == (0, 23)
-        assert saved.sources["input"] == saved.sources["output"] == "OpenRouter"
-    else:
-        assert (saved.display_name, saved.context_tokens) == ("Big", 1_000_000)
-        assert (saved.input_usd_per_million, saved.output_usd_per_million) == (5, 25)
-        assert saved.sources["input"] == saved.sources["output"] == "models.dev"
+    assert (saved.display_name, saved.context_tokens) == ("Provider display", 16_000)
+    assert (saved.input_usd_per_million, saved.output_usd_per_million) == (0, 23)
+    # OMN-26688 AC20: an old list still counts, and each of its facts has its date.
+    price, size = (
+        ("OpenRouter", "OpenRouter")
+        if fresh
+        else ("OpenRouter, price of 1970-01-01", "OpenRouter, list of 1970-01-01")
+    )
+    assert saved.sources["input"] == saved.sources["output"] == price
+    assert saved.sources["context"] == size
+    assert saved.provider_list_expired is not fresh
 
 
 def _string_literals(path: Path) -> set[str]:
@@ -573,20 +573,17 @@ def _listing(outcome: ListingOutcome = "listed") -> ModelByokModelListing:
 
 
 @pytest.mark.unit
-def test_a_read_provider_list_is_recalled_until_it_is_too_old(tmp_path: Path) -> None:
-    """AC34: the list the explorer read reaches a later call, within its age."""
+def test_a_read_provider_list_is_recalled_whatever_its_age(tmp_path: Path) -> None:
+    """AC34: the list the explorer read reaches a later call. OMN-26688 AC20: an old
+    one too, with the time it was kept, so that its date can be named."""
     assert model_catalog.recalled_provider_listing("openrouter", tmp_path) is None
     model_catalog.remember_provider_listing(_listing(), tmp_path)
     recalled = model_catalog.recalled_provider_listing("openrouter", tmp_path)
     assert recalled is not None
-    assert [m.id for m in recalled.models] == ["vendor/big"]
-    later = datetime.now(UTC) + timedelta(
-        hours=float(model_catalog.catalog_config()["provider_listing"]["max_age_hours"])
-    )
-    assert (
-        model_catalog.recalled_provider_listing("openrouter", tmp_path, now=later)
-        is None
-    )
+    assert [m.id for m in recalled[0].models] == ["vendor/big"]
+    os.utime(model_catalog._listing_path("openrouter", tmp_path), (0, 0))
+    old = model_catalog.recalled_provider_listing("openrouter", tmp_path)
+    assert old == (recalled[0], datetime.fromtimestamp(0, UTC))
 
 
 @pytest.mark.unit
@@ -598,7 +595,7 @@ def test_a_cache_path_that_is_not_a_regular_file_never_blocks(tmp_path: Path) ->
     path = model_catalog._listing_path("openrouter", tmp_path)
     path.parent.mkdir(parents=True)
     os.mkfifo(path)
-    result: list[ModelByokModelListing | None] = []
+    result: list[tuple[ModelByokModelListing, datetime] | None] = []
     reader = threading.Thread(
         target=lambda: result.append(
             model_catalog.recalled_provider_listing("openrouter", tmp_path)

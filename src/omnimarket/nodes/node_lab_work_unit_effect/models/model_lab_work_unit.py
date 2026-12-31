@@ -174,6 +174,16 @@ class ModelLabWorkTimeLimitStop(BaseModel):
     poll_seconds: float = Field(..., gt=0)
 
 
+class ModelLabWorkRecordedTime(BaseModel):
+    """The contract's ``recorded_time``: where a repository records seconds per
+    test file, and which ``-m`` expressions that record was measured under."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    record_path: str = Field(..., min_length=1)
+    recorded_marker_expressions: tuple[str, ...]
+
+
 class ModelLabWorkUnitRequest(BaseModel):
     """One heavy command at one pushed commit, addressed to one pool host."""
 
@@ -373,6 +383,7 @@ __all__ = [
     "ModelHostCapacityProbeRequest",
     "ModelLabCodeDraft",
     "ModelLabWorkOutputFacts",
+    "ModelLabWorkRecordedTime",
     "ModelLabWorkTimeLimitStop",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
