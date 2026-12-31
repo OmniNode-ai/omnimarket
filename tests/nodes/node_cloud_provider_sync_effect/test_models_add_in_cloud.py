@@ -184,7 +184,10 @@ def test_the_flag_says_that_a_key_with_a_put_off_test_was_not_sent(
         in result.output
     )
     assert set(computer.sent().values()) == {0}
-    assert "was not sent to" not in _add(computer).output  # nobody asked for the cloud
+
+    without = _add(computer)  # nobody asked for the cloud
+
+    assert "was not sent to" not in without.output
 
 
 def test_an_address_is_not_asked_about(computer: Computer) -> None:

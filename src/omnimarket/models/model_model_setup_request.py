@@ -22,6 +22,8 @@ class ModelModelSetupRequest(BaseModel):
     ``models`` required): ``add_models`` appends ``models`` after the stored
     ones; ``reorder`` replaces the list with ``models``, which must name exactly
     the stored set; ``remove_model`` drops the one model in ``models``.
+    ``replace_models`` stores ``models`` in place of the whole list, in one write;
+    the caller checks first that the provider lists them for the key.
 
     OMN-20844 (``provider`` required): ``default_model`` reads the model onboarding
     registers for ``provider`` from the deployment overlay; nothing is stored.
@@ -51,6 +53,7 @@ class ModelModelSetupRequest(BaseModel):
         "add_models",
         "reorder",
         "remove_model",
+        "replace_models",
         "default_model",
         "add_local",
         "remove_local",

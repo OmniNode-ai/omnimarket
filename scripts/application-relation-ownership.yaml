@@ -1589,6 +1589,12 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql
       access: write
       role: skill_executions_aggregate
+    - name: tenant_computer_providers
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_tenant_credentials/migrations/0012_create_tenant_computer_providers.sql
+      access: read_write
+      role: computer_providers
     - name: tenant_inference_credentials
       database_ref: application
       schema: public

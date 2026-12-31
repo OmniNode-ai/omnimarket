@@ -29,6 +29,12 @@ R16 onex names a command that stops for the same reason: the cloud does not say 
     cannot change models yet, or does not have the key; or the key was just removed here
 R17 a command that onex names goes to another environment than the one in use, or it runs into
     the sentence before it
+R18 a cloud key that may not read the list, 403, is told as a problem that passes: trying again
+    never helps
+R19 taking over the cloud's list stops half way: a list stays that nobody chose, or onex says that
+    nothing was changed when something was
+R20 someone else sent the same list a moment earlier, and onex sends the person to a command for
+    nothing
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ import sqlite3
 import httpx
 import pytest
 
+from omnimarket.handlers import handler_model_keys
 from omnimarket.handlers.model_scope_record import write_model_scope
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.local_byok_credential_adapter import (
@@ -48,6 +55,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
+)
+from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+    ModelSetupRefusedError,
 )
 from tests.nodes.node_cloud_provider_sync_effect.computer import (
     Computer,
@@ -493,3 +503,76 @@ def test_without_the_providers_list_nothing_is_taken_over(
     assert "Nothing was changed." in result.output
     assert _here() == ["a", "b"]
     assert computer.sent() == NOTHING
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("list",),
+        ("cloud",),
+        ("cloud", "order", "openai"),
+        ("cloud", "add", "openai"),
+        ("reorder", "openai", "b", "a"),
+    ],
+    ids=" ".join,
+)
+def test_a_cloud_key_that_may_not_read_the_list_is_no_passing_problem(
+    computer: Computer, command: tuple[str, ...]
+) -> None:
+    """R18."""
+    computer.dev.list_answer = (403, '{"detail": "Forbidden"}')
+
+    result = computer.models(*command)
+
+    assert "did not accept your cloud key" in result.output, result.output
+    assert "paste a new one" in result.output
+    assert "Try again" not in result.output
+    assert "had a problem" not in result.output
+    assert computer.sent() == NOTHING
+
+
+@pytest.mark.parametrize("stop", [ModelSetupRefusedError("no"), KeyboardInterrupt()])
+@pytest.mark.parametrize("write", [1, 2, 3])
+def test_taking_over_the_clouds_list_is_done_whole_or_not_at_all(
+    computer: Computer,
+    monkeypatch: pytest.MonkeyPatch,
+    write: int,
+    stop: BaseException,
+) -> None:
+    """R19: one model is new, one is gone and the order is another."""
+    _changed_there(computer, "c", "b")
+    store, writes = handler_model_keys._write_model_list, []
+
+    def stopped(provider: str, models: tuple[str, ...]) -> tuple[str, ...]:
+        writes.append(models)
+        if len(writes) == write:
+            raise stop
+        return store(provider, models)
+
+    monkeypatch.setattr(handler_model_keys, "_write_model_list", stopped)
+
+    result = computer.models("cloud", "order", "openai", typed="cloud\n")
+
+    whole = result.exit_code == 0
+    assert _here() == (["c", "b"] if whole else ["a", "b"]), result.output
+    assert result.output.count("first tried first: c, b") == int(whole)
+    assert ("This computer now uses the models of cloud dev." in result.output) is whole
+    assert computer.sent() == NOTHING
+
+
+def test_the_same_list_from_someone_else_is_no_conflict(computer: Computer) -> None:
+    """R20."""
+
+    def meanwhile() -> None:
+        computer.dev.meanwhile = None
+        _changed_there(computer, "b", "a")
+
+    computer.dev.meanwhile = meanwhile
+
+    result = computer.models("reorder", "openai", "b", "a")
+
+    assert result.exit_code == 0, result.output
+    assert "Cloud dev now uses the same models and order." in result.output
+    assert "changed somewhere else" not in result.output
+    assert (_here(), _cloud(computer)) == (["b", "a"], ["b", "a"])
+    assert computer.sent() == {**NOTHING, "dev": 1}

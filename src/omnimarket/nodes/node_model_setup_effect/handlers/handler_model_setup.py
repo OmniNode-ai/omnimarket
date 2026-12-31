@@ -884,7 +884,12 @@ class HandlerModelSetup:
             request.provider == LOCAL_URL_PROVIDER
         ):
             return self._edit_local(request)
-        if request.operation in ("add_models", "reorder", "remove_model"):
+        if request.operation in (
+            "add_models",
+            "reorder",
+            "remove_model",
+            "replace_models",
+        ):
             return self._edit_models(request)
         if request.operation == "default_model":
             return self._default_model(request)
@@ -1076,6 +1081,8 @@ class HandlerModelSetup:
                     f"{', '.join(stored)}"
                 )
             wanted = (*stored, *asked)
+        elif request.operation == "replace_models":
+            wanted = asked
         elif request.operation == "reorder":
             if set(asked) != set(stored):
                 raise ModelSetupRefusedError(

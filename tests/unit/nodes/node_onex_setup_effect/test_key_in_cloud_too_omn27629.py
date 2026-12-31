@@ -128,6 +128,11 @@ MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
 HANGS_UP = -1
 #: The start of the question; the environment follows.
 ASK = "Use this key in cloud "
+#: OMN-28737: onex sends the key without a person's name, so no computer can fetch it.
+NOT_FETCHED = (
+    "Your other computers cannot fetch this key from the cloud. To use it there too, save it "
+    "on the Provider API Keys page of the web app."
+)
 LOGIN = "Sign in with /login to use this key in the cloud too."
 #: Signed in already, so /login would change nothing: the cloud key is what is missing.
 SET_UP = "needs a cloud key: choose Set up cloud in /settings"  # the rest is on the next line
@@ -669,8 +674,9 @@ async def test_k16_k29_a_broken_cloud_step_leaves_the_saved_key_as_it_is(
         (0, "it did not answer"),
         (500, "it had a problem"),
         (401, "DEV refused your cloud key"),
+        (403, "DEV refused your cloud key"),
     ],
-    ids=["no_answer", "broken", "cloud_key_rejected"],
+    ids=["no_answer", "broken", "cloud_key_rejected", "not_allowed"],
 )
 async def test_k8_k12_k27_without_the_list_nothing_is_asked_or_sent(
     status: int, reason: str, gateway: _Gateway, tmp_path: Path
@@ -830,7 +836,7 @@ async def test_k18_k24_the_box_says_that_a_yes_is_for_the_whole_team(
         assert (
             f"{ASK}dev too? Account: team. Everyone in this account will use it. "
             f"{now} Cloud tasks use the provider that was saved last, so they will use "
-            "this one. "
+            f"this one. {NOT_FETCHED} "
         ) in box, box
         choices = app.screen.query_one(OptionList)
         rows = [str(option.prompt) for option in choices.options]
@@ -869,6 +875,45 @@ async def test_k19_a_refusal_is_not_pushed_off_a_small_page_by_many_models(
         await _until(pilot, lambda: not sup.toasts(app))
         page = _seen(app)
         assert "The cloud did not take your OpenRouter key: wrong key." in page, page
+
+
+async def test_the_longest_question_is_whole_on_a_small_screen(
+    gateway: _Gateway, tmp_path: Path
+) -> None:
+    """OMN-28737: also after an earlier save without a clear answer, with a key to replace,
+    every sentence and both answers can be read at 80x24."""
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    gateway.status, gateway.answer = 503, {}
+    app = sup.app(_backend())
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        await _add(app, pilot, _choice())
+        await _yes(app, pilot)
+        gateway.rows = [
+            {
+                "api_key_ref": "ref-0",
+                "provider": "openrouter",
+                "created_at": "2026-12-01T00:00:00Z",
+                "models": [],
+                "version": 1,
+            }
+        ]
+        page = app.screen
+        assert isinstance(page, ProvidersScreen)
+        page._run(lambda a: a.apply_setup((_choice(),)))
+        await _until(pilot, lambda: _asked(app))
+        box = " ".join(sup.screen_text(app).replace("│", " ").split())
+        for sentence in (
+            "An earlier try to save this key there ended without a clear answer.",
+            "Account: team. Everyone in this account will use it.",
+            "It replaces the OpenRouter key that is in cloud dev now.",
+            NOT_FETCHED,
+            "Not now",
+            "Yes, use it in the cloud too",
+        ):
+            assert sentence in box, box
+        await pilot.press("escape")
+        await _done(app, pilot)
 
 
 @pytest.fixture

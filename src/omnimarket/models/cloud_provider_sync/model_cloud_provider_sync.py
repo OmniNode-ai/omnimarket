@@ -53,6 +53,8 @@ class ModelCloudProviderSyncSettings(_Frozen):
     show_timeout_seconds: float = Field(gt=0)
     read_back_tries: int = Field(ge=1)
     read_back_wait_seconds: float = Field(ge=0)
+    #: How long one onex waits for another that writes to the same small file.
+    keep_wait_seconds: float = Field(gt=0)
     #: Providers that are an address the person gives, not a hosted service.
     address_providers: frozenset[str]
     routes: dict[str, ModelCloudRoute]

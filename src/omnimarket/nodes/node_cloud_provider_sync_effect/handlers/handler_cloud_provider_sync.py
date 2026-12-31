@@ -57,6 +57,7 @@ from pydantic import (
 
 from omnimarket.handlers import cli_failure
 from omnimarket.handlers import openai_compatible_endpoint as model_endpoints
+from omnimarket.handlers.flock_wait import wait_for_flock
 from omnimarket.handlers.model_provider_labels import (
     LABEL_WIDTH,
     MODEL_LABELS,
@@ -69,6 +70,7 @@ from omnimarket.handlers.models_add_flow import KeyKeptExit, say_last_test
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import listed as listed_here
 from omnimarket.handlers.models_only_command import models_text
+from omnimarket.handlers.private_files import private_append
 from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.secret_group_options import model_verbose
 from omnimarket.inference import local_byok_credential_adapter as credential_store
@@ -285,7 +287,7 @@ class CloudProviderSession:
             response = self.request("list_keys")
         except httpx.HTTPError:
             raise CloudNotUsableError(EnumCloudSyncWhy.NO_ANSWER) from None
-        if response.status_code == httpx.codes.UNAUTHORIZED:
+        if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
             raise CloudNotUsableError(EnumCloudSyncWhy.CLOUD_KEY_REFUSED)
         if response.status_code != httpx.codes.OK:  # whatever its body looks like
             raise CloudNotUsableError(EnumCloudSyncWhy.CLOUD_PROBLEM)
@@ -589,11 +591,21 @@ class HandlerCloudProviderModelsChange:
     def handle(
         self, request: ModelCloudProviderModelsChangeRequest
     ) -> ModelCloudSyncResult:
-        """A stale version changes nothing; without an answer the list is read back."""
+        """A stale version changes nothing; without an answer the list is read back. Someone
+        else may have sent the same list first: then both sides are the same all the same."""
         done, not_done = EnumCloudSyncStatus.DONE, EnumCloudSyncStatus.NOT_DONE
         models = list(request.models)
         sessions = self._container.get_service(CloudProviderSessions)
         body = {"models": models, "expected_version": request.expected_version}
+
+        def arrived(row: ModelStoredKey) -> bool:
+            return (
+                row.in_use
+                and row.api_key_ref == request.api_key_ref
+                and row.models == models
+                and row.version != request.expected_version
+            )
+
         try:
             session = sessions.open(request.environment)
             status, answer = session.write(
@@ -605,6 +617,13 @@ class HandlerCloudProviderModelsChange:
             return ended(request, done, version=answer["version"])
         said = reason(answer)
         if status == httpx.codes.CONFLICT:
+            try:
+                rows = session.stored_keys()
+            except CloudNotUsableError as error:  # nobody knows what is there now
+                return ended(request, EnumCloudSyncStatus.NOT_KNOWN, error.why)
+            for row in rows:
+                if arrived(row):
+                    return ended(request, done, version=row.version)
             return ended(request, not_done, EnumCloudSyncWhy.CHANGED_ELSEWHERE)
         if status == httpx.codes.UNAUTHORIZED:
             return ended(request, not_done, EnumCloudSyncWhy.CLOUD_KEY_REFUSED)
@@ -614,13 +633,7 @@ class HandlerCloudProviderModelsChange:
             return ended(request, not_done, EnumCloudSyncWhy.NOT_THERE_YET)
         if surely_refused(status):
             return ended(request, not_done, EnumCloudSyncWhy.REFUSED, detail=said)
-        stored = session.look_for(
-            lambda row: (
-                row.api_key_ref == request.api_key_ref
-                and row.models == models
-                and row.version != request.expected_version
-            )
-        )
+        stored = session.look_for(arrived)
         if stored is None:
             return ended(request, EnumCloudSyncStatus.NOT_KNOWN, unclear(status))
         return ended(request, done, version=stored.version)
@@ -754,6 +767,14 @@ def question(environment: str) -> str:
     return f"Use this key in {cloud_name(environment)} too?"
 
 
+#: onex saves with a cloud key, which names no person, and the cloud gives a key back only to
+#: the person who saved it.
+_NOT_FETCHED: Final = (
+    "Your other computers cannot fetch this key from the cloud. To use it there too, save it "
+    "on the Provider API Keys page of the web app."
+)
+
+
 def question_facts(
     provider: str,
     environment: str,
@@ -776,6 +797,7 @@ def question_facts(
         if replaces
         else f"There is no {label} key in {cloud} yet.",
         "Cloud tasks use the provider that was saved last, so they will use this one.",
+        _NOT_FETCHED,
     )
 
 
@@ -866,10 +888,13 @@ def _read(file: str) -> dict[str, object]:
 
 def _keep(file: str, name: str, value: object) -> None:
     """Write one entry, or remove it with None: the file is replaced whole, for its owner
-    only. When that fails, onex asks again; what was sent stays sent, so it is no error of
-    the command."""
-    kept = {**_read(file), name: value}
-    with contextlib.suppress(OSError):
+    only, and by one onex at a time, so that no entry of another window is lost. When that
+    fails, onex asks again; what was sent stays sent, so it is no error of the command."""
+    turn = user_config_path().parent / f"{file}.lock"
+    wait = ModelCloudProviderSyncSettings.model_validate({}).keep_wait_seconds
+    with contextlib.suppress(OSError), private_append(turn) as handle:
+        wait_for_flock(handle, turn, wait)
+        kept = {**_read(file), name: value}
         _write(file, {name: value for name, value in kept.items() if value is not None})
 
 
@@ -1465,8 +1490,8 @@ def _use_here(
     cloud: tuple[str, ...],
     edit: Callable[[ModelModelSetupRequest], None],
 ) -> tuple[str, ...]:
-    """The cloud's models, in its order, become the ones here; the key stays. Gives back
-    those that are used: one that the key here cannot use is named and left out."""
+    """The cloud's models, in its order, become the ones here in one write; the key stays.
+    Gives back those that are used: one that the key here cannot use is named and left out."""
     here = _models_here(provider)
     missing = _not_listed_here(provider, tuple(m for m in cloud if m not in here))
     if missing:
@@ -1479,16 +1504,11 @@ def _use_here(
     models = tuple(m for m in cloud if m not in missing)
     if not models:
         _stop("Nothing was changed.")
-    new = tuple(m for m in models if m not in here)
-    gone = tuple(m for m in here if m not in models)
-    steps = (("add_models", new), ("remove_model", gone), ("reorder", models))
-    for operation, named in steps:
-        if named:
-            edit(
-                ModelModelSetupRequest(
-                    operation=operation, provider=provider, models=named
-                )
-            )
+    edit(
+        ModelModelSetupRequest(
+            operation="replace_models", provider=provider, models=models
+        )
+    )
     return models
 
 

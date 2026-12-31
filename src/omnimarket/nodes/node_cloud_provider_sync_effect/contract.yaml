@@ -142,6 +142,9 @@ config:
   # A write without an answer is looked up this many times; the cloud's list lags a few seconds behind a write.
   read_back_tries: 5
   read_back_wait_seconds: 2
+  # Two onex windows write the small files of answers and model orders one after the other. One that waits longer
+  # keeps nothing, and onex asks the person again.
+  keep_wait_seconds: 2
   # An address the person gives. The cloud takes no address yet, so such a key is not sent.
   address_providers: [local, openai_compatible]
 

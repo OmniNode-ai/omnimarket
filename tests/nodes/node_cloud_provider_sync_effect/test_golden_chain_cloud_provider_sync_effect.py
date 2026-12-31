@@ -258,6 +258,7 @@ def test_each_provider_shows_where_it_is_with_its_cloud_models_in_order(
         ((200, "<html>sign in</html>"), Why.CLOUD_PROBLEM),
         ((200, '{"detail": "not a list"}'), Why.CLOUD_PROBLEM),
         ((401, '{"detail": "Unauthorized"}'), Why.CLOUD_KEY_REFUSED),
+        ((403, '{"detail": "Forbidden"}'), Why.CLOUD_KEY_REFUSED),
     ],
 )
 def test_a_list_that_was_not_read_never_says_not_in_the_cloud(
@@ -915,6 +916,36 @@ def test_a_stale_version_is_refused_and_changes_nothing(onex: Onex) -> None:
 
     assert (result.status, result.why) == (Status.NOT_DONE, Why.CHANGED_ELSEWHERE)
     assert (row["models"], row["version"]) == (["web", "choice"], 5)
+    assert len(dev.heard_of("PATCH")) == 1
+
+
+@pytest.mark.parametrize(
+    ("there", "read", "ended"),
+    [
+        (["onex", "choice"], None, (Status.DONE, None, 5)),
+        (["choice", "onex"], None, (Status.NOT_DONE, Why.CHANGED_ELSEWHERE, None)),
+        (["onex", "choice"], 500, (Status.NOT_KNOWN, Why.CLOUD_PROBLEM, None)),
+    ],
+    ids=["the_same_list", "another_order", "the_list_cannot_be_read"],
+)
+def test_after_a_stale_version_the_list_says_what_the_cloud_has(
+    onex: Onex,
+    there: list[str],
+    read: int | None,
+    ended: tuple[EnumCloudSyncStatus, EnumCloudSyncWhy | None, int | None],
+) -> None:
+    """M1: someone else was first, perhaps with the very same list. An undo has to know
+    when nobody can say it."""
+    dev = onex.clouds["dev"]
+    row = dev.add("openai", there)
+    row["version"] = 5
+    if read is not None:
+        dev.list_answer = (read, "{}")
+
+    result = onex.change(row, "onex", "choice", version=4)
+
+    assert (result.status, result.why, result.version) == ended
+    assert (row["models"], row["version"]) == (there, 5)
     assert len(dev.heard_of("PATCH")) == 1
 
 
