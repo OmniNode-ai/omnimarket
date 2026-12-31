@@ -18,6 +18,8 @@ description: >
   local paths in remote mode), the attention-only push gate, and the remote setup check at
   session start. Silent turns allow only single-line attention items across all assistant text blocks.
   Agent and Workflow Mac routes are refused while the lab has free slots.
+  gh pr merge, gh run rerun and gh pr checks --watch are refused from every lane but the landing
+  lane the standing landing RULING 2026-09-29T06:34:17Z names (OMN-19856).
   Installed as user-level Claude Code hooks by onex-user-hooks-install.
 
 handler:

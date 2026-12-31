@@ -13,7 +13,7 @@ Registered by ``onex-user-hooks-install`` in the user settings file, run as
   Record ``Silence tick`` turns and take ``silent on|off|show``. Never blocks.
 * ``pre-tool`` (PreToolUse on Bash, WebFetch, WebSearch, PushNotification, SendUserMessage,
   Workflow and Agent):
-  the foreground Bash and fetch guard, the attention-only push gate (OMN-20896) and the reply
+  the landing verb guard (OMN-19856), the foreground Bash and fetch guard, the attention-only push gate (OMN-20896) and the reply
   check on a sent message (OMN-20894), plus the lab dispatch gate in every session and lane.
   A refusal is exit 2 with the reason on stderr.
 * ``stop`` (Stop): the silence check on all text blocks in the turn, then the reply check on
@@ -424,14 +424,16 @@ def on_pre_tool(payload: Mapping[str, Any], environ: Mapping[str, str]) -> int:
         main_session = False
     if tool == "Bash" or tool in FETCH_TOOLS:
         command = tool_input.get("command") if tool == "Bash" else ""
-        if not isinstance(command, str) or not main_session:
+        if not isinstance(command, str):
             return 0
         timeout = tool_input.get("timeout")
         result = resolve(payload, environ)
         verdict = HandlerForegroundBashGuard().handle(
             ModelForegroundBashRequest(
                 command=command,
-                main_session=True,
+                main_session=main_session,
+                payload=payload,
+                environ=environ,
                 operator_facing=result.operator_facing,
                 timeout_ms=int(timeout) if isinstance(timeout, (int, float)) else None,
                 permission_mode=str(payload.get("permission_mode") or ""),

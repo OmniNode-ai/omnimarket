@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-19856: only the landing lane may merge, arm, rerun or watch CI.
+
+The hook is a copied stdlib script, so it is exercised the way Claude Code runs it: a
+subprocess fed a PreToolUse payload, exit 2 and one stderr line on refusal.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from omnimarket.nodes.node_operator_access_mode_effect.handlers.handler_operator_hooks_installer import (
+    install_operator_hooks,
+)
+
+ENTRY = "omnimarket.nodes.node_operator_access_mode_effect.runtime_operator_hook_cli"
+
+GUARDED = [
+    "gh pr merge 12 --repo o/r --squash",
+    "gh pr merge --auto 12",
+    "gh run rerun 999 --failed",
+    "gh pr checks 12 --watch",
+    "gh pr checks --watch=true 12",
+    "cd /tmp && gh pr merge 12",
+    "git status; gh run rerun 1",
+    "true\ngh pr merge 12",
+    "gh -R o/r pr merge 12",
+    "gh pr --repo o/r merge 12",
+    "GH_TOKEN=x gh pr merge 12",
+    "env GH_TOKEN=x /usr/bin/gh pr merge 12",
+    "timeout 60 gh pr checks 1 --watch",
+    "bash -c 'gh pr merge 12'",
+    'echo "$(gh run rerun 5)"',
+    "if true; then gh pr merge 12; fi",
+    "gh pr merge 12 \\\n  --auto",
+    "cat <<<word\ngh pr merge 12",
+    "echo 1 | xargs -n 1 gh pr merge",
+    "sudo -u bot gh run rerun 1",
+    "timeout -k 5 60 gh pr checks 1 --watch",
+]
+
+UNGUARDED = [
+    "gh pr checks 12",
+    "gh pr view 12",
+    "gh run view 1 --log",
+    "gh workflow run x.yml",
+    "git merge origin/dev",
+    'echo "gh pr merge 12"',
+    "grep -n 'gh run rerun' file",
+    "# gh pr merge 12\nls",
+    "cat > body.md <<'EOF'\ngh pr merge 12\nEOF\nls",
+    "git commit -m 'refuse gh pr merge'",
+    "ls",
+]
+
+
+def _run(
+    command: str, lane: str | None, state: Path | None = None, **extra: object
+) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k != "ONEX_LANE"}
+    env["HOME"] = str(state or tempfile.mkdtemp())
+    env["PYTHONPATH"] = os.pathsep.join(sys.path)
+    if lane is not None:
+        env["ONEX_LANE"] = lane
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "agent_id": "a0",
+        **extra,
+    }
+    return subprocess.run(
+        [sys.executable, "-m", ENTRY, "pre-tool"],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("command", GUARDED)
+def test_landing_verb_guard_refuses_a_non_landing_lane(command: str) -> None:
+    result = _run(command, "q-build-lane")
+    assert result.returncode == 2, result.stderr
+    assert "/omni:pr-handoff" in result.stderr
+    assert len(result.stderr.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("command", GUARDED)
+def test_landing_verb_guard_passes_the_ruled_landing_lane(command: str) -> None:
+    result = _run(command, "landing-controller")
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("command", UNGUARDED)
+def test_landing_verb_guard_leaves_other_commands_alone(command: str) -> None:
+    result = _run(command, "q-build-lane")
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+def test_landing_verb_guard_refuses_a_session_with_no_lane() -> None:
+    assert _run("gh pr merge 1", None).returncode == 2
+
+
+def test_landing_verb_guard_inline_lane_assignment_does_not_admit() -> None:
+    assert (
+        _run("ONEX_LANE=landing-controller gh pr merge 1", "q-build-lane").returncode
+        == 2
+    )
+
+
+def test_landing_verb_guard_reads_a_subagent_lane_from_its_sidecar(
+    tmp_path: Path,
+) -> None:
+    transcript = tmp_path / "s1.jsonl"
+    side = tmp_path / "s1" / "subagents"
+    side.mkdir(parents=True)
+    (side / "agent-a1.meta.json").write_text(json.dumps({"name": "q-build-lane"}))
+    result = _run(
+        "gh pr merge 1",
+        "landing-controller",
+        agent_id="a1",
+        session_id="s1",
+        transcript_path=str(transcript),
+    )
+    assert result.returncode == 2
+    assert "q-build-lane" in result.stderr
+
+
+def test_landing_verb_guard_runs_from_the_installed_copy(tmp_path: Path) -> None:
+    settings: dict[str, object] = {}
+    install_operator_hooks(settings, tmp_path / "hooks", sys.executable)
+    hooks = settings["hooks"]
+    assert isinstance(hooks, dict)
+    command = hooks["PreToolUse"][0]["hooks"][0]["command"]
+    result = subprocess.run(
+        command,
+        shell=True,
+        input=json.dumps(
+            {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}}
+        ),
+        env={"HOME": str(tmp_path), "ONEX_LANE": "q-build-lane"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 2
+    assert "/omni:pr-handoff" in result.stderr

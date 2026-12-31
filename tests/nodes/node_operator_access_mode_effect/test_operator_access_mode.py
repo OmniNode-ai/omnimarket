@@ -350,8 +350,10 @@ def test_foreground_waits_are_refused_in_both_modes_and_name_the_workflow(
 
 def test_waits_pass_in_a_lane_and_in_a_headless_run() -> None:
     for command in WAIT_REFUSE:
-        assert _bash(command, main=False)
-        assert _bash(command, facing=False)
+        # OMN-19856: watching CI belongs to the landing lane, in a lane or headless.
+        allowed = not ("gh pr checks" in command and "--watch" in command)
+        assert bool(_bash(command, main=False)) is allowed
+        assert bool(_bash(command, facing=False)) is allowed
 
 
 def test_a_long_bash_timeout_is_a_foreground_wait() -> None:
@@ -478,8 +480,13 @@ def test_cd_sleep_ssh_scp_stay_refused_inside_an_allowed_chain(command: str) -> 
 )
 def test_a_wait_stays_refused_inside_an_allowed_chain(command: str) -> None:
     assert not _bash(command, mode=BYPASS)
-    assert _bash(command, mode=BYPASS, facing=False)
-    assert _bash(command, main=False, mode=BYPASS)
+    # OMN-19856: a headless run may wait, but not on CI checks unless it is the landing lane.
+    assert bool(_bash(command, mode=BYPASS, facing=False)) is (
+        "gh pr checks" not in command
+    )
+    assert bool(_bash(command, main=False, mode=BYPASS)) is (
+        "gh pr checks" not in command
+    )
 
 
 def test_a_chain_with_a_long_bash_timeout_is_still_a_wait() -> None:

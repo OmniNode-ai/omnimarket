@@ -52,12 +52,16 @@ background Workflow. Single-file reads, ``gh`` and short scripts run by path sta
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
-from typing import NamedTuple
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, NamedTuple
 
 from ..models.model_foreground_bash_request import ModelForegroundBashRequest
 from ..models.model_hook_verdict import ModelHookVerdict
+from ..models.model_landing_verb_request import ModelLandingVerbRequest
 
 REFUSED_WORDS = {
     "cd": "use absolute paths or git -C instead of cd",
@@ -593,12 +597,48 @@ def heavy_problems(command: str) -> list[str]:
     return problems
 
 
+_LANDING_LANE = "landing-controller"
+_PUNCT = ";&|()<>\n"
+_KEYWORDS = frozenset(
+    {"if", "then", "else", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"}
+)
+_WRAPPERS = frozenset(
+    {
+        "env",
+        "command",
+        "exec",
+        "nohup",
+        "time",
+        "timeout",
+        "nice",
+        "xargs",
+        "sudo",
+        "stdbuf",
+    }
+)
+_SHELLS = frozenset({"bash", "sh", "zsh"})
+_TARGETS = _SHELLS | {"gh", "eval"}
+_VERBS = ("gh pr merge", "gh run rerun", "gh pr checks --watch")
+
+
 class HandlerForegroundBashGuard:
-    """Refuse a main-session Bash call that can prompt, chain or wait."""
+    """Refuse a main-session Bash call that can prompt, chain or wait, and landing verbs."""
 
     def handle(self, request: ModelForegroundBashRequest) -> ModelHookVerdict:
-        if not request.main_session:
-            return ModelHookVerdict.allow()
+        if request.main_session:
+            verdict = self._main_session_rules(request)
+            if not verdict.allowed:
+                return verdict
+        # OMN-19856: the landing verbs are refused in every session and lane.
+        return self._landing_verdict(
+            ModelLandingVerbRequest(
+                request.command, request.payload, request.environ.get("ONEX_LANE", "")
+            )
+        )
+
+    def _main_session_rules(
+        self, request: ModelForegroundBashRequest
+    ) -> ModelHookVerdict:
         if request.tool_name in FETCH_TOOLS:
             return (
                 ModelHookVerdict.refuse(FETCH_REASON, FETCH_GUARD, "foreground-fetch")
@@ -634,3 +674,210 @@ class HandlerForegroundBashGuard:
                     "foreground-heavy",
                 )
         return ModelHookVerdict.allow()
+
+    @classmethod
+    def _landing_verdict(cls, request: ModelLandingVerbRequest) -> ModelHookVerdict:
+        verb = cls._find(request.command)
+        if not verb:
+            return ModelHookVerdict.allow()
+        lane = cls._lane(request.payload, request.declared_lane)
+        if lane == _LANDING_LANE:
+            return ModelHookVerdict.allow()
+        return ModelHookVerdict.refuse(
+            f"BLOCKED (OMN-19856): {verb} belongs to the landing lane ({_LANDING_LANE}); "
+            f"lane {lane or 'unresolved'} hands the PR over with /omni:pr-handoff.",
+            guard="handler_landing_verb_guard.py",
+            reason_class="landing-verb-outside-landing-lane",
+        )
+
+    @staticmethod
+    def _lane(payload: Mapping[str, Any], declared: str) -> str:
+        """A subagent's spawn sidecar name, else the launcher-declared lane."""
+        agent_id = payload.get("agent_id")
+        transcript = payload.get("transcript_path")
+        session_id = payload.get("session_id")
+        if agent_id and isinstance(transcript, str) and isinstance(session_id, str):
+            sidecar = Path(transcript).parent / session_id / "subagents"
+            try:
+                text = (sidecar / f"agent-{agent_id}.meta.json").read_text("utf-8")
+                data: object = json.loads(text)
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("name"), str):
+                return str(data["name"]) or declared.strip()
+        return declared.strip()
+
+    @classmethod
+    def _strip_heredocs(cls, text: str) -> str:
+        lines = text.splitlines()
+        out: list[str] = []
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            out.append(line)
+            m = re.search(
+                r"(?<!<)<<(?!<)-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line
+            )
+            if m:
+                delim = m.group(1)
+                i += 1
+                while i < len(lines) and lines[i].strip() != delim:
+                    i += 1
+                i += 1  # skip delimiter line
+                continue
+            i += 1
+        return "\n".join(out)
+
+    @classmethod
+    def _tokenize(cls, text: str) -> list[str]:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCT)
+        lexer.whitespace = " \t\r"
+        lexer.commenters = ""
+        lexer.whitespace_split = True
+        return list(lexer)
+
+    @classmethod
+    def _split_commands(cls, tokens: list[str]) -> list[list[str]]:
+        cmds: list[list[str]] = []
+        cur: list[str] = []
+        for tok in tokens:
+            if tok and all(c in _PUNCT for c in tok):
+                if cur:
+                    cmds.append(cur)
+                    cur = []
+            else:
+                cur.append(tok)
+        if cur:
+            cmds.append(cur)
+        return cmds
+
+    @classmethod
+    def _extract_subshells(cls, token: str) -> list[str]:
+        scripts: list[str] = []
+        i = 0
+        while i < len(token):
+            if token.startswith("$(", i):
+                open_parens = ["("]
+                j = i + 2
+                while j < len(token) and open_parens:
+                    if token[j] == "(":
+                        open_parens.append("(")
+                    elif token[j] == ")":
+                        open_parens.pop()
+                    j += 1
+                scripts.append(token[i + 2 :] if open_parens else token[i + 2 : j - 1])
+                i = j
+            elif token[i] == "`":
+                j = token.find("`", i + 1)
+                if j == -1:
+                    scripts.append(token[i + 1 :])
+                    break
+                scripts.append(token[i + 1 : j])
+                i = j + 1
+            else:
+                i += 1
+        return scripts
+
+    @classmethod
+    def _is_assignment(cls, tok: str) -> bool:
+        return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok))
+
+    @classmethod
+    def _skip_wrapper(cls, tokens: list[str], idx: int) -> int:
+        while idx < len(tokens):
+            tok = tokens[idx]
+            base = tok.rsplit("/", 1)[-1]
+            if base in _KEYWORDS:
+                idx += 1
+                continue
+            if cls._is_assignment(tok):
+                idx += 1
+                continue
+            if base in _WRAPPERS:
+                # A wrapper's flags may take values (``xargs -n 1``, ``sudo -u bot``), so go on
+                # to the first later word that is a command this guard reads.
+                for later in range(idx + 1, len(tokens)):
+                    if tokens[later].rsplit("/", 1)[-1] in _TARGETS:
+                        return later
+                return len(tokens)
+            break
+        return idx
+
+    @classmethod
+    def _gh_verb(cls, args: list[str]) -> str:
+        # args after gh; skip -R/--repo anywhere between words
+        words: list[str] = []
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok in ("-R", "--repo"):
+                i += 2
+                continue
+            if tok.startswith("--repo="):
+                i += 1
+                continue
+            words.append(tok)
+            i += 1
+        if len(words) >= 2 and words[0] == "pr" and words[1] == "merge":
+            return "gh pr merge"
+        if len(words) >= 2 and words[0] == "run" and words[1] == "rerun":
+            return "gh run rerun"
+        if words[:2] == ["pr", "checks"] and {"--watch", "--watch=true"} & set(
+            words[2:]
+        ):
+            return "gh pr checks --watch"
+        return ""
+
+    @classmethod
+    def _check_simple(cls, tokens: list[str]) -> str:
+        # recurse into subshells in any token first (except single-quoted literals are
+        # indistinguishable after shlex; tests use double-quoted/unquoted)
+        for tok in tokens:
+            for script in cls._extract_subshells(tok):
+                found = cls._find(script)
+                if found:
+                    return found
+        idx = cls._skip_wrapper(tokens, 0)
+        if idx >= len(tokens):
+            return ""
+        base = tokens[idx].rsplit("/", 1)[-1]
+        if base in _SHELLS:
+            rest = tokens[idx + 1 :]
+            for j, tok in enumerate(rest):
+                if tok in ("-c", "-lc") and j + 1 < len(rest):
+                    return cls._find(rest[j + 1])
+            return ""
+        if base == "eval":
+            return cls._find(" ".join(tokens[idx + 1 :]))
+        if base == "gh":
+            return cls._gh_verb(tokens[idx + 1 :])
+        return ""
+
+    @classmethod
+    def _find(cls, command: str) -> str:
+        text = command.replace("\\\n", " ")
+        text = cls._strip_heredocs(text)
+        try:
+            tokens = cls._tokenize(text)
+        except ValueError:
+            for verb in _VERBS:
+                if verb in text:
+                    return verb
+            return ""
+        # skip comments: from token starting # to next newline token
+        filtered: list[str] = []
+        in_comment = False
+        for tok in tokens:
+            if in_comment:
+                if tok == "\n":
+                    in_comment = False
+                continue
+            if tok.startswith("#"):
+                in_comment = True
+                continue
+            filtered.append(tok)
+        for cmd in cls._split_commands(filtered):
+            found = cls._check_simple(cmd)
+            if found:
+                return found
+        return ""
