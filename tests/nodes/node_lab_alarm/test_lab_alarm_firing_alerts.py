@@ -202,15 +202,22 @@ def test_a_rule_that_is_not_named_and_a_pending_series_reach_nobody() -> None:
 
 def test_a_series_that_stops_firing_and_fires_again_is_posted_again() -> None:
     rig = _Rig(_document(_rule(_LOAD, "h-one", "h-two")))
-    rig.run()
+    first = rig.run()
     rig.reader.document = _document(_rule(_LOAD, "h-two"))
-    rig.run()
+    second = rig.run()
     posted = len(rig.channel.posts)
 
     rig.reader.document = _document(_rule(_LOAD, "h-one", "h-two"))
-    rig.run()
+    third = rig.run()
 
-    assert len(rig.channel.posts) == posted + 1
+    assert [(run.reasons, len(run.alarms)) for run in (first, second, third)] == [
+        ((), 2),
+        ((), 1),
+        ((), 2),
+    ]
+    assert second.delivery
+    assert third.delivery
+    assert len(rig.channel.posts) == posted + 1, (second.delivery, third.delivery)
 
 
 @pytest.mark.parametrize(
