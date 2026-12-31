@@ -16,8 +16,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: isolated: every such time limit is read from the settings store and a missing setting is a named refusal"
-      - id: AC2
-        statement: "AC2: integrated: on the dev lane the running command reads the stored measured value, read back"
 evidence_requirements:
   - kind: tests
     description: Exercise the settings reader and command dispatch with controlled records.

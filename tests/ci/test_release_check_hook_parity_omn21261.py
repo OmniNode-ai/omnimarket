@@ -24,7 +24,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from tests.ci import release_check_hook_parity as parity
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
@@ -128,6 +130,19 @@ def test_j6_the_hook_call_comes_from_the_candidates_cloud_route() -> None:
     assert args[:3] == ["cloud", "delegate", _PROMPT]
     assert "--json" in args
     assert limit > 0
+
+
+def test_command_limits_from_store_the_judge_waits_the_stored_hook_limit(
+    operating_limits_store: LimitsStore,
+) -> None:
+    operating_limits_store.records["delegation_hook_limits"] = {
+        "timeout_s": 17.0,
+        "grace_s": 1.0,
+    }
+    assert parity.hook_cloud_call(_PROMPT)[1] == 17.0
+    del operating_limits_store.records["delegation_hook_limits"]
+    with pytest.raises(LimitsUnreadError, match="delegation_hook_limits"):
+        parity.hook_cloud_call(_PROMPT)
 
 
 def test_read_run_reads_run_json_from_the_documents_run_dir(tmp_path: Path) -> None:
