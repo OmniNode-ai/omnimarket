@@ -129,6 +129,25 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # OMN-26025 -- this job tags the release train's merged release pull request,
+      # so release-cut.yml's clean-install probe never runs for that release. Build
+      # the wheel from the merged tree and import it in an empty venv first. No
+      # continue-on-error: a failed step stops the job before any token is minted
+      # or tag pushed.
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        if: steps.release.outputs.release == 'true' && steps.check.outputs.exists == 'false'
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: '3.12'
+
+      - name: Build wheel + sdist
+        if: steps.release.outputs.release == 'true' && steps.check.outputs.exists == 'false'
+        run: uv build
+
+      - name: Clean-install probe of the built distribution (OMN-26025)
+        if: steps.release.outputs.release == 'true' && steps.check.outputs.exists == 'false'
+        run: python3 src/omnimarket/nodes/node_release/runtime_clean_install_probe.py dist/
+
       # Condition 2. `actions/create-github-app-token` fails the step when it
       # cannot mint, which fails the job. There is deliberately no `||`
       # expression joining this output to the workflow token: an unmintable
