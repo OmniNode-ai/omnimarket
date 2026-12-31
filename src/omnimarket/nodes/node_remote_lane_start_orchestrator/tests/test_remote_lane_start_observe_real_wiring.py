@@ -15,6 +15,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
 from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
     HandlerLanePlace,
 )
@@ -80,6 +83,8 @@ def _wired(
         cfg,
         InMemoryLaneHostPool(fx.snapshot()),
         places=HandlerLanePlace(),
+        # An act start takes a place; the test owns the store, whatever the running host declares.
+        places_store=InMemoryFloorStateStore(),
         stop_requested=lambda: False,
         sleep=lambda _s: None,
         echo=lambda _line: None,
