@@ -4,24 +4,37 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import threading
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
 import yaml
 
+from omnimarket.models.work_ledger_query import (
+    EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryResult,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryBriefPreparer,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelPlaceOutcome,
 )
+from omnimarket.nodes.node_item_owner_dispatch_effect import (
+    runtime_item_owner_dispatch as runtime,
+)
 from omnimarket.nodes.node_item_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryLedger,
     InMemoryPlanOwner,
     InMemoryReservation,
+)
+from omnimarket.nodes.node_item_owner_dispatch_effect.adapters.runtime_adapters import (
+    LedgerQueryRows,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers import (
     handler_item_owner_dispatch,
@@ -57,6 +70,18 @@ from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_rol
 )
 from omnimarket.nodes.node_open_work_roll_compute.models import (
     ModelOpenWorkRollRequest,
+)
+from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
+    CORRELATION,
+    FakeStateReader,
+    claim_entity,
+    record,
+)
+from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
+    node as ledger_node,
+)
+from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
+    request as ledger_request,
 )
 
 pytestmark = pytest.mark.unit
@@ -123,6 +148,7 @@ def _handler(
     *,
     reservation: InMemoryReservation | None = None,
     plan: InMemoryPlanOwner | None = None,
+    claim_page: handler_item_owner_dispatch.ClaimPage | None = None,
 ) -> HandlerItemOwnerDispatch:
     return HandlerItemOwnerDispatch(
         overlay=OVERLAY,
@@ -136,6 +162,7 @@ def _handler(
         claude_dir="",
         clock=clock,
         tracker=HandlerOpenWorkRoll().handle,
+        claim_page=claim_page,
     )
 
 
@@ -565,6 +592,7 @@ def test_item_owner_dispatch_tracker_next_step_owned_only_by_a_session_is_one_it
     )
     assert third.placed == ()
     assert reworded.placed == ()
+    assert reworded.items[0].revision == first.items[0].revision
     assert len(placer.placed) == 1
     assert len([r for r in ledger.rows if "kind=item" in r]) == 1
 
@@ -609,3 +637,210 @@ def test_item_owner_dispatch_tracker_next_step_dry_run_writes_nothing() -> None:
     result = _tracker_run(ledger, clock, ClaimingPlacer(ledger, clock), dry_run=True)
     assert len(result.items) == 1
     assert ledger.rows == [SESSION]
+
+
+def test_item_owner_dispatch_tracker_next_step_ended_naming_lane() -> None:
+    claim = "2026-11-19T11:00:00Z | CLAIM | lane=rows-1100 | ticket=OMN-1 | actor=x | model=x | rows W101"
+    ledger = InMemoryLedger((SESSION, claim))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    live = _tracker_run(ledger, clock, placer)
+    assert live.items[0].running_lane == "rows-1100"
+    ended = T0 + timedelta(minutes=45)
+    ledger.append(
+        f"{_stamp(ended)} | TERMINAL | lane=rows-1100 | ticket=OMN-1 | outcome=done | friction=none | finished"
+    )
+    clock.at = ended + timedelta(minutes=1)
+    young = _tracker_run(ledger, clock, placer)
+    assert young.items[0].state is EnumItemState.OPEN
+    assert young.items[0].running_lane is None
+    assert young.items[0].unowned_since == _stamp(ended)
+    assert young.placed == ()
+    clock.at = ended + timedelta(minutes=31)
+    due = _tracker_run(ledger, clock, placer)
+    assert [p.started for p in due.placed] == [True]
+    assert len(placer.placed) == 1
+
+
+@pytest.mark.parametrize(
+    ("header", "cells", "expected"),
+    [
+        ("Next check", "2026-11-19T16:00Z", []),
+        ("Next check | Priority", "2026-11-19T16:00Z | P1", []),
+        ("Notes | Next check", "read it | 2026-11-19T16:00Z", ["read it"]),
+        (
+            "Notes | Next step | Next check",
+            "old | do it | 2026-11-19T16:00Z",
+            ["do it"],
+        ),
+    ],
+)
+def test_item_owner_dispatch_tracker_next_step_columns(
+    header: str, cells: str, expected: list[str]
+) -> None:
+    table = (
+        f"## Open\n| Item | Owner | {header} |\n"
+        f"| --- | --- | {' | '.join('---' for _ in header.split('|'))} |\n"
+        f"| W201 | planner-session | {cells} |\n"
+    )
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    result = _tracker_run(ledger, clock, ClaimingPlacer(ledger, clock), table)
+    assert [i.summary for i in result.items] == expected
+    assert len(ledger.rows) == 1 + len(expected)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["placed", "named"])
+def test_item_owner_dispatch_tracker_next_step_outlives_ledger_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, named: bool
+) -> None:
+    """Exercise the runtime's bounded rows and a paged open-claims answer with original claim text."""
+    ledger = InMemoryLedger((SESSION,))
+    if named:
+        ledger.append(
+            "2026-11-19T11:00:00Z | CLAIM | lane=other | ticket=OMN-1 | actor=x | model=x | rows W101"
+        )
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+
+    def query(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--stdin" in argv:
+            payload = json.loads(str(kwargs["input"]))
+            assert payload["query"] == "open-claims"
+            assert not payload.get("claims_since")
+            claims = [row for row in ledger.rows if " | CLAIM | " in row]
+            cursor = payload.get("cursor")
+            page = claims[1:] if cursor else claims[:1]
+            entities = tuple(
+                claim_entity().model_copy(update={"opened_row": record(row, str(n))})
+                for n, row in enumerate(page)
+            )
+            reader = FakeStateReader(entities, has_more=not cursor and len(claims) > 1)
+            answer = ledger_node(reader).handle(
+                ledger_request(EnumWorkLedgerQueryKind.OPEN_CLAIMS, cursor=cursor)
+            )
+        else:
+            kind = argv[argv.index("--kind") + 1]
+            since = argv[argv.index("--since") + 1]
+            assert since == _stamp(
+                clock.at - timedelta(hours=OVERLAY.ledger.lookback_hours)
+            )
+            recent = [
+                row
+                for row in ledger.rows
+                if row[:20] >= since and f" | {kind} | " in row
+            ]
+            answer = ModelWorkLedgerQueryResult(
+                query=EnumWorkLedgerQueryKind.ROWS,
+                correlation_id=CORRELATION,
+                window_since=datetime.fromisoformat(since),
+                window_until=clock.at,
+                rows=tuple(record(row, str(n)) for n, row in enumerate(recent)),
+                matched=len(recent),
+            )
+        return subprocess.CompletedProcess(argv, 0, answer.model_dump_json(), "")
+
+    monkeypatch.setattr(runtime, "LedgerQueryRows", partial(LedgerQueryRows, run=query))
+    monkeypatch.setattr(runtime, "CommandRowAppender", lambda _settings: ledger)
+    monkeypatch.setattr(
+        runtime, "LaneBriefPreparer", lambda *_a, **_kw: InMemoryBriefPreparer()
+    )
+    monkeypatch.setattr(runtime, "SubprocessLanePlacer", lambda *_a: placer)
+    overlay = OVERLAY.model_copy(update={"backend": "runtime"})
+    request = ModelItemOwnerRequest(run_id="tick", tracker_table=TRACKER)
+
+    def handlers() -> tuple[HandlerItemOwnerDispatch, HandlerUnownedReading]:
+        return runtime.build_handlers(
+            overlay,
+            root=tmp_path,
+            environ={overlay.dispatch.runner_env: str(tmp_path / "runner")},
+            clock=clock,
+        )
+
+    first = handlers()[0].handle(request)
+    assert first.placed == ()
+    clock.at += timedelta(minutes=31)
+    second = handlers()[0].handle(request)
+    assert len(second.placed) == (0 if named else 1)
+    expected_lane = "other" if named else second.placed[0].lane
+    for _ in range(2):
+        clock.at += timedelta(hours=OVERLAY.ledger.lookback_hours + 1)
+        aged = handlers()[0].handle(request)
+        assert aged.items[0].running_lane == expected_lane
+        clock.at += timedelta(minutes=31)
+        owner, reading = handlers()
+        result = reading.read(dry_run=True, tracker_table=TRACKER)
+        assert result.verdict is EnumReadingVerdict.OK
+        assert result.items_read == 1
+        again = owner.handle(request)
+        assert again.placed == ()
+        assert again.items[0].running_lane == expected_lane
+    assert len(placer.placed) == (0 if named else 1)
+
+
+@pytest.mark.parametrize("fault", ["incomplete", "repeated-cursor", "wrong-query"])
+def test_item_owner_dispatch_tracker_next_step_unread_claims(fault: str) -> None:
+    pages = iter([None, "same"])
+
+    def page(cursor: str | None) -> ModelWorkLedgerQueryResult:
+        expected = next(pages)
+        assert cursor == expected
+        return ModelWorkLedgerQueryResult(
+            query=EnumWorkLedgerQueryKind.ROWS
+            if fault == "wrong-query"
+            else EnumWorkLedgerQueryKind.OPEN_CLAIMS,
+            correlation_id=CORRELATION,
+            window_since=None,
+            window_until=T0,
+            matched=1 if fault == "incomplete" else 0,
+            next_cursor="same" if fault == "repeated-cursor" else None,
+        )
+
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    owner = _handler(ledger, clock, ClaimingPlacer(ledger, clock), claim_page=page)
+    reading = HandlerUnownedReading(
+        overlay=OVERLAY,
+        rows=ledger,
+        plan_owner=InMemoryPlanOwner(),
+        appender=None,
+        clock=clock,
+        tracker_items=owner.read_tracker_items,
+    ).read(dry_run=True, tracker_table=TRACKER)
+    assert reading.verdict is EnumReadingVerdict.UNREAD
+    assert EXIT_CODES[reading.verdict] == 2
+
+
+def test_item_owner_dispatch_tracker_next_step_unowned_reading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    first = _tracker_run(ledger, clock, placer)
+    table = tmp_path / "tracker.md"
+    table.write_text(TRACKER, encoding="utf-8")
+    monkeypatch.setattr(runtime, "load_overlay", lambda: OVERLAY)
+    monkeypatch.setattr(runtime, "InMemoryLedger", lambda: ledger)
+    monkeypatch.setattr(
+        runtime, "build_handlers", partial(runtime.build_handlers, clock=clock)
+    )
+    argv = ["read", "--omni-home", str(tmp_path), "--tracker-file", str(table)]
+    before = ledger.read()
+    young = runtime.main([*argv, "--dry-run"])
+    output = capsys.readouterr().out
+    assert young == 0
+    assert "verdict=OK unowned=0 items=1 appended=no" in output
+    assert ledger.read() == before
+    clock.at += timedelta(hours=2)
+    overdue = runtime.main(argv)
+    output = capsys.readouterr().out
+    assert overdue == 1
+    assert "verdict=FINDING unowned=1 items=1 appended=yes" in output
+    assert f"items={first.items[0].item_id}" in ledger.rows[-1]
+    _tracker_run(ledger, clock, placer)
+    owned = runtime.main(argv)
+    output = capsys.readouterr().out
+    assert owned == 0
+    assert "verdict=OK unowned=0 items=1 appended=yes" in output
+    assert len(placer.placed) == 1

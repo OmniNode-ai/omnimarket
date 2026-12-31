@@ -164,6 +164,8 @@ class HandlerOpenWorkRoll:
                 found.setdefault("step", index)
             elif "next" in lowered or "check" in lowered:
                 found.setdefault("next", index)
+            elif "notes" in lowered:
+                found.setdefault("notes", index)
         # A table whose only next column is "Next step" keeps its time in that column.
         if "step" in found:
             found.setdefault("next", found["step"])
@@ -182,7 +184,7 @@ class HandlerOpenWorkRoll:
             if owner_cell.lower().startswith("operator")
             else None
         )
-        step = cell(columns.get("step", len(cells) - 1))
+        step = cell(columns.get("step", columns.get("notes", len(cells))))
         return ModelOpenRow(
             row_ref=cells[0] if cells else "",
             owner_cell=owner_cell,

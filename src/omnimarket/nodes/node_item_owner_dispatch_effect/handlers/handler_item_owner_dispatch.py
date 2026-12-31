@@ -34,6 +34,10 @@ from omnimarket.models.open_work_roll import (
     ModelOpenWorkRollRequest,
     ModelOpenWorkRollResult,
 )
+from omnimarket.models.work_ledger_query import (
+    EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryResult,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
     ProtocolBriefPreparer,
     ProtocolLaneRunner,
@@ -64,6 +68,7 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelItemOwnerPolicy,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
+    LedgerUnreadableError,
     PlanOwnerUnreadableError,
     ProtocolItemReservation,
     ProtocolLedgerRows,
@@ -75,6 +80,32 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
 #: A tracker row id is one token holding a digit (``W9859``); a row without one has nothing a lane can name.
 _ROW_ID = re.compile(r"[A-Za-z]+-?\d+[A-Za-z]?")
 _TRACKER_REF = "tracker row "
+
+
+ClaimPage = Callable[[str | None], ModelWorkLedgerQueryResult]
+
+
+def _live_claims(page: ClaimPage) -> tuple[str, ...]:
+    """Read every open CLAIM, including the original prose that can name a tracker row."""
+    claims: list[str] = []
+    seen: set[str] = set()
+    cursor = None
+    while True:
+        answer = page(cursor)
+        if (
+            answer.query is not EnumWorkLedgerQueryKind.OPEN_CLAIMS
+            or answer.truncated
+            or answer.matched != len(answer.open_claims)
+        ):
+            raise LedgerUnreadableError("incomplete open-claims page")
+        for entry in answer.open_claims:
+            claims.append(entry.claim.raw_row or entry.claim.text)
+        cursor = answer.next_cursor
+        if cursor is None:
+            return tuple(claims)
+        if not cursor or cursor in seen:
+            raise LedgerUnreadableError("invalid open-claims cursor")
+        seen.add(cursor)
 
 
 def tracker_items(
@@ -282,8 +313,10 @@ class HandlerItemOwnerDispatch:
         claude_dir: str,
         clock: Callable[[], datetime],
         tracker: Callable[[ModelOpenWorkRollRequest], ModelOpenWorkRollResult],
+        claim_page: ClaimPage | None = None,
     ) -> None:
         self._tracker = tracker
+        self._claim_page = claim_page
         self._overlay = overlay
         self._rows = rows
         self._plan_owner = plan_owner
@@ -305,21 +338,36 @@ class HandlerItemOwnerDispatch:
             # Source c is read again next pass; the other three sources still get owners.
             return ()
 
+    def read_tracker_items(
+        self,
+        rows: tuple[str, ...],
+        tracker: str | tuple[ModelOpenRow, ...],
+        now: str,
+    ) -> tuple[ModelItemRecord, ...]:
+        """Use the same live claims for a table read and the row rechecked at placement."""
+        tracked = (
+            read_tracker(self._tracker, tracker, now)
+            if isinstance(tracker, str)
+            else tracker
+        )
+        if not tracked:
+            return ()
+        if self._claim_page is not None:
+            rows += _live_claims(self._claim_page)
+        return tracker_items(rows, tracked, now, self._overlay.policy)
+
     def plan(self, tracker_table: str = "", *, record: bool = True) -> ModelOwnerPlan:
         """Read the rows and the plan rules, fold the items and name the due ones; raises LedgerUnreadableError."""
-        now = self._now()
-        return self._plan(
-            read_tracker(self._tracker, tracker_table, now), record=record
-        )
+        return self._plan(tracker_table, record=record)
 
     def _plan(
-        self, tracker_rows: tuple[ModelOpenRow, ...], *, record: bool
+        self, tracker: str | tuple[ModelOpenRow, ...], *, record: bool
     ) -> ModelOwnerPlan:
         now = self._now()
         policy = self._overlay.policy
         rows = self._rows.read()
         items = fold_items(rows, self._plan_rules(), now, policy).items
-        items += tracker_items(rows, tracker_rows, now, policy)
+        items += self.read_tracker_items(rows, tracker, now)
         if record:
             self._record_first_sightings(items, rows, now)
         return plan_owners(items, now, policy)

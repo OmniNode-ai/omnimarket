@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from omnimarket.models.work_ledger_query import ModelWorkLedgerQueryResult
 from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelLedgerSettings,
     ModelPlanOwnerSettings,
@@ -43,22 +44,14 @@ class LedgerQueryRows:
         self._clock = clock
         self._run = run
 
-    def _kind(self, kind: str, since: str) -> list[str]:
+    def _query(
+        self, kind: str, args: list[str], *, payload: str | None = None
+    ) -> ModelWorkLedgerQueryResult:
         settings = self._settings
-        argv = [
-            *settings.query_command,
-            "--query",
-            "rows",
-            "--kind",
-            kind,
-            "--since",
-            since,
-            "--limit",
-            str(settings.row_limit),
-        ]
         try:
             done = self._run(
-                argv,
+                [*settings.query_command, *args],
+                input=payload,
                 capture_output=True,
                 text=True,
                 timeout=settings.timeout_seconds,
@@ -68,7 +61,7 @@ class LedgerQueryRows:
             raise LedgerUnreadableError(
                 f"ledger query {kind}: {type(exc).__name__}"
             ) from exc
-        payload = next(
+        response = next(
             (
                 line
                 for line in reversed(done.stdout.splitlines())
@@ -76,37 +69,49 @@ class LedgerQueryRows:
             ),
             None,
         )
-        if done.returncode != 0 or payload is None:
+        if done.returncode != 0 or response is None:
             raise LedgerUnreadableError(
                 f"ledger query {kind} exited {done.returncode}: {_last_line(done.stderr or done.stdout or '')}"
             )
         try:
-            answer = json.loads(payload)
+            answer = ModelWorkLedgerQueryResult.model_validate_json(response)
         except ValueError as exc:
             raise LedgerUnreadableError(
-                f"ledger query {kind} answered no JSON"
+                f"ledger query {kind} answered an invalid result"
             ) from exc
-        if answer.get("error") or answer.get("refusal"):
+        if answer.status != "ok" or answer.error or answer.refusal:
             raise LedgerUnreadableError(
-                f"ledger query {kind} refused: {answer.get('error') or answer.get('refusal')}"
+                f"ledger query {kind} failed: {answer.error or answer.refusal or answer.status}"
             )
-        rows = answer.get("rows") or []
-        matched = answer.get("matched")
-        truncated = (
-            matched > len(rows)
-            if isinstance(matched, int)
-            else len(rows) >= settings.row_limit
+        return answer
+
+    def claim_page(self, cursor: str | None) -> ModelWorkLedgerQueryResult:
+        return self._query(
+            "open-claims",
+            ["--stdin"],
+            payload=json.dumps({"query": "open-claims", "cursor": cursor}),
         )
-        if truncated:
+
+    def _kind(self, kind: str, since: str) -> list[str]:
+        settings = self._settings
+        answer = self._query(
+            kind,
+            [
+                "--query",
+                "rows",
+                "--kind",
+                kind,
+                "--since",
+                since,
+                "--limit",
+                str(settings.row_limit),
+            ],
+        )
+        if answer.truncated or answer.matched != len(answer.rows):
             raise LedgerUnreadableError(
                 f"ledger query {kind} hit the row limit {settings.row_limit}: the window is not read whole"
             )
-        lines: list[str] = []
-        for row in rows:
-            raw = str(row.get("raw_row") or row.get("text") or "")
-            if raw.startswith(("20", "19")) and " | " in raw:
-                lines.append(raw)
-        return lines
+        return [row.raw_row or row.text for row in answer.rows]
 
     def read(self) -> tuple[str, ...]:
         since = (
