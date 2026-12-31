@@ -483,6 +483,8 @@ class ModelQuotaCodeRule(BaseModel):
     )
     naive_reset_timezone: ZoneInfo | None = Field(
         default=None,
+        # Absent from a dumped rule that declares none: a consumer's schema of the rule admits no extra key.
+        exclude_if=lambda zone: zone is None,
         description="IANA zone for offset-free message reset timestamps. Defaults to UTC.",
     )
     fallback_cooldown_seconds: int = Field(
