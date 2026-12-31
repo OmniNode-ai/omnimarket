@@ -570,10 +570,6 @@ entries:
       src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
     rule: direct_adapter
     text: SqliteDatabaseAdapter(...)
-  - path: 
-      src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
-    rule: file_read
-    text: contract.read_text(...)
   - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_routing_answer_judge.py
     rule: direct_adapter
     text: RoutingResolvedJudgeInferenceAdapter(...)
