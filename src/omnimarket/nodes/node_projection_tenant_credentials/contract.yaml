@@ -130,6 +130,12 @@ credential_writes:
       name: HandlerCredentialRouteWrite
       module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_credential_route_write
 
+# OMN-28814: the keys this host's review gateway reads beside the local store.
+host_key_list:
+  handler:
+    name: HandlerHostKeyList
+    module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store
+
 terminal_event: onex.evt.omnimarket.tenant-credential-projection-applied.v1
 
 # OMN-28770 (broker permission coverage, OMN-24005): the consumer's right to

@@ -4,8 +4,10 @@ schema_version: "1.0.0"
 ticket_id: OMN-28814
 title: register-tenant-key with the central store writes the host key list the gateway reads
 summary: >-
-  Both store choices project the registered reference into the host catalog.
-  The central store keeps the value. This change delivers AC3 only.
+  A central registration lists the reference in a host key list file beside
+  the local store, and the review gateway reads both. The central store keeps
+  the value and the local store file is left as it was. A revoke marks the
+  entry wherever this host lists it. This change delivers AC3 only.
 delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
@@ -19,7 +21,7 @@ requirements:
           AC3: isolated: register-tenant-key with the central store writes the host key list entry by reference -- falsifier: `uv run pytest tests/unit/cli/test_secret_failures_round2_omn26620_a25.py -q` fails when a central registration leaves the host list without the entry
 evidence_requirements:
   - kind: tests
-    description: Read the host catalog after central registration through the CLI.
+    description: Read the host key list after central registration and after a revoke, through the CLI.
     command: uv run pytest tests/unit/cli/test_secret_failures_round2_omn26620_a25.py -q
 emergency_bypass:
   enabled: false
@@ -27,7 +29,9 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28814-host-reference
-    description: The gateway selects the published reference from the host catalog and the value stays central.
+    description: >-
+      The gateway selects the published reference from the host key list, does
+      not select a revoked one, and the value stays central.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]
@@ -36,7 +40,7 @@ dod_evidence:
         check_value: uv run pytest tests/unit/cli/test_secret_failures_round2_omn26620_a25.py -q
         cwd: .
   - id: dod-omn28814-integration-proof
-    description: Exercise central registration, catalog readback and store refusals on a lab worker at the pushed revision.
+    description: Exercise central registration, revoke, key list readback and store refusals on a lab worker at the pushed revision.
     source: manual
     execution_scope: local_done_gate
     checks:

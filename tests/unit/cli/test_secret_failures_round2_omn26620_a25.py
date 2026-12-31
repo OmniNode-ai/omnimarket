@@ -41,10 +41,14 @@ from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_se
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_projection_tenant_credentials import local_catalog_fold
+from omnimarket.nodes.node_projection_tenant_credentials.handlers import (
+    handler_tenant_credentials_store,
+)
 from omnimarket.nodes.node_secret_store_effect.handlers import delegation_key_store
 from omnimarket.projection.credential_publisher import (
     CredentialStoreConfigurationError,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.cli.test_omn20994_register_tenant_key_central import (
     FakeBus,
     FakeSecretStore,
@@ -106,33 +110,20 @@ def test_w2_1_a_credential_store_error_shows_one_sentence(home: Path) -> None:
     assert "Underlying error type: ValueError" in _log(home)
 
 
-def test_central_registration_gives_the_host_gateway_only_the_reference(
+_CENTRAL_VALUE = "synthetic-central-input"
+_HOST_OPTIONS = ["--tenant", "acme", "--host", "worker", "--model", "claude-test"]
+
+
+@pytest.fixture
+def worker_host(
     home: Path,
     central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    remote, bus, local = central
+) -> Path:
+    """A lab host named ``worker`` whose gateway reads the same fake central store."""
     hosts = home / "hosts.yaml"
     hosts.write_text("hosts: [{name: worker}]\n", encoding="utf-8")
     monkeypatch.setattr(cli_secret, "_lab_host_table", lambda: hosts)
-    options = ["--tenant", "acme", "--host", "worker", "--model", "claude-test"]
-    runner = CliRunner()
-    value = "synthetic-central-input"
-    registered = runner.invoke(
-        cli_secret.secret_group,
-        ["register-tenant-key", "anthropic", "--store", "central", *options],
-        input=value + "\n",
-    )
-    assert registered.exit_code == 0, registered.output
-    ref = json.loads(registered.stdout)["api_key_ref"]
-    assert list(remote.secrets.values()) == [value]
-    assert [json.loads(event)["payload"]["api_key_ref"] for event in bus.events] == [
-        ref
-    ]
-    assert value not in registered.output
-    assert value not in bus.events[0]
-
-    # Let the gateway resolve references through the same fake central store.
     monkeypatch.setattr(
         delegation_key_store,
         "HandlerSecretStore",
@@ -144,11 +135,55 @@ def test_central_registration_gives_the_host_gateway_only_the_reference(
         encoding="utf-8",
     )
     monkeypatch.setenv("ONEX_REVIEW_GATEWAY_OVERLAY", str(policy))
-    review = runner.invoke(
+    return policy
+
+
+def _host_key_list_path(local: LocalByokCredentialStore) -> Path:
+    listed = handler_tenant_credentials_store.HandlerHostKeyList()
+    return Path(listed.store_for(local, "central").db_path)
+
+
+def _register_central(name: str) -> str:
+    registered = CliRunner().invoke(
+        cli_secret.secret_group,
+        [
+            "register-tenant-key",
+            "anthropic",
+            "--store",
+            "central",
+            "--name",
+            name,
+            *_HOST_OPTIONS,
+        ],
+        input=_CENTRAL_VALUE + "\n",
+    )
+    assert registered.exit_code == 0, registered.output
+    assert _CENTRAL_VALUE not in registered.output
+    return str(json.loads(registered.stdout)["api_key_ref"])
+
+
+def _revoke(ref: str, store: str) -> Any:
+    return CliRunner().invoke(
+        cli_secret.secret_group,
+        [
+            "revoke-tenant-key",
+            ref,
+            "--tenant",
+            "acme",
+            "--host",
+            "worker",
+            "--store",
+            store,
+        ],
+    )
+
+
+def _gateway_plan(policy: Path) -> dict[str, Any]:
+    review = CliRunner().invoke(
         cli_secret.models_group,
         [
             "review-gateway",
-            *options,
+            *_HOST_OPTIONS,
             "--privacy-overlay",
             str(policy),
             "--repository",
@@ -157,12 +192,119 @@ def test_central_registration_gives_the_host_gateway_only_the_reference(
         ],
     )
     assert review.exit_code == 0, review.output
-    plan = json.loads(review.stdout)
+    assert _CENTRAL_VALUE not in review.output
+    return dict(json.loads(review.stdout))
+
+
+def test_central_registration_gives_the_host_gateway_only_the_reference(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    remote, bus, local = central
+    ref = _register_central("first")
+
+    assert not local.db_path.exists()
+    listed = _host_key_list_path(local)
+    assert _CENTRAL_VALUE.encode() not in listed.read_bytes()
+    assert list(remote.secrets.values()) == [_CENTRAL_VALUE]
+    assert [json.loads(event)["payload"]["api_key_ref"] for event in bus.events] == [
+        ref
+    ]
+    assert _CENTRAL_VALUE not in bus.events[0]
+
+    plan = _gateway_plan(worker_host)
     assert plan["candidate_key_refs"] == [ref]
     assert plan["chosen_key_ref"] == ref
-    assert value not in review.output
     assert asyncio.run(local.get_secret(ref)) is None
-    assert value.encode() not in local.db_path.read_bytes()
+
+
+@pytest.mark.parametrize("revoke_store", ["central", "local"])
+def test_the_gateway_never_chooses_a_revoked_central_key(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    revoke_store: str,
+) -> None:
+    _remote, bus, local = central
+    revoked = _register_central("a-first")
+    kept = _register_central("b-second")
+    assert _gateway_plan(worker_host)["chosen_key_ref"] == revoked
+    local.db_path.unlink()
+
+    result = _revoke(revoked, revoke_store)
+
+    assert json.loads(bus.events[-1])["payload"] == {
+        "tenant_id": "acme",
+        "api_key_ref": revoked,
+    }
+    if revoke_store == "central":
+        assert result.exit_code == 0, result.output
+        assert not local.db_path.exists()
+    plan = _gateway_plan(worker_host)
+    assert plan["candidate_key_refs"] == [kept]
+    assert plan["chosen_key_ref"] == kept
+
+
+def test_a_revoke_that_is_not_published_leaves_the_listed_key(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _remote, bus, _local = central
+    ref = _register_central("first")
+
+    async def refused(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("broker refused the publish")
+
+    monkeypatch.setattr(bus, "publish_envelope", refused)
+
+    assert _revoke(ref, "central").exit_code != 0
+    assert _gateway_plan(worker_host)["chosen_key_ref"] == ref
+
+
+def test_a_revoke_that_cannot_mark_the_host_list_says_so(
+    home: Path,
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ref = _register_central("first")
+
+    def broken(*_: object) -> None:
+        raise sqlite3.OperationalError("unable to open database file /srv/x.db")
+
+    monkeypatch.setattr(
+        handler_tenant_credentials_store, "apply_credential_revoked", broken
+    )
+
+    result = _revoke(ref, "central")
+
+    assert result.exit_code != 0
+    assert _word("cli_failed_try_doctor") in result.output
+    _plain(result.output, home)
+    assert "unable to open database file /srv/x.db" in _log(home)
+
+
+def test_revoking_a_local_key_marks_its_catalog_row(
+    worker_host: Path,
+    central: tuple[FakeSecretStore, FakeBus, LocalByokCredentialStore],
+) -> None:
+    _remote, _bus, local = central
+    registered = CliRunner().invoke(
+        cli_secret.secret_group,
+        ["register-tenant-key", "anthropic", *_HOST_OPTIONS],
+        input=_CENTRAL_VALUE + "\n",
+    )
+    assert registered.exit_code == 0, registered.output
+    ref = str(json.loads(registered.stdout)["api_key_ref"])
+
+    result = _revoke(ref, "local")
+
+    assert result.exit_code == 0, result.output
+    (row,) = SqliteDatabaseAdapter(local.db_path).query(
+        "tenant_inference_credentials", {"api_key_ref": ref}
+    )
+    assert row["revoked_at"] is not None
+    assert not _host_key_list_path(local).exists()
 
 
 def test_w2_2_a_catalog_write_failure_hides_the_sqlite_class(

@@ -145,6 +145,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud i
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
+from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
+    HandlerHostKeyList,
+)
 from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold import (
     fold_registered_tenant_key,
 )
@@ -249,6 +252,12 @@ def _central_secret_handler(environment: str | None = None) -> HandlerSecretStor
     none, the overlay's own.
     """
     return HandlerSecretStore(environment=environment)
+
+
+def _value_store(store_choice: str, environment: str | None) -> Any:
+    if store_choice == "central":
+        return CentralTenantKeyStore(_central_secret_handler(environment))
+    return _tenant_key_store()
 
 
 _signed_in_gateway = signed_in_gateway
@@ -424,10 +433,7 @@ def _resolve_bound_host(declared: str | None) -> str | None:
     type=click.Choice(["local", "central"]),
     default="local",
     show_default=True,
-    help=(
-        "Keep the value on this machine (local) or in the shared tenant folder "
-        "(central). Both record the reference in this machine's catalog."
-    ),
+    help="local keeps the value on this machine; central in the shared folder.",
 )
 @click.option("--expect-cloud", nargs=2, hidden=True)
 @secret_environment_option("written to")
@@ -502,24 +508,19 @@ def register_tenant_key(
             bound_host=bound_host,
             workspace_id=workspace_id,
         )
-        secret_store = (
-            CentralTenantKeyStore(_central_secret_handler(secret_environment))
-            if store_choice == "central"
-            else _tenant_key_store()
-        )
         response = asyncio.run(
             _register_on_declared_bus(
                 lambda event_bus: register_inference_credential(
                     request,
                     tenant_id=tenant,
-                    secret_store=secret_store,
+                    secret_store=_value_store(store_choice, secret_environment),
                     event_bus=event_bus,
                     allow_custom_endpoint=base_url is not None,
                 ),
                 lane=_lab_host_bus_lane(bound_host),
             )
         )
-    _fold_registered_tenant_key(response, tenant)
+    _fold_registered_tenant_key(response, tenant, store_choice)
     click.echo(json.dumps(registered_credential_view(response, tenant)))
 
 
@@ -551,21 +552,23 @@ def revoke_tenant_key(
     if not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
     check_secret_environment(secret_environment, store_choice, "revoked")
-    lane_host = _resolve_bound_host(host)
-    secret_store = (
-        CentralTenantKeyStore(_central_secret_handler(secret_environment))
-        if store_choice == "central"
-        else _tenant_key_store()
-    )
     try:
-        shown = asyncio.run(
-            revoke_tenant_key_handler(
-                api_key_ref,
-                tenant_id=tenant,
-                central=store_choice == "central",
-                secret_store=secret_store,
-                register_on_bus=_register_on_declared_bus,
-                lane=_lab_host_bus_lane(lane_host),
+        click.echo(
+            asyncio.run(
+                revoke_tenant_key_handler(
+                    api_key_ref,
+                    tenant_id=tenant,
+                    central=store_choice == "central",
+                    secret_store=_value_store(store_choice, secret_environment),
+                    register_on_bus=HandlerHostKeyList().marking(
+                        _register_on_declared_bus,
+                        api_key_ref,
+                        tenant,
+                        _tenant_key_store().db_path,
+                        SqliteDatabaseAdapter,
+                    ),
+                    lane=_lab_host_bus_lane(_resolve_bound_host(host)),
+                )
             )
         )
     except CredentialStoreError as exc:
@@ -574,11 +577,11 @@ def revoke_tenant_key(
             command="onex secret revoke-tenant-key",
             detail=str(exc),
         )
-    click.echo(shown)
 
 
-def _fold_registered_tenant_key(response: Any, tenant: str) -> None:
-    fold_registered_tenant_key(response, tenant, _tenant_key_store())
+_fold_registered_tenant_key = partial(
+    HandlerHostKeyList().fold, fold_registered_tenant_key, lambda: _tenant_key_store()
+)
 
 
 def _drain_pending_credential_events(db_path: Path) -> None:
@@ -1227,7 +1230,7 @@ def review_gateway(
 
     store = _tenant_key_store()
     handler = HandlerClaudeReviewGateway(
-        catalog=SqliteDatabaseAdapter(store.db_path),
+        catalog=HandlerHostKeyList().catalog(store.db_path, SqliteDatabaseAdapter),
         key_values=gateway_key_values(store),
         # The one sanctioned model caller (OMN-20295); it resolves the key's
         # value through the secret store at its own boundary.
