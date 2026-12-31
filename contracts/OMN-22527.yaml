@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22527
 title: Return explicit outcomes for serialized lane dispatch
 summary: The criteria of omnimarket#5074, moved unchanged from the shared contract of OMN-19998.
+delivers: ["AC6", "AC8", "AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +17,11 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: list dispatch returns placed, placing, refused or crashed per input; missing repository or parent is refused before artifacts or commands; checker, capacity and ownership refusals and pre-send crashes do not hide later lanes; CLI exit codes distinguish unsuccessful and pending placements -- falsifier: uv run --frozen pytest tests/nodes/test_lane_dispatch_batch.py -q -n 0 --no-cov -p no:randomly'
+- id: req-omn22527-prepush-missing-base
+  statement: The ticket-contract hook resolves its comparison base before checking the outgoing commit, fetching only an absent configured remote branch.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: a single-branch worker clone missing origin/dev fetches its base through the shipped hook adapter; explicit titles and alternate remote refs work, existing bases work offline, and missing contracts, missing runtime proof, unreadable heads, local-only missing refs and fetch errors remain refusals -- falsifier: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
 - kind: tests
   description: Return explicit outcomes for serialized lane dispatch
@@ -63,6 +69,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/test_golden_chain_lane_dispatch_effect.py -q -n 0 --no-cov -k declared_node_over_inmemory_overlay
+    cwd: .
+- id: dod-omn22527-prepush-missing-base
+  description: A real single-branch clone and local git remote replay the missing origin/dev base through the shipped CLI, with refusal controls.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn22527-prepush-missing-base-deploy
+  description: Hosted hook-adapter smoke invokes the contract-backed node CLI as a subprocess in a real worker clone and needs no credential. It does not install a host hook.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q --no-cov -n 0 -p no:randomly -k missing_remote_base_is_fetched
     cwd: .
 - id: dod-omn22527-integration-proof
   description: Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
