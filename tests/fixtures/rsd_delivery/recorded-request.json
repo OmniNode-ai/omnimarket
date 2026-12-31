@@ -51,7 +51,16 @@
         "failed_check": "CI Summary"
       }
     ],
-    "evidence_mode": "observation"
+    "evidence_mode": "observation",
+    "declared_command": [
+      "env",
+      "PYTHONDONTWRITEBYTECODE=1",
+      "uv",
+      "run",
+      "pytest"
+    ],
+    "contract_source": "recorded://test-command",
+    "repair_limit": 2
   },
   "owners": {
     "ci_owner": "Claude",

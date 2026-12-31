@@ -71,14 +71,14 @@ class ModelAdoption(ModelObservation):
 
 
 class ModelHandoff(ModelObservation):
+    """The event still says what ran; the declared contract lives on the request."""
+
     kind: Literal["handoff_verified", "handoff_failed", "handoff_inconclusive"]
     merge_sha: Revision
     worker: Text
     job_id: Text
     real_job: bool
     started_at: AwareDatetime
-    contract_source: Text
-    declared_command: tuple[Word, ...] = Field(min_length=1)
     command: tuple[Word, ...] = Field(min_length=1)
     verdict: Literal["READY", "BLOCKED"]
     control_failed: bool

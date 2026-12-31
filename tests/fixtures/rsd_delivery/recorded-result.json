@@ -18,7 +18,14 @@
     "check_red",
     "check_pending",
     "check_green",
-    "head_replaced"
+    "check_green_unread",
+    "check_green_refused",
+    "head_replaced",
+    "reading_missing",
+    "reading_refused",
+    "reading_accepted",
+    "merged",
+    "closed"
   ],
   "path": [
     {
