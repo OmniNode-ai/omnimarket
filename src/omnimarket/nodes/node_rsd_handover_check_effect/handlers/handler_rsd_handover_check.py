@@ -7,8 +7,8 @@ contract's static checks, the hooks and commands only CI runs, the evidence the 
 tests of the CI selection that read every change or name a changed file. CI runs the rest, and the
 notes say how much that is. A red that the base shows too is not this change's.
 
-A test command is a ``pytest`` call in a ``run`` step of a workflow of the tree, a local reusable
-workflow included. Each is ran, owed or not for this change (OMN-28795). It is not for this change
+A test command is a ``pytest`` call in a workflow, including local reusable workflows, composite
+actions and shell scripts. Each is ran, owed or not for this change (OMN-28795). It is not for this change
 only when a condition was read and is false. It is ran only when every condition was read and the
 runs of this head held every test it names. All else is owed: a workflow, a condition or a command
 line that cannot be read is never taken as absent.
@@ -835,10 +835,23 @@ _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Words that may stand before a test command without changing which tests it names.
 _PREFIXES = frozenset(
     {"uv", "run", "python", "python3", "-m", "timeout", "exec", "time", "if", "then"}
-    | {"else", "do", "!", "{", "nice", "env", "poetry"}
+    | {"else", "do", "!", "{", "nice", "env", "poetry", "uvx", "coverage"}
 )
-_PREFIX_FLAGS = frozenset({"--frozen", "--no-sync", "--locked", "--all-extras"})
-_PREFIX_VALUED = frozenset({"--with", "--extra", "--group", "--python", "--project"})
+_PREFIX_FLAGS = frozenset(
+    {
+        "--frozen",
+        "--no-sync",
+        "--locked",
+        "--all-extras",
+        "--all-groups",
+        "--no-project",
+    }
+)
+_PREFIX_VALUED = frozenset(
+    {"--with", "--extra", "--group", "--only-group", "--python", "--project"}
+)
+_PYTEST_WORD = re.compile(r"(?<![\w.-])pytest(?![\w.-])")
+_SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh"})
 # pytest options whose next word is a value and not a test.
 _VALUED = frozenset(
     {"-k", "-m", "-n", "-p", "-o", "-W", "-c", "-r", "--timeout", "--tb", "--maxfail"}
@@ -855,7 +868,9 @@ _CONDITION_TOKEN = re.compile(
 )
 
 
-def condition(text: object, base_branch: str) -> bool | None:
+def condition(
+    text: object, base_branch: str | None, event: str = _PR_EVENT
+) -> bool | None:
     """A workflow ``if`` for a ready pull request against the base; None when it cannot be read."""
     if text is None:
         return True
@@ -873,10 +888,10 @@ def condition(text: object, base_branch: str) -> bool | None:
         tokens.append(found.group(1))
         position = found.end()
     facts: dict[str, object] = {
-        "github.event_name": _PR_EVENT,
-        "github.base_ref": base_branch,
-        "github.event.pull_request.base.ref": base_branch,
-        "github.event.pull_request.draft": False,
+        "github.event_name": event,
+        "github.base_ref": "" if event == "push" else base_branch,
+        "github.event.pull_request.base.ref": None if event == "push" else base_branch,
+        "github.event.pull_request.draft": None if event == "push" else False,
         "true": True,
         "false": False,
         "always()": True,
@@ -891,8 +906,7 @@ def condition(text: object, base_branch: str) -> bool | None:
             return None if value is None else not value
         if word == "(":
             value = either()
-            tokens.pop(0)
-            return value
+            return value if tokens.pop(0) == ")" else None
         if word.startswith("'"):
             return word[1:-1]
         return facts.get(word)
@@ -961,9 +975,9 @@ def _glob(pattern: str) -> re.Pattern[str] | None:
     return re.compile(out + r"\Z")
 
 
-def _matches(value: str, patterns: object) -> bool | None:
+def _matches(value: str | None, patterns: object) -> bool | None:
     """Whether the ordered patterns take the value; a later ``!`` pattern takes it back."""
-    if not isinstance(patterns, list):
+    if value is None or not isinstance(patterns, list) or not patterns:
         return None
     taken = False
     for pattern in patterns:
@@ -977,28 +991,38 @@ def _matches(value: str, patterns: object) -> bool | None:
     return taken
 
 
-def event_filter(on: object, base_branch: str, changed: Sequence[str]) -> bool | None:
-    """Whether a ready pull request against the base starts the workflow with this change."""
-    if isinstance(on, str):
-        return on == _PR_EVENT
-    if isinstance(on, list):
-        return _PR_EVENT in on
-    if not isinstance(on, dict):
-        return None
-    if _PR_EVENT not in on:
-        return False
-    filters = on[_PR_EVENT] or {}
+def _event_filter(
+    event: str,
+    filters: object,
+    base_branch: str | None,
+    head_branch: str | None,
+    changed: Sequence[str],
+) -> bool | None:
+    """A PR filters the base branch. A push filters the branch carrying the change."""
+    if filters is None:
+        return True
     if not isinstance(filters, dict):
         return None
+    branch = base_branch
+    if event == "push":
+        branch = head_branch
+        if not ("branches" in filters or "branches-ignore" in filters) and (
+            "tags" in filters or "tags-ignore" in filters
+        ):
+            return False  # tags only
+        if branch is None and base_branch and filters.get("branches") == [base_branch]:
+            return False  # a push to the landing branch itself
     answers: list[bool | None] = []
     types = filters.get("types")
     if types is not None:
         types = [types] if isinstance(types, str) else types
-        answers.append(bool(_READY_TYPES & set(types)))
+        if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+            return None
+        answers.append(bool(_READY_TYPES.intersection(types)))
     if "branches" in filters:
-        answers.append(_matches(base_branch, filters["branches"]))
+        answers.append(_matches(branch, filters["branches"]))
     if "branches-ignore" in filters:
-        ignored = _matches(base_branch, filters["branches-ignore"])
+        ignored = _matches(branch, filters["branches-ignore"])
         answers.append(None if ignored is None else not ignored)
     for key, wanted in (("paths", True), ("paths-ignore", False)):
         if key not in filters:
@@ -1015,6 +1039,38 @@ def event_filter(on: object, base_branch: str, changed: Sequence[str]) -> bool |
     return None if None in answers else True
 
 
+def _events(
+    on: object, base: str | None, head: str | None, changed: Sequence[str]
+) -> dict[str, bool | None]:
+    """Keep the trigger and each subsequent condition on the same event until the step."""
+    if isinstance(on, str):
+        on = [on]
+    if isinstance(on, list) and all(isinstance(event, str) for event in on):
+        on = dict.fromkeys(on)
+    if not isinstance(on, dict) or not on:
+        return {_PR_EVENT: None}
+    return {
+        event: _event_filter(event, on[event], base, head, changed)
+        for event in (_PR_EVENT, "pull_request_target", "push")
+        if event in on
+    }
+
+
+def _when(
+    events: dict[str, bool | None], expression: object, base: str | None
+) -> dict[str, bool | None]:
+    return {
+        event: _all(active, condition(expression, base, event))
+        for event, active in events.items()
+    }
+
+
+def _applies(events: dict[str, bool | None]) -> bool | None:
+    if any(events.values()):
+        return True
+    return None if None in events.values() else False
+
+
 # --- the command lines ----------------------------------------------------------------------
 
 
@@ -1025,7 +1081,7 @@ def _script_lines(script: str) -> Iterator[str]:
         if not held and stripped.startswith("#"):
             continue
         if stripped.endswith("\\"):
-            held += stripped[:-1] + " "
+            held += stripped[:-1].rstrip() + " "
             continue
         yield held + stripped
         held = ""
@@ -1034,24 +1090,75 @@ def _script_lines(script: str) -> Iterator[str]:
 
 
 def _test_words(words: list[str]) -> list[str] | None:
-    """The arguments of a ``pytest`` call; None when the words are not one."""
+    """Return arguments only for launchers we can read. Discovery is independent of this."""
     for index, word in enumerate(words):
+        before = words[index - 1] if index else ""
+        if before in _PREFIX_VALUED:
+            continue
         if word == "pytest" or word.endswith("/pytest"):
             return words[index + 1 :]
-        before = words[index - 1] if index else ""
         if not (
             word in _PREFIXES
             or word in _PREFIX_FLAGS
             or word in _PREFIX_VALUED
-            or before in _PREFIX_VALUED
-            or before == "timeout"
+            or (before == "timeout" and word.startswith("--kill-after="))
+            or (
+                (before == "timeout" or before.startswith("--kill-after="))
+                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?[smhd]?", word)
+            )
             or _ASSIGNMENT.match(word)
         ):
             return None
     return None
 
 
-def pytest_calls(script: str) -> Iterator[tuple[str, list[str] | None]]:
+def _opaque_pytest(words: list[str]) -> bool:
+    """An unfamiliar launcher can still name a test. Ignore data and package installation."""
+    if not words or Path(words[0]).name in {"echo", "printf", "grep", "rg", "cat"}:
+        return False
+    if "install" in words and "pip" in words:
+        return False
+    # An expression in command position may expand to the entire test invocation.
+    if words[0].startswith("${{") or re.fullmatch(
+        r"\$\{?(?:\w+_)?(?:PYTEST|TESTS?|COMMAND|CMD)\}?", words[0], re.IGNORECASE
+    ):
+        return True
+    return any(
+        _PYTEST_WORD.search(word)
+        for i, word in enumerate(words)
+        if not (i and words[i - 1] in _PREFIX_VALUED) and not _ASSIGNMENT.match(word)
+    )
+
+
+def _local_file(root: Path, name: str, seen: frozenset[Path]) -> Path | None:
+    """Follow only references inside this checkout, and stop recursive calls."""
+    try:
+        path = (root / name).resolve()
+        if path in seen or not path.is_relative_to(root.resolve()):
+            return None
+        return path if path.is_file() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _shell_source(words: list[str]) -> str | None:
+    """A shell script executed directly or given to a shell, without executing it here."""
+    while words and _ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return None
+    if Path(words[0]).name in _SHELLS:
+        for word in words[1:]:
+            if not word.startswith("-"):
+                return word
+            if not word.startswith("--") and "c" in word:
+                return None  # an inline command, not a file
+    return words[0] if words[0].endswith((".sh", ".bash")) else None
+
+
+def pytest_calls(
+    script: str, root: Path | None = None, seen: frozenset[Path] = frozenset()
+) -> Iterator[tuple[str, list[str] | None]]:
     """Each ``pytest`` call of a ``run`` script: its text and its arguments.
 
     The arguments are None when the call cannot be read, or runs from a directory the script
@@ -1064,7 +1171,7 @@ def pytest_calls(script: str) -> Iterator[tuple[str, list[str] | None]]:
         try:
             words = list(lexer)
         except ValueError:
-            if re.search(r"(^|[\s;&|])pytest(\s|$)", line):
+            if _PYTEST_WORD.search(line):
                 yield line, None
             continue
         segment: list[str] = []
@@ -1073,9 +1180,23 @@ def pytest_calls(script: str) -> Iterator[tuple[str, list[str] | None]]:
                 segment.append(word)
                 continue
             arguments = _test_words(segment)
-            if segment[:1] == ["cd"]:
+            if segment and segment[0] in {"cd", "pushd", "popd"}:
                 moved = True
-            if arguments is not None and "--collect-only" not in arguments:
+            source = _shell_source(segment)
+            if source is not None:
+                path = _local_file(root, source, seen) if root and not moved else None
+                try:
+                    text = path.read_text(encoding="utf-8") if path else None
+                except (OSError, ValueError):
+                    text = None
+                if text is None or path is None:
+                    yield shlex.join(segment), None
+                else:
+                    yield from pytest_calls(text, root, seen | {path})
+            elif arguments is None:
+                if _opaque_pytest(segment):
+                    yield line if segment == words else shlex.join(segment), None
+            elif "--collect-only" not in arguments:
                 cut = next(
                     (i for i, a in enumerate(arguments) if a[:1] in "<>" and a), None
                 )
@@ -1102,10 +1223,14 @@ def _targets(root: Path, arguments: Sequence[str]) -> list[str] | None:
             value_next = word in _VALUED
             continue
         path, selector, case = word.partition("::")
+        if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+            return None
         matched = sorted(root.glob(path)) if "*" in path else [root / path]
         if not matched:
             return None
         for target in matched:
+            if not target.resolve().is_relative_to(root.resolve()):
+                return None
             if target.is_dir():
                 files = sorted(
                     p.relative_to(root).as_posix()
@@ -1129,8 +1254,8 @@ def _targets(root: Path, arguments: Sequence[str]) -> list[str] | None:
 def _workflow_commands(
     root: Path,
     path: Path,
-    applies: bool | None,
-    base_branch: str,
+    events: dict[str, bool | None],
+    base_branch: str | None,
     head: str,
     held: set[str],
     seen: frozenset[Path],
@@ -1148,8 +1273,58 @@ def _workflow_commands(
             why=why,
         )
 
+    def read_steps(
+        steps: object,
+        label: str,
+        active: dict[str, bool | None],
+        moved: bool,
+        visited: frozenset[Path],
+    ) -> Iterator[ModelRsdHostedCommand]:
+        if not isinstance(steps, list) or not steps:
+            yield unread(label, "no readable steps")
+            return
+        for number, step in enumerate(steps, 1):
+            if not isinstance(step, dict):
+                yield unread(label, f"step {number} cannot be read")
+                continue
+            step_events = _when(active, step.get("if"), base_branch)
+            applies_here = _applies(step_events)
+            elsewhere = moved or bool(step.get("working-directory"))
+            action = step.get("uses")
+            if isinstance(action, str):
+                if not action.startswith("./"):
+                    continue
+                path = _local_file(
+                    root, f"{action}/action.yml", visited
+                ) or _local_file(root, f"{action}/action.yaml", visited)
+                document = _load(path) if path else None
+                runs = document.get("runs") if isinstance(document, dict) else None
+                if (
+                    path is None
+                    or not isinstance(runs, dict)
+                    or runs.get("using") != "composite"
+                ):
+                    if applies_here is not False:
+                        yield unread(label, "local action cannot be read", action)
+                    continue
+                yield from read_steps(
+                    runs.get("steps"), label, step_events, elsewhere, visited | {path}
+                )
+                continue
+            script = step.get("run")
+            if not isinstance(script, str) or not script.strip():
+                yield unread(label, f"step {number} cannot be read")
+                continue
+            for command, arguments in pytest_calls(script, None if elsewhere else root):
+                state, why = _decide(
+                    root, None if elsewhere else arguments, applies_here, head, held
+                )
+                yield ModelRsdHostedCommand(
+                    workflow=name, job=label, command=command, state=state, why=why
+                )
+
     jobs = document.get("jobs")
-    if not isinstance(jobs, dict):
+    if not isinstance(jobs, dict) or not jobs:
         yield unread(caller, "the workflow has no readable jobs")
         return
     for key, job in jobs.items():
@@ -1157,14 +1332,13 @@ def _workflow_commands(
         if not isinstance(job, dict):
             yield unread(label, "the job cannot be read")
             continue
-        job_applies = _all(applies, condition(job.get("if"), base_branch))
+        job_events = _when(events, job.get("if"), base_branch)
         uses = job.get("uses")
         if isinstance(uses, str):
-            if job_applies is False:
-                continue
-            called = root / uses.removeprefix("./")
-            if not uses.startswith("./") or called in seen:
-                yield unread(label, "the called workflow is not in this tree", uses)
+            called = _local_file(root, uses, seen) if uses.startswith("./") else None
+            if called is None:
+                if _applies(job_events) is not False:
+                    yield unread(label, "the called workflow is not in this tree", uses)
                 continue
             inner = _load(called)
             if isinstance(inner, str):
@@ -1173,7 +1347,7 @@ def _workflow_commands(
             yield from _workflow_commands(
                 root,
                 called,
-                job_applies,
+                job_events,
                 base_branch,
                 head,
                 held,
@@ -1183,21 +1357,7 @@ def _workflow_commands(
             )
             continue
         moved = _working_directory(document) or _working_directory(job)
-        steps = job.get("steps")
-        if not isinstance(steps, list):
-            yield unread(label, "the job has no readable steps")
-            continue
-        for step in steps:
-            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
-                continue
-            step_applies = _all(job_applies, condition(step.get("if"), base_branch))
-            for command, arguments in pytest_calls(step["run"]):
-                if moved or step.get("working-directory"):
-                    arguments = None
-                state, why = _decide(root, arguments, step_applies, head, held)
-                yield ModelRsdHostedCommand(
-                    workflow=name, job=label, command=command, state=state, why=why
-                )
+        yield from read_steps(job.get("steps"), label, job_events, moved, seen)
 
 
 def _working_directory(holder: dict[object, object]) -> bool:
@@ -1253,14 +1413,22 @@ def hosted_commands(
     base_branch: str,
     head: str,
     runs: Sequence[ModelRsdRanTests],
+    head_branch: str | None = None,
 ) -> tuple[ModelRsdHostedCommand, ...]:
     """Every hosted test command of the tree, decided for this change at this head."""
     folder = root / WORKFLOWS
-    if not folder.exists():
-        return ()
+    # A revision is enough to compute a merge base, but cannot disprove a branch filter.
+    base = (
+        base_branch.removeprefix("refs/remotes/")
+        .removeprefix("origin/")
+        .removeprefix("refs/heads/")
+    )
+    branch = None if not base or re.fullmatch(r"[0-9a-fA-F]{7,64}", base) else base
     held = {s for run in runs if run.head == head for s in run.selectors}
     try:
         paths = sorted(p for p in folder.iterdir() if p.suffix in (".yml", ".yaml"))
+    except FileNotFoundError:
+        return ()
     except OSError as exc:
         return (
             ModelRsdHostedCommand(
@@ -1271,26 +1439,26 @@ def hosted_commands(
         )
     found: list[ModelRsdHostedCommand] = []
     for path in paths:
-        document = _load(path)
-        if isinstance(document, str):
-            found.append(
-                ModelRsdHostedCommand(
-                    workflow=path.name,
-                    state=EnumHostedCommandState.OWED,
-                    why=document,
-                )
-            )
-            continue
-        # YAML 1.1 reads the key ``on`` as true.
-        on = document.get("on", document.get(True))
-        if isinstance(on, dict) and set(on) == {"workflow_call"}:
-            continue  # read where a job of this tree calls it
         try:
+            document = _load(path)
+            if isinstance(document, str):
+                found.append(
+                    ModelRsdHostedCommand(
+                        workflow=path.name,
+                        state=EnumHostedCommandState.OWED,
+                        why=document,
+                    )
+                )
+                continue
+            # YAML 1.1 reads the key ``on`` as true.
+            on = document.get("on", document.get(True))
+            if isinstance(on, dict) and set(on) == {"workflow_call"}:
+                continue  # read where a job of this tree calls it
             found += _workflow_commands(
                 root,
                 path,
-                event_filter(on, base_branch, changed),
-                base_branch,
+                _events(on, branch, head_branch, changed),
+                branch,
                 head,
                 held,
                 frozenset({path}),
@@ -1321,12 +1489,39 @@ def owed_names(commands: Sequence[ModelRsdHostedCommand]) -> list[str]:
     )
 
 
+def _executed(files: Sequence[str], xml: str) -> tuple[str, ...]:
+    """Credit only selectors with test results, never collection errors or skipped cases.
+
+    Index the report once. One passing module in a shard says nothing about its neighbours.
+    """
+    if not xml:
+        return ()
+    modules = {
+        f.removesuffix(".py").replace("/", "."): f for f in files if "::" not in f
+    }
+    by_file: dict[str, list[ET.Element]] = {}
+    for case in ET.fromstring(xml).iter("testcase"):
+        module = case.get("classname") or case.get("name") or ""
+        while module and module not in modules:
+            module = module.rpartition(".")[0]
+        if module:
+            by_file.setdefault(modules[module], []).append(case)
+    executed = []
+    for entry in files:
+        cases = junit_cases(xml, entry) if "::" in entry else by_file.get(entry, [])
+        if cases and all(
+            c.find("error") is None and c.find("skipped") is None for c in cases
+        ):
+            executed.append(entry)
+    return tuple(executed)
+
+
 class ChangeRuns:
     """The hooks, commands and tests of one change."""
 
     def __init__(self) -> None:
-        # The selectors of each pytest run that finished with no test deselected.
-        self.whole: set[tuple[str, ...]] = set()
+        # The selectors with execution evidence, keyed by the run's requested selectors.
+        self.whole: dict[tuple[str, ...], tuple[str, ...]] = {}
 
     def _new(self, parts: ChangeParts, head: str, base: str) -> tuple[str, ...]:
         trees = (
@@ -1450,8 +1645,8 @@ class ChangeRuns:
         code, output, xml, short = self._pytest(
             parts, files, parts.runner.root, parts.env
         )
-        if not short and code in _COMPARABLE and not _DESELECTED.search(output):
-            self.whole.add(tuple(sorted(files)))
+        if not short and code in (0, 1) and not _DESELECTED.search(output):
+            self.whole[tuple(files)] = _executed(files, xml)
         failed = list(dict.fromkeys(_FAILED_TEST.findall(output)))
         silent = [
             entry
@@ -1912,8 +2107,16 @@ class HandlerRsdHandoverCheck:
             notes.append(f"not run: {len(plan.left)} test files left to CI")
         chosen.append(plan.owed)
         head = runner.git("rev-parse", "HEAD")
+        current = runner.git("rev-parse", "--abbrev-ref", "HEAD")
         hosted_from.append(
-            _HostedFrom(runner.root, tuple(changed), request.base, head, run)
+            _HostedFrom(
+                runner.root,
+                tuple(changed),
+                request.base,
+                head,
+                run,
+                None if current == "HEAD" else current,
+            )
         )
         for test in plan.owed:
             took = "unrecorded" if test.seconds is None else f"{test.seconds} s"
@@ -1972,12 +2175,11 @@ class HandlerRsdHandoverCheck:
         """Run every part, then answer once: a confirmed red before what did not complete."""
         reds: list[Red] = []
         todo = [part for part in parts if not passed.holds(part[0], part[2])]
-        # A part taken over from the pass record ran whole on this tree if the record says so.
-        run.whole |= {
-            tuple(sorted(selected[1:]))
-            for name, _, selected in parts
-            if passed.holds(name, selected) and passed.holds_whole(name, selected)
-        }
+        for name, _, selected in parts:
+            if passed.holds(name, selected) and (
+                held := passed.executed(name, selected)
+            ):
+                run.whole[tuple(selected[1:])] = held
         if len(todo) < len(parts):
             notes.append(f"passed before on this tree: {len(parts) - len(todo)} parts")
 
@@ -2001,9 +2203,7 @@ class HandlerRsdHandoverCheck:
                 reds += found
                 notes.append(f"{name}: {len(found)} red in {seconds:.0f}s")
                 if not found:
-                    passed.add(name, selected)
-                    if tuple(sorted(selected[1:])) in run.whole:
-                        passed.add_whole(name, selected)
+                    passed.add(name, selected, run.whole.get(tuple(selected[1:]), ()))
         passed.write(notes)
         if reds:
             notes += [f"red: {red.item}" for red in reds]
@@ -2737,6 +2937,7 @@ class _HostedFrom(NamedTuple):
     base: str
     head: str
     run: ChangeRuns
+    head_branch: str | None
 
 
 def _hosted(source: _HostedFrom, notes: list[str]) -> tuple[ModelRsdHostedCommand, ...]:
@@ -2744,11 +2945,13 @@ def _hosted(source: _HostedFrom, notes: list[str]) -> tuple[ModelRsdHostedComman
     commands = hosted_commands(
         source.root,
         changed=source.changed,
-        base_branch=source.base.removeprefix("origin/"),
+        base_branch=source.base,
+        head_branch=source.head_branch,
         head=source.head,
         runs=[
             ModelRsdRanTests(head=source.head, selectors=selectors)
-            for selectors in sorted(source.run.whole)
+            for selectors in source.run.whole.values()
+            if selectors
         ],
     )
     states = Counter(command.state.value for command in commands)
@@ -2795,18 +2998,27 @@ class _PassedParts:
         self, runner: BoundedCommands, base: str, settings: str, notes: list[str]
     ) -> None:
         tree = runner.git("rev-parse", "HEAD^{tree}")
+        self._head = runner.git("rev-parse", "HEAD")
         self._key = f"{_SELECTION_VERSION} {tree} {base} {settings}"
         name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
         self._path = runner.root / name
         self._names: set[str] = set()
-        self._whole: set[str] = set()
+        self._whole: dict[str, tuple[str, ...]] = {}
         if not self._path.is_file():
             return
         try:
             document = json.loads(self._path.read_text(encoding="utf-8"))
             if document.get("key") == self._key:
                 self._names = set(document["passed"])
-                self._whole = set(document["whole"])
+                # A tree pass may be reused after a message-only commit, but its tests
+                # were not executed at the new head.
+                if document.get("head") == self._head:
+                    self._whole = {
+                        key: tuple(values)
+                        for key, values in document["whole"].items()
+                        if isinstance(values, list)
+                        and all(isinstance(v, str) for v in values)
+                    }
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             notes.append(f"pass record not read: {type(exc).__name__}")
 
@@ -2817,14 +3029,16 @@ class _PassedParts:
     def holds(self, name: str, selected: Sequence[str]) -> bool:
         return self._entry(name, selected) in self._names
 
-    def add(self, name: str, selected: Sequence[str]) -> None:
-        self._names.add(self._entry(name, selected))
+    def add(
+        self, name: str, selected: Sequence[str], executed: tuple[str, ...]
+    ) -> None:
+        key = self._entry(name, selected)
+        self._names.add(key)
+        if executed:
+            self._whole[key] = executed
 
-    def holds_whole(self, name: str, selected: Sequence[str]) -> bool:
-        return self._entry(name, selected) in self._whole
-
-    def add_whole(self, name: str, selected: Sequence[str]) -> None:
-        self._whole.add(self._entry(name, selected))
+    def executed(self, name: str, selected: Sequence[str]) -> tuple[str, ...]:
+        return self._whole.get(self._entry(name, selected), ())
 
     def write(self, notes: list[str]) -> None:
         try:
@@ -2833,7 +3047,8 @@ class _PassedParts:
                     {
                         "key": self._key,
                         "passed": sorted(self._names),
-                        "whole": sorted(self._whole),
+                        "head": self._head,
+                        "whole": self._whole,
                     }
                 ),
                 "utf-8",

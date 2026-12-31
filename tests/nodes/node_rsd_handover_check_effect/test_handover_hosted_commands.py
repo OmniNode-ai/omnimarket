@@ -15,13 +15,19 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckResult,
 )
 from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
+    FAILS,
     PASSES,
     _check,
     _checks,
     _contract,
+    _git,
     _policy,
     _repo,
     _write,
+)
+from tests.nodes.node_rsd_handover_check_effect.test_handover_uncompleted_reads import (
+    SKIPS,
+    _exits,
 )
 
 pytestmark = pytest.mark.unit
@@ -56,6 +62,8 @@ def _decide(
     ran: tuple[str, ...] = ("tests/test_a.py",),
     ran_head: str = HEAD,
     changed: tuple[str, ...] = ("src/x.py",),
+    base: str = "dev",
+    branch: str | None = None,
 ) -> list[str]:
     from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
         hosted_commands,
@@ -69,7 +77,12 @@ def _decide(
     _write(tmp_path, WORKFLOW, workflow)
     runs = [ModelRsdRanTests(head=ran_head, selectors=ran)] if ran else []
     found = hosted_commands(
-        tmp_path, changed=changed, base_branch="dev", head=HEAD, runs=runs
+        tmp_path,
+        changed=changed,
+        base_branch=base,
+        head=HEAD,
+        runs=runs,
+        head_branch=branch,
     )
     return [command.state.value for command in found]
 
@@ -98,6 +111,15 @@ def _decide(
         (_workflow('pytest "${files[@]}"'), {}, OWED),
         (_workflow("pytest -m integration"), {}, OWED),
         (_workflow("cd sub && pytest tests/test_a.py"), {}, OWED),
+        (_workflow(step="        working-directory: sub\n"), {}, OWED),
+        (_workflow(job="    defaults: {run: {working-directory: sub}}\n"), {}, OWED),
+        (
+            _workflow().replace(
+                "jobs:", "defaults: {run: {working-directory: sub}}\njobs:"
+            ),
+            {},
+            OWED,
+        ),
         (_workflow(job="    if: needs.zone.outputs.code == 'true'\n"), {}, OWED),
         (
             _workflow(step="        if: steps.scope.outputs.relevant == 'true'\n"),
@@ -109,6 +131,70 @@ def _decide(
         (_workflow(job="    if: github.event_name == 'push'\n"), {}, NOT_FOR),
         (_workflow(step="        if: github.base_ref == 'main'\n"), {}, NOT_FOR),
         (_workflow(on="{push: {branches: [dev]}}"), {}, NOT_FOR),
+        (_workflow(on="push"), {"ran": ()}, OWED),
+        (
+            _workflow(on="{push: {branches: ['feature/**']}}"),
+            {"branch": "feature/x"},
+            RAN,
+        ),
+        (
+            _workflow(on="{push: {branches: ['feature/**']}}"),
+            {"branch": "another"},
+            NOT_FOR,
+        ),
+        (_workflow(on="{push: {tags: ['v*']}}"), {}, NOT_FOR),
+        (_workflow(on="{pull_request: {types: 42}}"), {}, OWED),
+        (
+            _workflow(on="{pull_request: {branches-ignore: [dev]}}"),
+            {"base": "d255c264"},
+            OWED,
+        ),
+        (
+            _workflow(on="{pull_request: {branches: [dev]}}"),
+            {"base": "refs/remotes/origin/dev"},
+            RAN,
+        ),
+        (
+            _workflow(
+                on="[push, workflow_dispatch]",
+                job="    if: github.event_name == 'push'\n",
+            ),
+            {},
+            RAN,
+        ),
+        (_workflow(on="pull_request_target"), {"ran": ()}, OWED),
+        (
+            _workflow(
+                on="{pull_request_target: {branches: [dev]}}",
+                job="    if: github.event_name == 'pull_request_target'\n",
+            ),
+            {},
+            RAN,
+        ),
+        (
+            _workflow(
+                on="pull_request_target",
+                job="    if: github.event.pull_request.draft\n",
+            ),
+            {},
+            NOT_FOR,
+        ),
+        (_workflow(on="{pull_request_target: {paths: ['docs/**']}}"), {}, NOT_FOR),
+        (
+            _workflow(
+                on="{pull_request: {paths: ['docs/**']}, push: {}}",
+                job="    if: github.event_name == 'pull_request'\n",
+            ),
+            {},
+            NOT_FOR,
+        ),
+        (_workflow(), {"base": "b" * 40}, OWED),
+        (
+            _workflow(on="pull_request", job="    if: github.base_ref == 'dev'\n"),
+            {"base": "b" * 40},
+            OWED,
+        ),
+        (_workflow(on="pull_request"), {"base": "b" * 40}, RAN),
         (_workflow(on="{pull_request: {branches: [main]}}"), {}, NOT_FOR),
         (_workflow(on="{pull_request: {types: [converted_to_draft]}}"), {}, NOT_FOR),
         (_workflow(on="{pull_request: {paths: ['docs/**']}}"), {}, NOT_FOR),
@@ -123,7 +209,132 @@ def test_hosted_command_ran_or_owed(
     options: dict[str, Any],
     state: str,
 ) -> None:
-    assert _decide(tmp_path, workflow, **options) == [state]
+    states = _decide(tmp_path, workflow, **options)
+    assert states == [state]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "coverage run -m pytest tests/test_a.py",
+        "uv run --all-groups pytest tests/test_a.py",
+        "uv run --only-group test pytest tests/test_a.py",
+        "uv run --no-project pytest tests/test_a.py",
+        "uvx pytest tests/test_a.py",
+        "timeout --kill-after=10 60 pytest tests/test_a.py",
+        "bash -c 'pytest tests/test_a.py'",
+        "python3 scripts/ci/run_shadow_slice.py --timeout 1200 -- \\\n  uv run pytest tests/ -m 'unit and not kafka' -q --no-header",
+    ],
+)
+def test_hosted_command_ran_or_owed_behind_a_launcher(
+    tmp_path: Path, command: str
+) -> None:
+    states = _decide(tmp_path, _workflow(command), ran=())
+    assert states == [OWED]
+
+
+def test_hosted_command_ran_or_owed_opaque_launcher_has_no_credit(
+    tmp_path: Path,
+) -> None:
+    states = _decide(tmp_path, _workflow("unknown-runner -- pytest tests/test_a.py"))
+    assert states == [OWED]
+
+
+def test_hosted_command_ran_or_owed_local_steps(tmp_path: Path) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        hosted_commands,
+    )
+
+    _write(tmp_path, "ci/test.sh", "#!/bin/sh\nuv run pytest tests/test_a.py\n")
+    _write(
+        tmp_path,
+        ".github/actions/test/action.yaml",
+        """
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python -m pytest tests/test_b.py
+""",
+    )
+    _write(
+        tmp_path,
+        WORKFLOW,
+        _workflow("bash ci/test.sh")
+        + (
+            "      - uses: ./.github/actions/test\n"
+            "      - uses: ./.github/actions/unread\n"
+            "      - run: ./ci/unread.sh\n"
+        ),
+    )
+    found = hosted_commands(tmp_path, changed=(), base_branch="dev", head=HEAD, runs=[])
+    assert [(c.command, c.state.value) for c in found] == [
+        ("uv run pytest tests/test_a.py", OWED),
+        ("python -m pytest tests/test_b.py", OWED),
+        ("./.github/actions/unread", OWED),
+        ("./ci/unread.sh", OWED),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (PASSES, RAN),
+        (FAILS, RAN),
+        ("raise ImportError('collection failed')\n", OWED),
+        (SKIPS, OWED),
+        (PASSES + "\n\n" + _exits(", returncode=0"), OWED),
+    ],
+    ids=["passed", "failed", "collection-error", "skipped", "cut-short"],
+)
+def test_hosted_command_ran_or_owed_needs_execution(
+    tmp_path: Path, source: str, expected: str
+) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        selected_test=source,
+        base_files={WORKFLOW: _workflow("pytest tests/test_selected.py")},
+    )
+    result = _check(root)
+    assert result.hosted, result
+    assert [c.state.value for c in result.hosted] == [expected], result
+    if expected == OWED:
+        assert "[pytest tests/test_selected.py (gate)]" in result.line
+
+
+def test_hosted_command_ran_or_owed_credits_files_individually(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        change_files={"tests/test_skipped.py": SKIPS},
+        base_files={
+            WORKFLOW: _workflow(
+                "pytest tests/test_selected.py\npytest tests/test_skipped.py"
+            )
+        },
+    )
+    for _ in range(2):
+        result = _check(root)
+        assert result.hosted, result
+        assert [c.state.value for c in result.hosted] == [RAN, OWED], result
+
+
+def test_hosted_command_ran_or_owed_same_tree_at_another_head(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={WORKFLOW: _workflow("pytest tests/test_selected.py")},
+    )
+    first = _check(root)
+    assert first.hosted, first
+    assert first.hosted[0].state.value == RAN, first
+    _git(root, "commit", "--allow-empty", "-qm", "same files, new head")
+    _git(root, "push", "-q", "origin", "change")
+    second = _check(root)
+    assert second.hosted
+    assert any("passed before on this tree" in note for note in second.notes)
+    assert second.hosted[0].state.value == OWED
 
 
 def test_hosted_command_ran_or_owed_reads_the_commands_of_a_script() -> None:
@@ -134,6 +345,12 @@ def test_hosted_command_ran_or_owed_reads_the_commands_of_a_script() -> None:
 
     script = (
         "# pytest in a comment\n"
+        "file=ci/test.sh\n"
+        '"$BIN/ruff" check tests/\n'
+        'echo "$VAR" | "$BIN/cat"\n'
+        "python -m pip install pytest\n"
+        "uv run --with pytest python build.py\n"
+        "grep pytest tests.log\n"
         'echo "pytest tests/not_one.py"\n'
         "uv run pytest --collect-only tests/\n"
         "uv run python -m pytest tests/a.py \\\n  -q | tee out\n"
@@ -143,6 +360,23 @@ def test_hosted_command_ran_or_owed_reads_the_commands_of_a_script() -> None:
     ]
     assert condition("always() && !github.event.pull_request.draft", "dev") is True
     assert condition("x.y == 'z' && github.event_name == 'push'", "dev") is False
+
+
+def test_hosted_command_ran_or_owed_unreadable_commands(tmp_path: Path) -> None:
+    for command in (
+        "pytest 'bad quote",
+        "${{ matrix.test_command }}",
+        '"$TEST_COMMAND"',
+        "bash ci/missing.sh",
+    ):
+        states = _decide(tmp_path, _workflow(command))
+        assert states == [OWED], command
+
+
+def test_hosted_command_ran_or_owed_local_recursion(tmp_path: Path) -> None:
+    _write(tmp_path, "ci/test.sh", "bash ci/test.sh\npytest tests/test_a.py\n")
+    states = _decide(tmp_path, _workflow("./ci/test.sh"))
+    assert states == [OWED, RAN]
 
 
 def test_hosted_command_ran_or_owed_in_one_check(tmp_path: Path) -> None:
@@ -240,3 +474,24 @@ def test_unread_workflow_is_owed_and_named_in_the_line(tmp_path: Path) -> None:
     assert result.line == (
         "RSD-HANDOVER READY hosted-owed=1 [broken.yml (not read: ParserError)] owed=0"
     ), result
+
+
+@pytest.mark.parametrize("reader_function", ["_load", "_workflow_commands"])
+def test_unread_workflow_is_owed_after_unexpected_reader_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader_function: str
+) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+        handler_rsd_handover_check as reader,
+    )
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("unexpected reader failure")
+
+    _write(tmp_path, WORKFLOW, _workflow())
+    monkeypatch.setattr(reader, reader_function, broken)
+    found = reader.hosted_commands(
+        tmp_path, changed=(), base_branch="dev", head=HEAD, runs=[]
+    )
+    assert [(c.workflow, c.state.value, c.why) for c in found] == [
+        ("gate.yml", OWED, "not read: RuntimeError")
+    ]
