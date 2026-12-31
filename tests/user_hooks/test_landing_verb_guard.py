@@ -61,11 +61,16 @@ UNGUARDED = [
     "ls",
 ]
 
+_HOST_ENV = frozenset(
+    {"ONEX_LANE", "OMNI_HOME", "ONEX_REGISTRY_ROOT", "ONEX_HOOK_REFUSAL_SEAM"}
+)
+
 
 def _run(
     command: str, lane: str | None, state: Path | None = None, **extra: object
 ) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != "ONEX_LANE"}
+    # No registry root and no seam: a refusal here must not write a ledger row on the host.
+    env = {k: v for k, v in os.environ.items() if k not in _HOST_ENV}
     env["HOME"] = str(state or tempfile.mkdtemp())
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     if lane is not None:
@@ -156,3 +161,15 @@ def test_landing_verb_guard_runs_from_the_installed_copy(tmp_path: Path) -> None
     )
     assert result.returncode == 2
     assert "/omni:pr-handoff" in result.stderr
+
+
+def test_landing_verb_guard_test_runs_write_no_refusal_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal provoked by this file never reaches the host's refusal recorder."""
+    marker = tmp_path / "recorded"
+    seam = tmp_path / "hook_refusal.sh"
+    seam.write_text(f"hook_record_refusal() {{ : > '{marker}'; }}\n")
+    monkeypatch.setenv("ONEX_HOOK_REFUSAL_SEAM", str(seam))
+    assert _run("gh pr merge 1", "q-build-lane").returncode == 2
+    assert not marker.exists()
