@@ -31,7 +31,7 @@ import json
 from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation
 from functools import cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from omnimarket.handlers.model_catalog import ModelsDevIndex
 
 __all__ = [
+    "OTHER_MODEL_ANSWERED",
     "historical_unpriced_zero",
     "historical_unpriced_zero_reader",
     "priced_spend",
@@ -51,6 +52,11 @@ __all__ = [
 
 #: Returns the models.dev index a stored run may be priced from (AC35).
 ModelsDevReader = Callable[[], "ModelsDevIndex"]
+
+
+#: In the local store's ``price_source``: a call of the run was priced as the model that was
+#: asked, and the provider answered with another one and stated no charge (OMN-26688 AC3).
+OTHER_MODEL_ANSWERED: Final = "other_model_answered"
 
 
 def historical_unpriced_zero(
@@ -301,14 +307,8 @@ def _free_run(row: Mapping[str, object]) -> bool:
     return cost is not None and cost.cost_type is EnumTierCostType.FREE_LOCAL
 
 
-def _served_free_model(row: Mapping[str, object]) -> bool:
-    """True when the model that ran has an id ending ":free" (OMN-27474 AC38).
-
-    The model is ``model_name``, else ``delegated_to``: the order the manifest
-    lookup in ``priced_spend`` and the savings and model-routing views use, so
-    every reading of a run names the same model.
-    """
-    model = str(row.get("model_name") or row.get("delegated_to") or "")
+def _served_free_model(model: str) -> bool:
+    """True when the model that ran has an id ending ":free" (OMN-27474 AC38)."""
     return model.strip().casefold().endswith(":free")
 
 
@@ -323,8 +323,11 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     cost on one is no price. Off a free route, a stored zero on a model the
     pricing manifest prices above zero is no price either. A positive cost on a model
     the manifest does not list is spend when the run recorded its ``price_source``
-    (OMN-26688 AC3); no price list is asked then.
+    (OMN-26688 AC3); no price list is asked then. A cost worked out at the price of
+    another model than the one that answered is no price, on any model or route.
     """
+    if row.get("price_source") == OTHER_MODEL_ANSWERED:
+        return None  # before every rule for free: a zero is another model's price too
     raw = row.get("cost_usd")
     free = _free_run(row) and _tokens_recorded(row)
     if raw is None:
@@ -340,9 +343,11 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     # no tokens, price nothing, ahead of the manifest, catalogue and overlay
     # branches below, whatever they would say (review 2026-12-25, F29 and F31).
     # A missing cost returned above.
-    if _served_free_model(row):
-        return Decimal("0") if spend == 0 and _tokens_recorded(row) else None
+    # The model is ``model_name``, else ``delegated_to``: the order the savings and
+    # model-routing views use, so every reading of a run names the same model.
     model = str(row.get("model_name") or row.get("delegated_to") or "")
+    if _served_free_model(model):
+        return Decimal("0") if spend == 0 and _tokens_recorded(row) else None
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs
     # record the served name (Qwen3.6-35B-A3B).
     table = _load_table()
