@@ -71,7 +71,7 @@ class ModelAdoption(ModelObservation):
 
 
 class ModelHandoff(ModelObservation):
-    kind: Literal["handoff_verified", "handoff_failed"]
+    kind: Literal["handoff_verified", "handoff_failed", "handoff_inconclusive"]
     merge_sha: Revision
     worker: Text
     job_id: Text
@@ -84,6 +84,26 @@ class ModelHandoff(ModelObservation):
     control_failed: bool
 
 
+class ModelReadingMissing(ModelObservation):
+    kind: Literal["reading_missing"]
+
+
+class ModelReadingRefused(ModelObservation):
+    kind: Literal["reading_refused"]
+    reader: Text
+
+
+class ModelReadingAccepted(ModelObservation):
+    kind: Literal["reading_accepted"]
+    reader: Text
+    accepted_head: Revision
+    proof_head: Revision
+
+
+class ModelClosed(ModelObservation):
+    kind: Literal["closed"]
+
+
 Observation = Annotated[
     ModelPending
     | ModelGreen
@@ -91,7 +111,11 @@ Observation = Annotated[
     | ModelReplacement
     | ModelMerged
     | ModelAdoption
-    | ModelHandoff,
+    | ModelHandoff
+    | ModelReadingMissing
+    | ModelReadingRefused
+    | ModelReadingAccepted
+    | ModelClosed,
     Field(discriminator="kind"),
 ]
 
@@ -107,5 +131,14 @@ class ModelRsdDeliveryReducerRequest(BaseModel):
     ticket: Text
     head_sha: Revision
     command_prefix: tuple[Word, ...] = Field(min_length=1)
+    declared_command: tuple[Word, ...] = Field(min_length=1)
+    contract_source: Text
+    repair_limit: int = Field(gt=0)
     independent_reader: Text
     events: tuple[Observation, ...] = ()
+
+    @model_validator(mode="after")
+    def declared_contract_covers_prefix(self) -> Self:
+        if len(self.declared_command) <= len(self.command_prefix):
+            raise ValueError("declared command must be longer than the command prefix")
+        return self
