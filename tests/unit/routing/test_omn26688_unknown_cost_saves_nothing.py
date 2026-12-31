@@ -221,7 +221,7 @@ class Run:
     #: False: the second event alone does not know the cost.
     second_knows: bool = True
     charged: bool = False
-    change: Callable[[dict[str, Any]], None] = lambda _event: None
+    change: Callable[[dict[str, Any]], None] | None = None
     #: What the run record names as the source of the cost, when a case is about it.
     source: str | None = None
 
@@ -438,7 +438,8 @@ def _first_event(run: Run) -> dict[str, Any]:
     ).model_dump(mode="json")
     if last.backend and not workflow:
         event["backend_id"] = last.backend
-    run.change(event)
+    if run.change is not None:
+        run.change(event)
     return event
 
 
@@ -652,7 +653,8 @@ def test_a_second_event_sent_again_may_correct_its_cost(
         )
         for cost in (0.0005, 0.0007)
     ]
-    assert float(write(events).delegation["cost_usd"]) == pytest.approx(0.0007)
+    record = write(events).delegation
+    assert float(record["cost_usd"]) == pytest.approx(0.0007)
 
 
 @WRITERS
