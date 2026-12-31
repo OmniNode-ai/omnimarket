@@ -716,8 +716,8 @@ SELECT
         ),
         '[]'::jsonb
     ) AS recent_runs,
-    totals.measured_run_count,
-    totals.zero_token_run_count,
+    (totals.measured_run_count) AS measured_run_count,
+    (totals.zero_token_run_count) AS zero_token_run_count,
     CASE WHEN totals.estimated_run_count + totals.unknown_run_count > 0
         THEN jsonb_build_array(
             totals.estimated_run_count || ' estimated and ' || totals.unknown_run_count
