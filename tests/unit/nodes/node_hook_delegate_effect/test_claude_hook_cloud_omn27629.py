@@ -650,7 +650,7 @@ _FORGED = (
 
 
 # Amendment 13 A2 changed the CLI's words only, and the hook ran the task here in all
-# three cases. Amendment 26 turns the last two round.
+# three cases. Amendment 26 turns the last two round, and the one of Amendment 24.
 @pytest.mark.parametrize(
     ("line", "runs", "words"),
     [
@@ -671,8 +671,14 @@ _FORGED = (
             0,
             _TAKEN,
         ),
+        (  # Amendment 24: the task ended, only its result did not come
+            "Your task has ended, but DEV did not send its result: get it later with "
+            "onex --dev cloud receipt 88ceab3f-37b3-4125-bc67-4c46a19eee5b.",
+            0,
+            _TAKEN,
+        ),
     ],
-    ids=["not_sent", "unclear", "taken"],
+    ids=["not_sent", "unclear", "taken", "ended_task"],
 )
 def test_cloud_error_lines_plain_the_hook_still_runs_the_task_here(
     line: str, runs: int, words: str, onex: _Onex, home: Path
@@ -1221,6 +1227,7 @@ _MEANS: dict[str, bool] = {
     "DEV did not answer: check your internet connection": True,
     "DEV gave no clear answer, so your task may have started: look": False,
     "DEV stopped answering, but your task may still finish: get": False,
+    "Your task has ended, but DEV did not send its result: get it later with ": False,
     "Only your own models may get a task now, so nothing was sent to OmniNode": True,
     "this computer holds a client-credential pair, not the": True,
     "[ONEX_CORE_001] the prompt is 70000 characters and this gateway's "
