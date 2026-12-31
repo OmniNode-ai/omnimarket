@@ -129,7 +129,8 @@ class HandlerOwnComputerCli:
         Nothing for a signed-out person whose computer was never connected: there is no state yet.
         """
         try:
-            never = own_computer_state(onex_home).agreed is None
+            state = own_computer_state(onex_home)
+            never = state.agreed is None and not still_counted(state)
         except ModelOnexError as exc:  # said, and the command goes on with the rest
             click.echo(str(exc.message))
             return
@@ -234,12 +235,18 @@ def choose_own_computer(
 def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
     """End a connection to ``environment``; whatever happens here, the sign-out goes on.
 
-    Says so when the connection did not end in time, or its file cannot be used. It cannot say that
+    Says so when the connection did not end in time, when the cloud did not confirm its end, or when
+    its file cannot be used. It cannot say that
     another onex still holds a lock file that was replaced since: nothing here can see that.
     """
     try:
         ended = disconnect_own_computer(onex_home, environment=environment)
         why = "the connection did not end in time: close the onex that holds it."
+        now = own_computer_state(onex_home)
+        # After a damaged file nobody knows the environment.
+        same = now.environment in (environment, None)
+        if ended is not False and same and still_counted(now):
+            click.echo(own_computer_words(now))
     except ModelOnexError as exc:
         ended, why = False, str(exc.message)
     if ended is False:
@@ -300,8 +307,14 @@ def _connect(onex_home: Path, server: str | None, model: str | None) -> None:
         if not click.confirm(choice.question, default=False):
             click.echo(reason_words(EnumOwnComputerReason.NOT_AGREED, now))
             return
-    ended = _hold(onex_home, choice.connection)
-    after = own_computer_state(onex_home)
+    try:
+        ended = _hold(onex_home, choice.connection)
+        after = own_computer_state(onex_home)
+    except (
+        ModelOnexError
+    ) as exc:  # said here: a call that hangs must not keep the terminal
+        _leave(str(exc.message), failed=True)
+        return
     said = after.model_copy(
         update={"state": EnumOwnComputerState.NOT_CONNECTED, "reason": ended.reason}
     )

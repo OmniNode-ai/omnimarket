@@ -4,22 +4,38 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
+import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from click.testing import CliRunner
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
 )
+from omnibase_infra.nodes.node_bus_forwarder_effect.models.model_gateway_https_ingest_config import (
+    ModelGatewayHttpsIngestConfig,
+)
 
 from omnimarket.cli.cli_cloud import cloud_group
+from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+    choose_own_computer,
+)
+from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
+    OwnComputerRecord,
+)
 from tests.nodes.node_own_computer_connect_effect.conftest import (
     Computer,
     Terminal,
@@ -170,7 +186,7 @@ def test_onex_connect_away_says_so_for_a_server_that_hangs_and_takes_the_next_ta
         server.free.set()
         answer = cloud.answer_to(stuck)
         assert answer is not None
-        assert answer["error_message"].endswith("did not answer this task.")
+        assert answer["error_message"].endswith("gave no usable answer to this task.")
         assert computer.state() == "connected"
 
 
@@ -185,11 +201,96 @@ def test_onex_connect_away_says_so_and_leaves_a_task_the_cloud_has_ended(
         old = cloud.send_task(
             computer.name, timeout=5, sent=datetime.now(UTC) - timedelta(seconds=30)
         )
-        new = cloud.send_task(computer.name)
         computer.connect()
+        new = cloud.send_task(computer.name)
         assert until(lambda: cloud.answer_to(new))
         assert cloud.answer_to(old) is None
         assert len(server.asked()) == 1
+
+
+@pytest.mark.parametrize("cloud_ahead", [-45, 45], ids=["fast_clock", "slow_clock"])
+def test_onex_connect_away_says_so_by_the_clock_of_the_cloud(
+    computer: Computer, cloud: StandInCloud, cloud_ahead: int
+) -> None:
+    """This computer's clock is 45 seconds wrong: a task of 30 seconds is still answered, and one the
+    cloud has ended is still left."""
+    cloud.clock_ahead = timedelta(seconds=cloud_ahead)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        ended = cloud.send_task(computer.name, sent=cloud.now() - timedelta(seconds=40))
+        task = cloud.send_task(computer.name)
+        assert until(lambda: cloud.answer_to(task), 10)
+        assert cloud.answer_to(ended) is None
+        assert len(server.asked()) == 1
+
+
+def test_onex_connect_away_says_so_not_after_the_clock_is_put_right(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The clock was 45 seconds slow at the connect; the next heartbeat brings the time again."""
+    cloud.clock_ahead = timedelta(seconds=45)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.clock_ahead = timedelta(0)
+        beats = len(cloud.heard_at("heartbeat"))
+        assert until(lambda: len(cloud.heard_at("heartbeat")) >= beats + 2, 10)
+        task = cloud.send_task(computer.name)
+        assert until(lambda: cloud.answer_to(task), 10)
+
+
+def test_onex_connect_away_says_so_not_by_the_old_time_of_an_ended_session(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """That time is an hour back: a task the cloud has ended would count as a new one."""
+    cloud.ends_sessions = True
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        assert until(lambda: len(cloud.heard_at("heartbeat")) >= 2, 10)
+        cloud.send_task(computer.name, sent=cloud.now() - timedelta(seconds=40))
+        task = cloud.send_task(computer.name)
+        assert until(lambda: cloud.answer_to(task), 10)
+        assert len(server.asked()) == 1
+
+
+@pytest.mark.parametrize("wrong", [-45, -0.2, 0, 0.2, 45])
+def test_onex_connect_away_says_so_by_a_time_within_the_length_of_the_call(
+    wrong: float,
+) -> None:
+    """A right clock stays as it is. One that is clearly wrong is not set behind the cloud, as a session
+    would then be renewed too late."""
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_connect import (
+        cloud_ahead_by,
+    )
+
+    cloud_time = datetime(2026, 12, 31, 8, 0, 0, tzinfo=UTC)
+    here = cloud_time - timedelta(seconds=wrong)
+    there, back = timedelta(seconds=0.3), timedelta(seconds=0.5)
+    ahead = cloud_ahead_by(cloud_time, asked_at=here - there, heard_at=here + back)
+    if wrong == 0:
+        assert ahead == timedelta(0)
+    error = here + ahead - cloud_time
+    assert abs(error) <= there + back
+    if abs(wrong) == 45:
+        assert error >= timedelta(0)
+
+
+def test_onex_connect_away_says_so_not_when_a_slow_clock_hides_the_renewal(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """By this computer's clock the renewal is 45 seconds away; by the cloud's the session ends first."""
+    cloud.clock_ahead = timedelta(seconds=45)
+    cloud.session_seconds = 4
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        run = computer.connect()
+        assert until(lambda: cloud.story.count("attach 1") >= 3, 20)
+        run.stop()
+        run.ended()
+    assert cloud.too_late == 0
+    assert cloud.offered() == []
 
 
 @pytest.mark.parametrize("change", ["removed", "moved"])
@@ -393,13 +494,15 @@ def test_onex_connect_away_says_so_when_the_server_stops_during_a_task(
     # The task was not lost without a word.
     answer = cloud.answer_to(task)
     assert answer is not None
-    assert answer["error_message"].endswith("did not answer this task.")
+    assert answer["error_message"].endswith("gave no usable answer to this task.")
 
 
+@pytest.mark.parametrize("late", [False, True])
 def test_onex_connect_away_says_so_not_while_a_task_runs_and_new_calls_are_refused(
-    computer: Computer, cloud: StandInCloud
+    computer: Computer, cloud: StandInCloud, late: bool
 ) -> None:
-    """Some servers take one call at a time and refuse the next: the running task is finished."""
+    """Some servers take one call at a time and refuse the next: the running task is finished. Also when
+    the cloud takes its answer some looks at the server later."""
     server = StandInModelServer(["m"])
     server.start()
     server.chat_seconds = 3
@@ -408,7 +511,13 @@ def test_onex_connect_away_says_so_not_while_a_task_runs_and_new_calls_are_refus
     task = cloud.send_task(computer.name)
     assert until(server.asked_now)
     server.refuse_new_calls()
-    assert until(lambda: cloud.answer_to(task), 8)
+    if late:
+        before = len(cloud.heard_at("batch-ingest"))
+        cloud.refuse["batch-ingest"] = 503
+        assert until(lambda: len(cloud.heard_at("batch-ingest")) > before, 10)
+        time.sleep(1)
+        del cloud.refuse["batch-ingest"]
+    assert until(lambda: cloud.answer_to(task), 15)
     answer = cloud.answer_to(task)
     assert answer is not None
     assert answer["content"] == "Paris"
@@ -638,6 +747,378 @@ def test_onex_connect_away_says_so_not_for_a_task_the_earlier_session_took(
         assert "Paris" in json.dumps(cloud.answer_to(task))
         # Another renewal may be under way by now: two sessions for a moment.
         assert until(lambda: cloud.offered() == ["m"], 5)
+
+
+@pytest.mark.parametrize("one_at_a_time", [False, True])
+def test_onex_connect_away_says_so_not_for_a_task_during_one_bad_answer_of_the_cloud(
+    computer: Computer, cloud: StandInCloud, one_at_a_time: bool
+) -> None:
+    """One 503 to a pull ends the session. The task that runs goes on, and the next session sends its answer.
+    The broken session stays until then, as the cloud ends the task when its computer has none."""
+    with StandInModelServer(["m"]) as server:
+        server.one_at_a_time = one_at_a_time
+        server.chat_seconds = 4
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        first = set(cloud.sessions)
+        task = cloud.send_task(computer.name)
+        assert until(server.asked_now)
+        cloud.refuse_once.add("batch-pull")
+        assert until(lambda: not first & set(cloud.sessions), 15)
+        assert until(lambda: cloud.answer_to(task) is not None, 15)
+        assert "Paris" in json.dumps(cloud.answer_to(task))
+        assert len(server.asked()) == 1
+
+
+def test_onex_connect_away_says_so_not_for_an_answer_that_a_broken_session_took_along(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The cloud refuses the answer, then the pull: the next session sends the same answer again."""
+    with StandInModelServer(["m"]) as server:
+        server.chat_seconds = 1
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        tries = cloud.story.count("attach 0")
+        task = cloud.send_task(computer.name)
+        assert until(server.asked_now)
+        before = len(cloud.heard_at("batch-ingest"))
+        cloud.refuse["batch-ingest"] = 503
+        assert until(lambda: len(cloud.heard_at("batch-ingest")) > before, 10)
+        cloud.refuse_once.add("batch-pull")
+        assert until(lambda: cloud.story.count("attach 0") > tries, 10)
+        assert cloud.answer_to(task) is None
+        del cloud.refuse["batch-ingest"]
+        assert until(lambda: cloud.answer_to(task) is not None, 15)
+        assert "Paris" in json.dumps(cloud.answer_to(task))
+        assert len(server.asked()) == 1
+
+
+def _broken_while_a_task_runs(cloud: StandInCloud, server: StandInModelServer) -> None:
+    """The cloud refuses each pull from now on; the broken session is left open for the task."""
+    assert until(server.asked_now)
+    tries = cloud.story.count("attach 0")
+    cloud.refuse["batch-pull"] = 503
+    assert until(lambda: cloud.story.count("attach 0") > tries, 10)
+    assert cloud.offered() == ["m"]
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_onex_connect_away_says_so_when_it_ends_with_a_session_left_open(
+    computer: Computer, cloud: StandInCloud, killed: bool
+) -> None:
+    """While it tries again there was no disconnect to confirm; after a kill the cloud still counts it."""
+    with StandInModelServer(["m"]) as server:
+        server.chat = "hang"
+        computer.save_server("mine", server.url, ["m"])
+        window = Terminal("connect")
+        assert window.reads("Connect?"), window.said
+        window.types("y\n")
+        assert window.reads("answers the cloud tasks"), window.said
+        cloud.send_task(computer.name, timeout=60)
+        _broken_while_a_task_runs(cloud, server)
+        assert until(lambda: "onex keeps trying" in _words(computer), 10)
+        assert MAY_COUNT not in _words(computer)
+        if killed:
+            window.process.kill()
+            window.process.wait()
+            assert "can still send it tasks" in _words(computer)
+            return
+        window.types("\x03")
+        assert window.ends(15) == 0, window.said
+    assert cloud.offered() == []
+    assert MAY_COUNT not in window.said
+
+
+def test_onex_connect_away_says_so_when_the_server_stops_with_a_session_left_open(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    with StandInModelServer(["m"]) as server:
+        server.chat = "hang"
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.send_task(computer.name, timeout=60)
+        _broken_while_a_task_runs(cloud, server)
+        (left_open,) = [n for n, held in cloud.sessions.items() if held.models]
+        cloud.refuse["detach"] = 503
+        server.stop()
+
+        def refused() -> bool:
+            return any(
+                json.loads(h.body)["session_id"] == left_open
+                for h in cloud.heard_at("detach")
+            )
+
+        assert until(refused, 20)
+        del cloud.refuse["detach"]  # one failed try is not the last
+        assert until(lambda: cloud.offered() == [], 20)
+
+
+def test_onex_connect_away_says_so_when_the_server_stops_while_its_answer_waits(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The model has done its work: a waiting answer keeps its server on offer for one call at most."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect(exchange_timeout_seconds=2)
+        cloud.refuse["batch-ingest"] = 503
+        before = len(cloud.heard_at("batch-ingest"))
+        cloud.send_task(computer.name, timeout=60)
+        assert until(
+            lambda: server.asked() and len(cloud.heard_at("batch-ingest")) > before
+        )
+        server.stop()
+        assert until(lambda: cloud.offered() == [], 20)
+
+
+def test_onex_connect_away_says_so_not_for_long_after_an_answer_the_cloud_refuses(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The person hears it at once, the next task is answered, and the connection holds."""
+    cloud.refuses_words = "much too long"
+    with StandInModelServer(["m"]) as server:
+        server.reply = "much too long"
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        attached = cloud.story.count("attach 1")
+        large = cloud.send_task(computer.name, timeout=60)
+        assert until(lambda: len(server.asked()) == 1)
+        server.reply = "Paris"
+        small = cloud.send_task(computer.name, timeout=60)
+        assert until(lambda: cloud.answer_to(large) and cloud.answer_to(small), 25)
+        assert "no usable answer" in cloud.answer_to(large)["error_message"]
+        assert "Paris" in json.dumps(cloud.answer_to(small))
+        beats = len(cloud.heard_at("heartbeat"))
+        assert until(lambda: len(cloud.heard_at("heartbeat")) >= beats + 3, 10)
+        assert cloud.story.count("attach 1") <= attached + 1
+
+
+def test_onex_connect_away_says_so_not_for_the_answer_beside_a_refused_one() -> None:
+    """The cloud refuses a whole batch for one bad record. When two answers meet in one cannot be timed
+    from outside, so this asks the way out itself."""
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_connect import (
+        _TellingIngest,
+    )
+
+    def cloud(request: httpx.Request) -> httpx.Response:
+        values = [
+            base64.b64decode(r["value"]) for r in json.loads(request.content)["records"]
+        ]
+        return httpx.Response(422 if any(b"large" in v for v in values) else 200)
+
+    async def token() -> str:
+        return "a-token"
+
+    taken: list[bytes] = []
+    given_up: list[bytes] = []
+    good = [json.dumps({"envelope_id": name}).encode() for name in ("before", "after")]
+    large = b'{"envelope_id": "large"}'
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(cloud)) as client:
+            await _TellingIngest(
+                taken=taken.append,
+                given_up=lambda value: not given_up.append(value),
+                config=ModelGatewayHttpsIngestConfig(
+                    ingest_url="https://cloud.invalid/batch-ingest",
+                    ingest_url_ref="cloud.ingest_url",
+                    ingest_auth_ref="cloud.ingest_auth",
+                    credential_ref="cloud.credential",
+                    idempotency_key="event_id",
+                    max_batch_records=10,
+                    request_timeout_seconds=1,
+                    retry_initial_seconds=1,
+                    retry_max_seconds=1,
+                ),
+                tenant_slug="account",
+                client=client,
+                resolve_token=token,
+            ).publish_batch(
+                [("answers", None, value, None) for value in (good[0], large, good[1])]
+            )
+
+    asyncio.run(send())
+    assert taken == good
+    assert given_up == [large]
+
+
+def test_onex_connect_away_says_so_not_after_a_heartbeat_answer_that_is_no_object(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The heartbeats go on. Without them the cloud drops the computer while onex says connected."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.odd_heartbeat = b"[]"
+        assert until(lambda: cloud.odd_heartbeat is None, 10)
+        beats = len(cloud.heard_at("heartbeat"))
+        assert until(lambda: len(cloud.heard_at("heartbeat")) >= beats + 3, 10)
+
+
+def _full_disk(
+    monkeypatch: pytest.MonkeyPatch, when: Callable[[Any], bool]
+) -> list[int]:
+    """The state file cannot be written while ``when`` says so; what comes back counts the failures."""
+    write = OwnComputerRecord.write
+    failed: list[int] = []
+
+    def full(self: OwnComputerRecord, record: Any) -> None:
+        if when(record):
+            failed.append(1)
+            raise ModelOnexError(
+                "onex cannot write the file (No space left on device).",
+                error_code=EnumCoreErrorCode.PERMISSION_DENIED,
+            )
+        write(self, record)
+
+    monkeypatch.setattr(OwnComputerRecord, "write", full)
+    return failed
+
+
+def test_onex_connect_away_says_so_not_while_the_file_cannot_be_written_at_a_renewal(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The renewals go on, the earlier sessions are detached, and the file is right again later."""
+    cloud.session_seconds = 4
+    full = threading.Event()
+    failed = _full_disk(monkeypatch, lambda _: full.is_set())
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        full.set()
+        assert until(lambda: cloud.story.count("attach 1") >= 3, 20)
+        assert failed
+        full.clear()
+        assert until(
+            lambda: set(_saved(computer)["sessions"]) == set(cloud.sessions), 10
+        )
+        assert computer.state() == "connected"
+        assert cloud.too_late == 0
+
+
+def test_onex_connect_away_says_so_when_the_first_session_cannot_be_noted(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a kill nobody would know of that session: the connection ends, and says why."""
+    _full_disk(monkeypatch, lambda record: bool(record.sessions))
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        run = computer.connect(wait=False)
+        with pytest.raises(ModelOnexError, match="cannot write"):
+            run.ended()
+    assert cloud.offered() == []
+    assert cloud.story.count("attach 1") == 1
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_onex_connect_away_says_so_in_a_folder_nobody_can_write_while_the_model_hangs(
+    computer: Computer, cloud: StandInCloud, confirmed: bool
+) -> None:
+    """Ctrl+C still ends it: the cloud is told, the person is told, and the terminal is free."""
+    with StandInModelServer(["m"]) as server:
+        server.chat = "hang"
+        computer.save_server("mine", server.url, ["m"])
+        window = Terminal("connect")
+        assert window.reads("Connect?"), window.said
+        window.types("y\n")
+        assert window.reads("answers the cloud tasks"), window.said
+        cloud.send_task(computer.name, timeout=60)
+        assert until(server.asked_now)
+        if not confirmed:
+            cloud.refuse["detach"] = 503
+        computer.onex.chmod(0o500)
+        try:
+            window.types("\x03")
+            assert window.ends(15) == 1, window.said
+        finally:
+            computer.onex.chmod(0o700)
+    assert "onex cannot write" in window.said
+    assert "This computer is not connected to the cloud." in window.said
+    assert (MAY_COUNT in window.said) is not confirmed
+    assert cloud.offered() == ([] if confirmed else ["m"])
+
+
+@pytest.mark.parametrize("then", ["choice", "sign_out"])
+def test_onex_connect_away_says_so_also_later_after_a_damaged_file(
+    computer: Computer, cloud: StandInCloud, then: str
+) -> None:
+    """A question answered with no, or a sign-out, does not wipe out that the cloud may still count it."""
+    path = OwnComputerRecord(computer.onex).path
+    path.write_text('{"computer_id": "onex-')
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        if then == "choice":
+            choose_own_computer(computer.onex)
+        else:
+            window = Terminal(group="logout", terminal=False)
+            assert window.ends() == 0, window.said
+            assert MAY_COUNT in window.said
+    said = CliRunner().invoke(cloud_group, ["status"]).output
+    assert MAY_COUNT in " ".join(said.split())
+
+
+def test_onex_connect_away_says_so_not_by_a_choice_over_a_held_damaged_file(
+    computer: Computer,
+) -> None:
+    """The choice writes the file, so it must not write over that of a connection that is held."""
+    state = OwnComputerRecord(computer.onex)
+    state.named()
+    with StandInModelServer(["m"]) as server, state.only_one(1) as alone:
+        assert alone
+        computer.save_server("mine", server.url, ["m"])
+        state.path.write_text('{"computer_id": "onex-')
+        with pytest.raises(ModelOnexError, match="damaged"):
+            choose_own_computer(computer.onex)
+        assert state.path.read_text() == '{"computer_id": "onex-'
+
+
+@pytest.mark.parametrize("trouble", ["damaged", "no_access"])
+def test_onex_connect_away_says_so_not_by_a_file_that_cannot_be_read(
+    computer: Computer, trouble: str
+) -> None:
+    """While an onex holds a connection, neither the status nor the sign-out says there is none."""
+    state = OwnComputerRecord(computer.onex)
+    state.named()
+    with state.only_one(1) as alone:
+        assert alone
+        if trouble == "damaged":
+            state.path.write_text('{"computer_id": "onex-')
+        else:
+            state.path.chmod(0)
+        said = CliRunner().invoke(cloud_group, ["status"]).output
+        window = Terminal(group="logout", terminal=False)
+        assert window.ends() == 0, window.said
+    assert "not connected to the cloud" not in said
+    assert str(state.path) in said
+    # A file without its rights is whole: the person has to give them back, not to end the connection.
+    assert ("is damaged" in said) is (trouble == "damaged")
+    assert "may still be connected to the cloud" in window.said
+    assert "Signed out" in window.said
+
+
+def test_onex_connect_away_says_so_for_900_seconds_after_a_damaged_file(
+    computer: Computer,
+) -> None:
+    """After a kill the file is all that is left: damaged, it still says when it was written."""
+    state = OwnComputerRecord(computer.onex)
+    state.path.write_text('{"computer_id": "onex-')
+    assert MAY_COUNT in _words(computer)
+    long_ago = time.time() - 1000
+    os.utime(state.path, (long_ago, long_ago))
+    assert MAY_COUNT not in _words(computer)
+
+
+def test_onex_connect_away_says_so_at_a_sign_out_the_cloud_did_not_confirm(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        cloud.refuse["detach"] = 503
+        window = Terminal(group="logout", terminal=False)
+        assert window.ends() == 0, window.said
+    assert cloud.offered() == ["m"]
+    assert MAY_COUNT in window.said
+    assert "Signed out" in window.said
 
 
 def test_onex_connect_away_says_so_with_each_session_in_the_file_at_once(

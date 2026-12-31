@@ -74,7 +74,7 @@ def test_onex_connect_keeps_key_local_on_every_outcome(
             assert answer["content"] == "Paris"
         else:
             assert answer["error_message"] == (
-                "The model server on the connected computer did not answer this task."
+                "The connected computer gave no usable answer to this task."
             )
             # One failed answer from a server that still lists its models is not "away".
             away = "connected" if outcome == "error" else "not_connected"

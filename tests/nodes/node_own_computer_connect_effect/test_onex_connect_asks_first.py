@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -182,11 +184,16 @@ def test_onex_connect_asks_first_and_a_switched_off_node_connects_nothing(
     assert cloud.heard == []
 
 
+@pytest.mark.parametrize("fresh", [False, True])
 def test_onex_connect_asks_first_and_works_after_a_damaged_state_file(
-    computer: Computer, cloud: StandInCloud
+    computer: Computer, cloud: StandInCloud, fresh: bool
 ) -> None:
-    """The yes in the file is lost, so it is asked for again; the server is not blamed."""
-    (computer.onex / "own-computer.json").write_text('{"computer_id": "onex-')
+    """The yes in the file is lost, so it is asked for again; the server is not blamed. The cloud may
+    still count a session that only a fresh file named, and the end says so."""
+    path = computer.onex / "own-computer.json"
+    path.write_text('{"computer_id": "onex-')
+    if not fresh:
+        os.utime(path, (time.time() - 1000,) * 2)
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         window = Terminal("connect")
@@ -194,5 +201,6 @@ def test_onex_connect_asks_first_and_works_after_a_damaged_state_file(
         window.types("y\n")
         assert window.reads("answers the cloud tasks"), window.said
         window.types("\x03")
-        assert window.ends() == 0, window.said
+        assert window.ends() == int(fresh), window.said
+        assert ("for up to 900 seconds" in window.said) is fresh
     assert cloud.computers() == {computer.name}

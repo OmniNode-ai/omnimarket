@@ -91,7 +91,8 @@ dod_evidence:
     description: >-
       One case for each way to end the connection, for a server that stops and comes back, for a cloud out of reach, for a server that hangs,
       and for each code of a person's own computer in the task's text, its JSON and its receipt. A server busy with a task stays connected,
-      a disconnect works during the first check, and a disconnect the cloud did not confirm says so.
+      a disconnect works during the first check, and a disconnect the cloud did not confirm says so. A clock that is 45 seconds wrong on
+      this computer loses no task and no session.
     source: manual
     binds_ac: [AC5]
     checks:

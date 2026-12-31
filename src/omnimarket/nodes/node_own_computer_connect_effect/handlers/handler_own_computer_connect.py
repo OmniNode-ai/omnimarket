@@ -30,7 +30,10 @@ import yaml
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
-from omnibase_core.models.delegation.wire import ModelInferenceIntent
+from omnibase_core.models.delegation.wire import (
+    ModelInferenceIntent,
+    ModelInferenceResponseData,
+)
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus import (
     ProtocolEventBusPublisher,
@@ -39,6 +42,9 @@ from omnibase_core.protocols.event_bus import (
 from omnibase_infra.errors import InfraUnavailableError
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models import ModelEventMessage
+from omnibase_infra.gateway.models.model_gateway_attachment import (
+    ModelGatewayAttachment,
+)
 from omnibase_infra.idempotency.store_sqlite import StoreIdempotencySqlite
 from omnibase_infra.nodes import node_bus_forwarder_effect
 from omnibase_infra.nodes.node_bus_forwarder_effect.models import (
@@ -120,7 +126,10 @@ _SIGN_IN_GONE = frozenset(
         EnumCoreErrorCode.PERMISSION_DENIED,
     }
 )
+_MAYBE_BUSY = (EnumOwnComputerReason.SERVER_SILENT, EnumOwnComputerReason.SERVER_AWAY)
 _HIDDEN = "[your model server]"
+#: So often the cloud refuses one answer before onex gives it up.
+_REFUSALS = 2
 # What the container is asked for.
 _STATE: type[Any] = ProtocolOwnComputerRecord
 _SERVERS: type[Any] = ProtocolOwnModelServers
@@ -159,22 +168,78 @@ class _CloudClient(httpx.AsyncClient):
 
     def __init__(
         self,
-        ended: Callable[[httpx.Request, httpx.Response | None], None],
+        ended: Callable[[httpx.Request, httpx.Response | None, datetime], None],
         mounts: dict[str, httpx.AsyncBaseTransport | None] | None = None,
     ) -> None:
         super().__init__(mounts=mounts)
         self._ended = ended
 
     async def send(self, request: httpx.Request, **how: Any) -> httpx.Response:
+        asked_at = datetime.now(UTC)
         try:
             response = await super().send(request, **how)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             raise  # it never left this computer
         except BaseException:
-            self._ended(request, None)
+            self._ended(request, None, asked_at)
             raise
-        self._ended(request, response)
+        self._ended(request, response, asked_at)
         return response
+
+
+class _Keeper(NodeGatewayAttachKeeper):
+    """Its close can leave the session open, for a task the cloud still waits for."""
+
+    leave_open = False
+
+    async def _detach(
+        self, client: httpx.AsyncClient, attachment: ModelGatewayAttachment
+    ) -> None:
+        if not self.leave_open:
+            await super()._detach(client, attachment)
+
+
+class _TellingIngest(NodeGatewayHttpsIngest):
+    """The forwarder's way out. It tells which records the cloud has taken, and which it refuses."""
+
+    def __init__(
+        self,
+        *,
+        taken: Callable[[bytes], None],
+        given_up: Callable[[bytes], bool],
+        **how: Any,
+    ) -> None:
+        super().__init__(**how)
+        self._taken = taken
+        self._given_up = given_up
+
+    async def publish_batch(
+        self, records: list[tuple[str, bytes | None, bytes, object | None]]
+    ) -> None:
+        try:
+            await super().publish_batch(records)
+        except InfraUnavailableError:
+            raise
+        except RuntimeError:
+            # The cloud refuses a whole batch for one bad record, so each one goes alone.
+            if len(records) > 1:
+                for record in records:
+                    await self.publish_batch([record])
+            elif not self._given_up(records[0][2]):
+                raise
+            return
+        for _, _, value, _ in records:
+            self._taken(value)
+
+
+@dataclass
+class _Unconfirmed:
+    """An answer on its way."""
+
+    over: asyncio.Event
+    #: When the model had answered, by the monotonic clock.
+    since: float
+    refusals: int = 0
 
 
 @dataclass(frozen=True)
@@ -187,6 +252,8 @@ class _Session:
     ingest: NodeGatewayHttpsIngest
     local: NodeGatewayContainerBus
     bus: EventBusInmemory
+    #: Set when it no longer takes answers.
+    over: asyncio.Event
 
 
 class OwnComputerSwitch:
@@ -201,6 +268,19 @@ class OwnComputerSwitch:
     def stop(self) -> None:
         """Disconnect; call it in the connection's own event loop."""
         self.stopped.set()
+
+
+def cloud_ahead_by(
+    cloud_time: datetime, *, asked_at: datetime, heard_at: datetime
+) -> timedelta:
+    """How far the cloud's clock is ahead of this computer's, by the time in one answer.
+
+    A clock that agrees with it stays as it is. Any other is corrected so that it is not behind the
+    cloud. Either way the error is no more than the time the call took.
+    """
+    if asked_at <= cloud_time <= heard_at:
+        return timedelta(0)
+    return cloud_time - asked_at
 
 
 class CloudAttachToken:
@@ -428,6 +508,18 @@ class _Connection:
             settings=settings,
         )
         self._asking: set[asyncio.Task[None]] = set()
+        #: The session that takes answers now. A task can outlive the one that brought it.
+        self._present: _Session | None = None
+        self._can_send = asyncio.Event()
+        #: The answers the cloud has not confirmed yet, by envelope.
+        self._unconfirmed: dict[str, _Unconfirmed] = {}
+        #: How many calls to the person's server run now.
+        self._calls = 0
+        #: Where to detach a broken session that was left open for a task.
+        self._left_open: str | None = None
+        self._cloud_ahead = timedelta(0)
+        #: The first session could not be written down: after a kill nobody would know of it.
+        self._unsaved: ModelOnexError | None = None
         #: Detaches the sessions before the present one, one try at a time.
         self._detaching: asyncio.Task[None] | None = None
         self._private: set[str] = set()
@@ -455,7 +547,16 @@ class _Connection:
             reason = ended.reason
         finally:
             listener.cancel()
-            self._note(EnumOwnComputerState.NOT_CONNECTED, reason)
+            await self._drop_tasks()
+            await self._let_go()
+            try:
+                self._note(EnumOwnComputerState.NOT_CONNECTED, reason)
+            except ModelOnexError as exc:
+                # The file is out of date from here on, so all that is known is said now.
+                raise ModelOnexError(
+                    f"{exc.message} {self._state.words(self._record)}",
+                    error_code=exc.error_code,
+                ) from exc
         return ModelOwnComputerConnectResult(
             reason=reason, was_connected=self._was_connected
         )
@@ -463,9 +564,11 @@ class _Connection:
     async def _once(self) -> None:
         """One try: it returns after the wait that its failure needs."""
         why = await self._why_not_ready()
-        if why is not None:
+        # A server that takes one call at a time is silent while a task of the last session runs.
+        if why is not None and not (self._busy() and why in _MAYBE_BUSY):
             if not self._was_connected:
                 raise ConnectionEndedError(why)
+            await self._let_go()
             self._note(EnumOwnComputerState.NOT_CONNECTED, why)
             await asyncio.sleep(self._settings.server_check_seconds)
             return
@@ -482,13 +585,17 @@ class _Connection:
         except Exception as exc:
             if self._token.ended is not None:
                 raise ConnectionEndedError(self._token.ended) from exc
+            if exc is self._unsaved:
+                raise
             logger.info(
                 "not connected to the cloud (%s); trying again in %.0f seconds",
                 type(exc).__name__,
                 self._delay,
             )
             self._note(
-                EnumOwnComputerState.NOT_CONNECTED, EnumOwnComputerReason.CLOUD_AWAY
+                EnumOwnComputerState.NOT_CONNECTED,
+                EnumOwnComputerReason.CLOUD_AWAY,
+                left_open=self._left_open is not None,
             )
             await asyncio.sleep(self._delay)
             self._delay = min(self._delay * 2, self._settings.retry_max_seconds)
@@ -519,16 +626,24 @@ class _Connection:
             self._settings.server_check_timeout_seconds,
         )
 
+    def _busy(self) -> bool:
+        """Whether the server works on a task, or has just done so: a detach would end that task before
+        its answer is in the cloud. A cloud that does not take it holds this up for one call at most."""
+        just = time.monotonic() - self._settings.exchange_timeout_seconds
+        return bool(self._calls) or any(
+            sent.since > just for sent in self._unconfirmed.values()
+        )
+
     async def _stopped(self) -> bool:
         """Whether the connected server counts as stopped: not when it is only too busy to say."""
-        # Also a task that ends during the look: its answer is still on the way to the cloud.
-        busy = bool(self._asking)
+        # Also a call that starts or ends during the look.
+        busy = self._busy()
         why = await self._why_not_ready()
-        busy = busy or bool(self._asking)
+        busy = busy or self._busy()
         silent = why is EnumOwnComputerReason.SERVER_SILENT
-        if busy and (silent or why is EnumOwnComputerReason.SERVER_AWAY):
+        if busy and why in _MAYBE_BUSY:
             # Some servers take one call at a time. If it did stop, the running call fails at once,
-            # and the next look finds no task.
+            # and the next look finds none.
             self._missed = 0
             return False
         self._missed = self._missed + 1 if silent else 0
@@ -606,7 +721,16 @@ class _Connection:
             seconds=self._settings.still_counted_seconds
         )
 
-    def _heard(self, request: httpx.Request, response: httpx.Response | None) -> None:
+    def _cloud_now(self) -> datetime:
+        """The time by the clock that ends the sessions and the tasks; this computer's can be wrong."""
+        return datetime.now(UTC) + self._cloud_ahead
+
+    def _heard(
+        self,
+        request: httpx.Request,
+        response: httpx.Response | None,
+        asked_at: datetime,
+    ) -> None:
         """Remember each session that announced the model until the cloud confirms its detach.
 
         It goes to the file at once: after a kill, that is all the next run knows.
@@ -617,7 +741,19 @@ class _Connection:
         took = response is not None and response.status_code == httpx.codes.OK
         asked = json.loads(request.content)
         now = datetime.now(UTC)
+        if took and response is not None and route != "detach":
+            # An answer without a readable time leaves what is known. One that ends the session names the
+            # last heartbeat before it, which can be long ago.
+            with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                said = response.json()
+                if said.get("termination_reason") is None:
+                    self._cloud_ahead = cloud_ahead_by(
+                        datetime.fromisoformat(said["session"]["last_heartbeat_at"]),
+                        asked_at=asked_at,
+                        heard_at=now,
+                    )
         sessions = {k: v for k, v in self._record.sessions.items() if v > now}
+        noted = bool(sessions)
         if route == "attach":
             # A server error can come after the cloud has opened the session.
             maybe = response is None or response.is_server_error
@@ -630,12 +766,14 @@ class _Connection:
             else:
                 sessions[asked["session_id"]] = self._still_counted_until()
         self._record = self._record.model_copy(update={"sessions": sessions})
-        with (
-            contextlib.suppress(ModelOnexError)  # the next one writes it
-            if route == "heartbeat"
-            else contextlib.nullcontext()
-        ):
+        # Never raised here: it would end the attach keeper, and nothing else would notice.
+        try:
             self._state.write(self._record)
+        except ModelOnexError as exc:
+            logger.warning("%s", exc.message)
+            if route == "attach" and not noted:
+                self._unsaved = exc
+            # Else the file still names an earlier session, and the next heartbeat writes it again.
         # A session can be detached only before its own end, so the ones before this one go now. A try
         # that failed is made again at the next heartbeat.
         present = asked.get("session_id") or _session_named(response)
@@ -649,15 +787,26 @@ class _Connection:
         source: NodeGatewayHttpsInboundSource,
         inbound: ModelGatewayHttpsInboundConfig,
     ) -> None:
-        """Detach this session, then each earlier one that is left."""
+        """Detach this session, then each earlier one that no task needs."""
         await source.close()
         if self._detaching is not None:
             await asyncio.gather(self._detaching, return_exceptions=True)
-        await self._detach(inbound.session_url("detach"))
+        if self._left_open is None:
+            await self._detach(inbound.session_url("detach"))
+
+    async def _let_go(self) -> None:
+        """Detach what was left open for a task, when no new session has done so. A try that failed is
+        made again at the next look at the server, and at the end."""
+        url = self._left_open
+        # The last token is good enough, also when the sign-in ended in the meantime.
+        self._token.closing()
+        if url is not None:
+            with contextlib.suppress(TimeoutError, InfraUnavailableError):
+                await asyncio.wait_for(self._detach(url), self._settings.detach_seconds)
 
     async def _detach(self, url: str, present: str | None = None) -> None:
-        """Detach every remembered session but the ``present`` one. The answers of running tasks need none
-        of them: the cloud knows an answer by its task and its computer."""
+        """Detach every remembered session but the ``present`` one. The cloud ends a waiting task when its
+        computer has no session left, and not before."""
         left = [
             name
             for name in self._record.sessions
@@ -685,7 +834,9 @@ class _Connection:
 
     @contextlib.asynccontextmanager
     async def _session(self, *, model: str | None) -> AsyncIterator[_Session]:
-        """An opened session; leaving it always detaches."""
+        """An opened session. Leaving it detaches, unless the cloud broke it while a task runs: then it
+        stays until the next one is attached, or until ``_let_go``."""
+        self._unsaved = None
         self._token.opening()
         config = await self._config(model)
         inbound, outbound = config.https_inbound, config.https_ingest
@@ -701,11 +852,12 @@ class _Connection:
                 self._heard, mounts={own: _ChosenModelOnly(model, self._is_ready)}
             )
 
-        keeper = NodeGatewayAttachKeeper(
+        keeper = _Keeper(
             config=inbound,
             resolve_token=self._token.current,
             resolve_attach_token=self._token.fresh,
             client_factory=client,
+            clock=self._cloud_now,
         )
         source = NodeGatewayHttpsInboundSource(
             config=inbound,
@@ -729,11 +881,17 @@ class _Connection:
             await source.start()
             if not await self._attached(keeper, inbound.request_timeout_seconds):
                 raise InfraUnavailableError("the cloud did not take the attach")
+            if self._unsaved is not None:
+                raise self._unsaved
+            if model is not None:
+                self._left_open = None  # this attach detaches the earlier ones
             yield _Session(
                 config=config,
                 keeper=keeper,
                 source=source,
-                ingest=NodeGatewayHttpsIngest(
+                ingest=_TellingIngest(
+                    taken=self._confirmed,
+                    given_up=self._refused,
                     config=outbound,
                     tenant_slug=identity.tenant_slug,
                     client=sender,
@@ -741,11 +899,22 @@ class _Connection:
                 ),
                 local=local,
                 bus=bus,
+                over=asyncio.Event(),
             )
+        except (ServerAwayError, ConnectionEndedError):
+            raise
+        except Exception:
+            if not self._asking:
+                self._left_open = None
+            # The first session of a try announces no model, so no task waits for it.
+            elif model is not None:
+                keeper.leave_open = True
+                self._left_open = inbound.session_url("detach")
+            raise
         finally:
             self._token.closing()
-            for task in self._asking:
-                task.cancel()
+            if self._stop.is_set():
+                await self._drop_tasks()
             # What is not confirmed in time stays in the record, and the person is told.
             with contextlib.suppress(TimeoutError, InfraUnavailableError):
                 await asyncio.wait_for(
@@ -788,7 +957,7 @@ class _Connection:
         )
 
         async def take(message: ModelEventMessage) -> None:
-            self._take(message, session.bus)
+            self._take(message)
 
         await store.start()
         await session.bus.subscribe(
@@ -801,9 +970,13 @@ class _Connection:
         try:
             self._was_connected = True
             self._delay = self._settings.retry_seconds
+            self._present = session
+            self._can_send.set()
             self._note(EnumOwnComputerState.CONNECTED)
             await _first_of(delivery.wait(), self._watch(session))
         finally:
+            self._can_send.clear()
+            session.over.set()
             await delivery.stop()
             await store.close()
 
@@ -833,7 +1006,7 @@ class _Connection:
 
     # -- one task ----------------------------------------------------------
 
-    def _take(self, message: ModelEventMessage, bus: EventBusInmemory) -> None:
+    def _take(self, message: ModelEventMessage) -> None:
         envelope = ModelEventEnvelope[dict[str, object]].model_validate_json(
             message.value
         )
@@ -844,39 +1017,106 @@ class _Connection:
         ):
             logger.info("a task for another computer was not answered")
             return
-        waited = (datetime.now(UTC) - envelope.envelope_timestamp).total_seconds()
+        waited = (self._cloud_now() - envelope.envelope_timestamp).total_seconds()
         left = intent.timeout_seconds - waited
         if left <= 0:
             logger.info("a task the cloud has already ended was not answered")
             return
         # Beside the delivery loop: a slow answer never holds back the next task.
-        task = asyncio.create_task(self._answer(intent, left, bus))
+        task = asyncio.create_task(self._answer(intent, left))
         self._asking.add(task)
         task.add_done_callback(self._asking.discard)
 
-    async def _answer(
-        self, intent: ModelInferenceIntent, seconds: float, bus: EventBusInmemory
-    ) -> None:
+    async def _answer(self, intent: ModelInferenceIntent, seconds: float) -> None:
+        until = time.monotonic() + seconds
         try:
             server = self._server()
         except ConnectionEndedError:
             return  # the next look at the server ends the connection
-        answer = await self._asked(
-            self._servers.handle,
-            ModelOwnTask(
-                intent=intent,
-                server=server,
-                model=self._yes.model,
-                seconds=seconds,
-                failed_answer=self._settings.failed_answer,
-            ),
-        )
+        self._calls += 1
+        try:
+            answer = await self._asked(
+                self._servers.handle,
+                ModelOwnTask(
+                    intent=intent,
+                    server=server,
+                    model=self._yes.model,
+                    seconds=seconds,
+                    failed_answer=self._settings.failed_answer,
+                ),
+            )
+        finally:
+            self._calls -= 1
+        if await self._deliver(intent, answer, until):
+            return
+        # The task ends now, not when its time is up.
+        refused = {"error_message": self._settings.failed_answer, "content": ""}
+        await self._deliver(intent, answer.model_copy(update=refused), until)
+
+    async def _deliver(
+        self,
+        intent: ModelInferenceIntent,
+        answer: ModelInferenceResponseData,
+        until: float,
+    ) -> bool:
+        """Send the answer until the cloud confirms it, or no longer waits for it; False when it refuses it.
+
+        A session that breaks takes along what it was given and not yet sent. The next one gets the same
+        bytes, which the cloud counts as the same record.
+        """
         reply = ModelEventEnvelope[dict[str, object]](
             payload=answer.model_dump(mode="json"),
             correlation_id=intent.correlation_id,
             event_type=derive_event_type_from_topic(_ANSWERS),
         )
-        await bus.publish(_ANSWERS, None, reply.model_dump_json().encode("utf-8"))
+        name, value = str(reply.envelope_id), reply.model_dump_json().encode("utf-8")
+        sent = self._unconfirmed[name] = _Unconfirmed(
+            over=asyncio.Event(), since=time.monotonic()
+        )
+        # A task that used all its time still tells the cloud so, within the time of one call.
+        limit = max(until - time.monotonic(), self._settings.exchange_timeout_seconds)
+        try:
+            async with asyncio.timeout(limit):
+                while not sent.over.is_set():
+                    await self._can_send.wait()
+                    present = self._present
+                    assert present is not None
+                    # A session that breaks at this moment has closed its bus.
+                    with contextlib.suppress(InfraUnavailableError):
+                        await present.bus.publish(_ANSWERS, None, value)
+                    await _first_of(sent.over.wait(), present.over.wait())
+        except TimeoutError:
+            logger.info("the cloud did not confirm an answer in time")
+            return True
+        finally:
+            del self._unconfirmed[name]
+        return sent.refusals < _REFUSALS
+
+    def _on_its_way(self, value: bytes) -> _Unconfirmed | None:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            return self._unconfirmed.get(json.loads(value)["envelope_id"])
+        return None
+
+    def _confirmed(self, value: bytes) -> None:
+        if sent := self._on_its_way(value):
+            sent.over.set()
+
+    def _refused(self, value: bytes) -> bool:
+        """Whether the cloud refused this answer for good: the first time, a new sign-in token can help."""
+        sent = self._on_its_way(value)
+        if sent is None:
+            return False
+        sent.refusals += 1
+        if sent.refusals < _REFUSALS:
+            return False
+        logger.warning("the cloud refused an answer %d times", sent.refusals)
+        sent.over.set()
+        return True
+
+    async def _drop_tasks(self) -> None:
+        for task in self._asking:
+            task.cancel()
+        await asyncio.gather(*self._asking, return_exceptions=True)
 
     # -- stopping and saying so --------------------------------------------
 
@@ -892,12 +1132,17 @@ class _Connection:
         await _first_of(work, self._stop.wait())
 
     def _note(
-        self, state: EnumOwnComputerState, reason: EnumOwnComputerReason | None = None
+        self,
+        state: EnumOwnComputerState,
+        reason: EnumOwnComputerReason | None = None,
+        *,
+        left_open: bool = False,
     ) -> None:
-        if (state, reason) == (self._record.state, self._record.reason):
+        now = {"state": state, "reason": reason, "left_open": left_open}
+        if all(getattr(self._record, name) == value for name, value in now.items()):
             return
         self._record = self._record.model_copy(
-            update={"state": state, "reason": reason, "changed_at": datetime.now(UTC)}
+            update={**now, "changed_at": datetime.now(UTC)}
         )
         self._state.write(self._record)
         if self._on_change is not None:

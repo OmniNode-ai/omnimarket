@@ -106,14 +106,15 @@ config:
   still_counted_seconds: 900
   still_counted: "The cloud did not confirm the disconnect: it may count this computer as connected for up to {seconds} seconds, and tasks sent to it in that time end with an error."
   question: "Cloud tasks of this account will go to this computer first, and {model} will answer them. Connect?"
-  # Sent in place of the server's own error text, which can hold its address or its key.
-  failed_answer: "The model server on the connected computer did not answer this task."
+  # Sent in place of the server's own error text, which can hold its address or its key, and of an
+  # answer the cloud refuses, as one that is too large. The cloud makes own-machine-failed of it.
+  failed_answer: "The connected computer gave no usable answer to this task."
   # Said for a cloud task that needed the person's own computer, in place of the cloud's code.
   task_notes:
     own_machine_away: "Your connected computer was away, so another model answered this task."
     own-machine-offline: "Your connected computer was away, so its model did not answer this task."
     own-machine-timeout: "Your connected computer did not answer this task in time."
-    own-machine-failed: "The model server on your connected computer did not answer this task."
+    own-machine-failed: "Your connected computer gave no usable answer to this task."
     own-machine-tenant-refused: "The cloud did not accept your connected computer for this task. Connect it again."
   reasons:
     disconnected: "This computer is not connected to the cloud."

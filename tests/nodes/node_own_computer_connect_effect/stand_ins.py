@@ -115,6 +115,11 @@ class _Server:
         self._server: ThreadingHTTPServer | None = None
         self.port = 0
         self._tls: ssl.SSLContext | None = None
+        #: How far this server's clock is ahead of this computer's.
+        self.clock_ahead = timedelta(0)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC) + self.clock_ahead
 
     def answer(
         self, method: str, path: str, headers: dict[str, str], body: bytes
@@ -298,6 +303,7 @@ class _Session:
 class _Task:
     computer: str
     wire: dict[str, Any]
+    name: str
 
 
 class StandInCloud(_Server):
@@ -315,6 +321,10 @@ class StandInCloud(_Server):
         self.sign_in_seconds = 300
         #: Answers this status to a route's last word, such as {"attach": 503}.
         self.refuse: dict[str, int] = {}
+        #: Routes whose next request, and only that one, gets a 503.
+        self.refuse_once: set[str] = set()
+        #: As the real gateway after a long sleep: a heartbeat gets 200, the end, and an old time.
+        self.ends_sessions = False
         self.refusal_text = "refused"
         self.realm_refuses = False
         self.sign_ins: set[str] = set()
@@ -325,6 +335,13 @@ class StandInCloud(_Server):
         #: Detaches that came after their session's end.
         self.too_late = 0
         self.answers: list[dict[str, Any]] = []
+        #: The tasks that ended as "computer away". As in the cloud's own call: a detach ends each waiting
+        #: task of a computer that has no session left, and what the computer says later is not read.
+        self.ended: set[str] = set()
+        #: A batch with an answer that holds these words is refused whole, as one that is too large.
+        self.refuses_words: str | None = None
+        #: The body of the next heartbeat's answer, in place of the right one.
+        self.odd_heartbeat: bytes | None = None
         #: What happened, in order: attach, detach, revoke.
         self.story: list[str] = []
         self._number = 0
@@ -389,7 +406,7 @@ class StandInCloud(_Server):
             tenant_id=str(self.tenant),
             extra_headers=extra_headers,
         )
-        now = sent or datetime.now(UTC)
+        now = sent or self.now()
         envelope = ModelEventEnvelope[object](
             payload=intent.model_dump(mode="json"),
             correlation_id=intent.correlation_id,
@@ -421,10 +438,12 @@ class StandInCloud(_Server):
             "value": base64.b64encode(value).decode(),
         }
         for _ in range(2 if twice else 1):
-            self.tasks.append(_Task(computer, wire))
+            self.tasks.append(_Task(computer, wire, str(intent.correlation_id)))
         return str(intent.correlation_id)
 
     def answer_to(self, task: str) -> dict[str, Any] | None:
+        if task in self.ended:
+            return None
         return next((a for a in self.answers if a["correlation_id"] == task), None)
 
     # -- the routes --------------------------------------------------------
@@ -434,6 +453,9 @@ class StandInCloud(_Server):
     ) -> tuple[int, bytes] | None:
         parts = urlsplit(path)
         route = parts.path.rpartition("/")[2]
+        if route in self.refuse_once:
+            self.refuse_once.remove(route)
+            return 503, b"{}"
         if route in self.refuse:
             return self.refuse[route], json.dumps(
                 {"detail": self.refusal_text, "error": "refused"}
@@ -449,17 +471,33 @@ class StandInCloud(_Server):
         if route == "attach":
             return self._attach(asked)
         if route == "heartbeat":
-            held = asked["session_id"] in self.sessions
-            return (200, b"{}") if held else (404, b'{"error": "no-session"}')
+            if asked["session_id"] not in self.sessions:
+                return 404, b'{"error": "no-session"}'
+            if self.odd_heartbeat is not None:
+                odd, self.odd_heartbeat = self.odd_heartbeat, None
+                return 200, odd
+            ended = self.ends_sessions
+            seen = self.now() - timedelta(hours=1 if ended else 0)
+            return 200, json.dumps(
+                {
+                    "session": {"last_heartbeat_at": seen.isoformat()},
+                    "termination_reason": "EXPIRED" if ended else None,
+                }
+            ).encode()
         if route == "detach":
             return self._detach(asked["session_id"])
         if route == "batch-pull":
             return self._pull(parse_qs(parts.query))
         if route == "batch-ingest":
-            for record in asked["records"]:
-                if record["topic"].endswith(TOPIC_INFERENCE_RESPONSE):
-                    envelope = json.loads(base64.b64decode(record["value"]))
-                    self.answers.append(envelope["payload"])
+            given = [
+                json.loads(base64.b64decode(record["value"]))["payload"]
+                for record in asked["records"]
+                if record["topic"].endswith(TOPIC_INFERENCE_RESPONSE)
+            ]
+            words = self.refuses_words
+            if words is not None and any(words in a["content"] for a in given):
+                return 422, b'{"error": "record-exceeds-kafka-limit"}'
+            self.answers += given
             return 200, b"{}"
         return 404, b"{}"
 
@@ -525,7 +563,7 @@ class StandInCloud(_Server):
         self.attached_models.append(models)
         session = str(uuid.uuid4())
         # As the real gateway: an earlier session of the same computer stays until its own detach.
-        now = datetime.now(UTC)
+        now = self.now()
         ends = now + timedelta(seconds=self.session_seconds)
         self.sessions[session] = _Session(asked["edge_instance_id"], models, ends)
         renew = now + timedelta(seconds=self.session_seconds * 0.6)
@@ -562,13 +600,19 @@ class StandInCloud(_Server):
         held = self.sessions.get(name)
         if held is None:
             return 404, b'{"detail": "gateway session not found"}'
-        if datetime.now(UTC) >= held.expires_at:
+        if self.now() >= held.expires_at:
             self.too_late += 1
             time.sleep(1)
             return 503, b'{"detail": "gateway detach could not be completed"}'
         self.story.append("detach")
         self.detached += 1
         del self.sessions[name]
+        if not any(s.computer == held.computer for s in self.sessions.values()):
+            self.ended |= {
+                task.name
+                for task in self.tasks
+                if task.computer == held.computer and self.answer_to(task.name) is None
+            }
         return 200, b"{}"
 
     def _pull(self, query: dict[str, list[str]]) -> tuple[int, bytes]:

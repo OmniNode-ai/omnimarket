@@ -88,6 +88,8 @@ class ModelOwnComputerRecord(BaseModel):
     #: cloud can count it. The cloud ends no earlier session when a new one is opened.
     sessions: dict[str, datetime] = Field(default_factory=dict)
     agreed: ModelOwnComputerYes | None = None
+    #: A broken session stays open on purpose, for a running task, while onex tries again.
+    left_open: bool = False
 
 
 class ModelOwnComputerSettings(BaseModel):

@@ -14,7 +14,7 @@ import fcntl
 import secrets
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
@@ -56,15 +56,16 @@ class OwnComputerRecord:
 
     def read(self) -> ModelOwnComputerRecord:
         """What is true now; a computer never connected gets a new random name, not saved yet."""
-        record = self._saved() or _never_connected()
-        if record.state is EnumOwnComputerState.NOT_CONNECTED or self.held():
+        record = self._saved() or self._not_readable() or _never_connected()
+        if _ended(record) or self.held():
             return record
         # Read again: the holder may have ended properly between the two looks.
         record = self._saved() or record
-        if record.state is EnumOwnComputerState.NOT_CONNECTED:
+        if _ended(record):
             return record
         return record.model_copy(
             update={
+                "left_open": False,
                 "state": EnumOwnComputerState.NOT_CONNECTED,
                 "reason": EnumOwnComputerReason.STOPPED_ABRUPTLY,
             }
@@ -72,10 +73,9 @@ class OwnComputerRecord:
 
     def named(self) -> ModelOwnComputerRecord:
         """The state, with this computer's random name kept from now on, also after a damaged file."""
-        record = self.read()
         if self._saved() is None:
-            self.write(record)
-        return record
+            self.write(self._not_readable() or _never_connected())
+        return self.read()
 
     def write(self, record: ModelOwnComputerRecord) -> None:
         """Replace the file in one step: a crash leaves the old state or the new one."""
@@ -119,6 +119,10 @@ class OwnComputerRecord:
             time.sleep(wait_seconds / _LOCK_TRIES)
         return False
 
+    def words(self, record: ModelOwnComputerRecord) -> str:
+        """One sentence for a state that the file may not hold."""
+        return own_computer_words(record)
+
     def held(self) -> bool:
         """Whether some onex on this computer holds the connection."""
         try:
@@ -155,10 +159,36 @@ class OwnComputerRecord:
             return True
 
     def _saved(self) -> ModelOwnComputerRecord | None:
-        """None: there is no file, or nobody can read it."""
-        with contextlib.suppress(OSError, ValidationError):
+        """None: there is no file, or it is damaged."""
+        try:
             return ModelOwnComputerRecord.model_validate_json(self.path.read_bytes())
-        return None
+        except (FileNotFoundError, ValidationError):
+            return None
+        except OSError as exc:
+            raise self._no_access("read", exc, self.path) from exc
+
+    def _not_readable(self) -> ModelOwnComputerRecord | None:
+        """What is known when the file is damaged: until when the cloud can count what was in it."""
+        try:
+            written = datetime.fromtimestamp(self.path.stat().st_mtime, UTC)
+        except FileNotFoundError:
+            return None
+        if self.held():
+            raise ModelOnexError(
+                f"the connection file {self.path} is damaged, and an onex on this computer holds a "
+                "connection. Press Ctrl+C where it runs, or try again later.",
+                error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
+            )
+        settings = ModelOwnComputerSettings.model_validate({})
+        until = written + timedelta(seconds=settings.still_counted_seconds)
+        return _never_connected().model_copy(
+            update={"sessions": {"unknown-damaged": until}}
+        )
+
+
+def _ended(record: ModelOwnComputerRecord) -> bool:
+    """Whether the run in the file has said how it ended; else only its lock tells that it lives."""
+    return record.state is EnumOwnComputerState.NOT_CONNECTED and not record.left_open
 
 
 def _never_connected() -> ModelOwnComputerRecord:
@@ -208,7 +238,7 @@ def own_computer_words(record: ModelOwnComputerRecord) -> str:
         if abrupt and not still_counted(record):
             reason = EnumOwnComputerReason.DISCONNECTED
         said = reason_words(reason, record)
-        if abrupt or not still_counted(record):
+        if abrupt or record.left_open or not still_counted(record):
             return said
         settings = ModelOwnComputerSettings.model_validate({})
         note = settings.still_counted.format(
