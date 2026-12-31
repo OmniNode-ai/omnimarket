@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_worktree_lane_running_compute",
+  "receipts": [
+    {
+      "case_name": "golden_open_claim_keeps_the_tree",
+      "case_hash": "c18616d9381873d57979f1f2a92ab54e5ea34d797fdac0c142b62a92241b27f7",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_open_claim_keeps_the_tree",
+      "case_hash": "c18616d9381873d57979f1f2a92ab54e5ea34d797fdac0c142b62a92241b27f7",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_refused_claim_read_keeps_the_tree",
+      "case_hash": "a19e608651c4fbd57eb8387ceb8893ef1650e64456eda93044766d14a70b29f4",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_refused_claim_read_keeps_the_tree",
+      "case_hash": "a19e608651c4fbd57eb8387ceb8893ef1650e64456eda93044766d14a70b29f4",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

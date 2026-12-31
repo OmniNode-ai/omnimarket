@@ -1,0 +1,217 @@
+{
+  "name": "node_worktree_lane_running_compute",
+  "node_type": "COMPUTE_GENERIC",
+  "node_version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "description": "Decide whether the lane a worktree folder names still runs, from the lane's CLAIM and TERMINAL rows, the host's processes and unfinished run receipts. A missing, stale or contradicting fact keeps the tree.",
+  "input_model": {
+    "name": "ModelWorktreeLaneRunningRequest",
+    "module": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running"
+  },
+  "output_model": {
+    "name": "ModelWorktreeLaneRunningResult",
+    "module": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running"
+  },
+  "handler_routing": {
+    "routing_strategy": "operation_match",
+    "handlers": [
+      {
+        "operation": "handle",
+        "handler": {
+          "name": "HandlerWorktreeLaneRunning",
+          "module": "omnimarket.nodes.node_worktree_lane_running_compute.handlers.handler_worktree_lane_running"
+        },
+        "input_model": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running.ModelWorktreeLaneRunningRequest",
+        "output_model": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running.ModelWorktreeLaneRunningResult"
+      }
+    ]
+  },
+  "execution": {
+    "deterministic": true,
+    "side_effects": false,
+    "caller": "the worktree removal tools, before every worktree removal"
+  },
+  "contract_version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "handler": {
+    "module": "omnimarket.nodes.node_worktree_lane_running_compute.handlers.handler_worktree_lane_running",
+    "class": "HandlerWorktreeLaneRunning",
+    "input_model": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running.ModelWorktreeLaneRunningRequest",
+    "output_model": "omnimarket.nodes.node_worktree_lane_running_compute.models.model_worktree_lane_running.ModelWorktreeLaneRunningResult"
+  },
+  "event_bus": {
+    "subscribe_topics": [
+      "onex.cmd.omnimarket.worktree-lane-running-requested.v1"
+    ],
+    "publish_topics": [
+      "onex.evt.omnimarket.worktree-lane-running-completed.v1"
+    ]
+  },
+  "runtime_dispatch": {
+    "command_topic": "onex.cmd.omnimarket.worktree-lane-running-requested.v1",
+    "on_demand": {
+      "command": "onex node node_worktree_lane_running_compute --input <request.json> --state-root <dir>",
+      "owner": "OmniNode Platform Team"
+    }
+  },
+  "descriptor": {
+    "node_archetype": "compute",
+    "purity": "pure",
+    "runtime_profiles": [
+      "main"
+    ],
+    "idempotent": true,
+    "timeout_ms": 5000
+  },
+  "replay": {
+    "requires_validator_version": true,
+    "timestamp_authority": "ingest_sequence",
+    "deterministic": true
+  },
+  "terminal_event": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+  "metadata": {
+    "transport_type": "inmemory"
+  },
+  "externally_consumed_topics": [
+    "onex.evt.omnimarket.worktree-lane-running-completed.v1"
+  ],
+  "runtime_profiles": [
+    "main"
+  ],
+  "broker_acl_grants": [
+    {
+      "principal": "${ONEX_ACL_RUNTIME_PRINCIPAL}",
+      "grants": [
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.cmd.omnimarket.worktree-lane-running-requested.v1",
+          "operation": "READ"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.cmd.omnimarket.worktree-lane-running-requested.v1",
+          "operation": "DESCRIBE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+          "operation": "WRITE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+          "operation": "DESCRIBE"
+        }
+      ]
+    }
+  ],
+  "chain_scenarios": {
+    "schema_version": 1,
+    "success_topic": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+    "failures": [
+      {
+        "name": "claim_read_refused",
+        "topic": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+        "discriminators": {
+          "state": "unknown"
+        }
+      }
+    ],
+    "cases": [
+      {
+        "case_name": "golden_open_claim_keeps_the_tree",
+        "kind": "GOLDEN",
+        "input": {
+          "topic": "onex.cmd.omnimarket.worktree-lane-running-requested.v1",
+          "payload": {
+            "folder": "q-example-1640",
+            "claim_rows": [
+              "2026-12-30T10:00:00Z | CLAIM | lane=q-example-1640"
+            ],
+            "claim_rows_age_seconds": 30,
+            "claim_rows_max_age_seconds": 3600,
+            "lane_has_process": false,
+            "unfinished_receipt_lanes": []
+          }
+        },
+        "expected_events": [
+          {
+            "topic": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+            "fields": {
+              "folder": "q-example-1640",
+              "state": "running",
+              "keep": true
+            }
+          }
+        ],
+        "oracle": {
+          "basis": "CONTRACT_RULE",
+          "statement": "A lane with a CLAIM and no later TERMINAL is running, so its tree is kept."
+        },
+        "breaks": [
+          "DROP_TERMINAL_PUBLISH",
+          "WRONG_CORRELATION_ID"
+        ]
+      },
+      {
+        "case_name": "error_refused_claim_read_keeps_the_tree",
+        "kind": "ERROR",
+        "input": {
+          "topic": "onex.cmd.omnimarket.worktree-lane-running-requested.v1",
+          "payload": {
+            "folder": "q-example-1640",
+            "claim_rows": [
+              "2026-12-30T10:00:00Z | CLAIM | lane=q-example-1640"
+            ],
+            "claim_rows_age_seconds": 30,
+            "claim_rows_max_age_seconds": 3600,
+            "lane_has_process": false,
+            "unfinished_receipt_lanes": [],
+            "claim_read_refusal": "the bus did not answer"
+          }
+        },
+        "fault": {
+          "kind": "BAD_PAYLOAD"
+        },
+        "expected_events": [
+          {
+            "topic": "onex.evt.omnimarket.worktree-lane-running-completed.v1",
+            "fields": {
+              "state": "unknown",
+              "keep": true
+            }
+          }
+        ],
+        "failure": "claim_read_refused",
+        "ledger_failure_row": {
+          "row_type": "FRICTION",
+          "subject": "worktree_lane_running_compute"
+        },
+        "reading": "NOT_WORKING",
+        "oracle": {
+          "basis": "CONTRACT_RULE",
+          "statement": "A claim read that was refused is a missing fact, so the tree is kept and nothing is reported as ended."
+        },
+        "breaks": [
+          "DROP_TERMINAL_PUBLISH",
+          "WRONG_CORRELATION_ID"
+        ]
+      }
+    ]
+  }
+}
