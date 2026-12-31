@@ -20,6 +20,7 @@ dependencies:
   - "fastapi"
   - "pydantic>=2.0"
   - "pyyaml"
+  - "starlette"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "providers", "credentials", "OMN-28737"]
