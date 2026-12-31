@@ -49,7 +49,6 @@ from omnimarket.models.model_own_computer import (
     ModelOwnComputerYes,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
-    cloud_refusal_line,
     run_environment,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SelectList
@@ -61,7 +60,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_own_computer import (
     ModelSetupOwnComputer,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
+from omnimarket.nodes.node_onex_setup_effect.tui_base import _printable
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import YesNoScreen, _TabbedScreen
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     choose_own_computer,
@@ -444,12 +445,13 @@ class HandlerSetupOwnComputer:
 
     # -- a cloud task ------------------------------------------------------
 
-    def refusal(self, document: Mapping[str, object], where: str) -> str | None:
-        """Why a cloud task failed: the sentence of the onex CLI when it needed this person's
-        computer, else the TUI's own words. No other advice of the cloud is shown."""
-        return _own_note(document.get("remediation")) or cloud_refusal_line(
-            document.get("failure_code"), where, document.get("failure_reason")
-        )
+    def refusal(self, document: Mapping[str, object], line: str) -> str:
+        """Why a cloud task failed: ``line``, or the sentence of the onex CLI when the task needed
+        this person's computer. No other advice of the cloud is shown."""
+        note = _own_note(document.get("remediation"))
+        run = str(document.get("workflow_id") or "")[:8]
+        ended = f" {say('cloud_failed_run', run=run)}" if run else ""
+        return f"{note}{ended}" if note else line
 
     def with_end(self, words: str, own_computer: str) -> str:
         """The sentence about a sign-out, and after it what became of this computer's connection."""
@@ -516,6 +518,12 @@ class OwnComputerApp(OnexApp):
 
         end_after(self.own_computer.seconds_to_end(_HUNG_UP_SECONDS))
         stop_running()
+
+    def _say_failed(self, document: Mapping[str, object], line: str) -> None:
+        """A cloud task failed, for the cause in ``line`` or for this person's computer."""
+        said = _printable(self.own_computer.refusal(document, line))
+        self._write(Text(f"{tui_design().glyphs.failed} {said}", style=style("error")))
+        self.toast(said, "error")
 
     def _say_away(self, document: Mapping[str, object]) -> None:
         """Another model answered, as this person's computer was away."""

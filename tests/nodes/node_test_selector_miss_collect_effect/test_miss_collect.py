@@ -609,12 +609,19 @@ def test_the_contract_declares_its_operations_and_their_handlers() -> None:
         ).read_text()
     )
     routes = {h["operation"]: h["handler"]["name"] for h in contract["cli_handlers"]}
-    assert routes == {
+    commands = {
         "collect_nightly": "HandlerCollectNightly",
         "check_slot_result": "HandlerCheckSlotResult",
         "publish_attribution_record": "HandlerPublishAttributionRecord",
     }
-    assert {s["operation"] for s in contract["input_subscriptions"]} == set(routes)
+    # the serve tick's own handlers: bound here, sent no command
+    internal = {
+        "serve_commands": "HandlerServeCommands",
+        "keep_record": "HandlerFileRecordStore",
+        "ensure_record_check_run": "HandlerRecordCheckRun",
+    }
+    assert routes == {**commands, **internal}
+    assert {s["operation"] for s in contract["input_subscriptions"]} == set(commands)
 
 
 def test_the_overlay_example_route_is_a_declared_alarm_source() -> None:

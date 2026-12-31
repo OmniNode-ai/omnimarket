@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+import socket
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -234,3 +235,127 @@ def test_hub_urlopen_carries_the_imperative_guard_boundary_tag() -> None:
 def test_untagged_urlopen_is_reported() -> None:
     untagged = "with urllib.request.urlopen(request, timeout=1) as r:\n    pass\n"
     assert _urlopen_lines_without_boundary_tag(untagged) == [1]
+
+
+class _TimedRelay:
+    """The relay with a clock the test moves and the state each pass leaves for the next."""
+
+    def __init__(self) -> None:
+        self.room, self.node = FakeRoom(), FakeAgentMessageNode()
+        self.now: datetime = FIXED_NOW
+        self.relay = HandlerAgentHubRelay(
+            self.room, make_runtime(self.node), clock=lambda: self.now
+        )
+        self.state = ModelAgentHubRelayState()
+
+    def hear(self, message_id: str, at: timedelta, *, sender: str = PEER) -> None:
+        self.node.topic.append(
+            _peer_message(f"body {message_id}", message_id, sender=sender).model_copy(
+                update={"sent_at": FIXED_NOW + at}
+            )
+        )
+
+    def run_at(self, offset: timedelta) -> None:
+        self.now = FIXED_NOW + offset
+        self.state = self.relay.relay_once(CONFIG, self.state).state
+
+    def posted(self) -> list[str]:
+        return [m.body.rsplit(" ", 1)[1] for m in self.room.messages]
+
+
+@pytest.mark.parametrize(
+    ("sender", "ahead"),
+    [("stranger", timedelta(days=365)), (PEER, timedelta(hours=12))],
+)
+def test_a_message_dated_ahead_does_not_hide_the_next_one(
+    sender: str, ahead: timedelta
+) -> None:
+    relay = _TimedRelay()
+    relay.run_at(timedelta())
+    relay.hear("evt-odd", ahead, sender=sender)
+    relay.run_at(timedelta(minutes=3))
+    # Sent between two passes, so bringing the position back to the clock alone would miss it.
+    relay.hear("evt-next", timedelta(hours=4))
+    relay.run_at(timedelta(hours=5))
+    relay.run_at(timedelta(hours=5, minutes=5))
+    expected = ["evt-odd", "evt-next"] if sender == PEER else ["evt-next"]
+    assert relay.posted() == expected
+
+
+def test_a_saved_position_dated_ahead_comes_back_to_the_clock() -> None:
+    relay = _TimedRelay()
+    relay.run_at(timedelta())
+    relay.state = relay.state.model_copy(
+        update={"bus_since": FIXED_NOW + timedelta(days=365)}
+    )
+    relay.run_at(timedelta(hours=1))
+    assert relay.state.bus_since is not None
+    assert relay.state.bus_since <= relay.now
+    relay.hear("evt-next", timedelta(hours=2))
+    relay.run_at(timedelta(hours=2))
+    assert relay.posted() == ["evt-next"]
+
+
+def test_the_command_keeps_a_position_brought_back_when_the_hub_is_down(
+    tmp_path: Path,
+) -> None:
+    token, state_file = tmp_path / "token", tmp_path / "state.json"
+    token.write_text("t", encoding="utf-8")
+    ahead = datetime.now(UTC) + timedelta(days=365)
+    state_file.write_text(
+        ModelAgentHubRelayState(
+            room_seq=3, bus_since=ahead, relayed_bus_ids=("evt-1",)
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+    result = CliRunner().invoke(
+        agent_message_group,
+        [
+            "relay-agent-hub",
+            "--hub-url",
+            f"http://127.0.0.1:{closed_port}",
+            "--hub-token-file",
+            str(token),
+            "--bus-to",
+            PEER,
+            "--thread",
+            "hub-t1",
+            "--state-file",
+            str(state_file),
+        ],
+        obj=make_runtime(FakeAgentMessageNode(), {"ONEX_LANE": RELAY}),
+    )
+    assert isinstance(result.exception, OSError)
+    kept = ModelAgentHubRelayState.model_validate_json(state_file.read_text("utf-8"))
+    assert kept.bus_since is not None
+    assert kept.bus_since <= datetime.now(UTC)
+    assert (kept.room_seq, kept.relayed_bus_ids) == (3, ("evt-1",))
+
+
+def test_a_late_message_is_carried_while_one_dated_ahead_is_in_the_topic() -> None:
+    relay = _TimedRelay()
+    relay.run_at(timedelta())
+    relay.hear("evt-odd", timedelta(hours=12))
+    relay.run_at(timedelta(minutes=3))
+    relay.hear("evt-late", timedelta(minutes=2, seconds=58))
+    relay.run_at(timedelta(minutes=4))
+    assert relay.posted() == ["evt-odd", "evt-late"]
+
+
+def test_a_message_dated_ahead_is_posted_once_past_the_kept_ids() -> None:
+    relay = _TimedRelay()
+    relay.run_at(timedelta())
+    relay.hear("evt-odd", timedelta(hours=12))
+    relay.run_at(timedelta(minutes=1))
+    names = [f"evt-{n:04d}" for n in range(600)]
+    for start in range(0, len(names), 100):
+        minute = 2 + start // 100
+        for n, name in enumerate(names[start : start + 100]):
+            relay.hear(name, timedelta(minutes=minute, milliseconds=n))
+        relay.run_at(timedelta(minutes=minute, seconds=30))
+    relay.run_at(timedelta(hours=12, minutes=1))
+    relay.run_at(timedelta(hours=12, minutes=2))
+    assert relay.posted() == ["evt-odd", *names]

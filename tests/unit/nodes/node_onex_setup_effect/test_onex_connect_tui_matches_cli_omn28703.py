@@ -49,6 +49,7 @@ import asyncio
 import fcntl
 import logging
 import os
+import re
 import signal
 import sqlite3
 import struct
@@ -977,6 +978,9 @@ async def test_onex_connect_tui_matches_cli_a_task_says_the_computer_was_away(
     """C11: the sentences are those of the onex CLI (test_onex_connect_away_says_so.py)."""
     told = await _told_of_a_task(computer, cloud, ended)
     assert told.count(sentence) == 1, told
+    if ended["status"] == "failed":  # with the run behind it, as the CLI ends its line
+        assert re.search(re.escape(sentence) + r" \(run [0-9a-f]{8}\)", told), told
+        assert "does not know why" not in told
     assert "own-machine" not in told
     assert "onex-1" not in told
 
