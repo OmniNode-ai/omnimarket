@@ -967,6 +967,31 @@ def test_an_arm_none_claim_its_work_kind_does_not_support_is_reported() -> None:
     assert flagged == ["OMN-28011", "OMN-28016"]
 
 
+def test_rsd_arm_outcomes_intake_end_no_control_is_the_last_dealing_and_the_boundary() -> (
+    None
+):
+    config = load_config(CONTRACT_PATH)
+    assert config.intake_end == datetime(2026, 12, 31, 17, 53, 48, tzinfo=UTC)
+    assert config.holdout_modulus == 5
+    before = _handler().handle(
+        _request(
+            _lane(
+                "OMN-28006",
+                config.intake_end - timedelta(seconds=1),
+                2.0,
+                "rsd",
+            ),
+            [],
+            [],
+        )
+    )
+    at = _handler().handle(
+        _request(_lane("OMN-28006", config.intake_end, 2.0, "rsd"), [], [])
+    )
+    assert _arm(before, EnumRsdArm.RSD).n_mature == 1
+    assert _arm(at, EnumRsdArm.RSD).n_mature == 0
+
+
 def test_a_ticket_first_claimed_after_the_intake_never_joins_the_primary_cohort() -> (
     None
 ):
