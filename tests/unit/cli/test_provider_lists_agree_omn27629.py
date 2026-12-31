@@ -51,8 +51,8 @@ import yaml
 from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
-from omnimarket.cli.cli_secret import models_group
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.nodes.node_model_setup_effect.cli_model_group import models_group
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     model_test_bound,
 )
@@ -224,23 +224,23 @@ def test_a_saved_models_dev_key_is_still_named_by_the_other_commands(
     assert not _converts(_add_choice(), "deepseek")
 
 
-#: The addresses a tailnet gives its computers: shared, not private, so ``is_private``
-#: says no to them.
-_TAILNET = vars(IPv4Address)["_constants"]._public_network
+#: The addresses a tailnet gives its computers (shared, not private, so ``is_private``
+#: says no to them) lie between these two, which stay hosted.
+_BELOW, _ABOVE = IPv4Address("100.63.255.255"), IPv4Address("100.128.0.0")
 
 
 @pytest.mark.parametrize(
     ("url", "bound"),
     [
-        (f"http://{_TAILNET[0]}:8000", 300),
-        (f"http://{_TAILNET[_TAILNET.num_addresses // 3]}:8000/v1", 300),
-        (f"http://{_TAILNET[-1]}:8000", 300),
+        (f"http://{_BELOW + 1}:8000", 300),
+        (f"http://{_BELOW + (int(_ABOVE) - int(_BELOW)) // 3}:8000/v1", 300),
+        (f"http://{_ABOVE - 1}:8000", 300),
         ("http://my-pc.ts.net:8000", 300),
         ("http://[::1]:8000", 300),
         # controls: just outside the shared address space, and a public name,
         # stay hosted
-        ("http://100.63.255.255:8000", 60),
-        ("http://100.128.0.1:8000", 60),
+        (f"http://{_BELOW}:8000", 60),
+        (f"http://{_ABOVE}:8000", 60),
         ("https://ts.net.example.com/v1", 60),
     ],
 )
@@ -286,7 +286,8 @@ def _help_of_every_command(
 def test_no_help_of_onex_models_says_local_model() -> None:
     """L7: Local Provider is the name in the help of every ``onex models`` command."""
     helps = dict(_help_of_every_command(models_group))
-    assert {(), ("add",), ("only",)} <= set(helps)  # the walk finds the commands
+    # The walk finds the commands, those that a node adds (discover) too.
+    assert {(), ("add",), ("only",), ("discover",)} <= set(helps)
     assert [path for path, text in helps.items() if "Local Model" in text] == []
     assert "Local Provider" in helps[("only",)]
 
