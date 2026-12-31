@@ -15,6 +15,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
 from omnimarket.nodes.node_remote_lane_start_effect.adapters.adapter_ssh_transport import (
     ModelHostCommandResult,
 )
@@ -76,6 +79,7 @@ def _wired(
     handler = build_real(
         cfg,
         InMemoryLaneHostPool(fx.snapshot()),
+        places=HandlerLanePlace(),
         stop_requested=lambda: False,
         sleep=lambda _s: None,
         echo=lambda _line: None,

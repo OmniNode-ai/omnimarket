@@ -16,6 +16,9 @@ from pathlib import Path
 from omnimarket.models.work_ledger_append.model_work_ledger_append import (
     EnumWorkLedgerAppendStatus,
 )
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
 from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.adapter_host_pool import (
     InMemoryLaneHostPool,
 )
@@ -56,6 +59,7 @@ def test_two_leaders_for_one_attempt_do_not_both_acquire_the_claim(
     handler = build_real(
         cfg,
         InMemoryLaneHostPool(fx.snapshot()),
+        places=HandlerLanePlace(),
         stop_requested=lambda: False,
         sleep=lambda _s: None,
         echo=lambda _line: None,

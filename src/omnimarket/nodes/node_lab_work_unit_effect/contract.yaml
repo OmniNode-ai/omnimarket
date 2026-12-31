@@ -115,8 +115,9 @@ capacity:
   silent_exit_seconds: 120
   # The lanes a host runs are read from its systemd user scopes (OMN-24489): the command lists the active onexlane scopes, the
   # pattern pulls the lane name out of each scope's unit name, and the timeout bounds the read. A failed read advertises no lanes.
+  # A test run's unit ends -lab-<id> (OMN-28003): it takes no lane place, as the host's own admission already holds.
   lane_scope_command: [systemctl, --user, list-units, --type=scope, --state=active, --no-legend, --plain, "onexlane-*.scope"]
-  lane_scope_pattern: '^onexlane-(?P<lane>.+)-[0-9a-f]{6}\.scope$'
+  lane_scope_pattern: '^onexlane-(?P<lane>.+)(?<!-lab)-[0-9a-f]{6}\.scope$'
   lane_scope_timeout_seconds: 10
   # A repository's test environment on a pool host (OMN-28225), relative to its clone under the registry root: a clone with the
   # requirements file is read, and its environment is current when the interpreter runs and the stamp holds that file's sha256.

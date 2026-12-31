@@ -60,6 +60,8 @@ class ProtocolQueuePlaces(Protocol):
         self, document: str, finished: Collection[tuple[str, str]], end_mark: str
     ) -> str | None: ...
 
+    def is_reading_line(self, document: str, end_mark: str) -> bool: ...
+
     def lines_in_flight(
         self,
         read_line: Callable[[str], ModelLaneQueueLine],

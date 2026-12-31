@@ -143,6 +143,10 @@ def test_finished_reading_ends_line_before_lease(
         ("done", "Draft wants a second reader from another lane"),
         ("partial", "Second reading: still running"),
         ("blocked", "Second reader: could not run the checks"),
+        ("done", "Second reading could not be done: no test place"),
+        ("done", "Second reading: no free place, nothing done"),
+        ("done", "Refused: the commit hook refused my repair, nothing pushed"),
+        ("done", "Second reading ended"),
     ],
 )
 def test_finished_reading_ends_line_only_on_completion(
@@ -160,6 +164,46 @@ def test_finished_reading_ends_line_only_on_completion(
     ]
     sent = sent_by(tmp_path, _reading("q-next", _HEAD), rows, (), at)
     assert sent == {"q-next"}
+
+
+@_CALLERS
+@pytest.mark.parametrize(
+    ("text", "kind", "again"),
+    [
+        ("Second reading could not be done: no test place", "", True),
+        ("Second reading: no free place, nothing done", "", True),
+        ("Second reading not done: the runner was full", "\\nkind: analysis", True),
+        ("Second reading: REFUSED at this head", "", False),
+        ("Draft pushed once, wants the ready list", "", False),
+    ],
+)
+def test_finished_reading_ends_line_but_an_unread_reader_is_started_again(
+    tmp_path: Path,
+    sent_by: _SentBy,
+    now: datetime | None,
+    text: str,
+    kind: str,
+    again: bool,
+) -> None:
+    at = now or datetime.now(UTC)
+    rows = [
+        _ledger_row(
+            "CLAIM",
+            "q-reader",
+            at - timedelta(minutes=4),
+            "ticket=OMN-1 | host=h1 | run=r1",
+        ),
+        _ledger_row(
+            "TERMINAL",
+            "q-reader",
+            at - timedelta(minutes=2),
+            f"outcome=done | pr={_PR} | head={_HEAD}",
+            text,
+        ),
+    ]
+    line = _reading("q-reader", _HEAD + kind)
+    sent = sent_by(tmp_path, line, rows, {"q-reader"}, at)
+    assert sent == ({"q-reader"} if again else set())
 
 
 def test_placement_picks_free_place_even_with_a_pin() -> None:

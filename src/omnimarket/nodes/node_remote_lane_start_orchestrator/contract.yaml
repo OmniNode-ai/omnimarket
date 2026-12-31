@@ -41,7 +41,7 @@ description: >
   (login-refused, exit 75, when the pool refuses the start at its lanes-per-label cap; nothing is
   claimed), takes one lease for a place on the chosen host in the store every launcher shares (a host whose
   last place another launcher took is passed over; a store that cannot be read is no-host), gives it back
-  once no engine of the start can be running, appends its CLAIM (claim-refused or
+  once no engine of the start can be running (a lane another launching host holds as waiting is no-host), appends its CLAIM (claim-refused or
   already-claimed, exit 70, before any host call), starts the engine detached (start-unresolved:
   no TERMINAL, exit 1), supervises it and appends one TERMINAL. A stop request ends the engine and
   closes the lane only when the stop is confirmed (exit 143); a survivor leaves the CLAIM open.
@@ -72,10 +72,6 @@ handler_routing:
 # OMN-28261: seconds of every ledger row the lane-start snapshot stages (48 hours); older rows come as durable kinds only.
 timeouts:
   snapshot_recent_window: 172800
-  # OMN-28003: how long after a place is taken a launcher may still place from a reading that does not show the
-  # lane (a pool reading is at most 480 s old and a started lane shows in it within 120 s of the take). Within it a
-  # lease is counted on top of the reading.
-  place_unseen: 600
 protocol_dependencies:
 - name: ProtocolLaneHostPool
   protocol: omnibase_spi.protocols.lane.protocol_lane_host_pool:ProtocolLaneHostPool

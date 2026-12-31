@@ -102,8 +102,11 @@ def sanitize(text: str) -> str:
 
 
 def unit_name(lane: str, run_id: str) -> str:
-    """``onexlane-<lane>-<id>``: the lane name first, so ``systemctl --user`` and a reaper read it."""
-    tail = sanitize(run_id).rsplit("-", 1)[-1][-12:].strip("-.") or "run"
+    """``onexlane-<lane>-<id>``: the lane name first, so ``systemctl --user`` and a reaper read it.
+
+    A test run (run id ``lab-<id>``) keeps ``lab-`` in its name, so it is not counted or taken for the lane's unit.
+    """
+    tail = re.sub("^(?!lab-).*-", "", sanitize(run_id))[-12:].strip("-.") or "run"
     return f"{UNIT_PREFIX}{sanitize(lane)[:60].strip('-.')}-{tail}"
 
 

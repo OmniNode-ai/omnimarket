@@ -4,17 +4,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
+import yaml
 from omnibase_spi.contracts.services import (
     ModelLaneHostPoolReading,
     ModelLaneHostPoolSnapshot,
 )
 
+from omnimarket.models.lane_place.model_lane_place import (
+    EnumLanePlaceOperation,
+    ModelLanePlaceRequest,
+    ModelLanePlaceResult,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     END_MARK,
 )
@@ -29,15 +37,19 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_lane_reader import (
+    CONTRACT_PATH,
+    LocalLaneReader,
+)
+from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
+    unit_name,
+)
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
 from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remote_lane_start import (
     HandlerRemoteLaneStart,
-    LanePlaces,
     LeasedPlacement,
-)
-from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_lane_place import (
-    EnumLanePlaceOperation,
-    ModelLanePlaceRequest,
-    ModelLanePlaceResult,
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.tests.lane_start_fixtures import (
     Rig,
@@ -59,12 +71,27 @@ class _Clock:
         return self.at
 
 
-def _handler(store: ProtocolFloorStateStore | None, clock: _Clock) -> LanePlaces:
-    return LanePlaces(store=lambda: store, now=clock, unseen_seconds=600)
+class _Places:
+    """The place node's handler over one store and one clock, as a launcher's wiring binds them."""
+
+    def __init__(
+        self, open_store: Callable[[], ProtocolFloorStateStore | None], clock: _Clock
+    ) -> None:
+        self.open_store = open_store
+        self.clock = clock
+
+    def handle(self, request: ModelLanePlaceRequest) -> ModelLanePlaceResult:
+        return HandlerLanePlace().judge(
+            request, open_store=self.open_store, now=self.clock
+        )
+
+
+def _handler(store: ProtocolFloorStateStore | None, clock: _Clock) -> _Places:
+    return _Places(lambda: store, clock)
 
 
 def _ask(
-    handler: LanePlaces,
+    handler: _Places,
     operation: str,
     holder: str = "",
     *,
@@ -180,7 +207,7 @@ def _broken() -> ProtocolFloorStateStore:
 
 
 def test_placement_picks_free_place_takes_nothing_from_an_unreadable_store() -> None:
-    handler = LanePlaces(store=_broken, now=_Clock(), unseen_seconds=600)
+    handler = _Places(_broken, _Clock())
     answer = _ask(handler, "take", "one")
     assert (answer.taken, answer.room) == (False, 0)
     assert "store-unreachable" in answer.unreadable
@@ -213,12 +240,24 @@ def _pool(**free: int) -> ModelLaneHostPoolSnapshot:
 
 
 def _start(
-    folder: Path, pool: ModelLaneHostPoolSnapshot, places: LanePlaces, **rig: bool
+    folder: Path,
+    pool: ModelLaneHostPoolSnapshot,
+    places: _Places,
+    *,
+    lane: str = "floor-alpha-a1",
+    launcher: str = "launcher-a",
+    **rig: bool,
 ) -> tuple[Rig, HandlerRemoteLaneStart]:
     """One launcher: the orchestrator rig with the leased placement, run through the node's handler."""
     built = Rig(folder, pool=pool, **rig)
     built.orchestrator.placement = LeasedPlacement(
-        built.orchestrator.placement, places, lease_seconds=3600
+        built.orchestrator.placement,
+        HandlerLanePlace(),
+        open_store=places.open_store,
+        now=places.clock,
+        lease_seconds=3600,
+        lane=lane,
+        launcher=launcher,
     )
     return built, HandlerRemoteLaneStart(lambda _request: built.orchestrator)
 
@@ -310,7 +349,7 @@ def test_placement_picks_free_place_given_back_when_the_claim_is_refused(
 def test_placement_picks_free_place_refuses_the_start_without_the_store(
     tmp_path: Path,
 ) -> None:
-    places = LanePlaces(store=_broken, now=_Clock(), unseen_seconds=600)
+    places = _Places(_broken, _Clock())
     rig, launcher = _start(tmp_path, _pool(free=1), places)
     code = launcher.handle(request()).exit_code
     said = "\n".join(rig.printed)
@@ -385,3 +424,94 @@ def test_finished_reading_ends_line_that_names_a_short_head() -> None:
     assert (
         places.finished_reading_reason(short, {(_CHANGE, "e" * 40)}, END_MARK) is None
     )
+
+
+def _waiting(
+    handler: _Places, operation: str, launcher: str, lane: str = "q-next"
+) -> ModelLanePlaceResult:
+    return handler.handle(
+        ModelLanePlaceRequest(
+            operation=EnumLanePlaceOperation(operation),
+            lane=lane,
+            launcher=launcher,
+            lease_seconds=3600,
+        )
+    )
+
+
+def test_placement_picks_free_place_waiting_entry_is_seen_from_another_launching_host() -> (
+    None
+):
+    clock = _Clock()
+    store = InMemoryFloorStateStore()
+    first, second = _handler(store, clock), _handler(store, clock)
+    assert _waiting(first, "wait", "launcher-a").taken
+    assert _waiting(second, "waiting", "launcher-b").waiting_on == "launcher-a"
+    assert _waiting(first, "waiting", "launcher-a").waiting_on == ""
+    assert _waiting(second, "waiting", "launcher-b", lane="q-other").waiting_on == ""
+    # The second launching host neither takes the entry over nor removes it.
+    refused = _waiting(second, "wait", "launcher-b")
+    assert (refused.taken, refused.waiting_on) == (False, "launcher-a")
+    _waiting(second, "clear", "launcher-b")
+    assert _waiting(second, "waiting", "launcher-b").waiting_on == "launcher-a"
+    _waiting(first, "clear", "launcher-a")
+    assert _waiting(second, "waiting", "launcher-b").waiting_on == ""
+
+
+def test_placement_picks_free_place_waiting_entry_lapses() -> None:
+    clock = _Clock()
+    handler = _handler(InMemoryFloorStateStore(), clock)
+    _waiting(handler, "wait", "launcher-a")
+    clock.at += timedelta(seconds=3601)
+    assert _waiting(handler, "waiting", "launcher-b").waiting_on == ""
+
+
+@pytest.mark.parametrize(("launcher", "claims"), [("launcher-b", 0), ("launcher-a", 1)])
+def test_placement_picks_free_place_start_holds_back_from_another_hosts_waiting_lane(
+    tmp_path: Path, launcher: str, claims: int
+) -> None:
+    places = _handler(InMemoryFloorStateStore(), _Clock())
+    _waiting(places, "wait", "launcher-a", lane="floor-alpha-a1")
+    rig, start = _start(tmp_path, _pool(free=1), places, launcher=launcher)
+    code = start.handle(request()).exit_code
+    assert len(rig.ledger_rows("CLAIM")) == claims
+    assert (code == 75) is (claims == 0)
+    assert ("lane-waiting" in "\n".join(rig.printed)) is (claims == 0)
+    # A start of the waiting launcher's own lane takes its entry out.
+    if claims:
+        assert (
+            _waiting(places, "waiting", "launcher-b", "floor-alpha-a1").waiting_on == ""
+        )
+
+
+def test_placement_picks_free_place_waiting_refuses_without_the_store() -> None:
+    places = _Places(_broken, _Clock())
+    answer = _waiting(places, "waiting", "launcher-b")
+    assert "store-unreachable" in answer.unreadable
+
+
+@dataclass(frozen=True)
+class _Listed:
+    stdout: str
+    returncode: int = 0
+
+
+def test_placement_picks_free_place_does_not_count_a_test_unit_as_a_lane() -> None:
+    """A lane and its own test run stand on one host: the test unit has its own name part and takes no lane place."""
+    lane_unit = unit_name("q-next", "rlane-q-next-a1b2c3")
+    test_unit = unit_name("q-next", "lab-d4e5f6")
+    capacity = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))["capacity"]
+    listed = "".join(
+        f"{u}.scope loaded active running d\n" for u in (lane_unit, test_unit)
+    )
+    reader = LocalLaneReader(
+        capacity["lane_scope_command"],
+        capacity["lane_scope_pattern"],
+        capacity["lane_scope_timeout_seconds"],
+        run=lambda *_args, **_kwargs: _Listed(listed),
+    )
+    assert (lane_unit, test_unit) == (
+        "onexlane-q-next-a1b2c3",
+        "onexlane-q-next-lab-d4e5f6",
+    )
+    assert reader.read() == ["q-next"]

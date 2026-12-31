@@ -24,12 +24,16 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
 import yaml
 from omnibase_spi.contracts.services import ModelLanePluginTree
 
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
 from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.adapter_host_pool import (
     SnapshotFileLaneHostPool,
 )
@@ -144,12 +148,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, KeyError, ValueError) as exc:
         sys.stderr.write(f"node_remote_lane_start_orchestrator: refused: {exc}\n")
         return EXIT_USAGE
-    stop = {"requested": False}
-    signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("requested", True))
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
     handler: HandlerRemoteLaneStart = build_real(
         settings,
         SnapshotFileLaneHostPool(Path(args.pool_snapshot)),
-        stop_requested=lambda: stop["requested"],
+        places=HandlerLanePlace(),
+        stop_requested=stop.is_set,
         sleep=time.sleep,
         echo=_say,
     )
