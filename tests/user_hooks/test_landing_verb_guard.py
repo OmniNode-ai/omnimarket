@@ -82,6 +82,20 @@ GUARDED = [
     "{ gh pr merge 1; }",
     "echo \\' && gh pr merge 1",
     "echo $'a\\'b' && gh pr merge 1",
+    # Two subshells that open and close together are not arithmetic.
+    "((true) && (gh pr merge 12 --squash))",
+    "((false) || (gh run rerun 1))",
+    "$((cd a) && (gh pr merge 1))",
+    '((echo "a))b") && (gh -R o/r pr merge 12 --body "x"))',
+    # A long shell option that takes a value does not end the option reading.
+    "bash --rcfile x -c 'gh pr merge 1'",
+    "bash --init-file x -c 'gh pr merge 1'",
+    # A line continuation, a descriptor digit and a here-string hide nothing.
+    "\\\ngh pr merge 1",
+    "2>err.log gh pr merge 1",
+    "bash <<< 'gh pr merge 1'",
+    # A substitution ends at its own parenthesis and the line goes on.
+    'x="$(date)" && gh -R o/r pr merge 1',
 ]
 
 UNGUARDED = [
@@ -103,6 +117,9 @@ UNGUARDED = [
     "echo '$(gh pr merge 1)'",
     'echo "\\$(gh pr merge 1)"',
     "bash script.sh -c 'gh pr merge 1'",
+    "bash --rcfile x script.sh -c 'gh pr merge 1'",
+    "echo $(( (1<<2) + 3 ))",
+    "((x<<y))\nls",
 ]
 
 _HOST_ENV = frozenset(

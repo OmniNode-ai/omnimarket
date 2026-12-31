@@ -616,8 +616,14 @@ _WRAPPERS = frozenset(
     }
 )
 _SHELLS = frozenset({"bash", "sh", "zsh"})
-_TARGETS = _SHELLS | {"gh", "eval"}
-_VERBS = ("gh pr merge", "gh run rerun", "gh pr checks --watch")
+_TARGETS = _SHELLS | {"eval"}  # and gh itself
+_VALUED_LONG_OPTIONS = frozenset({"--rcfile", "--init-file"})
+# The guarded subcommands: two words each, then the flag that makes one guarded, if any.
+_GUARDED = (("pr", "merge"), ("run", "rerun"), ("pr", "checks", "--watch"))
+
+
+def _verb_name(verb: tuple[str, ...]) -> str:
+    return f"gh {' '.join(verb)}"
 
 
 class _Command(NamedTuple):
@@ -833,14 +839,27 @@ class _ShellReader:
         _ShellReader(script, self.commands).read()
 
     def _arithmetic(self, width: int) -> bool:
-        """Consume arithmetic that closes with ``))``; ``<<`` inside it is a shift."""
-        depth, end = 2, self.pos + width
+        """Consume arithmetic; ``<<`` inside it is a shift.
+
+        The ``)`` matching the second ``(`` must be followed at once by ``)``, or these
+        are two parentheses, as in ``((a) && (b))``.
+        """
+        depth, end = 1, self.pos + width
         while end < len(self.text):
-            depth += {"(": 1, ")": -1}.get(self.text[end], 0)
-            if depth == 0:
-                break
-            end += 1
-        if depth or self.text[end - 1] != ")":
+            char = self.text[end]
+            if char == "\\":
+                end += 2
+            elif char in "'\"":
+                closing = self.text.find(char, end + 1)
+                if closing == -1:
+                    return False
+                end = closing + 1
+            else:
+                depth += {"(": 1, ")": -1}.get(char, 0)
+                end += 1
+                if depth == 0:
+                    break
+        if depth or self.text[end : end + 1] != ")":
             return False
         _ShellReader(self.text[self.pos + width : end - 1], self.commands).expansions()
         self.pos = end + 1
@@ -964,7 +983,8 @@ class HandlerForegroundBashGuard:
                 # A wrapper's flags may take values (``xargs -n 1``, ``sudo -u bot``), so go on
                 # to the first later word that is a command this guard reads.
                 for later in range(idx + 1, len(tokens)):
-                    if tokens[later].rsplit("/", 1)[-1] in _TARGETS:
+                    name = tokens[later].rsplit("/", 1)[-1]
+                    if name == "gh" or name in _TARGETS:
                         return later
                 return len(tokens)
             break
@@ -985,14 +1005,12 @@ class HandlerForegroundBashGuard:
                 continue
             words.append(tok)
             i += 1
-        if len(words) >= 2 and words[0] == "pr" and words[1] == "merge":
-            return "gh pr merge"
-        if len(words) >= 2 and words[0] == "run" and words[1] == "rerun":
-            return "gh run rerun"
-        if words[:2] == ["pr", "checks"] and {"--watch", "--watch=true"} & set(
-            words[2:]
-        ):
-            return "gh pr checks --watch"
+        for verb in _GUARDED:
+            group, action, *flags = verb
+            if words[:2] == [group, action] and all(
+                {flag, f"{flag}=true"} & set(words[2:]) for flag in flags
+            ):
+                return _verb_name(verb)
         return ""
 
     @classmethod
@@ -1018,7 +1036,9 @@ class HandlerForegroundBashGuard:
         i = 0
         while i < len(args) and args[i][:1] in ("-", "+") and args[i] != "--":
             option = args[i]
-            if not option.startswith("--"):
+            if option in _VALUED_LONG_OPTIONS:
+                i += 1  # the file name is its value
+            elif not option.startswith("--"):
                 command_string = command_string or "c" in option[1:]
                 if option[-1] in "oO":
                     i += 1  # the option name is its value
@@ -1035,5 +1055,6 @@ class HandlerForegroundBashGuard:
         try:
             _ShellReader(command, commands).read()
         except (_UnterminatedError, RecursionError):
-            return next((verb for verb in _VERBS if verb in command), "")
+            names = map(_verb_name, _GUARDED)
+            return next((name for name in names if name in command), "")
         return next(filter(None, map(cls._check_simple, commands)), "")
