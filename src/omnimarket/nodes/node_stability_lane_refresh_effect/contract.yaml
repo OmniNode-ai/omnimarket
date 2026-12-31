@@ -89,13 +89,15 @@ event_bus:
     - onex.evt.omnimarket.stability-refresh-failed.v1
 
 # The login the serve tick runs under (the host's lane login, filled from the broker_acl_principals overlay): it reads the
-# request topic and its consumer group, and writes the four answers. The requesting login's rows (write the request, read
-# the answers) are a scope overlay of the overlays repository, never this contract.
+# request topic and its consumer group, and writes the four answers. It also holds the request topic's write row, which the
+# provisioning-only publish listing above calls for. The requesting login's rows (write the request, read the answers) are
+# declared by a scope overlay, never by this contract.
 broker_acl_grants:
   - principal: "${ONEX_ACL_STABILITY_REFRESH_SERVE_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-pin-accepted.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-pin-accepted.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-refused.v1, operation: WRITE}
@@ -106,10 +108,6 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.stability-refresh-failed.v1, operation: DESCRIBE}
       - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_stability_lane_refresh_effect.consume.v1., operation: READ}
       - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_stability_lane_refresh_effect.consume.v1., operation: DESCRIBE}
-  - principal: "${ONEX_ACL_DEV_RUNTIME_EFFECTS_PRINCIPAL}"
-    grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: WRITE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.stability-refresh-requested.v1, operation: DESCRIBE}
 
 externally_consumed_topics:
   - onex.cmd.omnimarket.stability-refresh-requested.v1
