@@ -163,8 +163,9 @@ description: >
   A title or body that closes a ticket, with any closing word, is refused closes_with_open_criterion
   unless every criterion box of that ticket is ticked, and when its criteria cannot be read; Refs is
   not judged. In a repository that is not private, a title or body naming a host of the lab host
-  table (the lab_hosts overlay), in any letter case, is refused public_host_name; with no readable
-  table any name of the lab host shape is refused. Nothing is written after either refusal.
+  table (the lab_hosts overlay) or of the fixed lab host list, in any letter case, is refused
+  public_host_name; with no readable table any name of the lab host shape is refused. Nothing is
+  written after either refusal.
   A pull request that a lane opens is a draft whatever the lane asked, and the
   answer notes it when the lane asked for a ready one; only a requester named in
   ready_right.automations (a release or version change) keeps the draft state it

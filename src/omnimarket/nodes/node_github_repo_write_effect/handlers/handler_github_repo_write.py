@@ -173,6 +173,7 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
+from omnimarket.models.lab_host_names import LAB_HOSTS
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
@@ -1428,17 +1429,15 @@ def lab_hosts_named(names: tuple[str, ...], *texts: str) -> tuple[str, ...]:
     )
 
 
-def _declared_host_names() -> tuple[str, ...] | None:
-    """Every name of every row of the lab host table; None when it cannot be read."""
+def _refused_host_names() -> tuple[str, ...] | None:
+    """Every name of every row of the lab host table and of the fixed lab host list;
+    None when the table cannot be read."""
     try:
         table = resolve_lab_hosts_table()
     except NodeOverlayError:
         return None
-    return tuple(
-        dict.fromkeys(
-            name for host in table.hosts for name in (host.name, *host.hostnames)
-        )
-    )
+    declared = (name for host in table.hosts for name in (host.name, *host.hostnames))
+    return tuple(dict.fromkeys((*declared, *LAB_HOSTS)))
 
 
 async def _left_open(ticket: str) -> str | None:
@@ -1471,7 +1470,7 @@ async def _refuse_published_text(run: _Run, title: str, body: str) -> None:
     """Refuse a title or body about to be written that names a lab host in a public
     repository, or closes a ticket that has a criterion not ticked."""
     repo = run.command.repo
-    names = _declared_host_names()
+    names = _refused_host_names()
     if names is None:
         hosts = tuple(dict.fromkeys(_HOST_SHAPE.findall(f"{title}\n{body}")))
     else:

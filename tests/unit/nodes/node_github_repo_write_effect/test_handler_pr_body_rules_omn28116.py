@@ -25,6 +25,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.models.lab_host_names import LAB_HOSTS
 from omnimarket.nodes.node_github_repo_write_effect.handlers import (
     handler_github_repo_write as write,
 )
@@ -277,6 +278,18 @@ async def test_a_host_name_is_refused_in_any_form(named: str, ticket: _Tracker) 
         f"Refs OMN-1\n\nrun on {named}",
         EnumRepoWriteRefusal.PUBLIC_HOST_NAME,
     )
+
+
+@pytest.mark.parametrize("named", LAB_HOSTS)
+async def test_a_fixed_list_name_the_host_table_lacks_is_refused(
+    named: str, ticket: _Tracker
+) -> None:
+    result = await _refused(
+        _Recorded(*_before_create(), _visibility(private=False)),
+        f"Refs OMN-1\n\nrun on {named}",
+        EnumRepoWriteRefusal.PUBLIC_HOST_NAME,
+    )
+    assert named in result.detail
 
 
 async def test_an_unreadable_host_table_refuses_a_host_shaped_name(
