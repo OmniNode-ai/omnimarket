@@ -786,6 +786,13 @@ def logout_command() -> None:
     """Sign out of OmniNode on this computer and at the sign-in server."""
     store = _store()
     environment = _current_environment(store)
+    # OMN-28703: a connected computer detaches while its access still works. Imported here, as that
+    # node reads the sign-in from this file.
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+        disconnect_before_sign_out,
+    )
+
+    disconnect_before_sign_out(_onex_home(), environment=environment.name)
     try:
         session = store.load(environment.name)
     except ModelOnexError as unreadable:
@@ -881,11 +888,7 @@ def _settings_view(
                 store.clear(environment.name)
         store.choose_environment(new_environment)
         environment = environments[new_environment]
-    try:
-        session = store.load(environment.name)
-    except ModelOnexError as exc:
-        raise click.ClickException(_plain(exc)) from exc
-    return _settings_lines(environment, session)
+    return _settings_lines(environment, store.load(environment.name))
 
 
 @click.command("settings")
