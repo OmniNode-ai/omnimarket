@@ -102,12 +102,15 @@ def test_row_at_the_ceiling_measures_with_that_timeout(tmp_path: Path) -> None:
     path = tmp_path / "uv-cache"
     path.mkdir()
     uv = CountingUv(size=50 * _GIB, after=40 * _GIB)
-    ceiling = load_bounds().uv_cache_max_timeout_seconds
+    bounds = load_bounds()
 
-    result = _run(tmp_path, _row(path, ceiling), uv)
+    result = _run(tmp_path, _row(path, bounds.uv_cache_max_timeout_seconds), uv)
 
     assert result.status == "ok"
-    assert uv.size_timeouts == [ceiling]
+    # The row is accepted; the call gets what is left of the pass budget, which is under the ceiling (OMN-28167).
+    assert uv.size_timeouts == [
+        pytest.approx(bounds.uv_cache_pass_budget_seconds, abs=5)
+    ]
 
 
 @pytest.mark.parametrize("value", [float("inf"), float("nan")])
