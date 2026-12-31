@@ -246,20 +246,42 @@ async def test_an_unknown_word_is_written_down(
 
 
 @both_places
+@pytest.mark.parametrize("before", ["ended ", "x" * 55])
 async def test_an_unknown_word_never_repeats_the_key(
     place: str,
+    before: str,
     stand_in: StandIn,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    stand_in.says = (200, chat_answer(GLM, finish_reason=f"ended {KEY}"))
+    stand_in.says = (200, chat_answer(GLM, finish_reason=f"{before}{KEY}"))
 
-    _done, said = await _answer(place, monkeypatch, tmp_path)
+    done, said = await _answer(place, monkeypatch, tmp_path)
 
-    assert "ended" in caplog.text
-    assert KEY not in said + caplog.text
+    assert done, said
+    assert "unknown end word" in caplog.text
+    assert "(it held a key)" in caplog.text
+    # Nor a piece of it, where the word is cut to its first 64 letters.
+    assert KEY[:6] not in said + caplog.text
+
+
+@both_places
+async def test_an_empty_end_word_is_not_called_a_key(
+    place: str,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    stand_in.says = (200, chat_answer(GLM, finish_reason=""))
+
+    done, said = await _answer(place, monkeypatch, tmp_path)
+
+    assert done, said
+    assert "held a key" not in caplog.text
 
 
 @both_places
