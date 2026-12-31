@@ -17,6 +17,10 @@ of the producer cannot carry that many, the count is lowered and ``detail`` name
 it; when that record limit was never read, no output is sent and ``detail`` says
 so.
 
+THE STACK OF A RUN (OMN-28167). A unit runs under its own compose project. When
+it ends, however it ends, the containers of that run and of every lab run that is
+over are stopped, never removed (the contract's ``run_stacks``).
+
 TRUST BOUNDARY. Anyone who can publish to the command topic can ask a pool
 host to run a command, so before anything is fetched the handler refuses, with
 a typed ``refused`` receipt:
@@ -46,7 +50,9 @@ import json
 import logging
 import os
 import pwd
+import re
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -69,6 +75,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output imp
     ModelLabWorkOutputCutRequest,
     ModelLabWorkReceiptOutputRequest,
     ModelProducerCeiling,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_run_stacks import (
+    ModelLabWorkRunStacks,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     MAX_TAIL_CHARS,
@@ -137,6 +146,28 @@ def load_recorded_time() -> ModelLabWorkRecordedTime:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
     return ModelLabWorkRecordedTime.model_validate(data["recorded_time"])
+
+
+def load_run_stacks() -> ModelLabWorkRunStacks:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkRunStacks.model_validate(data["run_stacks"])
+
+
+def _live_run_ids(variables: Sequence[str]) -> frozenset[str] | None:
+    """The run ids, lower-cased, that a live process carries in one of
+    ``variables``; None where there is no /proc to read them from."""
+    if not Path("/proc/self/environ").exists():
+        return None
+    names = tuple(f"{name}=".encode() for name in variables)
+    found: set[str] = set()
+    for entry in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            for item in (entry / "environ").read_bytes().split(b"\0"):
+                if item.startswith(names):
+                    value = item.split(b"=", 1)[1]
+                    found.add(value.decode("utf-8", errors="replace").lower())
+    return frozenset(found)
 
 
 #: pytest options that run only part of the files named, or none of them.
@@ -400,6 +431,7 @@ class HandlerLabWorkUnitEffect:
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
         settings_store: ProtocolSettingStore = _STORE_READER,
+        stack_docker: str | None = None,  # None: no stack is read or stopped
     ) -> None:
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -408,6 +440,7 @@ class HandlerLabWorkUnitEffect:
         self._owners = allowed_owners
         self._executables = allowed_executables
         self._settings_store = settings_store
+        self._stack_docker = stack_docker
 
     @classmethod
     def serving(
@@ -426,6 +459,7 @@ class HandlerLabWorkUnitEffect:
             LocalShellLabWorkExecutor(work_root, ceiling=cls.producer_ceiling(bus)),
             allowed_owners=frozenset(allowed_owners),
             allowed_executables=frozenset(allowed_executables),
+            stack_docker=load_run_stacks().executable,
         )
 
     @staticmethod
@@ -466,12 +500,38 @@ class HandlerLabWorkUnitEffect:
             "LAB_WORK_SHA": request.commit_sha,
             "LAB_WORK_REPO": request.repo,
             "LAB_WORK_LANE": request.lane,
+            # The unit's own compose project, so its stack is stopped by name.
+            "COMPOSE_PROJECT_NAME": HandlerLabWorkUnitEffect.run_stack_project(
+                request.work_unit_id, load_run_stacks().project_prefix
+            ),
         }
+
+    @staticmethod
+    def run_stack_project(run_id: str, prefix: str) -> str:
+        """The compose project of one run, in the characters compose accepts."""
+        return re.sub(r"[^a-z0-9_-]", "-", f"{prefix}{run_id}".lower())
 
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         refusal = self.refusal(request)
         if refusal is not None:
             return refusal
+        note = ""
+        try:
+            receipt = await self._run_unit(request)
+        finally:
+            # Also when the run was cut short: the daemon keeps a stack up.
+            if self._stack_docker is not None:
+                note = await asyncio.to_thread(
+                    self.stop_run_stacks, request.work_unit_id
+                )
+        if not note:
+            return receipt
+        detail = "; ".join(part for part in (note, receipt.detail) if part)
+        return _rebuilt(receipt, detail=self.bounded_detail(detail))
+
+    async def _run_unit(
+        self, request: ModelLabWorkUnitRequest
+    ) -> ModelLabWorkUnitReceipt:
         if not self._is_test_run(request):
             return await asyncio.to_thread(self._runner.run, request, self._host)
         budget = await self._stored_budget()
@@ -552,6 +612,105 @@ class HandlerLabWorkUnitEffect:
             f"limit of {timeout_seconds} seconds; the command was not started. "
             "Name fewer files or raise the limit"
         )
+
+    @staticmethod
+    def run_stacks_over(
+        listing: str,
+        ended_run_id: str,
+        live_run_ids: frozenset[str] | None,
+        settings: ModelLabWorkRunStacks,
+    ) -> list[str]:
+        """The ids of the listed containers that are to be stopped."""
+        patterns = settings.run_id_patterns
+        stopped: list[str] = []
+        for line in listing.splitlines():
+            parts = line.split("|")
+            if len(parts) != 3:
+                continue
+            container_id, project, working_dir = parts
+            if any(
+                project.startswith(prefix)
+                for prefix in settings.protected_project_prefixes
+            ):
+                continue
+            if ended_run_id and (
+                project
+                == HandlerLabWorkUnitEffect.run_stack_project(
+                    ended_run_id, settings.project_prefix
+                )
+                or re.search(rf"/runs/{re.escape(ended_run_id)}(/|$)", working_dir)
+            ):
+                stopped.append(container_id)
+                continue
+            named: list[tuple[str, str | None]] = []
+            if project.startswith(settings.project_prefix):
+                rest = project[len(settings.project_prefix) :]
+                if any(re.fullmatch(pattern, rest) for pattern in patterns):
+                    named.append((rest.lower(), None))
+            segments = working_dir.split("/")
+            for index, segment in enumerate(segments[:-1]):
+                if segment != "runs" or index == 0:
+                    continue
+                name = segments[index + 1]
+                if name and any(
+                    re.fullmatch(pattern, name, re.IGNORECASE) for pattern in patterns
+                ):
+                    named.append((name.lower(), "/".join(segments[: index + 2])))
+            if not named:
+                continue
+            if live_run_ids is not None:
+                if not any(run_id in live_run_ids for run_id, _ in named):
+                    stopped.append(container_id)
+            else:
+                folders = [folder for _, folder in named if folder is not None]
+                if folders and all(
+                    not Path(folder).exists() and Path(folder).parent.is_dir()
+                    for folder in folders
+                ):
+                    stopped.append(container_id)
+        return stopped
+
+    def stop_run_stacks(self, ended_run_id: str) -> str:
+        """Stop the containers of the run that ended and of every run that is
+        over; what was done, empty when there was nothing to stop."""
+        docker = self._stack_docker
+        if docker is None:
+            return ""
+        settings = load_run_stacks()
+        if shutil.which(docker) is None:
+            return ""
+
+        def call(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [docker, *args],
+                capture_output=True,
+                text=True,
+                timeout=settings.command_timeout_seconds,
+                check=False,
+            )
+
+        try:
+            listed = call(*settings.list_args)
+            if listed.returncode != 0:
+                logger.warning("lab run stacks not read: exit %s", listed.returncode)
+                return ""
+            ids = self.run_stacks_over(
+                listed.stdout,
+                ended_run_id,
+                _live_run_ids(settings.run_id_variables),
+                settings,
+            )
+            if not ids:
+                return ""
+            stopped = call(*settings.stop_args, *ids)
+            if stopped.returncode != 0:
+                logger.warning("lab run stacks not stopped: %s", ids)
+                return f"{len(ids)} container(s) of a test stack did not stop"
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("lab run stacks not read or stopped: %s", type(exc).__name__)
+            return ""
+        logger.info("lab run stacks: stopped %s", ids)
+        return f"stopped {len(ids)} container(s) of a test stack"
 
     @staticmethod
     def stop_unit(process: subprocess.Popen[bytes], work_unit_id: str) -> None:
