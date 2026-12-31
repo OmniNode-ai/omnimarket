@@ -442,6 +442,7 @@ class HandlerEnolaGraph:
                 read,
             )
         quality = receipt.get("quality") or {}
+        all_hints = tuple(hint for _, hint in hints)
         return ModelEnolaGraphResult(
             correlation_id=request.correlation_id,
             status="completed",
@@ -468,6 +469,7 @@ class HandlerEnolaGraph:
             unknown_totals=unknown_totals,
             findings=findings,
             unknowns=unknowns,
-            call_hints=tuple(hint for _, hint in hints),
+            call_hints=all_hints[: limits.max_call_hints],
+            call_hint_total=len(all_hints),
             part_reading=parts,
         )

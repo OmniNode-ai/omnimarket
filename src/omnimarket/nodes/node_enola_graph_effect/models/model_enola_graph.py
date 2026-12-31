@@ -81,6 +81,7 @@ class ModelEnolaLimits(_Frozen):
     timeout_seconds: int = Field(ge=1)
     max_findings: int = Field(ge=1, description="Per finding type.")
     max_unknowns: int = Field(ge=0, description="Per finding type.")
+    max_call_hints: int = Field(ge=1, description="The call hints the answer lists.")
 
 
 class ModelEnolaRepo(_Frozen):
@@ -201,6 +202,7 @@ class ModelEnolaGraphResult(_Frozen):
     findings: tuple[ModelEnolaFinding, ...] = ()
     unknowns: tuple[ModelEnolaFinding, ...] = ()
     call_hints: tuple[ModelEnolaCallHint, ...] = ()
+    call_hint_total: int = Field(default=0, description="Call hints before the limit.")
     part_reading: ModelEnolaPartReading | None = Field(
         default=None, description="Set when the request named part_files."
     )

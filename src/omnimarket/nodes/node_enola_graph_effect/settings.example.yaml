@@ -9,6 +9,7 @@ limits:
   timeout_seconds: 1800
   max_findings: 200
   max_unknowns: 50
+  max_call_hints: 200
 tool_dir: /srv/example/tools
 work_dir: /srv/example/work
 repos:

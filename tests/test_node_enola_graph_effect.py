@@ -593,6 +593,9 @@ def test_the_answer_is_read_by_the_existing_sweep_shape(
 
 
 PUBLIC_COMMIT = "6c6792158aed919b80306d70348908ff0c552666"
+PUBLIC_BINARY_SHA256 = (
+    "ee90088c0b38c1e120e19afea1a382eb48cc8a249445d9543d773a107010951e"
+)
 
 
 def _commit_release_settings(settings: ModelEnolaSettings) -> ModelEnolaSettings:
@@ -768,6 +771,12 @@ def test_a_call_to_a_class_is_a_hint_and_takes_no_other_caller_s_use(
             "src/shop/nodes/node_quiet_effect/handlers/handler_quiet",
             "HandlerQuiet",
         ),
+        (
+            "src/shop/nodes/node_price_effect",
+            "HANDLER_WITHOUT_CONTRACT",
+            "src/shop/nodes/node_price_effect/handlers/handler_lost",
+            "HandlerLost",
+        ),
     ],
 )
 def test_a_call_to_a_class_is_a_hint_and_proves_no_absence_either(
@@ -783,3 +792,61 @@ def test_a_call_to_a_class_is_a_hint_and_proves_no_absence_either(
     assert symbol not in _named(result.findings, kind_of_claim)
     doubted = _named(result.unknowns, kind_of_claim)[symbol]
     assert "call hint" in (doubted.unknown_reason or "")
+
+
+def test_the_call_hints_list_is_limited_and_the_count_says_all(
+    settings: ModelEnolaSettings,
+) -> None:
+    full = _read(settings)
+    assert full.status == "completed", full.reason
+    every = full.call_hint_total
+    # The recorded example holds more than one hint, all of them listed.
+    assert every == len(full.call_hints) >= 4
+    raw = json.loads(settings.model_dump_json())
+    raw["limits"]["max_call_hints"] = 1
+    result = _read(ModelEnolaSettings.model_validate(raw))
+    assert result.status == "completed", result.reason
+    # One hint is listed, the first in the answer's own order, and the count
+    # beside it still says how many there were.
+    assert result.call_hint_total == every
+    assert [hint.symbol for hint in result.call_hints] == [full.call_hints[0].symbol]
+
+
+def test_the_install_command_takes_the_file_or_refuses(
+    settings: ModelEnolaSettings, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The runtime's own install command: the contract pin, or a refusal.
+
+    The command reads its settings through the same reader as every run, and
+    that reader pins the release from the node's contract: a file that is not
+    that build is refused by digest, and no file at all is refused with what to
+    give. Nothing is fetched in either case. A file with the contract's digest
+    is exercised at the pin tests above; this is the command's own path.
+    """
+    file = tmp_path / "settings.yaml"
+    file.write_text(
+        json.dumps(json.loads(settings.model_dump_json())), encoding="utf-8"
+    )
+    source = tmp_path / "enola-6c67921"
+    source.write_bytes(BINARY)
+    built = read_settings(file)
+    assert built.release.binary_sha256 == PUBLIC_BINARY_SHA256
+    assert (
+        runtime_enola_graph.main(
+            ["--settings", str(file), "install", "--from-file", str(source)]
+        )
+        == 1
+    )
+    refused = capsys.readouterr().err
+    assert "refused:" in refused
+    assert PUBLIC_BINARY_SHA256 in refused
+    source.write_bytes(b"another build")
+    assert (
+        runtime_enola_graph.main(
+            ["--settings", str(file), "install", "--from-file", str(source)]
+        )
+        == 1
+    )
+    assert "the binary pin is" in capsys.readouterr().err
+    assert runtime_enola_graph.main(["--settings", str(file), "install"]) == 1
+    assert "from-file" in capsys.readouterr().err
