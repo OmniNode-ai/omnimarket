@@ -262,6 +262,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure"
         class: "HandlerCloudCallFailure"
       description: "OMN-27629 AC7: the one line for a failed cloud call; for a gateway that does not answer, by whether the task was sent or accepted."
+    - operation: "cloud_failure_cause"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_failure_cause"
+        class: "HandlerCloudFailureCause"
+      description: "OMN-27629 AC7: why a cloud task that ran has failed, and the one line that says it in the CLI, the TUI and Claude Code."
     - operation: "tui_account_watch"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"

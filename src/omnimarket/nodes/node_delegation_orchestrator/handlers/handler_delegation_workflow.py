@@ -269,6 +269,9 @@ from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handl
 from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
     CUSTOMER_MODEL_LIST,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_terminal_evidence import (
+    TERMINAL_EVIDENCE,
+)
 from omnimarket.nodes.node_delegation_orchestrator.enums import (
     EnumDelegationState,
 )
@@ -4324,6 +4327,17 @@ class HandlerDelegationWorkflow:
             provenance=(
                 workflow.request.provenance if workflow.request is not None else None
             ),
+            # OMN-28794: the record rides this terminal only beside content
+            # from the same reply. Every way out -- this boundary terminal and
+            # the ordinary terminal below -- asks the ONE handler for that
+            # rule, so a retained draft (content from an earlier reply while
+            # the latest reply yielded no deliverable) pairs with no record,
+            # and a reply that never folded leaves the evidence None it was.
+            response_contract_evidence=TERMINAL_EVIDENCE.handle(
+                content=content,
+                inference_content=workflow.inference_content,
+                evidence=workflow.response_contract_evidence,
+            ),
             # OMN-18223: whatever the workflow already knows about the call that
             # ran. A boundary failure on a LATER leg (the gate) follows an
             # inference that did resolve a credential, and that run's terminal
@@ -7582,11 +7596,13 @@ class HandlerDelegationWorkflow:
             credential_source=workflow.inference_credential_source,
             # When extraction yielded nothing, a failed run can return an
             # earlier draft. The bank stores no contract evidence for that
-            # draft. Neither terminal may pair it with the latest response.
-            response_contract_evidence=(
-                None
-                if content and not workflow.inference_content
-                else workflow.response_contract_evidence
+            # draft. Neither terminal may pair it with the latest response:
+            # OMN-28794 moved that rule into the ONE handler every way out
+            # asks, next to its boundary sibling above.
+            response_contract_evidence=TERMINAL_EVIDENCE.handle(
+                content=content,
+                inference_content=workflow.inference_content,
+                evidence=workflow.response_contract_evidence,
             ),
             output_refusal=workflow.output_refusal,
             preamble_chars=workflow.preamble_chars,

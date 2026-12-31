@@ -3,6 +3,8 @@ ticket_id: OMN-26104
 title: The code graph lookup answers from Memgraph over Bolt on h201 instead of the file-backed store, with the file store kept only as the typed fallback
 summary: The nightly code graph build writes each repository's version (a node per module and per symbol, an edge per import and per definition, one revision label per build) into Memgraph through a Memgraph-backed version store with MERGE-only writes, and the lookup queries Memgraph by Cypher when the Bolt address resolves, falling back to the file store only when Memgraph is unreachable, with an enum reason on the answer.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -35,13 +37,13 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_memgraph.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26104-ac3-lookup-tests
-  description: The lookup answers importers, definition, reach, same-shape and exemplar from Memgraph with the same matches the file store gives, and falls back to the file store with BOLT_URI_UNRESOLVED, CONNECTION_REFUSED, READ_TIMED_OUT or UNREACHABLE only when Memgraph is unreachable; a statement Memgraph refuses is a failed answer and never a fallback. The tests fail on the code before the change and pass after it.
+  description: The lookup answers importers, definition, reach, same-shape and exemplar from Memgraph with the same matches the file store gives, and falls back to the file store with BOLT_URI_UNRESOLVED, CONNECTION_REFUSED, READ_TIMED_OUT or UNREACHABLE only when Memgraph is unreachable; a statement Memgraph refuses is a failed answer and never a fallback. The users and handlers questions are answered from Memgraph too; only a revision written before it held their rows is answered from the file store, with QUESTION_NOT_IN_MEMGRAPH. The tests fail on the code before the change and pass after it.
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_memgraph.py tests/nodes/node_code_graph_effect/test_code_graph_lookup_runtime.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_memgraph.py tests/nodes/node_code_graph_effect/test_code_graph_lookup_runtime.py tests/nodes/node_code_graph_effect/test_code_graph_users.py tests/nodes/node_code_graph_effect/test_code_graph_handlers.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26104-ac3-integration-proof
   description: Hosted CI holds no Memgraph, so only the local Done gate runs this check, so it binds no criterion here; the lookup tests above bind AC3. On a lab host that resolves the Bolt address of the dev Memgraph, it asks the importers of the lookup models file and fails on a LOOKUP line that was not answered from Memgraph.

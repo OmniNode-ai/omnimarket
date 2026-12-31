@@ -33,14 +33,6 @@ from textual.widgets import OptionList, Static
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
-from omnimarket.handlers.local_settings_file import (
-    LocalSettingsUnreadableError,
-    is_settings_damage,
-    settings_unreadable_words,
-)
-from omnimarket.inference.local_byok_credential_adapter import (
-    LocalByokCredentialStore,
-)
 from omnimarket.models.model_own_computer import (
     EnumOwnComputerReason,
     EnumOwnComputerState,
@@ -49,7 +41,6 @@ from omnimarket.models.model_own_computer import (
     ModelOwnComputerYes,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
-    cloud_refusal_line,
     run_environment,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SelectList
@@ -61,7 +52,11 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_own_computer import (
     ModelSetupOwnComputer,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
+    ModelSetupSignCommandResult,
+)
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
+from omnimarket.nodes.node_onex_setup_effect.tui_base import _printable
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import YesNoScreen, _TabbedScreen
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     choose_own_computer,
@@ -444,16 +439,15 @@ class HandlerSetupOwnComputer:
 
     # -- a cloud task ------------------------------------------------------
 
-    def refusal(self, document: Mapping[str, object], where: str) -> str | None:
+    def refusal(self, document: Mapping[str, object], line: str) -> str:
         """Why a cloud task failed: the sentence of the onex CLI when it needed this person's
-        computer, else the TUI's own words. No other advice of the cloud is shown."""
-        return _own_note(document.get("remediation")) or cloud_refusal_line(
-            document.get("failure_code"), where, document.get("failure_reason")
-        )
+        computer, else ``line``, the TUI's own words. No other advice of the cloud is shown."""
+        return _own_note(document.get("remediation")) or _printable(line)
 
-    def with_end(self, words: str, own_computer: str) -> str:
+    def sign_out_words(self, ended: ModelSetupSignCommandResult) -> str:
         """The sentence about a sign-out, and after it what became of this computer's connection."""
-        return f"{words.rstrip('.')}. {own_computer}" if own_computer else words
+        words, after = say(ended.words), ended.own_computer
+        return f"{words.rstrip('.')}. {after}" if after else words
 
     # -- the end of onex ---------------------------------------------------
 
@@ -535,6 +529,12 @@ def _close_seconds() -> int:
 
 
 def _is_damage(error: Exception) -> bool:
+    # Imported on first use: it loads the inference stack, and onex starts without it (OMN-26620).
+    from omnimarket.handlers.local_settings_file import (
+        LocalSettingsUnreadableError,
+        is_settings_damage,
+    )
+
     return isinstance(error, LocalSettingsUnreadableError) or (
         isinstance(error, sqlite3.DatabaseError) and is_settings_damage(error)
     )
@@ -562,6 +562,13 @@ def _look(before: _Seen) -> _Seen:
         _LOG.warning("the saved servers could not be read: %s", type(error).__name__)
     except Exception as error:  # whatever is wrong with the files, onex stays open
         if _is_damage(error):
+            from omnimarket.handlers.local_settings_file import (
+                settings_unreadable_words,
+            )
+            from omnimarket.inference.local_byok_credential_adapter import (
+                LocalByokCredentialStore,
+            )
+
             damaged = settings_unreadable_words(LocalByokCredentialStore().db_path)
         else:  # another program holds the file, or nobody can read it now
             rows, damaged = before.rows, before.damaged

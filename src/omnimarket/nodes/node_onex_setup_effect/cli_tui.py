@@ -54,7 +54,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_blocker,
     cloud_failure_line,
     cloud_failure_turns_off,
-    cloud_reason_turns_off,
+    cloud_run_failure,
     cloud_runs_dir,
     next_task_type,
     run_environment,
@@ -134,6 +134,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
     ModelSetupSignCommand,
+    ModelSetupSignCommandResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
@@ -1971,16 +1972,16 @@ class OnexTui(OwnComputerApp):
         else:
             self.sign_command_worked(command)
             if ended.outcome == "unconfirmed" or ended.own_computer:
-                self._say_unconfirmed_logout(ended.words, ended.own_computer)
+                self._say_unconfirmed_logout(ended)
             else:
                 self.toast(_say(ended.words), "success")
         self.refresh_status_soon()
         self.sync_gate()
 
-    def _say_unconfirmed_logout(self, notice: str, own_computer: str) -> None:
+    def _say_unconfirmed_logout(self, ended: ModelSetupSignCommandResult) -> None:
         """Say what a sign-out left open, at the server or of this computer's connection, where it will
         be read: the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
-        words = self.own_computer.with_end(_say(notice), own_computer)
+        words = self.own_computer.sign_out_words(ended)
         self._finish_welcome()
         self._write(warning_text(words))
         gate = self._gate()
@@ -2707,15 +2708,13 @@ class OnexTui(OwnComputerApp):
         response = document.get("response")
         if document.get("status") != "completed" or not response:
             _LOG.warning("cloud task did not finish: %r", document)
-            if cloud_reason_turns_off(document.get("failure_reason")):
+            failure = cloud_run_failure(document, self._cloud_where())
+            if failure.turns_cloud_off:
                 self._cloud = False  # C5: the provider refused the team's key
                 with contextlib.suppress(OSError):
                     save_cloud(False)
                 self._render_status()
-            said = self.own_computer.refusal(document, self._cloud_where()) or _say(
-                "cloud_failed",
-                run=_printable(str(document.get("workflow_id") or ""))[:8],
-            )
+            said = self.own_computer.refusal(document, failure.line)
             self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
