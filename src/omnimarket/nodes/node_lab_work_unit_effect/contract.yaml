@@ -174,6 +174,20 @@ recorded_time:
 time_limit_stop:
   grace_seconds: 60
   poll_seconds: 0.2
+# A test stack a lab run started ends with its run (OMN-28167). A container is run by the docker daemon, not by the run's
+# processes, so ending a unit left its stack up. A unit runs under its own compose project; when it ends, its containers
+# and those of any run that is over are stopped. A run is over when no live process carries its id in one of
+# run_id_variables. Containers are stopped only: no container, volume or network is removed.
+run_stacks:
+  project_prefix: "lab-"
+  run_id_variables: [LAB_WORK_UNIT_ID, LAB_RUN_ID]
+  # The ids lab runs have: a bus unit, then a run placed over ssh. Other folders and projects are not judged.
+  run_id_patterns: ['lw-[0-9a-f]{8,}', '[0-9]{8}t[0-9]{6}z-[0-9]+-[0-9a-f]{6}']
+  protected_project_prefixes: [omnibase-infra]
+  executable: docker
+  list_args: [ps, --no-trunc, --format, '{{.ID}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}']
+  stop_args: [stop, --time, "30"]
+  command_timeout_seconds: 600
 # Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
 # whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
 # writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these
