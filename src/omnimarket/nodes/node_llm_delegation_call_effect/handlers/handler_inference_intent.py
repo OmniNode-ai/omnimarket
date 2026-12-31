@@ -95,6 +95,7 @@ from omnimarket.inference.provider_response_error import (
     failure_class_for_status,
     mark_do_not_retry,
     provider_error_from_body,
+    provider_message_from_text,
     provider_said_do_not_retry,
     scrub_secrets,
     secrets_from_headers,
@@ -102,6 +103,9 @@ from omnimarket.inference.provider_response_error import (
 from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key,
+)
+from omnimarket.models.delegation.model_provider_refusal_text_tail import (
+    PROVIDER_REFUSAL_TEXT_TAIL,
 )
 from omnimarket.models.delegation.model_provider_request_fields import (
     ModelProviderRequestFieldsRequest,
@@ -288,8 +292,15 @@ class ProviderRefusalError(RuntimeError):
     quotes the provider with credential shapes scrubbed.
     """
 
-    def __init__(self, failure_class: EnumDelegationFailureClass, message: str) -> None:
+    def __init__(
+        self,
+        failure_class: EnumDelegationFailureClass,
+        message: str,
+        *,
+        provider_text: str | None = None,
+    ) -> None:
         self.failure_class = failure_class
+        self.provider_text = provider_text
         marker = failure_class.value.upper()
         super().__init__(
             message if marker.lower() in message.lower() else f"{marker}: {message}"
@@ -949,12 +960,19 @@ def _re_aim_intent(
     reason = describe_discovery_refusal(discovery)
     if discovery.outcome == "billing":
         raise ProviderRefusalError(
-            EnumDelegationFailureClass.PROVIDER_BILLING, reason or "provider_billing"
+            EnumDelegationFailureClass.PROVIDER_BILLING,
+            reason or "provider_billing",
+            provider_text=provider_message_from_text(
+                scrub_secrets(discovery.provider_message or "", (api_key,))
+            ),
         )
     if discovery.outcome == "refused":
         raise ProviderRefusalError(
             EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
             reason or "provider_account_refused",
+            provider_text=provider_message_from_text(
+                scrub_secrets(discovery.provider_message or "", (api_key,))
+            ),
         )
     if discovery.outcome == "rejected":
         raise ProviderStatusError(
@@ -963,7 +981,11 @@ def _re_aim_intent(
         )
     if discovery.outcome == "no_match" and reason is not None:
         raise ProviderRefusalError(
-            EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND, reason
+            EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
+            reason,
+            provider_text=provider_message_from_text(
+                scrub_secrets(discovery.provider_message or "", (api_key,))
+            ),
         )
     raise ModelListUnavailableError(
         f"model list unavailable: could not read {byok.provider}'s model list at "
@@ -1183,7 +1205,11 @@ class HandlerInferenceIntent:
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
-                error_message=error_msg,
+                error_message=(
+                    f"{error_msg}{PROVIDER_REFUSAL_TEXT_TAIL}{exc.provider_text}"
+                    if isinstance(exc, ProviderRefusalError) and exc.provider_text
+                    else error_msg
+                ),
                 failure_class=_wire_failure_class(exc),
                 **_attempt_round_trip_fields(intent),
                 **_tenant_round_trip_fields(intent),
@@ -1568,6 +1594,9 @@ class HandlerInferenceIntent:
                             model_id=intent.model,
                             secrets=sent_keys,
                         )
+                    ),
+                    provider_text=provider_message_from_text(
+                        scrub_secrets(exc.response.text, sent_keys), sent_keys
                     ),
                 ) from exc
             raise ProviderStatusError(

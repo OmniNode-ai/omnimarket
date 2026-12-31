@@ -222,6 +222,9 @@ from omnimarket.models.delegation.model_escalation_transitions import (
 from omnimarket.models.delegation.model_handback_request import (
     load_handback_request,
 )
+from omnimarket.models.delegation.model_provider_refusal_text_tail import (
+    PROVIDER_REFUSAL_TEXT_TAIL,
+)
 from omnimarket.models.delegation.model_secret_request_refusal import (
     load_secret_request_refusal,
 )
@@ -4379,6 +4382,12 @@ class HandlerDelegationWorkflow:
         The provider facts are recorded first so the attempt row this response
         produces carries them.
         """
+        # OMN-18925: take the provider's words off the wire error first.
+        message, _, provider_words = response.error_message.partition(
+            PROVIDER_REFUSAL_TEXT_TAIL
+        )
+        if provider_words:
+            response = response.model_copy(update={"error_message": message})
         # A provider may return no text without an error field. Classify the
         # raw response before extraction: withholding a nonempty deliverable
         # is a content rejection, but absent output has nothing to grade.
@@ -4391,7 +4400,9 @@ class HandlerDelegationWorkflow:
             )
         observation = self._observe_provider_call(response)
         self._note_attempt_customer_key(response)
-        events = self._handle_inference_response(response)
+        events = self._handle_inference_response(
+            response, provider_error_text=provider_words or None
+        )
         if observation is None:
             return events
         return [*events, observation]
@@ -4497,6 +4508,8 @@ class HandlerDelegationWorkflow:
     def _handle_inference_response(
         self,
         response: ModelInferenceResponseData,
+        *,
+        provider_error_text: str | None = None,
     ) -> list[BaseModel]:
         """Handle LLM inference response.
 
@@ -4641,6 +4654,13 @@ class HandlerDelegationWorkflow:
                     # OMN-19436: a truncation the effect refused is recorded as
                     # one, so the rung says why it was abandoned in fields.
                     finish_reason=_finish_reason_of_failed_call(response.error_message),
+                    # OMN-18925 / OMN-25506: a customer's refused key never carries the provider's sentence.
+                    provider_error_text=None if key_refused else provider_error_text,
+                    trace_failure_reason=(
+                        f"{recorded_error} | provider said: {provider_error_text}"
+                        if provider_error_text and not key_refused
+                        else None
+                    ),
                 ),
                 prompt_tokens=response.prompt_tokens,
                 completion_tokens=response.completion_tokens,

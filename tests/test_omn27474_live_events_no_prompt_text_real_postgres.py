@@ -30,6 +30,9 @@ from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.nodes.node_projection_live_events.handlers.handler_live_events import (
     HandlerLiveEventsProjectionRunner,
 )
+from omnimarket.nodes.node_projection_live_events.handlers.handler_runtime_writer import (
+    LiveEventsProjectionWriter,
+)
 from omnimarket.projection.runner import MessageMeta
 from tests.helpers.isolated_schema_sql import for_isolated_schema
 
@@ -115,6 +118,11 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
                 },
             ),
         ]
+        # OMN-18925: a refused call's run step, as the runtime writer hands it on.
+        step_topic = "onex.evt.omnimarket.delegation-run-step.v1"
+        step = {"correlation_id": cid, "reason": f"refused | provider said: {_SECRET}"}
+        writer = LiveEventsProjectionWriter.__new__(LiveEventsProjectionWriter)
+        events.append((step_topic, writer.event_payload(step)))
         for offset, (topic, data) in enumerate(events):
             await runner.project_event(
                 topic, data, MessageMeta(partition=0, offset=offset, fallback_id=cid)
@@ -125,7 +133,7 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
             "WHERE correlation_id = $1 ORDER BY topic",
             cid,
         )
-        assert len(rows) == 2, rows
+        assert len(rows) == 3, rows
         for row in rows:
             assert _SECRET not in row["payload"], row["topic"]
             assert _SECRET not in row["summary"], row["topic"]
