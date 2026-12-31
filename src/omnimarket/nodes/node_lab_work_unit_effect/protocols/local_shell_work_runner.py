@@ -552,7 +552,7 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"worktree add failed: {added.stderr.strip()[:500]}",
                 )
-            unit_env, command = split_env_prefix(request.argv)
+            _, command = split_env_prefix(request.argv)
             if not command:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -564,19 +564,18 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"{command[0]!r} is not on this host's PATH",
                 )
-            env.update(unit_env)
             test_run = load_test_run_config()
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            # pytest reads its own temp root before TMPDIR.
-            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
-            env["PYTEST_ADDOPTS"] = (
-                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
+            refused = HandlerLabWorkUnitEffect.prepare_unit(
+                request,
+                tree,
+                tmp_dir,
+                env,
+                pytest_addopts=test_run.pytest_addopts,
+                uv_python_install_dir=test_run.uv_python_install_dir,
             )
-            env.update(
-                HandlerLabWorkUnitEffect.unit_environment(
-                    request, test_run.uv_python_install_dir
-                )
-            )
+            if refused:
+                return receipt(EnumLabWorkUnitStatus.REFUSED, detail=refused)
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:
                     target = tree / seed.path

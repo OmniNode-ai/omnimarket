@@ -7230,6 +7230,18 @@ class HandlerDelegationWorkflow:
                     detail=away,
                 ),
             )
+        # OMN-28736: when no model answered, the failed terminal says it in its reason.
+        if (
+            inputs.completed
+            and workflow is not None
+            and workflow.routing_decision is not None
+        ):
+            without_answer = CUSTOMER_MODEL_LIST.without_answer(
+                workflow.customer_model_failures,
+                answered_by=workflow.routing_decision.selected_model,
+            )
+            if without_answer is not None:
+                rule_evaluations = (*rule_evaluations, without_answer)
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(

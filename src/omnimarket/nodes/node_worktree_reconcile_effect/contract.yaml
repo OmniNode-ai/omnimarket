@@ -47,6 +47,13 @@ event_bus:
   - onex.evt.omnimarket.worktree-reconcile-run-completed.v1
 runtime_dispatch:
   external_trigger: true
+# No runtime consumes this node, so a lab proof is read on the host that runs its timer.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-worktree-reconcile host timer runs one pass through __main__.py; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then a read-only unit snapshot on a lab host"
+    host_classes: [lab]
 # Host deployment facts are supplied by a typed overlay; no host paths ship here.
 # `schedule --input <request.json>` calls HandlerWorktreeSchedule.handle(request).
 # `tick --host <host> --overlay <overlay.yaml>` invokes the existing reconcile
