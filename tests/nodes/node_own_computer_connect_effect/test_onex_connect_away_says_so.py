@@ -809,13 +809,18 @@ def test_onex_connect_away_says_so_when_the_cloud_refuses_each_pull(
         assert until(lambda: cloud.offered() == ["m"], 15)
 
 
-@pytest.mark.parametrize("fails", ["gateway-token", "token"])
+@pytest.mark.parametrize(
+    ("fails", "pull_seconds"),
+    [("gateway-token", 0.2), ("token", 0.2), ("gateway-token", 4)],
+)
 def test_onex_connect_away_says_so_when_there_is_no_new_token(
-    computer: Computer, cloud: StandInCloud, fails: str
+    computer: Computer, cloud: StandInCloud, fails: str, pull_seconds: float
 ) -> None:
     """The cloud gives no new token, or the sign-in is not renewed, and all else answers. A try then fails
-    before it opens a session. The broken one must not stay on offer for that; later all works again."""
+    before it opens a session. The broken one must not stay on offer for that; later all works again.
+    With a long pull the heartbeat meets it first, and no pull is made any more that could fail."""
     cloud.attach_token_seconds = 9
+    cloud.pull_seconds = pull_seconds
     if fails == "token":
         cloud.sign_in_seconds = 5
         computer.sign_in()

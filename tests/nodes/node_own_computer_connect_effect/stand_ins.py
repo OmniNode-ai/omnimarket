@@ -266,14 +266,16 @@ class StandInModelServer(_Server):
             return 200, json.dumps(
                 {"object": "list", "data": [{"id": m} for m in self.models]}
             ).encode()
+        # Read before the test hears of the question: it may set another one for the next question.
+        chat = self.chat
         self.arrived += 1
         time.sleep(self.chat_seconds)
-        if self.chat == "hang":
+        if chat == "hang":
             self.free.wait(30)
             return None
-        if self.chat == "half":
+        if chat == "half":
             return 200, b'{"id": "half", "choices": [{"mess'
-        if self.chat == "error":
+        if chat == "error":
             return 500, json.dumps({"error": {"message": quoted}}).encode()
         asked = json.loads(body)
         return 200, json.dumps(
@@ -281,7 +283,10 @@ class StandInModelServer(_Server):
                 "id": self.names_itself or "chatcmpl-own",
                 "model": self.names_itself or asked["model"],
                 "choices": [
-                    {"message": {"content": self.reply}, "finish_reason": "stop"}
+                    {
+                        "message": {"content": self.reply},
+                        "finish_reason": self.names_itself or "stop",
+                    }
                 ],
                 "usage": {
                     "prompt_tokens": 3,
@@ -318,6 +323,8 @@ class StandInCloud(_Server):
         self.slug = "stand-in-account"
         self.attach_token_seconds = 300.0
         self.session_seconds = 200.0
+        #: The longest wait of a pull without a task. The real gateway waits as long as it is asked to.
+        self.pull_seconds = 0.2
         self.sign_in_seconds = 300
         #: Answers this status to a route's last word, such as {"attach": 503}.
         self.refuse: dict[str, int] = {}
@@ -620,7 +627,10 @@ class StandInCloud(_Server):
         if not any(s.computer == computer for s in self.sessions.values()):
             return 403, b'{"error": "runtime-not-in-tenant"}'
         start = int(query["cursor"][0]) if "cursor" in query else 0
-        until(lambda: len(self.tasks) > start, min(float(query["wait"][0]), 0.2))
+        until(
+            lambda: len(self.tasks) > start,
+            min(float(query["wait"][0]), self.pull_seconds),
+        )
         records = [t.wire for t in self.tasks[start:] if t.computer == computer]
         if len(self.tasks) == start:
             return 204, b""

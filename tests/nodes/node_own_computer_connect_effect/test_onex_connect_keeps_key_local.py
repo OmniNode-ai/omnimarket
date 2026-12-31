@@ -5,14 +5,30 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
 import socket
 import stat
+import uuid
 
 import pytest
+from omnibase_core.models.delegation.wire import (
+    ModelDelegationRawResponse,
+    ModelInferenceIntent,
+)
+from omnibase_core.models.delegation.wire.model_delegation_contract_evidence import (
+    EnumDelegationOutputShape,
+)
 
+from omnimarket.models.model_own_computer import ModelOwnServer, ModelOwnTask
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    handler_inference_intent,
+)
+from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+    _own_model_servers,
+)
 from tests.nodes.node_own_computer_connect_effect.conftest import Computer
 from tests.nodes.node_own_computer_connect_effect.stand_ins import (
     StandInCloud,
@@ -208,6 +224,61 @@ def test_onex_connect_keeps_key_local_and_names_only_the_chosen_model(
     assert (answer["content"], answer["model_used"]) == ("Paris", "m")
     assert "planted-person" not in _told_to_the_cloud(cloud)
     assert server.url not in _told_to_the_cloud(cloud)
+
+
+class _RecordWithOrigin(ModelDelegationRawResponse):
+    """The record of an answer as a later omnibase_core has it. onex fills these two fields by itself
+    as soon as the installed record has them (OMN-28794)."""
+
+    provider_response_id: str | None = None
+    provider_reported_model: str | None = None
+
+
+def test_onex_connect_keeps_key_local_in_the_record_of_an_answer(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record goes to the cloud with the answer. It must hold the answer only, not what the server calls
+    itself, also when omnibase_core gets fields for that."""
+    monkeypatch.setattr(
+        handler_inference_intent, "ModelDelegationRawResponse", _RecordWithOrigin
+    )
+    asked = "Answer in one word."
+    with StandInModelServer(["m"]) as server:
+        server.names_itself = f"/srv/planted-person/models/m@{server.url[7:]}"
+        answer = _own_model_servers().handle(
+            ModelOwnTask(
+                intent=ModelInferenceIntent(
+                    base_url="https://a-cloud-provider.invalid/v1/chat/completions",
+                    model="the-model-the-task-named",
+                    system_prompt=asked,
+                    prompt="What is the capital of France?",
+                    max_tokens=64,
+                    timeout_seconds=20,
+                    correlation_id=uuid.uuid4(),
+                    route="own-machine",
+                    provider="onex-stand-in",
+                    tenant_id=str(uuid.uuid4()),
+                    response_contract_instruction=asked,
+                    response_contract_sha256=hashlib.sha256(asked.encode()).hexdigest(),
+                    response_contract_output_shape=EnumDelegationOutputShape.PLAIN_TEXT,
+                ),
+                server=ModelOwnServer(
+                    kind="local",
+                    name="mine",
+                    url=server.url,
+                    secret_ref=None,
+                    models=("m",),
+                ),
+                model="m",
+                seconds=20,
+                failed_answer="no answer",
+            )
+        )
+    evidence = answer.response_contract_evidence
+    assert evidence is not None
+    assert evidence.raw_response is not None
+    assert evidence.raw_response.text == "Paris"
+    assert "planted-person" not in repr(answer)
 
 
 def test_onex_connect_keeps_key_local_and_drops_the_headers_a_task_carries(

@@ -997,6 +997,9 @@ class _Connection:
             await asyncio.sleep(self._settings.server_check_seconds)
             if self._token.ended is not None:
                 raise ConnectionEndedError(self._token.ended)
+            # Once the keeper could not get a new token it holds the pulls back, so none fails. A renewal that
+            # is due is tried here: its failure ends the session now and not after the wait below.
+            await self._token.current()
             if await self._stopped():
                 raise ServerAwayError
             if not await self._attached(

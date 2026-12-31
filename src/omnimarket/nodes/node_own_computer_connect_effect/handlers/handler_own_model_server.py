@@ -85,7 +85,24 @@ class HandlerOwnModelServer:
         told: dict[str, object] = {
             "model_used": request.model,
             "llm_call_id": str(uuid.uuid4()),
+            # The cloud does not read it, and an unknown word goes on as the server wrote it.
+            "finish_reason": None,
         }
+        evidence = answer.response_contract_evidence
+        if evidence is not None and evidence.raw_response is not None:
+            # Only what describes the answer itself. The record can also name the model and the id as
+            # the server gives them, once omnibase_core has fields for that (OMN-28794).
+            raw = evidence.raw_response
+            told["response_contract_evidence"] = evidence.model_copy(
+                update={
+                    "raw_response": type(raw)(
+                        source_field=raw.source_field,
+                        sha256=raw.sha256,
+                        utf8_bytes=raw.utf8_bytes,
+                        text=raw.text,
+                    )
+                }
+            )
         if answer.error_message:
             told |= {"error_message": request.failed_answer, "content": ""}
         return answer.model_copy(update=told)
