@@ -1,16 +1,55 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Handler of node_rsd_delivery_observe_compute."""
+"""Handler of node_rsd_delivery_observe_compute.
+
+Six plain decisions each answer one word or one value from a few facts. The contract decides the order
+they are read in (step_order) and the one answer each word stands for (step_words). Three adapters only
+apply that: choose_word, render_step and claim_owner.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from functools import lru_cache
+from typing import Any
+
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
+from omnimarket.models.rsd_delivery.model_evidence_after_merge import ModelAfterMerge
+from omnimarket.models.rsd_delivery.model_evidence_checks import (
+    ModelChecks,
+    ModelFailingCheck,
+)
+from omnimarket.models.rsd_delivery.model_evidence_history import ModelHistory
+from omnimarket.models.rsd_delivery.model_evidence_identity import (
+    ModelIdentity,
+    ModelPeople,
+)
+from omnimarket.models.rsd_delivery.model_evidence_reading import ReadingState
+from omnimarket.models.rsd_delivery.model_evidence_readings import ModelReadings
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
 from omnimarket.models.rsd_delivery.model_next_step import (
+    AnswerKind,
     ModelAnswer,
     ModelNextStep,
     ModelRsdDeliveryObserveComputeRequest,
     ModelRsdDeliveryObserveComputeResult,
 )
+from omnimarket.models.rsd_delivery.model_step_words import (
+    ChecksWord,
+    IdentityWord,
+    ModelStepTable,
+    ModelStepWordRow,
+    OwnerSource,
+    ReadingsWord,
+    StateWord,
+    StepName,
+    WordKind,
+)
+
+_PACKAGE = "omnimarket.nodes.node_rsd_delivery_observe_compute"
+_WORDS = (IdentityWord, StateWord, ChecksWord, ReadingsWord)
 
 
 class HandlerRsdDeliveryObserveCompute:
@@ -20,130 +59,288 @@ class HandlerRsdDeliveryObserveCompute:
         self,
         request: ModelRsdDeliveryObserveComputeRequest,
     ) -> ModelRsdDeliveryObserveComputeResult:
-        decide_next_step_value = decide_next_step(
-            evidence=request.evidence,
-        )
-        answer_value = answer(
-            evidence=request.evidence,
-            request_id=request.request_id,
-            decide_next_step=decide_next_step_value,
+        evidence = request.evidence
+        identity, people = evidence.identity, evidence.people
+        readings, history = evidence.readings, evidence.history
+        heads = {
+            reading.value
+            for reading in (
+                identity.head_source_one,
+                identity.head_source_two,
+                identity.head_after,
+            )
+            if reading.state is ReadingState.read
+        }
+        head = (next(iter(heads)) if len(heads) == 1 else None) or ""
+        words: dict[StepName, str] = {
+            StepName.identity: identity_word(
+                identity=identity,
+                people=people,
+                readings=readings,
+                checks=evidence.checks,
+                history=history,
+            ),
+            StepName.state: state_word(
+                identity=identity, people=people, after_merge=evidence.after_merge
+            ),
+            StepName.checks: checks_word(
+                checks=evidence.checks,
+                history=history,
+                head=head,
+                draft=identity.draft,
+            ),
+            StepName.readings: readings_word(
+                readings=readings,
+                history=history,
+                head=head,
+                writer=people.writer_lane or "",
+                workers=tuple(w.worker for w in evidence.after_merge.workers),
+                draft=identity.draft,
+            ),
+        }
+        table = step_table()
+        row = choose_word(table, words)
+        named = named_check(checks=evidence.checks, head=head)
+        step = render_step(
+            row,
+            table=table,
+            people=people,
+            after_merge=evidence.after_merge,
+            named_check=named,
         )
         return ModelRsdDeliveryObserveComputeResult(
-            answer=answer_value,
+            answer=ModelAnswer(
+                next_step=step,
+                action_key=action_key(step=step, evidence=evidence, named_check=named),
+            )
         )
 
 
-def decide_next_step(evidence: ModelEvidenceRecord) -> ModelNextStep:
-    """Answer the next step of one change from one frozen evidence record, by the rule of the agreed plan.
+def load_step_table(contract: Mapping[str, Any]) -> ModelStepTable:
+    """The table of the contract; a table that does not fit the words is refused."""
+    rows = [ModelStepWordRow.model_validate(row) for row in contract["step_words"]]
+    named = [row.word for row in rows]
+    words = [word.value for enum in _WORDS for word in enum]
+    twice = sorted({word for word in named if named.count(word) > 1})
+    if twice:
+        raise ValueError(f"two rows for one word: {twice}")
+    if set(words) - set(named):
+        raise ValueError(f"words without a row: {sorted(set(words) - set(named))}")
+    if set(named) - set(words):
+        raise ValueError(f"rows without a word: {sorted(set(named) - set(words))}")
+    order = tuple(StepName(name) for name in contract["step_order"])
+    if sorted(order) != sorted(StepName):
+        raise ValueError(f"the order leaves a decision out or names it twice: {order}")
+    steps = contract["named_exceptions"]["steps"]
+    table = ModelStepTable(
+        order=order,
+        rows={row.word: row for row in rows},
+        exception_steps=steps,
+    )
+    missing = [
+        row.exception
+        for row in rows
+        if row.exception is not None and row.exception not in table.exception_steps
+    ]
+    if missing:
+        raise ValueError(f"exceptions without a step: {missing}")
+    return table
 
-            Identity first. Answer head_disagrees when the three head readings of the identity part do not
-            name one revision, when a merged change names no merge revision, or when a change that is not
-            merged names one. Answer source_unread with the reason when a head reading, the people claim,
-            the readings source or the proof reading is stored not_read, and when any reading
-            of the record is marked stale. An unknown history is no reason here; the rule for an unknown
-            history below says where it counts. Answer source_unread with the reason when the ticket candidates
-            of the title are not exactly one, when the owner claim holds more than one candidate or none,
-            or when no writer lane is recorded.
 
-            Then take the first rule that fits, in this order.
-
-            1 Merged. Give the observation merged. When the after merge part does not name exactly one
-            worker, answer the typed refusal worker_count_not_one. The worker revision is not_read: the
-            exception adoption_unread with the observations merged. The worker runs a revision other than
-            the merge revision: no exception, the step adoption, the observations merged. The worker runs
-            the merge revision: give the observation adopted. The use state is not_read: the exception
-            first_use_unread with the observations merged and adopted. The use state is none_yet, or no
-            recorded use counts: no exception, the step first_use, the observations merged and adopted. A
-            use counts only when its worker is the recorded worker, its merge revision is the merge
-            revision of the record, its job is named, its outcome qualifies, it was observed after the
-            observed time of the worker revision reading, and its attesting lane is neither the writer
-            lane nor the worker itself; a use attested by the writer or by the worker is no use, however
-            right its identities are. A counting use gives the step merged with the observations merged
-            and adopted.
-
-            2 Closed without a merge. Give the observation closed and the typed refusal
-            closed_without_merge; the change never advances.
-
-            3 A required check still pending. The pending count above zero gives the step
-            check_pending with the observation check_pending, also when another check is red already.
-
-            4 Every required check settled, so the pending count is zero. The counts of the
-            source-control source are only all checks seen, observations beside the head-bound
-            projection; the projection carries the verdict and the failing names, and no repair
-            follows from the counts alone. The two agree when the verdict is red and the failed count
-            is above zero, or the verdict is green and the failed and pending counts are zero, or the
-            verdict is pending and the pending count is above zero. First: the checks are incomplete,
-            which means the list was not read whole, or the source is stored not_read, or the total is
-            zero, or the passed, failed and pending counts do not add up to the total, or the verdict
-            and the counts disagree: the exception source_unread, never a repair step. A total of
-            zero is incomplete, never green. A failing check carries the cause test_result only when
-            its red-facts record, read for its run at the head of the record, carries the typed
-            outcome FAILED_CALL; a digest kind of junit alone decides nothing, and any other red
-    facts state, a missing record, or a record for another head or run leaves the cause
-            unclassified. Then, in this order: a failing check is unclassified: the step
-            diagnose_cause with the observation check_red, never a repair, also when another red is
-            classified. Otherwise failing checks carry the cause test_result: the step check_red with
-            the observation check_red for the one whose check identity sorts first, by name, then
-            run, then attempt, whatever the order of the entries. Otherwise a failing check carries
-            the cause stale_draft_run: its next step is a new run, never a repair, so the step is
-            check_pending with the observation check_pending. Otherwise only failing checks with the
-            cause draft_guard are left: on a draft change they count as not run yet and the rule goes
-            on; on a ready change they map to nothing and the answer is the typed refusal
-            draft_guard_red_on_ready_change.
-
-            5 Reader and proof at the head of the record, for draft and ready changes alike. A refused
-            reader row at this head: the exception reader_refused with the observation reading_refused.
-            Then no accepted reader row at this head from a lane that is neither the writer lane nor the
-            recorded worker: the exception reader_missing with the observation reading_missing. Then the
-            proof answer missing, not passed, or attesting another head: the exception proof_missing. An
-            accepted reader row at this head from an independent lane with the proof answer passed at the
-            same head gives the observation reading_accepted, and the check state of the same head is
-            named after the reading, never before it.
-
-            6 A draft change with all of that present: the exception draft_held with the observation
-            reading_accepted.
-
-            7 A ready change, complete with the passed count equal to the total, green, read and
-            proven at the same head: the step check_green
-            with the observations reading_accepted and check_green.
-
-            The history is unknown when its source is stored not_read or its repair count is none, as
-            on a first request. Where rule 4 would give the step check_red for a proven test failure, or
-            rule 5 would give the exception reader_refused for a refused reading, and the history is
-            unknown, answer the exception source_unread instead, with no observations and a reason that
-            names the history, never a repair. An unknown history changes no other answer. An unknown
-            repair count is never zero.
-
-            The owner of every answer of the kinds observations and exception is the one owner candidate
-            of the claim, and on the merged path the recorded worker. Every answer is exactly one of the
-            three kinds: observations with a step, one exception of the closed list with its step of the
-            contract table, or one typed refusal with its reason; never two kinds at once. The reason
-            field of a refusal holds exactly its reason word, and the reason field of every other answer
-            names its cause in plain words. The number of repairs of the history is carried unchanged.
-            Every input this rule does not map is the typed refusal unmapped_input.
-
-    """
-    raise RuntimeError(
-        "the body of this decision is not written yet: OMN-28839 fills it"
+@lru_cache(maxsize=1)
+def step_table() -> ModelStepTable:
+    """The table of this node's packaged contract."""
+    keys = ("step_order", "step_words", "named_exceptions")
+    return load_step_table(
+        {key: packaged_contract_value(_PACKAGE, key) for key in keys}
     )
 
 
-def answer(
-    evidence: ModelEvidenceRecord, request_id: str, decide_next_step: ModelNextStep
-) -> ModelAnswer:
-    """Give the final answer of one evidence record: the decided next step carried unchanged, and its action key.
+def choose_word(
+    table: ModelStepTable, words: Mapping[StepName, str]
+) -> ModelStepWordRow:
+    """The row of the first word, in the contract's order, that does not go on."""
+    for name in table.order:
+        row = table.rows[words[name]]
+        if row.kind is not WordKind.goes_on:
+            return row
+    raise ValueError(f"no word stops: {dict(words)}")
 
-    The action key is the SHA-256 hex digest of one line of text that joins, with one separator
-    character between them, the stable facts of the answer only: the answer kind, the step when
-    the kind is observations, the exception when the kind is exception, the owner, the
-    repository, the number, the head revision the record agrees on, the merge revision when the
-    change is merged, the name, the run and the attempt of the check the step check_red names,
-    and the number of repairs of the history. A fact that is absent joins as the word none.
 
-    Reading times, request ids, error texts, reason texts and the order of the rows never enter
-    the key. Asking the same evidence twice gives the same key. One changed stable fact gives
-    another key. The decided next step is placed in the answer unchanged, whatever its kind.
+def claim_owner(people: ModelPeople) -> str | None:
+    """The one nonblank owner candidate of a claim that was read, else none."""
+    if people.source.state is not ReadingState.read:
+        return None
+    candidates = [owner for owner in people.owner_candidates if owner.strip()]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def render_step(
+    row: ModelStepWordRow,
+    *,
+    table: ModelStepTable,
+    people: ModelPeople,
+    after_merge: ModelAfterMerge,
+    named_check: ModelFailingCheck | None,
+) -> ModelNextStep:
+    """The whole answer of one stopping row."""
+    owner: str | None = None
+    if row.owner is OwnerSource.claim:
+        owner = claim_owner(people)
+    elif row.owner is OwnerSource.worker and len(after_merge.workers) == 1:
+        name = after_merge.workers[0].worker
+        owner = name if name.strip() else None
+    reason = row.reason or ""
+    if named_check is not None:
+        reason = reason.format(
+            name=named_check.name,
+            run=named_check.run,
+            attempt=named_check.attempt,
+        )
+    refusal = row.kind is WordKind.refusal
+    return ModelNextStep(
+        kind=AnswerKind(row.kind.value),
+        observations=row.observations,
+        step=row.step,
+        exception=row.exception,
+        exception_step=(
+            None if row.exception is None else table.exception_steps[row.exception]
+        ),
+        owner=owner,
+        reason=reason,
+        refusal_reason=reason if refusal else None,
+    )
+
+
+def identity_word(
+    identity: ModelIdentity,
+    people: ModelPeople,
+    readings: ModelReadings,
+    checks: ModelChecks,
+    history: ModelHistory,
+) -> IdentityWord:
+    """Take the first that fits. heads_differ: the values of the head readings that were
+    read are not all the same. merge_revision_mismatch: the change is merged and names
+    no merge revision, or is not merged and names one. head_unread: one of the three
+    head readings is not_read or empty. claim_unread: the claim source is not_read.
+    readings_unread: the readings source is not_read. proof_unread: the proof source is
+    not_read. reading_stale: any of the three heads, the claim, the checks, the
+    readings, the proof or the history is marked stale. ticket_not_single: not exactly
+    one nonblank ticket candidate. owner_not_single: not exactly one nonblank owner
+    candidate. writer_missing: no nonblank writer lane. Otherwise passes. An unread
+    checks source or an unread history is no reason here. White space counts as empty
+    for every id.
     """
     raise RuntimeError(
-        "the body of this decision is not written yet: OMN-28839 fills it"
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def state_word(
+    identity: ModelIdentity,
+    people: ModelPeople,
+    after_merge: ModelAfterMerge,
+) -> StateWord:
+    """An open change: open. Closed without a merge: closed. A merged change: take the
+    first that fits. worker_count: not exactly one worker is recorded. worker_unread:
+    the worker's name is blank, its state is not_read, it names no revision, its state
+    says another revision while it names the merge revision, or it names the merge
+    revision while contains_merge is false. The worker has adopted when its revision is
+    the merge revision or contains_merge is true. not_adopted: contains_merge is false.
+    worker_unread also: neither the same revision nor a value in contains_merge.
+    use_unread: the use state is not_read, or adopted_at or expected_job is empty. used:
+    the use state is read and at least one use counts. Otherwise use_missing. A use
+    counts only when all hold: its worker is the recorded worker; its merge revision is
+    the merge revision of the change; its job is the expected job; its outcome
+    qualifies; it was observed later than adopted_at; its attesting lane is not blank
+    and is neither the writer lane nor the name of the worker. White space counts as
+    empty for every id.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def checks_word(
+    checks: ModelChecks,
+    history: ModelHistory,
+    head: str,
+    draft: bool,
+) -> ChecksWord:
+    """Take the first that fits. pending: the source was read and the pending count is
+    above zero, also when a check is red already. checks_unread: the source is not_read.
+    checks_incomplete: the list was not read whole, or the total is zero, or passed,
+    failed and pending do not add up to the total, or the verdict is neither red with a
+    failed count above zero nor green with a failed count of zero, or the failing list
+    is not complete: its number of entries, the number of DIFFERENT valid failing checks
+    (name, run and attempt together) and the failed count are not all the same; a
+    failing check with a blank name, or with a present attempt that is not above zero,
+    is not valid. With a failed count of zero: settled. A failing check is unclassified
+    when it has no cause or the cause unclassified, when its head is not the given head,
+    or when its cause is test_result and it is not proven. A test result is proven when
+    run, job and cause source are not blank, the red outcome is FAILED_CALL, facts_job
+    is the job and facts_head is the given head. cause_unclassified: any failing check
+    is unclassified. When a failing check has the cause test_result: history_unknown if
+    the history is not_read or its repairs are none, otherwise test_failure.
+    rerun_needed: a failing check has the cause stale_draft_run. Only draft_guard is
+    left: settled on a draft, guard_on_ready on a ready change. White space counts as
+    empty for every id.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def readings_word(
+    readings: ModelReadings,
+    history: ModelHistory,
+    head: str,
+    writer: str,
+    workers: tuple[str, ...],
+    draft: bool,
+) -> ReadingsWord:
+    """Only reader rows at the given head count. Take the first that fits. A row at this
+    head refuses, whoever wrote it: refused_history_unknown if the history is not_read
+    or its repairs are none, otherwise refused. missing: no row at this head accepts
+    from a nonblank lane that is neither the writer nor one of the workers.
+    proof_missing: the proof did not pass, or names another head. held: the change is a
+    draft. Otherwise green. White space counts as empty for every id.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def named_check(
+    checks: ModelChecks,
+    head: str,
+) -> ModelFailingCheck | None:
+    """Among the failing checks whose cause is test_result and whose test result is proven
+    (run, job and cause source not blank, red outcome FAILED_CALL, facts_job is the job,
+    its head is the given head, facts_head is the given head), the one that sorts first
+    by name, then run, then attempt, whatever the order of the list; a missing run sorts
+    as empty text, a missing attempt as zero. None when there is none. White space
+    counts as empty for every id.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def action_key(
+    step: ModelNextStep,
+    evidence: ModelEvidenceRecord,
+    named_check: ModelFailingCheck | None,
+) -> str:
+    """The SHA-256 hex digest of one line that joins, with the separator character U+001F,
+    exactly these facts in this order: answer kind; step; exception; owner; repository;
+    number; the head revision when all three heads agree; the merge revision whenever
+    the record names one, also when it contradicts the state; name, run and attempt of
+    the named check when the step is check_red; the number of repairs. A fact that is
+    absent joins as the word none. The line is encoded as UTF-8 with no newline at its
+    end; an enum enters as its exact value and a number as a decimal integer. Nothing
+    else enters: no clock, no request id, no error, no reason text, no order of rows.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
     )

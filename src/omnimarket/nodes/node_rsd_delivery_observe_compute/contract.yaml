@@ -76,6 +76,200 @@ named_exceptions:
     reader_refused: address_reader_refusal
     proof_missing: run_proof_at_head
     draft_held: hold_draft
+# The order the decisions are read in, and the one answer each of their words stands for. The model writes
+# neither: the two adapters of the handler only apply them. A word without a row is refused.
+step_order:
+  - identity
+  - state
+  - checks
+  - readings
+step_words:
+  - {word: passes, kind: continue}
+  - word: heads_differ
+    kind: exception
+    observations: []
+    exception: head_disagrees
+    owner: claim
+    reason: 'the head readings name several revisions'
+  - word: merge_revision_mismatch
+    kind: exception
+    observations: []
+    exception: head_disagrees
+    owner: claim
+    reason: 'the head state and the merge revision disagree'
+  - word: head_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the head source is not_read'
+  - word: claim_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: none
+    reason: 'the people claim is not_read'
+  - word: readings_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the readings source is not_read'
+  - word: proof_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the proof source is not_read'
+  - word: reading_stale
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reading is stale'
+  - word: ticket_not_single
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the title does not name exactly one ticket'
+  - word: owner_not_single
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: none
+    reason: 'the claim does not name exactly one owner'
+  - word: writer_missing
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'no writer lane is recorded'
+  - {word: open, kind: continue}
+  - word: closed
+    kind: refusal
+    observations: [closed]
+    owner: none
+    reason: 'closed_without_merge'
+  - word: worker_count
+    kind: refusal
+    observations: [merged]
+    owner: none
+    reason: 'worker_count_not_one'
+  - word: worker_unread
+    kind: exception
+    observations: [merged]
+    exception: adoption_unread
+    owner: worker
+    reason: 'the adoption by the worker is not_read'
+  - word: not_adopted
+    kind: observations
+    observations: [merged]
+    step: adoption
+    owner: worker
+    reason: 'the worker does not run the merge revision yet'
+  - word: use_unread
+    kind: exception
+    observations: [merged, adopted]
+    exception: first_use_unread
+    owner: worker
+    reason: 'the real use is not_read or not provable'
+  - word: use_missing
+    kind: observations
+    observations: [merged, adopted]
+    step: first_use
+    owner: worker
+    reason: 'no real use of the merge counts yet'
+  - word: used
+    kind: observations
+    observations: [merged, adopted]
+    step: merged
+    owner: worker
+    reason: 'merged, adopted and used'
+  - word: pending
+    kind: observations
+    observations: [check_pending]
+    step: check_pending
+    owner: claim
+    reason: 'a required check is pending'
+  - word: checks_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the checks source is not_read'
+  - word: checks_incomplete
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the required checks are incomplete or verdict and counts disagree'
+  - word: cause_unclassified
+    kind: observations
+    observations: [check_red]
+    step: diagnose_cause
+    owner: claim
+    reason: 'the cause of a failing check is not classified'
+  - word: history_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a test failed and the history of repairs is unknown'
+  - word: test_failure
+    kind: observations
+    observations: [check_red]
+    step: check_red
+    owner: claim
+    reason: 'the check {name} failed in run {run} attempt {attempt}'
+  - word: rerun_needed
+    kind: observations
+    observations: [check_pending]
+    step: check_pending
+    owner: claim
+    reason: 'a failing check needs a new run'
+  - word: guard_on_ready
+    kind: refusal
+    observations: []
+    owner: none
+    reason: 'draft_guard_red_on_ready_change'
+  - {word: settled, kind: continue}
+  - word: refused_history_unknown
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'a reader refused this head and the history of repairs is unknown'
+  - word: refused
+    kind: exception
+    observations: [reading_refused]
+    exception: reader_refused
+    owner: claim
+    reason: 'a reader refused this head'
+  - word: missing
+    kind: exception
+    observations: [reading_missing]
+    exception: reader_missing
+    owner: claim
+    reason: 'no independent reader accepted this head'
+  - word: proof_missing
+    kind: exception
+    observations: []
+    exception: proof_missing
+    owner: claim
+    reason: 'no passed proof stands at this head'
+  - word: held
+    kind: exception
+    observations: [reading_accepted]
+    exception: draft_held
+    owner: claim
+    reason: 'complete and still a draft'
+  - word: green
+    kind: observations
+    observations: [reading_accepted, check_green]
+    step: check_green
+    owner: claim
+    reason: 'green, read and proven at one head'
 settings_reads:
   rsd_delivery_evidence_reading_max_age_seconds:
     type: int
