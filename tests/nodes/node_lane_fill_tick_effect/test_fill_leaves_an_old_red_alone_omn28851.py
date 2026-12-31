@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
@@ -99,8 +100,10 @@ def _real_red(number: int = 92) -> dict[str, Any]:
     )
 
 
-def _backfill_plan(changes: dict[str, dict[str, Any]]):
-    return HandlerOpenChangeBackfill(build_container()).handle(
+def _backfill_plan(
+    changes: dict[str, dict[str, Any]], container: ModelONEXContainer | None = None
+):
+    return HandlerOpenChangeBackfill(container or build_container()).handle(
         ModelOpenChangePlanRequest(
             changes=changes,
             operator_login="op-login",
@@ -141,9 +144,13 @@ NOTICE = (
 )
 
 
-def _unworked_plan(record: dict[str, Any], ref: str = "omnimarket#91"):
+def _unworked_plan(
+    record: dict[str, Any],
+    ref: str = "omnimarket#91",
+    container: ModelONEXContainer | None = None,
+):
     head = str((record.get("facts") or {}).get("head_sha") or "")
-    return HandlerUnworkedRepairLine(build_container()).handle(
+    return HandlerUnworkedRepairLine(container or build_container()).handle(
         ModelUnworkedRepairPlanRequest(
             notices=(
                 NOTICE.format(head=head).replace("pr=omnimarket#91", f"pr={ref}"),
@@ -171,6 +178,14 @@ def test_fill_leaves_an_old_red_alone_unworked_still_plans_the_real_red() -> Non
     plan = _unworked_plan(_real_red(91))
     assert [repair.ref for repair in plan.repairs] == ["omnimarket#91"]
     assert plan.repairs[0].failing == ("repo-evidence / dod-verify",)
+
+
+def test_fill_leaves_an_old_red_alone_only_with_the_decision_registered() -> None:
+    """A container without the decision stops each caller by name: never "no red", never "all red"."""
+    with pytest.raises(Exception, match="ProtocolRedAnswer"):
+        _backfill_plan({"omnimarket#91": _old_red()}, ModelONEXContainer())
+    with pytest.raises(Exception, match="ProtocolRedAnswer"):
+        _unworked_plan(_old_red(), container=ModelONEXContainer())
 
 
 def test_fill_leaves_an_old_red_alone_through_one_tick_of_main(
