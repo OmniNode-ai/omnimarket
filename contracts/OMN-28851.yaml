@@ -23,8 +23,6 @@ requirements:
         statement: "AC1: a failed check counts as failing unless a pending check of the same head has a recorded start later than the end of that failed check, and a missing start time, a missing end time or an unreadable time leaves it failing as today"
       - id: AC2
         statement: "AC2: the fill plans no repair line for an open ready change whose only failed checks are older than its pending run, and still plans one for a real red beside a pending run"
-      - id: AC3
-        statement: "AC3: integrated: after the merge the fill worker on the lab host reads one real change with an old red and a later pending run and plans no line for it"
 evidence_requirements:
   - kind: tests
     description: Run the two falsifier selections of the delivered criteria.

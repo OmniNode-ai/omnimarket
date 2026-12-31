@@ -84,7 +84,8 @@ def test_a_live_store_that_cannot_be_opened_refuses_the_pass(
 
     monkeypatch.setattr(runtime_floor_fill_work_queue, "live_store", refuse)
     lab = _Lab(tmp_path, [_issue(9001)])
-    assert _run_with_no_store(lab) != 0
+    code = _run_with_no_store(lab)
+    assert code != 0
     out = capsys.readouterr().out
     assert "FILL REFUSED store-unavailable" in out
     assert "store-dsn-unset:planted" in out
@@ -103,7 +104,8 @@ def test_a_pass_with_no_store_runs_the_floor_step_as_a_child_and_keeps_its_store
         return kwargs["fallback"]
 
     monkeypatch.setattr(runtime_fill_tick, "isolated_floor_keeper", child_keeper)
-    assert _run_with_no_store(lab) == 0
+    code = _run_with_no_store(lab)
+    assert code == 0
     assert [command[1:3] for command in commands] == [
         ("-m", "omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick")
     ]

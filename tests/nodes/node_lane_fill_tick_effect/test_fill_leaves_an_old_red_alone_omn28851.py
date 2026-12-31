@@ -217,5 +217,6 @@ def test_fill_leaves_an_old_red_alone_through_one_tick_of_main(
     }
     lab.notices = (_notice("omnimarket#3", head),)
 
-    assert lab.run() == 0
+    code = lab.run()
+    assert code == 0
     assert lab.lanes() == [f"q-pr-omnimarket-2-{head[:8]}"], lab.kept()["floor"]
