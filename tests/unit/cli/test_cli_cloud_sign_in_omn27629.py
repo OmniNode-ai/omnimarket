@@ -34,7 +34,10 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr
 
 from omnimarket.cli.cli_cloud import cloud_group
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_where_and_flag
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    cloud_failure_line,
+    cloud_where_and_flag,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_receipt
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
@@ -237,6 +240,11 @@ _NAMES = [("dev", "DEV", " --dev"), ("staging", "STAGING", " --staging")]
 _NAMES.append(("prod", "OmniNode", ""))
 #: JSON, but not the gateway's answer: a portal or a proxy can send it with a 200.
 _OTHER_JSON = {"ok": True, "detail": _GATEWAY_TEXT}
+#: Cloudflare stands in front of our gateways and answers with these for a gateway that it
+#: cannot reach, that is too slow or that breaks off (YES CLOUDFLARE-CODES).
+_CLOUDFLARE = (520, 521, 522, 523, 524, 525, 526, 530)
+#: Their neighbours, and an overloaded gateway: they answered, so they keep their number.
+_NOT_AN_OUTAGE = (500, 501, 505, 519, 527, 529, 531)
 _UNCLEAR = (
     " gave no clear answer, so your task may have started: look at your dashboard "
     "before you send it again."
@@ -259,7 +267,7 @@ def test_cloud_error_lines_plain_a_gateway_that_is_not_there(
 
 
 @pytest.mark.parametrize(
-    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 def test_cloud_error_lines_plain_no_clear_answer_to_a_task_that_was_sent(
     how: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -273,7 +281,7 @@ def test_cloud_error_lines_plain_no_clear_answer_to_a_task_that_was_sent(
 
 
 @pytest.mark.parametrize(
-    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["silent", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 def test_cloud_error_lines_plain_a_gateway_that_stops_after_it_took_the_task(
     how: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -357,7 +365,7 @@ def test_cloud_error_lines_plain_a_slow_run_is_not_an_outage(
     assert "stopped answering" not in result.output
 
 
-@pytest.mark.parametrize("number", [400, 500])
+@pytest.mark.parametrize("number", [400, *_NOT_AN_OUTAGE])
 def test_cloud_error_lines_plain_a_plain_refusal_is_not_an_outage(
     number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1127,7 +1135,7 @@ def test_cloud_error_lines_plain_an_unreadable_environments_file(
 
 
 @pytest.mark.parametrize(
-    "how", ["closed", "hang up", "page", _OTHER_JSON, 502, 503, 504]
+    "how", ["closed", "hang up", "page", _OTHER_JSON, 502, 503, 504, *_CLOUDFLARE]
 )
 @pytest.mark.parametrize("command", ["login", "receipt"])
 def test_cloud_error_lines_plain_login_and_receipt_only_ask(
@@ -1152,18 +1160,49 @@ def test_cloud_error_lines_plain_login_and_receipt_only_ask(
     )
 
 
+@pytest.mark.parametrize("number", _NOT_AN_OUTAGE)
 def test_cloud_error_lines_plain_login_a_plain_500_is_not_an_outage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _Gateway(502) as gateway:
-        gateway.answers["whoami"] = 500
+        gateway.answers["whoami"] = number
         _ours(tmp_path, monkeypatch, "dev", gateway.url)
         result = CliRunner().invoke(
             cloud_group, ["login", "--api-key-stdin"], input=_KEY
         )
     assert result.exit_code == 1
-    assert "500" in result.output
+    assert str(number) in result.output
     assert "did not answer" not in result.output
+
+
+@pytest.mark.parametrize("number", _CLOUDFLARE)
+def test_cloud_error_lines_plain_the_tui_knows_cloudflares_numbers(
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The onex TUI reads what the onex CLI prints. It said "could not start" for a task
+    that may be running."""
+    with _Gateway(number) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        assert cloud_failure_line(_send().stderr, "DEV") == "DEV" + _UNCLEAR
+        gateway.answers |= {"POST": _ACCEPTED, "status": number}
+        said = cloud_failure_line(_send().stderr, "DEV")
+    assert said == (
+        "DEV stopped answering, but your task may still finish: look for it on your "
+        "dashboard before you send it again."
+    )
+
+
+def test_cloud_error_lines_plain_a_number_in_the_gateways_words_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gateway that answered with a 500 and quotes another one's 522."""
+    quoted = "the gateway failed to submit the delegation with 522. answered HTTP 522;"
+    with _Gateway((500, {"detail": quoted})) as gateway:
+        _ours(tmp_path, monkeypatch, "dev", gateway.url)
+        result = _send()
+    assert result.exit_code == 1
+    assert "with 500." in result.output
+    assert "no clear answer" not in result.output
 
 
 @pytest.mark.parametrize("with_a_key", [False, True])
