@@ -204,6 +204,18 @@ class ModelDelegationEscalationAttempt(BaseModel):
             "with credential_source=customer_key. A name, never a value."
         ),
     )
+    # OMN-18925: the provider's own words for a refused call, without any key,
+    # and the reason its run step shows. Both omitted from the dump when absent.
+    provider_error_text: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The provider's own words for a refused call, without any key.",
+    )
+    trace_failure_reason: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The failure reason, then the provider's words, for the run trace.",
+    )
 
     @model_validator(mode="before")
     @classmethod

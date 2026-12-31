@@ -100,16 +100,15 @@ def bus_attempts(
     }
     if status == "completed":
         attempt["acceptance_decision"] = "accept"
-    elif provider_failed:
-        attempt["acceptance_decision"] = "terminate"
-        attempt["acceptance_reason"] = "provider_call_failed"
-        attempt["failure_reasons"] = [failure] if failure else []
-    else:
-        attempt["acceptance_decision"] = "terminate"
-        attempt["acceptance_reason"] = (
-            text_or_none(cause.get("kind")) if isinstance(cause, Mapping) else None
-        ) or "quality_gate_rejection"
-        attempt["failure_reasons"] = [failure] if failure else []
+        return [attempt]
+    attempt["acceptance_decision"] = "terminate"
+    attempt["failure_reasons"] = [failure] if failure else []
+    attempt["acceptance_reason"] = (
+        "provider_call_failed"
+        if provider_failed
+        else (text_or_none(cause.get("kind")) if isinstance(cause, Mapping) else None)
+        or "quality_gate_rejection"
+    )
     return [attempt]
 
 
@@ -154,14 +153,13 @@ def record_bus_run(
             tier=text_or_none(attempt.get("tier")) or tier,
             candidates=candidates,
         )
-        last = index == len(attempts) - 1
         latency = attempt.get("latency_ms")
-        if last and not isinstance(latency, int):
+        if index == len(attempts) - 1 and not isinstance(latency, int):
             latency = flat.get("latency_ms")
         reason_code = text_or_none(attempt.get("acceptance_reason"))
         reasons = attempt.get("failure_reasons")
         detail = (
-            "; ".join(str(r) for r in reasons)
+            "; ".join(map(str, reasons))
             if isinstance(reasons, list | tuple) and reasons
             else None
         )
@@ -172,7 +170,10 @@ def record_bus_run(
             backend_id=attempt_backend,
             model_id=attempt_model,
             failure_cause=reason_code if provider_failed else None,
-            reason=detail if provider_failed else None,
+            # OMN-18925: a refused call's labelled provider words, when it has them.
+            reason=text_or_none(attempt.get("trace_failure_reason")) or detail
+            if provider_failed
+            else None,
         )
         if provider_failed:
             continue

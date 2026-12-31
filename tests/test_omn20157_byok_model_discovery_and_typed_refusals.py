@@ -39,6 +39,9 @@ from omnimarket.inference.provider_response_error import (
     describe_provider_refusal,
     failure_class_for_status,
 )
+from omnimarket.models.delegation.model_provider_refusal_text_tail import (
+    PROVIDER_REFUSAL_TEXT_TAIL,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     _inference_error_failure_class,
 )
@@ -686,9 +689,13 @@ def test_bus_billing_public_response_preserves_typed_marker(
     provider, _ = _bind_bus(monkeypatch, [402])
     result = bus_effect.HandlerInferenceIntent().handle(_intent())
     # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
-    assert BILLING_SENTENCE not in result.error_message
+    # Amended 2026-12-30 (OMN-18925): the call step's string ends with the provider's words for the
+    # trace; the orchestrator takes them off, and the shown line is what is left.
+    shown, _, kept = result.error_message.partition(PROVIDER_REFUSAL_TEXT_TAIL)
+    assert BILLING_SENTENCE not in shown
+    assert kept == BILLING_SENTENCE
     assert (
-        _inference_error_failure_class(result.error_message, typed=result.failure_class)
+        _inference_error_failure_class(shown, typed=result.failure_class)
         is Failure.PROVIDER_BILLING
     )
     assert len(provider.calls) == 1
@@ -709,11 +716,11 @@ def test_bus_customer_404_re_aims_only_once(
         assert result.model_used == NEW
     else:
         # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
-        assert MODEL_SENTENCE not in result.error_message
-        assert (
-            _inference_error_failure_class(result.error_message)
-            is Failure.PROVIDER_MODEL_NOT_FOUND
-        )
+        # Amended 2026-12-30 (OMN-18925): the provider's words ride behind that line for the trace.
+        shown, _, kept = result.error_message.partition(PROVIDER_REFUSAL_TEXT_TAIL)
+        assert MODEL_SENTENCE not in shown
+        assert kept == MODEL_SENTENCE
+        assert _inference_error_failure_class(shown) is Failure.PROVIDER_MODEL_NOT_FOUND
     _safe(result.model_dump())
 
 
