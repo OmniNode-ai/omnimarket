@@ -8,7 +8,11 @@ from typing import Any
 import httpx
 
 from omnimarket.handlers.routing import byok_model_discovery
-from omnimarket.handlers.routing.byok_model_listing import cannot_chat
+from omnimarket.handlers.routing.byok_model_listing import (
+    cannot_chat,
+    from_opencode,
+    opencode_usable,
+)
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
     ModelEndpointModelsResult,
@@ -77,7 +81,7 @@ class HandlerEndpointModels:
         ):
             rows = body.get("models")
         models: list[str] = []
-        hidden = False
+        hidden = ""
         if isinstance(rows, list):
             for row in rows:
                 model = row.get("id") if isinstance(row, dict) else None
@@ -92,10 +96,18 @@ class HandlerEndpointModels:
                     or (secret is not None and secret in model)
                 ):
                     break
-                # OMN-26688: a provider's row can name listed models that cannot chat.
-                if backend is not None and cannot_chat(backend, model):
-                    hidden = True
-                    continue
+                # OMN-26688: a provider's row can name listed models that cannot chat,
+                # and OpenCode's list says it of each model itself.
+                if backend is not None:
+                    if from_opencode(row) and not opencode_usable(row):
+                        hidden = "This key lists no model that onex can use."
+                        continue
+                    if cannot_chat(backend, model):
+                        hidden = hidden or (
+                            "This key lists only models that cannot chat. "
+                            "Use a key that can use a chat model."
+                        )
+                        continue
                 if model not in models:
                     models.append(model)
             else:
@@ -103,7 +115,7 @@ class HandlerEndpointModels:
                     return ModelEndpointModelsResult(
                         url=request.url,
                         status="unavailable",
-                        message="This key lists only models that cannot chat. Use a key that can use a chat model.",
+                        message=hidden,
                     )
                 return ModelEndpointModelsResult(
                     url=request.url, status="ready", models=tuple(models)

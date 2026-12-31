@@ -15,7 +15,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from omnimarket.models.model_code_job import EnumCodeFit
 from omnimarket.models.model_delegated_code_edit import EnumCodeEditStatus
 
-__all__ = ["EnumCodeJobEnd", "ModelCodeJobEnded", "ModelCodeJobPlanned"]
+__all__ = [
+    "EnumCodeJobEnd",
+    "EnumCodeJobFinalTests",
+    "ModelCodeJobEnded",
+    "ModelCodeJobPlanned",
+]
 
 
 class EnumCodeJobEnd(StrEnum):
@@ -24,6 +29,14 @@ class EnumCodeJobEnd(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
     CUT_OFF = "cut_off"
+
+
+class EnumCodeJobFinalTests(StrEnum):
+    """Whether the job's own whole declared suite passed on the code it ended with."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    NO_RESULT = "no_result"
 
 
 class ModelCodeJobPlanned(BaseModel):
@@ -55,3 +68,5 @@ class ModelCodeJobEnded(ModelCodeJobPlanned):
     end: EnumCodeJobEnd
     status: EnumCodeEditStatus
     cut_off_calls: int = Field(default=0, ge=0)
+    #: Absent on an event published before this field existed; read as no result.
+    final_tests: EnumCodeJobFinalTests | None = None
