@@ -19,9 +19,9 @@ from omnimarket.handlers.handler_modelled_terminal_savings import (
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillSavingsProjection,
     ModelDelegateSkillTerminalProjection,
-    ModelTaskDelegatedSavingsSource,
 )
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.nodes import node_projection_savings as savings_node
 from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.dlq_routing import DlqRouting
 from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_savings import (
@@ -651,9 +651,10 @@ class SavingsProjectionRunner(BaseProjectionRunner):
         onto the single canonical stream (OMN-13629).
         """
         try:
-            source = ModelTaskDelegatedSavingsSource.from_canonical_payload(
+            projection = savings_node.HandlerRunSavingsCost().row_of_first_event(
                 data,
                 counterfactual_builder=build_premium_counterfactual,
+                baseline_model=self._delegate_skill_baseline_model,
             )
         except ValidationError as exc:
             return await self._route_malformed_to_dlq(
@@ -663,23 +664,19 @@ class SavingsProjectionRunner(BaseProjectionRunner):
                 meta,
             )
 
-        projection = ModelDelegateSkillSavingsProjection.from_task_delegated_event(
-            source,
-            baseline_model=self._delegate_skill_baseline_model,
-        )
         if projection is None:
-            # No counterfactual or saving <= 0: truthful-empty, not an error.
+            # No counterfactual, unknown cost or saving <= 0: truthful-empty, no error.
             return True
 
         await self._upsert_run_savings(
             projection,
             write_tenant=write_tenant,
             meta=meta,
-            source_event_id=str(source.correlation_id),
+            source_event_id=str(projection.session_id),
         )
         logger.info(
             "Projected canonical delegation savings for %s (savings=$%s)",
-            source.correlation_id,
+            projection.session_id,
             projection.savings_usd,
         )
         return True
@@ -743,12 +740,11 @@ class SavingsProjectionRunner(BaseProjectionRunner):
                 meta,
             )
 
-        projection = ModelDelegateSkillSavingsProjection.from_terminal_event(
+        projection = savings_node.HandlerRunSavingsCost().row_of_second_event(
             terminal,
             baseline_model=self._delegate_skill_baseline_model,
-        ) or modelled_terminal_savings(
-            terminal
-        )  # OMN-21208: harness terminals report none
+            harness_row=modelled_terminal_savings,
+        )
         if projection is None:
             return True
 

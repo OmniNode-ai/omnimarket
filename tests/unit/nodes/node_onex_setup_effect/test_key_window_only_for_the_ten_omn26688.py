@@ -23,15 +23,12 @@ from pydantic import SecretStr
 from textual.widgets import Static
 
 from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import ProviderModelTable
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelTuiSelection,
 )
-from omnimarket.nodes.node_onex_setup_effect.tui_models import (
-    ProviderModelsScreen,
-    ProviderModelTable,
-)
-from tests.unit.nodes.node_onex_setup_effect import test_two_providers_omn27629 as add
+from omnimarket.nodes.node_onex_setup_effect.tui_models import ProviderModelsScreen
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
@@ -43,6 +40,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     until,
+)
+from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
+    _app,
 )
 
 __all__ = ["offline"]  # an autouse fixture
@@ -168,7 +168,8 @@ async def test_ac7_the_key_window_still_opens_for_one_of_the_ten(way: Any) -> No
 async def test_r9_the_zai_window_says_which_key_may_be_used(
     provider: str, said: bool, change: bool
 ) -> None:
-    made, _backend = add._app()
+    new_app: Any = _app  # that older helper has no types
+    made, _backend = new_app()
     async with made.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         window = KeyScreen(
