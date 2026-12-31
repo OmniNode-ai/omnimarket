@@ -46,6 +46,9 @@ from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
     GUARD_PREFIX,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_credential_slot_attempt import (
+    ModelCredentialSlotAttempt,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
 )
@@ -81,6 +84,15 @@ def _nothing_was_charged(result: ModelLlmDelegationCallResult) -> str | None:
     ):
         return "no declared Claude account could serve the call"
     return None
+
+
+def _answering_account(
+    credits: ModelClaudeApiCreditsOverlay, tried: tuple[ModelCredentialSlotAttempt, ...]
+) -> str | None:
+    """The account of the key slot the call ended on."""
+    if not tried:
+        return None
+    return credits.account_of(tried[-1].key_ref)
 
 
 class HandlerClaudeApiBackendCall:
@@ -157,7 +169,13 @@ class HandlerClaudeApiBackendCall:
         unsent = _nothing_was_charged(result)
         if unsent is not None:
             return self._refused(request, unsent)
-        return self._judged(request, backend, result, time.monotonic() - started)
+        return self._judged(
+            request,
+            backend,
+            result,
+            time.monotonic() - started,
+            _answering_account(credits, result.credential_slots_tried),
+        )
 
     @staticmethod
     def _call_request(
@@ -193,6 +211,7 @@ class HandlerClaudeApiBackendCall:
         backend: ModelClaudeApiBackend,
         result: ModelLlmDelegationCallResult,
         wall_seconds: float,
+        account: str | None,
     ) -> ModelHarnessBackendCallResult:
         row = {k: v for k, v in backend.row().items() if k not in _CALL_ONLY}
         verdict = (
@@ -228,6 +247,7 @@ class HandlerClaudeApiBackendCall:
             gate_kind=verdict.gate_kind if verdict is not None else None,
             gate_reasons=verdict.reasons if verdict is not None else (),
             caller_lane=request.caller_lane,
+            account=account,
         )
         try:
             self._cost_sink.record(record)

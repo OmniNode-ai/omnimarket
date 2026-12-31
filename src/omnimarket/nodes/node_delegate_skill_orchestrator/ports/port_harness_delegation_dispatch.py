@@ -19,7 +19,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
-from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeUngroupedBus,
@@ -43,15 +42,16 @@ from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendKind,
     EnumDelegationBackendSurface,
 )
-from omnimarket.models.model_answer_limit_facts import ANSWER_LIMIT_WIRE_KEYS
 from omnimarket.models.model_harness_backend_call import (
-    ModelHarnessAttemptRecord,
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
     ModelHarnessRungRefusal,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     dispatch_stage,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_harness_terminal import (
+    HandlerHarnessTerminal,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models import (
     ModelRuntimeDelegationDispatchConfig,
@@ -66,6 +66,8 @@ from omnimarket.projection.tenant_isolation import (
 from omnimarket.protocols.protocol_local_harness import ProtocolLocalHarness
 
 _REQUEST_MESSAGE_TYPE = "omnimarket.delegation-harness-execute"
+#: The terminal dict of one harness call; the handler holds the rule (OMN-27099).
+terminal_from_result = HandlerHarnessTerminal().handle
 
 
 def _tenant_slug(tenant_id: str | None) -> str:
@@ -101,87 +103,6 @@ def _parse_result(
         return ModelHarnessBackendCallResult.model_validate(payload)
     except ValueError:
         return None
-
-
-def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
-    return {
-        "tier": attempt.tier,
-        "backend_id": attempt.backend_id,
-        "model_used": attempt.model_name or "",
-        "acceptance_decision": "accept" if attempt.accepted else "climb",
-        "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
-        "usage_source": "measured" if attempt.cost_usd is not None else "unknown",
-        "failure_reasons": list(attempt.gate_reasons),
-        "tokens_in": attempt.tokens_in,
-        "tokens_out": attempt.tokens_out,
-        **attempt.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
-    }
-
-
-def _cause(attempt: ModelHarnessAttemptRecord) -> str:
-    """The attempt's ``exit_cause``, with the closed token of each login leg that failed (OMN-22350)."""
-    if not attempt.login_reasons:
-        return attempt.exit_cause
-    tokens = ", ".join(reason.value for reason in attempt.login_reasons)
-    return f"{attempt.exit_cause} ({tokens})"
-
-
-def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
-    """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
-    failed = attempt.exit_cause != "completed"
-    return {
-        **({} if attempt.host is None else {"host": attempt.host}),
-        "tier": attempt.tier,
-        "backend_id": attempt.backend_id,
-        "model_id": attempt.model_name or "",
-        "quality_gate_passed": attempt.accepted,
-        "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
-        "failure_class": attempt.exit_cause if failed else None,
-        "error_message": _cause(attempt) if failed else "",
-        **attempt.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
-    }
-
-
-def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, object]:
-    """The runtime port's terminal dict for one harness call, with a cost row per attempt."""
-    answer: dict[str, object] = {
-        "status": "completed" if result.ok else "failed",
-        "correlation_id": str(result.request_id),
-        "content": result.content,
-        "model_name": result.model_name or "",
-        "provider": result.backend_id or "",
-        "quality_gate_passed": result.ok,
-        "escalation_history": [_history_row(a) for a in result.attempts],
-        "attempts_count": len(result.attempts),
-        "attempts": [_attempt_row(a) for a in result.attempts],
-        **result.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
-    }
-    if not result.ok:
-        if not result.attempts:
-            # Nothing ran, so no rung failed: the response model admits a zero count only for this cause (OMN-28300).
-            answer["terminal_failure_cause"] = (
-                EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
-            )
-        refusals = "; ".join(
-            f"{r.tier}: {', '.join(x.value for x in r.refusals)}"
-            for r in result.refused_rungs
-        )
-        # Enum tokens only: the runner detail names credentials and secrets, so the
-        # error sanitizer blanks it and the cause is lost (OMN-26219). A call that ran
-        # states the typed status, per-attempt cause and refusals; the detail rides only
-        # when no attempt ran (an admission refusal, whose detail is the handler's own).
-        causes = ", ".join(f"{a.tier}: {_cause(a)}" for a in result.attempts)
-        answer["error_message"] = "; ".join(
-            part
-            for part in (
-                f"harness call {result.status}",
-                causes,
-                "" if result.attempts else result.detail,
-                refusals,
-            )
-            if part
-        )
-    return answer
 
 
 def harness_call_request(

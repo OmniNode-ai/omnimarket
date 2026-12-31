@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC19]
+delivers: [AC61]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,6 +47,11 @@ requirements:
     acceptance:
       - id: AC19
         statement: "AC19: isolated: a stated usage-limit reset that names no year takes the year nearest the clock: read on 30 December or 31 December 11:30 PM a January date holds the account until that date, and read on 1 January a December date is past -- falsifier: uv run pytest tests/test_landing_engine_limit.py -q -k year_nearest fails at the merge base and passes on the change"
+  - id: req-omn27099-claude-answer-run-total
+    statement: The run total of a delegation answered by the Claude API states what the call cost, its tokens and the account.
+    acceptance:
+      - id: AC61
+        statement: "AC61: isolated: the run total of a delegation answered by the Claude API states its cost and tokens, and the answer names the account used -- falsifier: `uv run pytest tests -q -k claude_api_run_total_cost` fails when the total reads zero dollars for a billed answer"
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.
@@ -56,6 +61,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn27099-claude-api-run-total
+    description: "A delegation answered by the Claude API states the run's cost and tokens from its attempts, an unpriced answer is stated as unknown and not as zero, and each attempt names the account it ran on. Fails at the merge base, where the run total read zero dollars and zero tokens."
+    source: manual
+    binds_ac: [AC61]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_bus_route_omn27099.py -q --no-cov -n 0 -k claude_api_run_total_cost
+        cwd: .
   - id: dod-omn27099-key-failover-answers-from-slot-2
     description: "AC1: with key 1 refused for credit, billing or auth, the request is answered by key 2 and the result names slot 2, the model and a cost above zero."
     source: manual

@@ -126,6 +126,9 @@ class ModelHarnessAttemptRecord(ModelAnswerLimitFacts):
     gate_kind: str | None = None
     gate_reasons: tuple[str, ...] = ()
     caller_lane: str | None = None
+    # OMN-27099: the name of the paid API account the call ran on, from the settings; left
+    # out of the dump when unknown, so every other record serialises as before.
+    account: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # OMN-22350: the closed per-credential-mode tokens of a not_logged_in attempt; left out
     # of the dump when empty, so every other record serialises as before.
     login_reasons: tuple[EnumHarnessLoginReason, ...] = Field(

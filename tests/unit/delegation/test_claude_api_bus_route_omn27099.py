@@ -21,8 +21,24 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillResponse,
+)
+from omnimarket.models.model_harness_backend_call import (
+    ModelHarnessAttemptRecord,
+    ModelHarnessBackendCallResult,
+)
 from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
     ModelClaudeApiCreditsOverlay,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    _response_from_result,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
+    terminal_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_pin_dispatch import (
     HarnessPinDispatchPort,
@@ -32,6 +48,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_ap
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
     HandlerHarnessDelegation,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_credential_slot_attempt import (
+    ModelCredentialSlotAttempt,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
@@ -247,3 +266,164 @@ async def test_a_withheld_prompt_is_refused_on_a_pin_too() -> None:
     )
     assert pinned["status"] == "failed"
     assert bench.caller.requests == []
+
+
+TWO_ACCOUNTS = ModelClaudeApiCreditsOverlay.model_validate(
+    {
+        **CREDITS.model_dump(),
+        "accounts": {
+            **CREDITS.model_dump()["accounts"],
+            "two": {
+                "monthly_usd": "30",
+                "reserve_usd": "0",
+                "cycle_anchor_at": "2026-01-01T00:00:00Z",
+                "keys": [{"key_ref": "llm.anthropic.api_key_2"}],
+            },
+        },
+    }
+)
+
+
+class SlotCaller(Caller):
+    """Answers as the ordered failover does: every slot it tried is on the result."""
+
+    def __init__(self, *slots: str, priced: bool = True) -> None:
+        super().__init__()
+        self.slots = slots
+        self.priced = priced
+
+    def call_endpoint(
+        self, request: ModelLlmDelegationCallRequest, endpoint_url: str
+    ) -> ModelLlmDelegationCallResult:
+        result = super().call_endpoint(request, endpoint_url)
+        tried = tuple(
+            ModelCredentialSlotAttempt(
+                slot=number,
+                outcome="answered" if number == len(self.slots) else "refused",
+                key_ref=ref,
+            )
+            for number, ref in enumerate(self.slots, start=1)
+        )
+        unpriced = (
+            {}
+            if self.priced
+            else {
+                "actual_cost_usd": Decimal(0),
+                "cost_basis": EnumCostBasis.UNKNOWN,
+            }
+        )
+        return result.model_copy(update={"credential_slots_tried": tried, **unpriced})
+
+
+async def _response(
+    bench: Bench, **over: Any
+) -> tuple[dict[str, object], ModelDelegateSkillResponse]:
+    """The response the delegate handler builds from what the port hands it."""
+    request_id = uuid4()
+    terminal = await bench.ask(
+        "code_generation", correlation_id=request_id, backend_id=BACKEND, **over
+    )
+    response = _response_from_result(
+        ModelDelegateSkillRequest(
+            prompt="Review this invented change.",
+            task_type="code_generation",
+            source="claude-code",
+            correlation_id=request_id,
+        ),
+        terminal,
+        tenant_id=None,
+        queue_wait_ms=None,
+        execution_duration_ms=1,
+        budget_evidence=None,
+    )
+    return terminal, response
+
+
+async def test_claude_api_run_total_cost_states_cost_tokens_and_account() -> None:
+    _, response = await _response(Bench(SlotCaller("llm.anthropic.api_key_1")))
+    assert response.metrics.cost_usd == 0.003
+    assert response.metrics.cost_measured is True
+    assert response.metrics.input_tokens == 1000
+    assert response.metrics.output_tokens == 100
+    assert response.metrics.total_tokens == 1100
+    assert [a.acceptance_detail for a in response.attempts] == ["claude account one"]
+
+
+async def test_claude_api_run_total_cost_names_the_account_that_answered() -> None:
+    caller = SlotCaller("llm.anthropic.api_key_1", "llm.anthropic.api_key_2")
+    bench = Bench(caller, credits=TWO_ACCOUNTS)
+    _, response = await _response(bench)
+    assert [a.acceptance_detail for a in response.attempts] == ["claude account two"]
+    assert bench.costs.records[0].account == "two"
+
+
+@pytest.mark.parametrize("slots", [(), ("llm.anthropic.api_key_9",)])
+async def test_claude_api_run_total_cost_names_no_account_it_cannot_tell(
+    slots: tuple[str, ...],
+) -> None:
+    bench = Bench(SlotCaller(*slots))
+    _, response = await _response(bench)
+    assert [a.acceptance_detail for a in response.attempts] == [""]
+    assert "account" not in bench.costs.records[0].model_dump(mode="json")
+
+
+async def test_claude_api_run_total_cost_of_an_unpriced_answer_is_unknown() -> None:
+    bench = Bench(SlotCaller("llm.anthropic.api_key_1", priced=False))
+    terminal, response = await _response(bench)
+    assert "cost_usd" not in terminal
+    assert response.metrics.cost_measured is False
+    assert response.metrics.cost_savings_usd is None
+    assert response.metrics.total_tokens == 1100
+
+
+async def test_claude_api_run_total_cost_of_a_refused_call_states_nothing() -> None:
+    limit = "claude_credit_limit: account one has 1.00 USD spent or reserved this day"
+    terminal, response = await _response(
+        Bench(Caller(f"credentials_exhausted: slot 1 refused; {limit}"))
+    )
+    stated = {"cost_usd", "input_tokens", "output_tokens", "total_tokens"}
+    assert stated.isdisjoint(terminal)
+    assert response.metrics.cost_usd == 0.0
+    assert response.attempts_count == 0
+
+
+def _attempt(number: int, **over: Any) -> ModelHarnessAttemptRecord:
+    fields: dict[str, Any] = {
+        "request_id": uuid4(),
+        "attempt": number,
+        "tier": "pinned",
+        "backend_id": BACKEND,
+        "harness": "claude_api",
+        "wall_seconds": 1.0,
+        "exit_cause": "completed",
+        "accepted": False,
+        **over,
+    }
+    return ModelHarnessAttemptRecord(**fields)
+
+
+def test_claude_api_run_total_cost_sums_every_attempt_that_states_a_figure() -> None:
+    result = ModelHarnessBackendCallResult(
+        request_id=uuid4(),
+        status="completed",
+        ok=True,
+        attempts=(
+            _attempt(1, cost_usd=Decimal("0.001"), tokens_in=10, tokens_out=1),
+            _attempt(2),
+            _attempt(3, cost_usd=Decimal("0.002"), tokens_in=20, tokens_out=2),
+        ),
+    )
+    terminal = terminal_from_result(result)
+    assert terminal["cost_usd"] == 0.003
+    assert terminal["input_tokens"] == 30
+    assert terminal["output_tokens"] == 3
+    assert terminal["total_tokens"] == 33
+
+
+def test_claude_api_run_total_cost_of_attempts_without_figures_states_none() -> None:
+    result = ModelHarnessBackendCallResult(
+        request_id=uuid4(), status="rejected", ok=False, attempts=(_attempt(1),)
+    )
+    terminal = terminal_from_result(result)
+    stated = {"cost_usd", "input_tokens", "output_tokens", "total_tokens"}
+    assert stated.isdisjoint(terminal)
