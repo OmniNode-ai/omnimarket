@@ -47,6 +47,27 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfi
     ModelOpenChangePlanRequest,
 )
 
+
+class ProtocolReportQueue(Protocol):
+    """What the waiting report reads and writes of the lane queue's store."""
+
+    def document(self, item: str) -> str | None: ...
+
+    def put_document(self, item: str, text: str) -> None: ...
+
+    def rows(self) -> dict[str, dict[str, Any]]: ...
+
+    def row(self, item: str) -> dict[str, Any] | None: ...
+
+    def pending(
+        self, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> Sequence[str]: ...
+
+    def is_p0(self, item: str) -> bool: ...
+
+    def retire(self, item: str, placer: str, reason: str) -> bool: ...
+
+
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 

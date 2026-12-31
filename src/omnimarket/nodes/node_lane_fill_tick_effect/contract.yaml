@@ -202,7 +202,9 @@ host_idle_decision:
 
 # The waiting report (OMN-28116 AC18). After each pass the parent lane named by the stored settings' --parent flag gets one
 # ledger MSG naming the P0 lines waiting longer than p0_after_s (the 600 s schedule), the lines the pass closed, and, when it
-# had room and placed nothing, every waiting line; each line and reason once.
+# had room and placed nothing, every waiting line; each line and reason once. A closed line is kept in the queue's store as
+# it closes, so a pass cut before its report leaves it for the next one, and a line closed as never started says what the
+# starts that left it placed answered.
 waiting_report:
   p0_after_s: 600
 waiting_report_decision:
