@@ -33,6 +33,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -51,6 +52,7 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
+from omnimarket.models.model_host_table_verdict import NODE_ENV_UNSET_TOOL_PREFIX
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
 )
@@ -99,6 +101,31 @@ def _watermark_tools(host_name: str) -> tuple[str, ...]:
             for line in read_paged_volumes(host_name)
         ),
     )
+
+
+def _probe_record() -> Path:
+    """The evidence file the ``overlay-env-probe-systemd`` host unit declares, under this user's home."""
+    contract = resources.files(
+        "omnimarket.nodes.node_host_installer_registry_units"
+    ).joinpath("contract.yaml")
+    units = yaml.safe_load(contract.read_text(encoding="utf-8"))["units"]
+    return Path("~", units["overlay-env-probe-systemd"]["evidence_file"]).expanduser()
+
+
+def _env_unset_tools(record: Path, host_name: str) -> tuple[str, ...]:
+    """One pseudo-tool per node this host's last probe read an unset name for; none when no probe record is readable,
+    so a host that never ran the probe stays placeable (OMN-26492)."""
+    try:
+        unavailable = json.loads(record.read_text(encoding="utf-8"))["result"][
+            "unavailable"
+        ]
+        return tuple(
+            f"{NODE_ENV_UNSET_TOOL_PREFIX}{item['node']}:{','.join(item['unset_names'])}"
+            for item in unavailable
+            if item["host_name"] == host_name
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
 
 
 def _served_work_root() -> Path | None:
@@ -176,6 +203,7 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
+        probe_record: Callable[[], Path] = _probe_record,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -186,6 +214,7 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
+        self._probe_record = probe_record
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -211,6 +240,7 @@ class HandlerHostCapacityAdvertiseEffect:
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
+        tools.update(_env_unset_tools(self._probe_record(), request.host_name))
         registry_root = self._registry_root()
         tools.update(read_clone_tools(registry_root))
         tools.update(read_environment_tools(registry_root, environment_layout()))

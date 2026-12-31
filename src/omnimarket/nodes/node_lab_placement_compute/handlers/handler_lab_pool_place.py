@@ -15,6 +15,10 @@ from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.models.model_host_table_verdict import (
+    NODE_ENV_UNSET_TOOL_PREFIX,
+    NODE_NEED_PREFIX,
+)
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     GH_LOGIN_TOOL,
@@ -60,6 +64,22 @@ def newest_per_host(
 
 
 _GIB = 1024**3
+
+
+def _unset_names(
+    ad: ModelHostCapacityAdvertisement, nodes: frozenset[str]
+) -> list[tuple[str, str]]:
+    """(node, name) for each name ``ad``'s host reads unset for one of ``nodes``, sorted."""
+    found: set[tuple[str, str]] = set()
+    for tool in ad.tools:
+        if not tool.startswith(NODE_ENV_UNSET_TOOL_PREFIX):
+            continue
+        node, _, names = tool.removeprefix(NODE_ENV_UNSET_TOOL_PREFIX).partition(":")
+        if node in nodes:
+            found.update((node, name) for name in names.split(",") if name)
+    return sorted(found)
+
+
 #: A serve process advertises this beside its page mark when no marked volume holds a folder its units write (OMN-28167);
 #: the value names the needs and kinds that stay refused.
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
@@ -226,6 +246,10 @@ class HandlerLabPoolPlace:
             document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
         )
         need = frozenset(request.need_tools) | frozenset(repo_tools)
+        # OMN-26492: a need that names a node is no tool; it refuses a host that reads one of that node's names unset.
+        nodes = frozenset(n for n in need if n.startswith(NODE_NEED_PREFIX))
+        need -= nodes
+        env_alarms: list[str] = []
         environment_repo = (
             repo_name(request.test_environment_repo)
             if request.test_environment_repo
@@ -312,6 +336,17 @@ class HandlerLabPoolPlace:
                         table.reason
                         if table
                         else "the host table did not judge this host"
+                    )
+                elif unset := _unset_names(ad, nodes):
+                    tools_refused = True
+                    requested_overflowed = only_host is not None
+                    env_alarms.extend(
+                        f"ALARM overlay_env_unset host {ad.host_name} lacks {name}, "
+                        f"which node {node} declares"
+                        for node, name in unset
+                    )
+                    reason = "unset overlay names: " + "; ".join(
+                        f"{node}: {name}" for node, name in unset
                     )
                 elif not need <= set(ad.tools):
                     tools_refused = True
@@ -405,7 +440,7 @@ class HandlerLabPoolPlace:
             # A requested host is a preference: judge every host under the same bars and name the one given up.
             rejudged = self.handle(request.model_copy(update={"only_host": None}))
             return rejudged.model_copy(update={"replaced_from": only_host})
-        detail = down_detail
+        detail = "\n".join(part for part in (down_detail, *env_alarms) if part)
         if eligible:
             best = min(
                 eligible,
