@@ -212,6 +212,24 @@ settable_settings:
     key: admit.headroom_gb
     path: admit/headroom_gb
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  # OMN-22990: the limits on a host that is piling up, in a record of their own.
+  - overlay_id: node_lab_placement_compute
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_admit_bars:ModelPileBarsDocument"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_placement_compute
+    loader_asserted: false
+    key: pile.max_disk_wait_tasks
+    path: pile/max_disk_wait_tasks
+    document_model: "omnimarket.models.model_admit_bars:ModelPileBarsDocument"
+  - overlay_id: node_lab_placement_compute
+    loader_asserted: false
+    key: pile.max_load_per_core
+    path: pile/max_load_per_core
+    document_model: "omnimarket.models.model_admit_bars:ModelPileBarsDocument"
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources

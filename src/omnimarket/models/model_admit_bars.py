@@ -49,9 +49,48 @@ class ModelAdmitBarsDocument(BaseModel):
     admit: ModelAdmitBarsSet
 
 
+class ModelPileBars(BaseModel):
+    """The two limits on a host that is piling up (OMN-22990), judged on every reading whatever its pressures read.
+
+    Stored under overlay id ``node_lab_placement_compute``, apart from :class:`ModelAdmitBars`: another reader of
+    that record refuses a name it does not know. A limit the store does not hold is not judged.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    max_disk_wait_tasks: int | None = Field(default=None, gt=0)
+    max_load_per_core: float | None = Field(default=None, gt=0)
+
+
+class ModelPileBarsOverlay(BaseModel):
+    """What a reader takes from the stored document of overlay ``node_lab_placement_compute``."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    pile: ModelPileBars = ModelPileBars()
+
+
+class ModelPileBarsSet(ModelPileBars):
+    """The pile limits as a setting is written: a name that is not one of them is refused."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ModelPileBarsDocument(BaseModel):
+    """The whole document ``onex settings set`` may store for overlay ``node_lab_placement_compute``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pile: ModelPileBarsSet
+
+
 __all__ = [
     "ModelAdmitBars",
     "ModelAdmitBarsDocument",
     "ModelAdmitBarsOverlay",
     "ModelAdmitBarsSet",
+    "ModelPileBars",
+    "ModelPileBarsDocument",
+    "ModelPileBarsOverlay",
+    "ModelPileBarsSet",
 ]

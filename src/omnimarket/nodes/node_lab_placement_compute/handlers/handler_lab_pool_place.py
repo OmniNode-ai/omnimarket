@@ -7,12 +7,25 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from pydantic import ValidationError
 
 from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.models.model_admit_bars import ModelAdmitBars
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    document_from_store,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_or_lane_store,
+)
+from omnimarket.models.model_admit_bars import (
+    ModelAdmitBars,
+    ModelPileBars,
+    ModelPileBarsOverlay,
+)
 from omnimarket.models.model_host_capacity_advertisement import (
+    DISK_WAIT_TOOL_PREFIX,
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
@@ -45,6 +58,83 @@ from .handler_lab_placement import (
     load_host_table,
     repo_name,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+#: The settings record of the pile limits (OMN-22990), apart from the shared admission limits' record.
+PILE_OVERLAY_ID = "node_lab_placement_compute"
+PILE_KEYS = tuple(f"pile.{name}" for name in ModelPileBars.model_fields)
+
+
+def _pile_unread(why: str, keys: tuple[str, ...] = PILE_KEYS) -> NodeOverlayError:
+    return NodeOverlayError(
+        f"{PILE_OVERLAY_ID}: {why}; unread setting(s): {', '.join(keys)}",
+        overlay_id=PILE_OVERLAY_ID,
+    )
+
+
+def load_pile_limits(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelPileBars:
+    """The pile limits in force, from the store ``onex settings get`` reads.
+
+    A record or a key the store does not hold sets no limit. A store that is not declared or does not answer, or an
+    invalid value, raises ``NodeOverlayError`` naming the keys.
+    """
+    try:
+        chosen = store or resolve_declared_or_lane_store(PILE_OVERLAY_ID, environ)[0]
+        if chosen is None:
+            raise _pile_unread("no settings store is declared")
+        document = document_from_store(chosen, PILE_OVERLAY_ID)
+    except NodeOverlayError:
+        raise
+    except Exception as exc:  # any failure is one fact: the store could not be read
+        raise _pile_unread(
+            f"the settings store could not be read ({type(exc).__name__})"
+        ) from None
+    if document is None:
+        return ModelPileBars()
+    try:
+        return ModelPileBarsOverlay.model_validate(document).pile
+    except ValidationError as exc:
+        paths = [
+            ".".join(str(part) for part in error["loc"])
+            for error in exc.errors(include_input=False, include_context=False)
+        ]
+        named = tuple(
+            key
+            for key in PILE_KEYS
+            if any(f"{key}.".startswith(f"{path}.") for path in paths)
+        )
+        raise _pile_unread(
+            "the stored record holds an invalid value", named or PILE_KEYS
+        ) from None
+
+
+def _disk_wait_tasks(tools: Iterable[str]) -> int | None:
+    """The largest count an advertisement's ``disk-wait-tasks:`` pseudo-tools carry, or None when none reads."""
+    values = (
+        tool.removeprefix(DISK_WAIT_TOOL_PREFIX)
+        for tool in tools
+        if tool.startswith(DISK_WAIT_TOOL_PREFIX)
+    )
+    return max((int(v) for v in values if v.isdecimal() and len(v) < 10), default=None)
+
+
+def _pile_refusal(ad: ModelHostCapacityAdvertisement, limits: ModelPileBars) -> str:
+    """Too many tasks in disk wait, or too much load per processor, refuses a host whatever its pressures read
+    (OMN-22990). A limit the store does not hold, or a count the host did not read, is not judged."""
+    over = []
+    waiting, most = _disk_wait_tasks(ad.tools), limits.max_disk_wait_tasks
+    if waiting is not None and most is not None and waiting > most:
+        over.append(f"{waiting} tasks in disk wait > {most}")
+    ceiling = limits.max_load_per_core
+    if ceiling is not None and ad.load_per_core > ceiling:
+        over.append(f"{ad.load_per_core:.2f} load/core > {ceiling:.2f}")
+    return f"HOST-PILE-OVER-BAR: {', '.join(over)}" if over else ""
 
 
 def newest_per_host(
@@ -127,12 +217,16 @@ class HandlerLabPoolPlace:
         bars_source: Callable[
             [Mapping[str, str] | None], ModelAdmitBars
         ] = load_admit_bars,
+        pile_source: Callable[
+            [Mapping[str, str] | None], ModelPileBars
+        ] = load_pile_limits,
     ) -> None:
         self._table_source = table_source
         self._judge = judge
         self._environ = environ
         self._down_hosts = down_hosts or self._down_node_hosts
         self._bars_source = bars_source
+        self._pile_source = pile_source
 
     def _down_node_hosts(self) -> tuple[str, ...]:
         from omnimarket.nodes.node_host_down_reading_effect.runtime_host_down import (
@@ -176,9 +270,12 @@ class HandlerLabPoolPlace:
                 "placement went on without it"
             )
         bars: ModelAdmitBars | None = None
+        # The pile limits are read wherever a shared limit is; a caller stating both of its own reads no store.
+        pile_limits = ModelPileBars()
         if request.max_load_per_core is None or request.min_free_bytes is None:
             try:
                 bars = self._bars_source(self._environ)
+                pile_limits = self._pile_source(self._environ)
             except (OSError, ValueError, NodeOverlayError) as exc:
                 return ModelPlacement(
                     decision=EnumPlacementDecision.REFUSED,
@@ -342,6 +439,8 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.capacity_refusal:
                         reason = f"capacity: {ad.capacity_refusal}"
+                    elif pile_reason := _pile_refusal(ad, pile_limits):
+                        reason = pile_reason
                     elif load_reason := _load_refusal(
                         ad, request.max_load_per_core, bars
                     ):
@@ -467,4 +566,4 @@ class HandlerLabPoolPlace:
         )
 
 
-__all__ = ["HandlerLabPoolPlace", "newest_per_host"]
+__all__ = ["HandlerLabPoolPlace", "load_pile_limits", "newest_per_host"]

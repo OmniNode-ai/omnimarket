@@ -20,11 +20,14 @@ ADMIT_DOCUMENT: dict[str, object] = {"admit": ADMIT_LIMITS}
 class AdmitStore:
     """A settings store holding one document for the limits' overlay id; an exception stands for a store that fails."""
 
-    def __init__(self, document: object) -> None:
+    def __init__(
+        self, document: object, overlay_id: str = "node_host_capability_compute"
+    ) -> None:
         self.document = document
+        self.overlay_id = overlay_id
 
     async def read_current(self, overlay_id: str) -> dict[str, object] | None:
-        assert overlay_id == "node_host_capability_compute"
+        assert overlay_id == self.overlay_id
         if isinstance(self.document, Exception):
             raise self.document
         if self.document is None:

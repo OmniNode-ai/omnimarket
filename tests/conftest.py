@@ -37,7 +37,7 @@ from tests.bus_lane_guard import (
 
 # OMN-19987: the --refuse-skips option, for evidence checks that must not pass
 # when their proof skipped. Importing the hooks here loads them for every run.
-from tests.helpers.admit_limits import ADMIT_LIMITS
+from tests.helpers.admit_limits import ADMIT_LIMITS, AdmitStore
 from tests.helpers.operating_limits import LimitsStore
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
@@ -251,6 +251,16 @@ def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "omnimarket.handlers.admit_bars_overlay._snapshot_document", _refuse
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_live_pile_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real settings store's pile limits (OMN-22990): the store a test sees holds no record."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place."
+        "resolve_declared_or_lane_store",
+        lambda overlay_id, _environ: (AdmitStore(None, overlay_id), False),
     )
 
 

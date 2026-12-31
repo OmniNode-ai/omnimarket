@@ -27,6 +27,7 @@ from .handler_lab_placement import (
 from .handler_lab_plugin_parity import HandlerLabPluginParity, load_parity_rules
 from .handler_lab_pool_place import (
     HandlerLabPoolPlace,
+    load_pile_limits,
     newest_per_host,
 )
 from .handler_lab_reconcile_lock_probe import HandlerLabReconcileLockProbe
@@ -52,6 +53,7 @@ __all__ = [
     "load_factory_epics",
     "load_host_table",
     "load_parity_rules",
+    "load_pile_limits",
     "load_placement_rules",
     "load_priority_rules",
     "newest_per_host",

@@ -12,6 +12,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: The pseudo-tool that carries a host's count of threads in disk wait (OMN-22990). A pseudo-tool and not a field, so a
+#: reader that predates it still accepts the advertisement.
+DISK_WAIT_TOOL_PREFIX = "disk-wait-tasks:"
+
 
 class ModelHostCapacityAdvertisement(BaseModel):
     """One pool host's capacity at ``advertised_at``."""
