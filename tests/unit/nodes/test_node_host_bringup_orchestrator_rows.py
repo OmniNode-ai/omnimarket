@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import re
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ pytestmark = pytest.mark.unit
 
 _REPO = Path(__file__).resolve().parents[3]
 _CONTRACT = _REPO / "src/omnimarket/nodes/node_host_bringup_orchestrator/contract.yaml"
+_TICKET_CONTRACT = _REPO / "contracts/OMN-21883.yaml"
 _EXCERPT = _REPO / "tests/fixtures/host_bringup/plan_excerpt.md"
 
 _STAGE_COUNTS = {"A": 4, "B": 7, "C": 15, "D": 8, "E": 7, "F": 9, "G": 8}
@@ -86,6 +88,54 @@ def test_target_rows_count_per_stage() -> None:
     assert dict(sorted(Counter(t.stage for t in graph.targets).items())) == (
         _STAGE_COUNTS
     )
+
+
+# The phrases in which the ticket's evidence contract states how many rows ship.
+# The first of each tuple is the one its command check asserts.
+_STATED_TOTALS = (
+    r"len\(rows\) == (\d+)",
+    r"\ball (\d+) (?:target )?rows\b",
+    r"\bthe (\d+) target rows\b",
+)
+_STATED_PER_STAGE = (
+    r"== \[((?:\d+, )+\d+)\], stages",
+    r"\bcounts ((?:\d+, )+\d+ and \d+) per stage\b",
+)
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _stated(pattern: str, texts: list[str]) -> list[list[int]]:
+    return [
+        [int(number) for number in re.findall(r"\d+", match)]
+        for text in texts
+        for match in re.findall(pattern, text)
+    ]
+
+
+def test_ticket_contract_counts_equal_the_shipped_rows() -> None:
+    """Every count the ticket's evidence contract states is the shipped count."""
+    stages = Counter(t.stage for t in load_bringup_graph(_contract()).targets)
+    per_stage = [stages[s] for s in sorted(stages)]
+    texts = list(_strings(yaml.safe_load(_TICKET_CONTRACT.read_text("utf-8"))))
+    # The command check must state both, so the test cannot pass on no match.
+    assert _stated(_STATED_TOTALS[0], texts)
+    assert _stated(_STATED_PER_STAGE[0], texts)
+    for pattern in _STATED_TOTALS:
+        for stated in _stated(pattern, texts):
+            assert stated == [sum(per_stage)], (pattern, stated)
+    for pattern in _STATED_PER_STAGE:
+        for stated in _stated(pattern, texts):
+            assert stated == per_stage, (pattern, stated)
 
 
 def test_target_rows_every_row_loads_with_check_falsifier_and_action() -> None:

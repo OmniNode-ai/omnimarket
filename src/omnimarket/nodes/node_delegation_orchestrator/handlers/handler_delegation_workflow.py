@@ -1785,20 +1785,54 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
-def _load_reask_directives() -> Mapping[str, str]:
-    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+def _load_reask_mapping(key: str) -> Mapping[str, str]:
+    """One of the contract's per-rule re-ask declarations (OMN-18925)."""
     with _CONTRACT_PATH.open(encoding="utf-8") as handle:
-        return dict(yaml.safe_load(handle)["reask_directives"])
+        return dict(yaml.safe_load(handle)[key])
 
 
-_REASK_DIRECTIVES = _load_reask_directives()
+_REASK_DIRECTIVES = _load_reask_mapping("reask_directives")
+_REASK_LIMIT_DIRECTIVES = _load_reask_mapping("reask_limit_directives")
+_REASK_COUNT_DIRECTIVES = _load_reask_mapping("reask_count_directives")
+# The count the gate measured, as each of its length refusals words it.
+_COUNT_IN_DETAIL_RE = re.compile(r"(?:response has |\()(\d+) (?:words|sentences)\b")
+# The gate's refusal of a count the prompt states ends "... allows at most N".
+_PROMPT_LIMIT_IN_DETAIL_RE = re.compile(r"allows at most (\d+)")
+
+
+def _broken_length_limits(
+    result: ModelQualityGateResult,
+) -> dict[str, tuple[int, int | None]]:
+    """The limit and count of each length rule that refused this answer (OMN-18925).
+
+    The count is the one the refusal names, else unknown. A rule's own threshold where the verdict records one, else the count the
+    refusal names. A blocking rule refuses by failing. A scored rule refused
+    the answer only where the verdict passed it and the score bar did not.
+    """
+    broken: dict[str, tuple[int, int | None]] = {}
+    for evaluation in result.rule_evaluations:
+        if (
+            evaluation.passed
+            or evaluation.rule not in _REASK_LIMIT_DIRECTIVES
+            or (evaluation.enforcement != "blocking" and not result.passed)
+        ):
+            continue
+        detail = evaluation.detail or ""
+        counted = _COUNT_IN_DETAIL_RE.search(detail)
+        count = int(counted.group(1)) if counted else None
+        if evaluation.threshold is not None:
+            broken[evaluation.rule] = (evaluation.threshold, count)
+        elif named := _PROMPT_LIMIT_IN_DETAIL_RE.search(detail):
+            broken[evaluation.rule] = (int(named.group(1)), count)
+    return broken
 
 
 def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
     """Append the text of each rule an earlier attempt of this run failed.
 
-    OMN-18925. Read from the attempt history's rule names, never from the
-    refused answer. A first ask has no history and is returned unchanged.
+    OMN-18925. Read from the attempt history's rule names and the thresholds
+    the last refused answer broke, never from that answer. A first ask has
+    neither and is returned unchanged.
     """
     failed = {
         rule
@@ -1806,6 +1840,13 @@ def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> st
         for rule in attempt.deterministic_failure_rules
     }
     texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    for rule, text in _REASK_LIMIT_DIRECTIVES.items():
+        if rule not in workflow.reask_limits:
+            continue
+        limit, count = workflow.reask_limits[rule]
+        texts.append(text.format(limit=limit))
+        if count is not None:
+            texts.append(_REASK_COUNT_DIRECTIVES[rule].format(count=count))
     return "\n\n".join([prompt, *texts])
 
 
@@ -3034,6 +3075,9 @@ class DelegationWorkflowState:
         default_factory=list
     )
     best_answered_draft: ModelAnsweredDraft | None = None
+    # OMN-18925: the limit of each length rule the last refused answer broke
+    # and that answer's count, by rule name; the next ask states both.
+    reask_limits: dict[str, tuple[int, int | None]] = field(default_factory=dict)
     # OMN-13535: cumulative metered spend across ALL attempted tiers (not just the
     # final accepted one). Each attempt recorded into ``escalation_history`` adds
     # its served tokens + measured metered cost here BEFORE the inference state is
@@ -5610,6 +5654,7 @@ class HandlerDelegationWorkflow:
         ).strip()
         if len(tiers_declaring_backend(rejected_backend_ref)) < 2:
             rejected_backend_ref = ""
+        workflow.reask_limits = _broken_length_limits(result)
         rejected_attempt_cost_usd = self._record_escalation_attempt(
             workflow,
             ModelDelegationEscalationAttempt(
@@ -6224,6 +6269,16 @@ class HandlerDelegationWorkflow:
             and missed_ref in lead_backend_refs()
             and missed_ref != _pinned_backend_ref(workflow)
             and missed_ref not in workflow.transport_failed_backend_refs
+            # OMN-18925: a first miss of a length limit is asked again of the
+            # same model, now told the limit and its count, before a slower one.
+            and not (
+                workflow.reask_limits
+                and sum(
+                    attempt.model_used == workflow.inference_model_used
+                    for attempt in workflow.escalation_history
+                )
+                == 1
+            )
         ):
             workflow.transport_failed_backend_refs = (
                 *workflow.transport_failed_backend_refs,

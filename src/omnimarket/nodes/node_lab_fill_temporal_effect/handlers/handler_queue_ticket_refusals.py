@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """What a queue line's live ticket refuses at load: a doubled criterion label (OMN-28357), and another person's ticket
-under a line that writes code (OMN-27663), whose writes the ticket write node would refuse."""
+under a line that writes code (OMN-27663), whose writes the ticket write node would refuse. A line's ``allows:``
+line that may not be an exception is refused here too (OMN-22990)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ import re
 import shlex
 import subprocess
 from collections.abc import Mapping
+
+from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
@@ -24,6 +27,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     delivers_of,
     doubled_label_refusals,
     is_read_only,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_allows_line import (
+    ModelQueueAllowedAct,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusal,
@@ -87,6 +93,15 @@ class HandlerQueueTicketRefusals:
         for lane, raw in request.lines.items():
             cells = raw.split("\t")
             ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+            try:
+                ModelQueueAllowedAct.model_validate(brief)
+            except ValidationError as exc:
+                del kept[lane]
+                barred = str(exc.errors()[0]["ctx"]["error"])
+                refused.append(
+                    ModelQueueTicketRefusal(lane=lane, ticket=ticket, reason=barred)
+                )
+                continue
             if is_read_only(brief):
                 continue
             labels = bool(delivers_of(brief))

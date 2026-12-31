@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from enum import StrEnum
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
 
 class EnumDevBuildAction(StrEnum):
@@ -53,26 +53,28 @@ class ModelInfraBaseReading(BaseModel):
     wait_seconds: int = Field(gt=0)
 
 
+class ModelLabDevBuildDemand(BaseModel):
+    """An early build requested for one specific dev revision."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source: Literal["lab-update", "runtime-image-change"]
+    head: _Commit
+
+
 class ModelLabDevBuildDecisionRequest(BaseModel):
     """The dev head, the pinned commits, the registry reading and the clock."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    head: str
+    head: _Commit
     extras: tuple[str, ...]
     base_tag: str = Field(min_length=1)
     newest_build: ModelDevBuild | None
     api_tags: tuple[str, ...]
-    now: datetime
+    now: AwareDatetime
     infra: ModelInfraBaseReading | None = None
-
-    @field_validator("head")
-    @classmethod
-    def _head_is_a_commit(cls, value: str) -> str:
-        if not _COMMIT.match(value):
-            msg = "head must be a 40-hex commit id"
-            raise ValueError(msg)
-        return value
+    demand: ModelLabDevBuildDemand | None = None
 
 
 class ModelLabDevBuildDecisionResult(BaseModel):
@@ -94,5 +96,6 @@ __all__: list[str] = [
     "ModelInfraBaseReading",
     "ModelLabDevBuildDecisionRequest",
     "ModelLabDevBuildDecisionResult",
+    "ModelLabDevBuildDemand",
     "ModelRegistryReading",
 ]

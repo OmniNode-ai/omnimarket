@@ -4,8 +4,8 @@
 price list shipped in the install, when neither the provider catalogue nor the model
 registry prices its model. It never reads models.dev itself.
 
-Reflection's own `/openai/v1/models` and chat responses carry no price, while
-models.dev lists reflection/Beam-1.0-501B-A23B at input 0, output 0. These tests pin
+Reflection's own `/openai/v1/models` and chat responses carry no price, and the zero
+that models.dev lists for its model means "not known" (OMN-26688 AC17). These tests pin
 the kept-copy price for a model the catalogue leaves unpriced, a paid price, a model
 no source lists, and the shipped-list fallback.
 """
@@ -65,24 +65,17 @@ def models_dev(monkeypatch: pytest.MonkeyPatch) -> ServeModelsDev:
     return serve
 
 
-def test_models_dev_zero_price_books_a_beam_call_as_free_and_measured(
+def test_models_dev_zero_price_books_a_free_model_as_free_and_measured(
     models_dev: ServeModelsDev,
 ) -> None:
-    models_dev(
-        {
-            ("reflection", BEAM): {
-                "id": BEAM,
-                "cost": {"input": 0, "output": 0, "cache_read": 0},
-            }
-        }
-    )
+    gemma = "gemma-4-31b-it"
+    models_dev({("google", gemma): {"id": gemma, "cost": {"input": 0, "output": 0}}})
     actual, _opus, savings, cost_basis = _compute_cost(
-        BEAM,
+        gemma,
         1482,
         6056,
         model_tier="cheap_cloud",
-        endpoint_url=REFLECTION,
-        provider="byok-reflection",
+        provider="byok-gemini",
     )
     assert actual == Decimal("0")
     assert savings > 0
@@ -251,15 +244,15 @@ def _call(
 def test_a_beam_call_prices_from_the_kept_copy_with_no_models_dev_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live_models_dev: _ModelsDevServer
 ) -> None:
-    """Beam on a Reflection key, booked at 0 from the kept copy, source models.dev."""
-    _keep_copy(tmp_path, _models_dev_document(BEAM, (0, 0)), age=False)
+    """Beam on a Reflection key, booked from the kept copy, source models.dev."""
+    _keep_copy(tmp_path, _models_dev_document(BEAM, (0.3, 1.0)), age=False)
     before = datetime.now(UTC)
     result = _call(monkeypatch, provider="byok-reflection", model=BEAM)
     after = datetime.now(UTC)
     assert live_models_dev.reads == [], "the call read models.dev"
     assert result.success
-    assert result.actual_cost_usd == Decimal("0")
-    assert result.cost_basis is EnumCostBasis.ZERO_MARGINAL_API_COST
+    assert result.actual_cost_usd == Decimal("1.3")
+    assert result.cost_basis is EnumCostBasis.CLOUD_API_COST
     assert result.cost_source is EnumCostSource.ESTIMATED
     assert result.price_source == "models.dev"
     assert result.price_read_at is not None
