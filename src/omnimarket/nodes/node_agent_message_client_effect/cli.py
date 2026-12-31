@@ -477,7 +477,8 @@ def relay_agent_hub_command(
     Prints one JSON line per pass: the event ids sent to the topic, the room sequence numbers
     posted, senders left in the topic, and the read's unverified and rejection counts. While agent
     messages are stopped a pass is refused and the relay keeps its place; after the start it carries
-    what waited, of the topic at most the newest 200 messages.
+    what waited, of the topic at most the newest 200 messages. With --interval a stop ends this
+    command (exit 3); the installed unit starts it again, by hand you start it again yourself.
     """
     _remember_bus(
         ctx,
@@ -511,8 +512,8 @@ def relay_agent_hub_command(
             try:
                 report = handler.relay_once(config, _load_relay_state(state_file))
             except OSError as unreachable:
-                # A hub that refuses connections is waited out inside this process (OMN-27631); the
-                # cursors move forward only when a pass completes, so the retry resumes from the file.
+                # A hub that refuses connections is waited out inside this process (OMN-27631); the file
+                # keeps the place of what was sent, so the retry resumes from it.
                 if interval <= 0 or not hub_unreachable(unreachable):
                     raise
                 wait = next_backoff(wait, interval)

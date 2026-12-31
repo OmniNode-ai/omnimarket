@@ -6,8 +6,8 @@ Room to topic: a room message after the saved cursor that mentions ``@<relay han
 posted by the relay is sent to ``bus_to`` on ``thread`` as ``bus_sender``, the one registered relay
 sender. The room handle goes into the text as ``[agent-hub #<channel> @<handle> seq=<n>]``; the hub
 does not prove who a handle is, so the relay never sends as that handle. The bus id comes from the
-room message and from an id this relay made for its own saved state, so one sent again after a pass that
-ended early is the same message to every reader, and the same words under the same number of another hub
+room message and from an id this relay made for its own saved state, so one sent again after a process that
+ended before it saved is the same message to every reader, and the same words under the same number of another hub
 are another message.
 
 Topic to room: a message addressed to ``bus_sender`` on ``thread`` from a sender on ``bus_peers`` is
@@ -196,7 +196,7 @@ class HandlerAgentHubRelay:
             )
             self._checkpoint(state)
         room_seq, room_to_bus = self._room_to_bus(
-            cfg, start, () if first else page.messages, relay_id
+            cfg, state, start, () if first else page.messages, relay_id
         )
         # The clock may step back during a pass, so it is read again right before the topic and before
         # the cursor is saved. The messages between the clock and the old cursor are read in this pass:
@@ -302,6 +302,7 @@ class HandlerAgentHubRelay:
     def _room_to_bus(
         self,
         cfg: ModelAgentHubRelayConfig,
+        state: ModelAgentHubRelayState,
         room_seq: int,
         messages: tuple[ModelAgentHubRoomMessage, ...],
         relay_id: str,
@@ -332,4 +333,7 @@ class HandlerAgentHubRelay:
                 )
             )
             sent.append(result.message.message_id)
+            # Kept after each send: what comes next may be refused, and a reader that sees this message again
+            # much later no longer knows its id.
+            self._checkpoint(state.model_copy(update={"room_seq": cursor}))
         return cursor, sent

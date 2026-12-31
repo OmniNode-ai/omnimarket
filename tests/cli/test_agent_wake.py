@@ -821,6 +821,89 @@ def test_an_answer_ready_during_a_stop_is_sent_after_the_start_with_no_second_tu
     h.run()
     assert [a.text for a in h.answers] == ["@claude-code:main four"]
     assert len(h.turn.prompts) == 1
+    # The send after the start is no turn of the hour.
+    assert len(h.state.turns_at) == 1
+
+
+OTHER = "hermes-other-sender"
+
+
+@pytest.mark.parametrize(
+    "change", [{"sender": OTHER}, {"text": "another question"}, {"thread": "another"}]
+)
+def test_an_answer_held_during_a_stop_never_goes_to_another_message_with_its_id(
+    change: dict[str, str],
+) -> None:
+    """The sender chooses the message id, so the id alone does not say which question an answer is for."""
+    h, node = _stopped_during_a_turn(
+        EnumAgentMessageRefusal.MESSAGING_STOPPED,
+        thread="*",
+        allowed_senders=(RELAY, OTHER),
+    )
+    h.run()
+    # The first message no longer verifies, so the read returns only the one that carries the same id.
+    node.topic[:] = [_message(1, **change)]
+    node.refusal = None
+    h.turn.answer = "for the second"
+    assert h.run().answered == ("id-1",)
+    assert len(h.turn.prompts) == 2
+    [answer] = h.answers
+    assert answer.text.endswith(" for the second")
+    assert (answer.to, answer.thread) == (
+        change.get("sender", RELAY),
+        change.get("thread", THREAD),
+    )
+
+
+def test_an_answer_held_during_a_stop_is_dropped_when_its_message_is_gone() -> None:
+    """A revoked sender, or more later messages than one read returns: the text must not stay in memory for good."""
+    h, node = _stopped_during_a_turn(EnumAgentMessageRefusal.MESSAGING_STOPPED)
+    h.run()
+    node.topic.clear()
+    node.refusal = None
+    gone = h.run()
+    assert (gone.dropped, gone.eventful) == (("id-1",), True)
+    assert "four" not in gone.model_dump_json()
+    assert not h.handler._unsent
+    after = h.run()
+    assert (after.dropped, after.eventful) == ((), False)
+    assert h.answers == []
+
+
+def test_two_answers_held_during_a_stop_each_go_to_their_own_message() -> None:
+    """The second is held while the first still waits: a message of the same moment is read before it."""
+    h, node = _stopped_during_a_turn(EnumAgentMessageRefusal.MESSAGING_STOPPED)
+    h.turn.answer = "to the first"
+    h.run()
+    node.topic.insert(
+        0,
+        _message(
+            0, text="[concord from codex:main id=m0]\nhello", at=node.topic[0].sent_at
+        ),
+    )
+    h.turn.answer = "to the older one"
+    h.run()
+    node.refusal = None
+    assert h.run().answered == ("id-0", "id-1")
+    assert [a.text for a in h.answers] == [
+        "@codex:main to the older one",
+        "@claude-code:main to the first",
+    ]
+    assert len(h.turn.prompts) == 2
+    # What was sent is no longer held, so nothing is reported as dropped.
+    assert h.run().dropped == ()
+
+
+def test_an_answer_held_during_a_stop_is_not_passed_by_a_later_message() -> None:
+    """With no lookback the read position alone keeps the held message in the next read."""
+    h, node = _stopped_during_a_turn(
+        EnumAgentMessageRefusal.MESSAGING_STOPPED, lookback_seconds=0
+    )
+    node.topic.append(_message(2))
+    h.run()
+    node.refusal = None
+    assert h.run().answered == ("id-1", "id-2")
+    assert len(h.turn.prompts) == 2
 
 
 def test_a_waker_restarted_during_a_stop_answers_once_with_a_second_turn() -> None:
@@ -840,17 +923,20 @@ def test_an_alarm_refused_during_a_stop_is_sent_once_after_the_start(
     refusal: EnumAgentMessageRefusal,
 ) -> None:
     """A waker that reports itself stopped exits and stays down, so it must not do that with the alarm unsent."""
-    h, node = _stopped_during_a_turn(refusal, max_consecutive_failures=1)
+    h, node = _stopped_during_a_turn(refusal, max_consecutive_failures=1, thread="*")
     h.turn = FakeTurn(fail=1)
     during = [h.run() for _ in range(3)]
     assert [(r.stopped, r.alarm_sent) for r in during] == [(False, False)] * 3
     assert {r.retry_after_seconds for r in during} == {h.config.retry_delay_seconds}
+    # The host hears of the end in the pass it comes in, and once.
+    assert [r.ended for r in during] == [True, False, False]
 
     node.refusal = None
     after = h.run()
-    assert (after.stopped, after.alarm_sent) == (True, True)
+    assert (after.stopped, after.alarm_sent, after.ended) == (True, True, False)
     [alarm] = h.answers
-    assert alarm.kind is EnumAgentMessageKind.NOTICE
+    assert (alarm.kind, alarm.to) == (EnumAgentMessageKind.NOTICE, RELAY)
+    assert alarm.thread == THREAD
     assert "after 1 consecutive failures, last cause turn_failed" in alarm.text
     # It answered nothing in between: the failures had ended it.
     assert len(h.turn.prompts) == 1
@@ -877,8 +963,50 @@ def test_an_answer_and_an_alarm_the_broker_refuses_are_failures_and_not_repeated
     assert refused == [EnumAgentMessageKind.ANSWER, EnumAgentMessageKind.NOTICE]
 
 
+def test_the_running_waker_says_at_once_that_it_ended_during_a_stop(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The alarm on the bus waits for the start; the line on the host must not. A dropped answer leaves its id."""
+    ended = ModelAgentWakeState(stopped_reason="turn_failed")
+    held = ModelAgentWakeReport(retry_after_seconds=0.01, state=ended)
+    trips = held.model_copy(update={"ended": True})
+    reports = [
+        ModelAgentWakeReport(
+            dropped=("id-1",),
+            eventful=True,
+            retry_after_seconds=0.01,
+            state=ModelAgentWakeState(),
+        ),
+        trips,
+        held,
+        ModelAgentWakeReport(stopped=True, alarm_sent=True, state=ended),
+    ]
+    printed: list[str] = []
+    logged: list[str] = []
+
+    def one_pass(config: ModelAgentWakeConfig) -> ModelAgentWakeReport:
+        so_far = capsys.readouterr()
+        printed.append(so_far.err)
+        logged.append(so_far.out)
+        return reports[len(printed) - 1]
+
+    open_bus = positional_opener(open_lab_run_bus)
+
+    @contextlib.asynccontextmanager
+    async def in_memory(**_: object) -> AsyncIterator[ProtocolUngroupedLabRunBus]:
+        async with open_bus("inmemory", None, None, None) as bus:
+            yield require_ungrouped(bus)
+
+    monkeypatch.setattr(runtime_agent_wake, "open_lab_run_bus", in_memory)
+    assert asyncio.run(runtime_agent_wake._listen(_config(), one_pass)) == 0
+    printed.append(capsys.readouterr().err)
+    alarm = "ALARM: waker for hermes stopped: turn_failed\n"
+    assert printed == ["", "", alarm, "", ""]
+    assert json.loads(logged[1])["dropped"] == ["id-1"]
+
+
 def test_the_running_waker_keeps_an_answer_and_pauses_during_a_stop_of_many_reads(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The service loop over many refused reads: it does not end, it pauses before each, and it keeps the answer."""
     refused_reads = 12
@@ -948,3 +1076,5 @@ def test_the_running_waker_keeps_an_answer_and_pauses_during_a_stop_of_many_read
         "@claude-code:main four"
     ]
     assert [p for p in pauses if p] == [0.01 * 2**i for i in range(refused_reads)]
+    # The log names the stop, so nobody looks for a fault of the bus.
+    assert capsys.readouterr().err.count("(messaging_stopped)") == refused_reads

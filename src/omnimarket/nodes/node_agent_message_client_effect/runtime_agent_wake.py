@@ -148,13 +148,15 @@ async def _listen(
                             "reason": refusal.reason.value,
                         }
                     )
-                if report.answered or report.failed or report.held or report.stopped:
+                if report.eventful:
                     _log(report.model_dump(mode="json", exclude={"state", "refused"}))
-                if report.stopped:
+                if report.ended:
+                    # Said at once: the alarm on the bus may have to wait for the start of a stopped topic.
                     sys.stderr.write(
                         f"ALARM: waker for {config.agent_name} stopped: "
                         f"{report.state.stopped_reason}\n"
                     )
+                if report.stopped:
                     return 0
                 wait = min(
                     report.retry_after_seconds or config.safety_pass_seconds,
@@ -180,8 +182,9 @@ async def serve(
         except AgentWakeRefusalError:
             raise
         except Exception as exc:  # the service boundary: a lost bus is waited out
+            # A refusal names its code, so a stop does not read as a lost bus.
             sys.stderr.write(
-                f"bus unavailable ({type(exc).__name__}); again in {backoff:.0f}s\n"
+                f"no bus pass ({getattr(exc, 'code', type(exc).__name__)}); again in {backoff:.0f}s\n"
             )
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)

@@ -8,11 +8,13 @@ and the sender directory are fakes. The failure modes:
 - a pass during a stop moves the saved position, so what waited is never carried;
 - a stop that lands in the middle of a pass leaves a message already sent unsaved, so it is sent again as a new one;
 - two room messages of two hubs, or of a hub that was replaced, share a number and the words, so one hides the other;
+- a process that ends between a send and its save sends that message again under another id;
 - a relay first started during a stop does not save where it started, so what waited before the start is history to it.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
@@ -141,6 +143,11 @@ class _Lane:
         )
         return [m.text.split()[-1] for m in result.messages]
 
+    def sent_ids(self) -> list[str]:
+        """The id of each record this relay wrote to the topic, repeats included."""
+        wires = [json.loads(value) for _topic, value in self.bus.records]
+        return [w["message_id"] for w in wires if w["from"] == self.relay]
+
     def step(self) -> None:
         self.now += timedelta(minutes=1)
         self.run()
@@ -166,6 +173,7 @@ class _HubLane(_Lane):
     def __init__(self, spool: Path) -> None:
         super().__init__(spool)
         self.room = hub_case.FakeRoom()
+        self.config = hub_case.CONFIG
         self.saved = ModelAgentHubRelayState().model_dump_json()
 
     def _save(self, state: ModelAgentHubRelayState) -> None:
@@ -175,7 +183,7 @@ class _HubLane(_Lane):
         HandlerAgentHubRelay(
             self.room, self.runtime, clock=lambda: self.now, checkpoint=self._save
         ).relay_once(
-            hub_case.CONFIG, ModelAgentHubRelayState.model_validate_json(self.saved)
+            self.config, ModelAgentHubRelayState.model_validate_json(self.saved)
         )
 
     def say(self, word: str) -> None:
@@ -275,6 +283,41 @@ def test_a_stop_in_the_middle_of_a_pass_sends_nothing_twice(
     lane.step()
     assert lane.peer_has() == ["out-1", "out-2"]
     assert lane.delivered() == ["in-1"]
+    # Not even under the same id: after a long stop a waker has let go of the ids it handled.
+    assert len(lane.sent_ids()) == 2
+
+
+def _saved_at_the_first_send(lane: _Lane) -> str:
+    """One pass; returns what was saved when its first message had left and nothing more was written down."""
+    at_send: list[str] = []
+    lane.bus.after_publish = lambda: at_send.append(lane.saved)
+    lane.step()
+    lane.bus.after_publish = lambda: None
+    return at_send[0]
+
+
+def test_a_process_that_ends_between_a_send_and_its_save_doubles_nothing(
+    lane: _Lane,
+) -> None:
+    lane.say("out-1")
+    lane.say("out-2")
+    lane.saved = _saved_at_the_first_send(lane)
+    lane.step()
+    assert lane.peer_has() == ["out-1", "out-2"]
+    assert len(set(lane.sent_ids())) == 2
+
+
+def test_a_room_message_sent_again_on_another_thread_is_another_message(
+    tmp_path: Path,
+) -> None:
+    """Readers keep one message per id, so the same id on the new thread would be read by nobody."""
+    lane = _HubLane(tmp_path / "spool")
+    lane.step()
+    lane.say("out-1")
+    lane.saved = _saved_at_the_first_send(lane)
+    lane.config = lane.config.model_copy(update={"thread": "another"})
+    lane.step()
+    assert len(set(lane.sent_ids())) == 2
 
 
 def test_a_relay_first_started_during_a_stop_carries_what_was_written_during_it(
@@ -332,14 +375,11 @@ def test_the_same_words_under_the_same_number_of_another_hub_are_another_message
 def test_a_state_file_with_no_relay_id_gets_one_before_the_first_send(
     tmp_path: Path,
 ) -> None:
-    """A state file of the relay before this change: a stop in its first pass must not double what that pass sent."""
+    """A state file of the relay before this change: an end in its first pass must not double what that pass sent."""
     lane = _HubLane(tmp_path / "spool")
     lane.saved = _state_of_the_relay_before(lane)
     lane.say("out-1")
     lane.say("out-2")
-    lane.bus.after_publish = lane.stop
-    lane.refused_step()
-    lane.bus.after_publish = lambda: None
-    lane.start()
+    lane.saved = _saved_at_the_first_send(lane)
     lane.step()
     assert lane.peer_has() == ["out-1", "out-2"]

@@ -13,8 +13,9 @@ A message whose sender did not verify starts no turn, whatever ``accept_legacy``
 The answer goes to the sender, in the sender's thread; only the alarm goes to ``reply_to``.
 While agent messages are stopped, or nothing says they are not, a send is refused before anything is queued. That is no
 failure: the message waits and its answer is held in memory, so the start sends it with no second turn. A waker
-restarted in between has lost the answer and runs the turn again. An alarm waits too: the waker answers nothing
-more, and it ends only after the start took the alarm.
+restarted in between has lost the answer and runs the turn again. A held answer goes only to the message it was made
+for, and one whose message a read no longer returns is dropped and reported by its id. An alarm waits too: the waker
+answers nothing more, and it ends only after the start took the alarm; restarted in between, it has lost the alarm.
 """
 
 from __future__ import annotations
@@ -133,12 +134,17 @@ def reply_text(
     return f"@{mention} {answer.strip()}"[: config.max_reply_chars]
 
 
+def _question(message: ModelAgentMessage) -> tuple[str, str, str, str]:
+    """What an answer is for: the sender chooses the id, so another message can carry the same one."""
+    return message.message_id, message.sender, message.thread, message.text
+
+
 class HandlerAgentWake:
     """Answer the waiting messages of one agent, one turn at a time."""
 
     def __init__(self) -> None:
-        #: Message id to an answer that a stop kept back. Never written down: the state holds no text.
-        self._unsent: dict[str, str] = {}
+        #: The answers that a stop kept back, by question. Never written down: the state holds no text.
+        self._unsent: dict[tuple[str, str, str, str], str] = {}
         #: The thread of an alarm that a stop kept back.
         self._alarm_thread: str | None = None
 
@@ -154,11 +160,14 @@ class HandlerAgentWake:
         config, state = request.config, request.state
         _check_settings(config)
         if state.stopped_reason:
+            ended = self._alarm_thread is None
             alarm_sent = self._alarm_thread is not None and self._alarm(
                 config, state, runtime, self._alarm_thread
             )
             waits = self._alarm_thread is not None
             return ModelAgentWakeReport(
+                eventful=not waits,
+                ended=ended,
                 stopped=not waits,
                 alarm_sent=alarm_sent,
                 retry_after_seconds=config.retry_delay_seconds if waits else None,
@@ -224,6 +233,9 @@ class HandlerAgentWake:
             if m.message_id not in state.handled
             and (config.thread != _EVERY_THREAD or m.to == config.agent_name)
         ]
+        dropped = self._unsent.keys() - {_question(m) for m in pending}
+        for question in dropped:
+            del self._unsent[question]
         for message in result.messages:
             newest = max(newest, message.sent_at)
         for rejection in result.rejections:
@@ -280,7 +292,7 @@ class HandlerAgentWake:
                 refuse(message, EnumAgentWakeRefusal.ATTEMPTS_SPENT)
                 continue
             if (
-                message.message_id not in self._unsent
+                _question(message) not in self._unsent
                 and len(state.turns_at) >= config.max_turns_per_hour
             ):
                 rest = pending[index:]
@@ -290,7 +302,7 @@ class HandlerAgentWake:
                 retry_after = max(1.0, (free_at - now).total_seconds())
                 break
             attempt = state.attempts.get(message.message_id, 0) + 1
-            unsent = self._unsent.pop(message.message_id, None)
+            unsent = self._unsent.pop(_question(message), None)
             state = state.model_copy(
                 update={
                     "attempts": {**state.attempts, message.message_id: attempt},
@@ -335,7 +347,7 @@ class HandlerAgentWake:
                 done(message)
                 continue
             if cause in _NOTHING_QUEUED:
-                self._unsent[message.message_id] = answer
+                self._unsent[_question(message)] = answer
                 state = state.model_copy(
                     update={
                         "attempts": {
@@ -394,7 +406,10 @@ class HandlerAgentWake:
             answered=tuple(answered),
             refused=tuple(refused),
             failed=tuple(failed),
+            dropped=tuple(sorted(message_id for message_id, *_ in dropped)),
             held=held,
+            eventful=bool(answered or failed or dropped or held or stopped),
+            ended=bool(state.stopped_reason),
             stopped=stopped,
             alarm_sent=alarm_sent,
             retry_after_seconds=retry_after,

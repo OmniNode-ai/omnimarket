@@ -179,9 +179,21 @@ A relay keeps its place through both refusals and carries what waited once after
 limits it always has. The Agent Hub relay takes the newest 200 topic messages of a read, so of a longer
 wait the older ones are not carried. The Concord relay carries 30 messages an hour each way
 (`max_messages_per_hour`): a Concord message over that waits, a topic message over it is refused
-`rate_limited` and not posted later. The waker (below) holds an answer that is ready while
-messages are stopped and sends it after the start; a waker restarted in between runs that turn again. A
-waker that failures end during a stop answers nothing more and ends after the start, when its alarm is sent.
+`rate_limited` and not posted later. A stop ends `relay-agent-hub`, also with `--interval` (exit 3): the
+installed unit starts it again, one started by hand stays down.
+
+The waker (below) holds an answer that is ready while messages are stopped and sends it after the start. A
+waker that failures end during a stop says so on stderr at once, answers nothing more, and ends after the
+start, when its alarm is sent. Its limits:
+
+- It looks for the start after pauses that grow to 300 seconds, so it may notice it that much later.
+- What it holds is in memory only. Restarted in between, it runs that turn again, and a held alarm is lost.
+- A held answer whose message a read no longer returns (its sender does not verify any more, or more than
+  1000 later messages came) is dropped, and one log line names the message id. If the message can be read
+  again later, it gets a second turn.
+- When the store fails between the check for a stop and the signing, the answer can still be lost: with only
+  the sender's key row unreadable the send is refused and counts as a failure. With the sender, revoked and
+  `accept_legacy` rows unreadable too, the answer goes out unsigned, as it did before this check.
 
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
