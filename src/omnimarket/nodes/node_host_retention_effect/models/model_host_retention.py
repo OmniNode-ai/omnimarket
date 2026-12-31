@@ -594,6 +594,10 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    # The store pass budget under the unit limit, the record it leaves when cut off and how old a record it goes on from.
+    uv_cache_pass_budget_seconds: float = Field(gt=0, allow_inf_nan=False)
+    uv_cache_progress_suffix: NonEmptyStr
+    uv_cache_resume_max_age_seconds: float = Field(gt=0, allow_inf_nan=False)
     # How long a pass waits for busy runners to end a job, and how often it looks. Zero: it does not wait.
     runner_gap_wait_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
     runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)

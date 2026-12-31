@@ -11,8 +11,10 @@ and freed.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import fnmatch
+import json
 import os
 import re
 import stat
@@ -61,6 +63,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_trim im
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
     evict_for_free_disk,
+    evict_oldest,
     evict_over_cap,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
@@ -1134,6 +1137,137 @@ def _uv_cache_free_disk(
     )
 
 
+def _store_record_read(path: Path, *, now: float, max_age: float) -> dict[str, Any]:
+    """The record an earlier pass left beside the cache; empty when absent, unreadable or too old."""
+    try:
+        record = json.loads(path.read_text("utf-8"))
+        fresh = now - float(record["saved_at"]) <= max_age
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return cast("dict[str, Any]", record) if fresh else {}
+
+
+def _store_record_write(path: Path, record: dict[str, Any] | None, out: _Pass) -> None:
+    """Replace the record in one rename, or remove it when nothing is left."""
+    try:
+        if record is None:
+            path.unlink(missing_ok=True)
+            return
+        held = path.with_name(path.name + ".tmp")
+        held.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        held.replace(path)
+    except OSError as exc:
+        out.os_error(UV_CACHE, str(path), exc)
+
+
+def _store_step_failed(
+    cache_path: str,
+    step: str,
+    exc: OSError,
+    *,
+    record_path: Path,
+    previous: dict[str, Any],
+    now: float,
+    out: _Pass,
+) -> None:
+    """A size walk or prune cut off by the pass budget is left for the next pass; any other failure stays one.
+
+    A size walk cut off twice in a row never fits the budget, so the second pass fails.
+    """
+    if not out.spent():
+        out.os_error(UV_CACHE, cache_path, exc)
+        return
+    if step == "size_walk" and previous.get("left") == "size_walk":
+        out.os_error(
+            UV_CACHE,
+            cache_path,
+            OSError(
+                errno.ETIMEDOUT,
+                "no progress in two passes: the size walk does not fit the time budget",
+                cache_path,
+            ),
+        )
+        return
+    out.keep(UV_CACHE, cache_path, "scan_budget_spent")
+    _store_record_write(record_path, {"left": step, "saved_at": now}, out)
+
+
+def _store_evict(
+    cache: ModelUvCache,
+    *,
+    bytes_needed: int,
+    first: Collection[str],
+    measured_at: float,
+    record_path: Path,
+    now: float,
+    buckets: dict[str, ModelUvBucketBound],
+    refs: ProcessReferences | None,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """Evict ``bytes_needed`` under the cap rule, the buckets named in ``first`` before the others, and record what is left."""
+    scannable = _scannable(cache, out)
+    cap = scannable.cap
+    if cap is None or bytes_needed <= 0:
+        _store_record_write(record_path, None, out)
+        return
+    ordered = cap.model_copy(
+        update={"buckets": tuple(sorted(cap.buckets, key=lambda b: b not in first))}
+    )
+    failed_before = out.uv_failed
+    errors_at, details_at, kept_at = (
+        len(out.errors),
+        len(out.error_details),
+        len(out.kept),
+    )
+    freed = evict_oldest(
+        scannable,
+        ordered,
+        bytes_needed=bytes_needed,
+        dry_reason="",
+        real_reason=f"uv cache is {bytes_needed} bytes over its cap_gib {cap.cap_gib}",
+        now=now,
+        dry_run=False,
+        buckets=buckets,
+        refs=refs,
+        ports=ports,
+        out=out,
+    )
+    cut = [
+        d.path
+        for d in out.error_details[details_at:]
+        if d.error_type == "ScanDeadlineError"
+    ]
+    left = cut + [k.path for k in out.kept[kept_at:] if k.reason == "scan_budget_spent"]
+    if freed > 0 and cut:
+        # The pass did its part, so a bucket the budget cut off is work left, not an error.
+        spent_lines = tuple(f"{path}: ScanDeadlineError" for path in cut)
+        out.errors[errors_at:] = [
+            line for line in out.errors[errors_at:] if not line.startswith(spent_lines)
+        ]
+        out.error_details[details_at:] = [
+            d
+            for d in out.error_details[details_at:]
+            if d.error_type != "ScanDeadlineError"
+        ]
+        out.uv_failed = failed_before or any(
+            d.class_name == UV_CACHE for d in out.error_details[details_at:]
+        )
+        for path in cut:
+            out.keep(UV_CACHE, path, "scan_budget_spent")
+    record = None
+    if left and freed < bytes_needed:
+        record = {
+            "left": "evict",
+            "bytes_left": bytes_needed - freed,
+            "buckets_left": [str(Path(path).relative_to(cache.path)) for path in left],
+            "freed_bytes": out.freed.get(UV_CACHE, 0),
+            "removed": out.removed.get(UV_CACHE, 0),
+            "saved_at": measured_at,
+        }
+    _store_record_write(record_path, record, out)
+
+
 def _uv_cache(
     cache: ModelUvCache,
     *,
@@ -1143,6 +1277,8 @@ def _uv_cache(
     refs: ProcessReferences | None,
     ports: HostRetentionPorts,
     out: _Pass,
+    progress_suffix: str,
+    resume_max_age_seconds: float,
 ) -> None:
     out.begin(UV_CACHE)
     if not Path(cache.path).is_dir():
@@ -1164,17 +1300,52 @@ def _uv_cache(
     if min_gib is None:  # the model admits exactly one of min_gib and free_disk
         out.errors.append(f"{cache.path}: no uv cache rule declared")
         return
+    # Beside the cache, never inside it: ``uv cache prune`` removes files it does not know.
+    record_path = Path(cache.path + progress_suffix)
+    previous = (
+        {}
+        if dry_run
+        else _store_record_read(record_path, now=now, max_age=resume_max_age_seconds)
+    )
+    evict = partial(
+        _store_evict,
+        cache,
+        record_path=record_path,
+        now=now,
+        buckets=buckets,
+        refs=refs,
+        ports=ports,
+        out=out,
+    )
+    failed = partial(
+        _store_step_failed,
+        cache.path,
+        record_path=record_path,
+        previous=previous,
+        now=now,
+        out=out,
+    )
+    if previous.get("left") == "evict" and cache.cap is not None:
+        # The last pass measured the store and ran out of time while evicting: go on from there, without measuring again.
+        evict(
+            bytes_needed=int(previous.get("bytes_left", 0)),
+            first=previous.get("buckets_left", []),
+            measured_at=float(previous["saved_at"]),
+        )
+        return
     try:
         size = ports.uv_cache.size_bytes(
             cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
-        out.os_error(UV_CACHE, cache.path, exc)
+        failed("size_walk", exc)
         return
     if size < min_gib * _GIB:
         # Below min_gib the cache is also under cap_gib (the model validates cap_gib >= min_gib),
         # so the cap pass has nothing to do here either.
         out.keep(UV_CACHE, cache.path, "below_min")
+        if not dry_run:
+            _store_record_write(record_path, None, out)
         return
     out.propose(
         ModelRetentionItem(
@@ -1214,20 +1385,15 @@ def _uv_cache(
         # pass below still evicts whole entries no process references, measured from the size read before the prune.
         out.keep(UV_CACHE, cache.path, "store_locked")
     except OSError as exc:
+        if out.spent():
+            failed("prune", exc)
+            return
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
         out.os_error(UV_CACHE, cache.path, exc)
     else:
         out.done(UV_CACHE, max(0, size - after))
-    evict_over_cap(
-        _scannable(cache, out),
-        size_after=after,
-        now=now,
-        dry_run=False,
-        buckets=buckets,
-        refs=refs,
-        ports=ports,
-        out=out,
-    )
+    over = 0 if cache.cap is None else after - int(cache.cap.cap_gib * _GIB)
+    evict(bytes_needed=over, first=(), measured_at=now)
 
 
 def _folder_checks(
@@ -1466,16 +1632,26 @@ class HandlerHostRetention:
                     out=out,
                 )
         if runs("uv_cache"):
-            for cache in row.uv_caches:
-                _uv_cache(
-                    cache,
-                    now=now,
-                    dry_run=request.dry_run,
-                    buckets=bounds.uv_evictable_buckets,
-                    refs=refs,
-                    ports=ports,
-                    out=out,
-                )
+            # The store pass always has a budget under the unit limit, also when the caller names none (OMN-28167).
+            deadline = self.clock() + bounds.uv_cache_pass_budget_seconds
+            out.deadline = (
+                deadline if total_deadline is None else min(deadline, total_deadline)
+            )
+            try:
+                for cache in row.uv_caches:
+                    _uv_cache(
+                        cache,
+                        now=now,
+                        dry_run=request.dry_run,
+                        buckets=bounds.uv_evictable_buckets,
+                        refs=refs,
+                        ports=ports,
+                        out=out,
+                        progress_suffix=bounds.uv_cache_progress_suffix,
+                        resume_max_age_seconds=bounds.uv_cache_resume_max_age_seconds,
+                    )
+            finally:
+                out.deadline = total_deadline
         if wants_superseded:
             units_text = ports.unit_files.unit_texts(row.unit_roots)
             run_superseded(

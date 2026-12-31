@@ -173,6 +173,13 @@ retention_bounds:
   # timeout, and a row above this number (or one that is not a finite number) is refused before any of them runs. The number is the
   # hour a hygiene tick may run (the unit's TimeoutStartSec).
   uv_cache_max_timeout_seconds: 3600
+  # The package store pass (uv_cache) keeps this time budget also when its caller names none, below the 3600 s limit of the unit
+  # that runs it (OMN-28167). A pass the budget cuts off ends ok and leaves a record beside the cache (<cache path><suffix>, never
+  # inside it, where `uv cache prune` removes what it does not know); the next pass evicts the rest without measuring the store
+  # again, while the record is younger than the resume age. A size walk cut off in two passes running fails the second.
+  uv_cache_pass_budget_seconds: 2100
+  uv_cache_progress_suffix: ".retention-progress.json"
+  uv_cache_resume_max_age_seconds: 86400
   uv_evictable_buckets:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
