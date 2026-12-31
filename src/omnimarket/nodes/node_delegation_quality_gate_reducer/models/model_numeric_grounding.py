@@ -35,6 +35,31 @@ class ModelNumericGroundingFailurePolicy(ModelIdentifierGroundingFailurePolicy):
     )
 
 
+class ModelCountedHeadingsPolicy(BaseModel):
+    """When a count the answer states is proven by headings in the input."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    material_block_pattern: str = Field(..., min_length=1)
+    heading_pattern: str = Field(..., min_length=1)
+    fence_pattern: str = Field(..., min_length=1)
+    label_pattern: str = Field(..., min_length=1)
+    kind_pattern: str = Field(..., min_length=1)
+    nouns: tuple[str, ...] = Field(..., min_length=1)
+    wrapper_nouns: tuple[str, ...] = Field(..., min_length=1)
+
+    @field_validator(
+        "material_block_pattern",
+        "heading_pattern",
+        "fence_pattern",
+        "label_pattern",
+        "kind_pattern",
+    )
+    @classmethod
+    def _pattern_compiles(cls, pattern: str) -> str:
+        return _compiles(pattern)
+
+
 class ModelCountedItemsPolicy(BaseModel):
     """When a count the answer states is proven by a list in the input."""
 
@@ -76,6 +101,7 @@ class ModelCountedItemsPolicy(BaseModel):
         min_length=1,
         description="Python re patterns for a request that forbids a derived number.",
     )
+    headings: ModelCountedHeadingsPolicy
 
     @field_validator(
         "introducer_pattern",

@@ -794,11 +794,18 @@ def model_cost_class(provider: ModelProvider, model: str) -> ModelCostClass:
 
     ``free``: a model the developer runs, an OpenRouter ``:free`` id, a model the
     catalogue tags free, a provider the catalogue bills as a free tier, or a
-    declared price of zero. ``paid``: a declared price above zero, in the
-    catalogue or the pricing manifest. A model with
+    declared price of zero. ``paid``: a price above zero in the provider's own kept
+    list, whatever the name says (OMN-26688 AC20), or a declared price above zero, in
+    the catalogue or the pricing manifest. A model with
     no price in the catalogue is ``unknown``, never ``free``.
     """
-    if provider in _LOCAL_PROVIDERS or model.endswith(":free"):
+    from omnimarket.handlers.model_catalog import listed_as_paid
+
+    if provider in _LOCAL_PROVIDERS:
+        return "free"
+    if listed_as_paid(provider, model):
+        return "paid"
+    if model.endswith(":free"):
         return "free"
     row = resolve_byok_provider_backend(provider)
     if row is None:

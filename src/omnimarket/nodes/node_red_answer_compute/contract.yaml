@@ -52,5 +52,7 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the two repair-line readers through ProtocolRedAnswer, with the end time of one failed check and the pending starts of the same head.
+  callers:
+    - path: src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py
 metadata:
   transport_type: local
