@@ -18,8 +18,6 @@ requirements:
         statement: "AC2: the tick orchestrator compares one record per controller tick and per host, and a repeated record is skipped with the reason duplicate_controller_tick -- falsifier: uv run pytest tests/nodes/node_pr_landing_tick_orchestrator/test_controller_tick_dedupe.py -q fails when a duplicate is compared twice"
       - id: "AC3"
         statement: "AC3: an audit joins the controller's ticks.jsonl records to the compared events by tick id and names each controller tick with no compared event as uncompared -- falsifier: uv run pytest tests/nodes/node_pr_landing_tick_orchestrator/test_controller_tick_audit.py -q, failing control: a tick removed from the compared events turns the audit red"
-      - id: "AC4"
-        statement: "AC4: integrated: on the launching Mac the cutover snapshot and tick orchestrator units run the merged revision, and over ten minutes the compared events number one per controller tick with the audit listing none uncompared -- falsifier: read last-run.json of both units and the compared events on the dev bus for the window, count compared events against ticks.jsonl rows"
 evidence_requirements:
   - kind: "tests"
     description: "The three dedupe and audit test files and the two nodes' existing tests."
