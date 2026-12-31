@@ -2091,9 +2091,13 @@ class LocalDelegationDispatchPort:
         # projection the runtime reads, and delivers each call's observation to
         # it (through node_event_emit_effect: spool, then the bus). A laptop
         # delegation is one more tenant call, never a separate quota path.
-        # Both resolve lazily so construction does no I/O.
+        # The sink performs I/O only on emit. Resolve the reader on first use.
         self._quota_reader = quota_reader
-        self._quota_observation_sink = quota_observation_sink
+        self._quota_observation_sink = (
+            quota_observation_sink
+            if quota_observation_sink is not None
+            else EmitEffectQuotaObservationSink()
+        )
         self._effect_handler = effect_handler or HandlerLlmDelegationCall()
         self._projection_handler = projection_handler or HandlerProjectionDelegation(
             publisher=_LocalEvidenceNoRepublishPublisher()
@@ -2132,7 +2136,7 @@ class LocalDelegationDispatchPort:
         )
 
     def _quota_snapshot(
-        self, observed: Sequence[ModelProviderQuotaObserved]
+        self, observed: Sequence[ModelProviderQuotaObserved] = ()
     ) -> ModelProviderQuotaSnapshot:
         """The lane tenant's quota state plus this dispatch's own refusals."""
         if self._quota_reader is None:
@@ -2158,8 +2162,6 @@ class LocalDelegationDispatchPort:
         if observation is None:
             return
         observed.append(observation)
-        if self._quota_observation_sink is None:
-            self._quota_observation_sink = EmitEffectQuotaObservationSink()
         self._quota_observation_sink.emit(observation)
 
     def _default_roi_overlay_reader(
@@ -2235,7 +2237,9 @@ class LocalDelegationDispatchPort:
         )
         if not declares_harness(overlay, backend_id):
             return None
-        handler = self._harness_handler or HandlerHarnessDelegation(in_process=True)
+        handler = self._harness_handler or HandlerHarnessDelegation.for_local_dispatch(
+            self._quota_snapshot, self._quota_observation_sink
+        )
         result = await handler.handle(
             harness_call_request(
                 prompt=prompt,

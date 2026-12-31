@@ -15,6 +15,8 @@ class EnumHarnessRungRefusal(StrEnum):
     NOT_PIN_ROUTABLE = "explicit_pin_only"
     NOT_HOUSE_TENANT = "not_house_tenant"
     NOT_INTERNAL_SURFACE = "not_internal_surface"
+    PROVIDER_QUOTA = "provider_quota"
+    QUOTA_UNREADABLE = "quota_unreadable"
     NOT_SIGNED_IN = "not_signed_in"
 
 

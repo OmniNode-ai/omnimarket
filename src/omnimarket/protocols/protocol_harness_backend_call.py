@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
+from uuid import UUID
 
+from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
+from omnimarket.events.provider_quota import ModelProviderQuotaObserved
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     ModelDelegationBackendConfig,
 )
@@ -48,8 +52,25 @@ class ProtocolHarnessCostSink(Protocol):
     def record(self, attempt: ModelHarnessAttemptRecord) -> None: ...
 
 
+class ProtocolHarnessQuota(Protocol):
+    """Read quota before launch and publish a measured limit after a call."""
+
+    async def handle(
+        self,
+        backend: ModelDelegationBackendConfig,
+        observed: Sequence[ModelProviderQuotaObserved],
+    ) -> EnumHarnessRungRefusal | None: ...
+    def observe(
+        self,
+        backend: ModelDelegationBackendConfig,
+        receipt: ModelHarnessRunReceipt,
+        request_id: UUID,
+    ) -> ModelProviderQuotaObserved | None: ...
+
+
 __all__: list[str] = [
     "ProtocolHarnessAnswerGate",
     "ProtocolHarnessCostSink",
+    "ProtocolHarnessQuota",
     "ProtocolHarnessRunner",
 ]

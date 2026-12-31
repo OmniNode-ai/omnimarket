@@ -21,14 +21,21 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 import yaml
 
+from omnimarket.events.provider_quota import EnumProviderQuotaSource
 from omnimarket.handlers.container.container_claude_api_call import (
     bind_claude_api_call,
 )
 from omnimarket.handlers.container.container_overlay_dependencies import (
     declared_handler_dependencies,
     overlay_documents,
+    packaged_factory,
     process_environment,
     require_dependencies,
+)
+from omnimarket.inference import provider_quota_state
+from omnimarket.inference.provider_quota_observation import (
+    EmitEffectQuotaObservationSink,
+    ProtocolProviderQuotaObservationSink,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.codex_harness_policy import (
     PACKAGE,
@@ -56,6 +63,8 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backe
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
 )
+from omnimarket.projection.protocol_database import DatabaseAdapter
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.protocols.protocol_claude_api_backend_call import (
     ProtocolClaudeApiBackendCall,
 )
@@ -117,6 +126,11 @@ class HandlerHarnessDelegation:
         call: HandlerHarnessBackendCall | None = None,
         in_process: bool = False,
         claude_api: ClaudeApiBinding = bind_claude_api_call,
+        quota_snapshot: Callable[[], provider_quota_state.ModelProviderQuotaSnapshot]
+        | None = None,
+        quota_sink: Callable[
+            [], ProtocolProviderQuotaObservationSink
+        ] = EmitEffectQuotaObservationSink,
     ) -> None:
         self._bus = event_bus
         self._dependencies = dependencies
@@ -126,6 +140,45 @@ class HandlerHarnessDelegation:
         self._claude_api: ProtocolClaudeApiBackendCall | None = None
         # OMN-28300: True when the caller's own process runs the harness, not the deployed runtime.
         self._in_process = in_process
+        self._quota_snapshot = (
+            quota_snapshot
+            if quota_snapshot is not None
+            else self._runtime_quota_snapshot
+        )
+        self._quota_sink = quota_sink
+
+    @staticmethod
+    def _runtime_quota_snapshot() -> provider_quota_state.ModelProviderQuotaSnapshot:
+        """Resolve the deployed lane's reader only when a metered rung needs it."""
+        return provider_quota_state.read_provider_quota_snapshot(
+            provider_quota_state.resolve_provider_quota_reader(), tenant_id=None
+        )
+
+    @classmethod
+    def for_local_dispatch(
+        cls,
+        snapshot: Callable[[], provider_quota_state.ModelProviderQuotaSnapshot],
+        sink: ProtocolProviderQuotaObservationSink,
+    ) -> HandlerHarnessDelegation:
+        """Share the local dispatcher's existing reader and observation sink."""
+        return cls(in_process=True, quota_snapshot=snapshot, quota_sink=lambda: sink)
+
+    @classmethod
+    def for_local_store(
+        cls, evidence_store: Callable[[], DatabaseAdapter]
+    ) -> HandlerHarnessDelegation:
+        """A broker client running a pin itself reads its local evidence profile."""
+
+        def snapshot() -> provider_quota_state.ModelProviderQuotaSnapshot:
+            store = evidence_store()
+            reader = provider_quota_state.resolve_provider_quota_reader_for_local_store(
+                store.db_path if isinstance(store, SqliteDatabaseAdapter) else None
+            )
+            return provider_quota_state.read_provider_quota_snapshot(
+                reader, tenant_id=None
+            )
+
+        return cls(in_process=True, quota_snapshot=snapshot)
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -146,10 +199,11 @@ class HandlerHarnessDelegation:
             block = _contract_block()
             config = load_delegation_config(documents)
             site = config["call_sites"][block["agents_call_site"]]
+            agents = site.get("agents", {})
             self._call = HandlerHarnessBackendCall(
                 runner=HandlerHarnessProcessRunner(
                     environment=process_environment(bound),
-                    agents=site.get("agents", {}),
+                    agents=agents,
                     settings=documents,
                     codex=HandlerCodexHarnessAttempt(dependencies=bound),
                     local_rung=HandlerLabAgentLocalRung(),
@@ -157,6 +211,16 @@ class HandlerHarnessDelegation:
                 ),
                 gate=HandlerHarnessAnswerGate(),
                 cost_sink=HandlerHarnessCostPublisher(block["attempt_topic"]),
+                quota=packaged_factory(PACKAGE, _CONTRACT_BLOCK, "quota_factory")(
+                    agents=agents,
+                    snapshot=self._quota_snapshot,
+                    sink=self._quota_sink(),
+                    source=(
+                        EnumProviderQuotaSource.INPROCESS_EFFECT
+                        if self._in_process
+                        else EnumProviderQuotaSource.RUNTIME_ORCHESTRATOR
+                    ),
+                ),
             )
         return self._call
 

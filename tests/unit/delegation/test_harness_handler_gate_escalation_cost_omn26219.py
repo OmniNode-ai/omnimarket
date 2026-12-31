@@ -19,6 +19,7 @@ from tests.unit.delegation.harness_support_omn26219 import (
     ScriptedRunner,
     call_request,
     load_overlay,
+    open_quota,
     receipt,
     recorded_row,
 )
@@ -36,6 +37,7 @@ GOOD_CODE = (
 
 def build(runner: ScriptedRunner, sink: ListCostSink) -> HandlerHarnessBackendCall:
     return HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=runner,
         gate=HandlerHarnessAnswerGate(),
         cost_sink=sink,
@@ -124,6 +126,7 @@ async def test_harness_handler_gate_escalation_cost_a_failing_sink_does_not_fail
 
     runner = ScriptedRunner([receipt(GOOD_CODE)])
     result = await HandlerHarnessBackendCall(
+        quota=open_quota(),
         runner=runner,
         gate=HandlerHarnessAnswerGate(),
         cost_sink=BrokenSink(),

@@ -8,6 +8,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
@@ -479,6 +480,10 @@ class ModelQuotaCodeRule(BaseModel):
             "X-RateLimit-Reset from response or error.metadata.headers. "
             "Anything else falls back to the cooldown."
         ),
+    )
+    naive_reset_timezone: ZoneInfo | None = Field(
+        default=None,
+        description="IANA zone for offset-free message reset timestamps. Defaults to UTC.",
     )
     fallback_cooldown_seconds: int = Field(
         default=0,

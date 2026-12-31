@@ -425,6 +425,7 @@ def classify_quota_response(
             .handle(
                 ModelProviderQuotaResetRequest(
                     reset_from=rule.reset_from,
+                    naive_reset_timezone=rule.naive_reset_timezone,
                     reference=reference,
                     message=extract_error_message(body),
                     body=body,
@@ -432,13 +433,11 @@ def classify_quota_response(
                 )
             )
             .reset_at
-        )
-        if disabled_until is None:
             # OMN-26620 Amendment 23, item 2: a daily quota's Retry-After or
             # RetryInfo.retryDelay is the provider's own reset.
-            disabled_until = parse_retry_after(
-                headers, reference=reference
-            ) or google_retry_info(body, reference=reference)
+            or parse_retry_after(headers, reference=reference)
+            or google_retry_info(body, reference=reference)
+        )
         if disabled_until is None:
             # Fail CLOSED: a cap we cannot time is still a cap.
             disabled_until = reference + timedelta(

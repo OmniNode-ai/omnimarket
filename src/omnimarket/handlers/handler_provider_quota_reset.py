@@ -8,6 +8,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from omnimarket.models.delegation.model_provider_quota_reset import (
     ModelProviderQuotaResetRequest,
@@ -16,7 +17,9 @@ from omnimarket.models.delegation.model_provider_quota_reset import (
 
 # z.ai states the reset inline: "Your limit will reset at 2026-08-30 20:32:52".
 _RESET_PATTERN = re.compile(
-    r"reset\s+at\s+(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})", re.IGNORECASE
+    r"\breset\s+at\s+(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?"
+    r"(?:Z|[+-]\d{2}:?[0-5]\d)?)(?![\w+:-]|\.\d)",
+    re.IGNORECASE,
 )
 
 # Gemini states a relative delay instead: "Please retry in 27.024259969s."
@@ -61,25 +64,23 @@ def parse_rate_limit_reset(
     return None
 
 
-def parse_reset_instant(message: str) -> datetime | None:
-    """Parse the reset instant the provider states inline.
+def parse_reset_instant(
+    message: str, naive_reset_timezone: ZoneInfo | None = None
+) -> datetime | None:
+    """Return the stated instant in UTC, honoring an explicit offset first.
 
-    The provider reports a naive wall-clock stamp with no offset. It is read as
-    UTC so the value is comparable and unambiguous; the cost of being wrong is
-    bounded either way (a slightly early retry re-trips the same 429, a
-    slightly late one waits a little longer).
+    Only an offset-free wall clock uses the code rule's zone, defaulting to UTC.
     """
     match = _RESET_PATTERN.search(message)
     if not match:
         return None
-    stamp = match.group(1).replace(" ", "T")
     try:
-        parsed = datetime.fromisoformat(stamp)
-    except ValueError:
+        parsed = datetime.fromisoformat(match.group(1).upper())
+        return parsed.replace(
+            tzinfo=parsed.tzinfo or naive_reset_timezone or UTC
+        ).astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed
 
 
 def parse_retry_delay(message: str, *, reference: datetime) -> datetime | None:
@@ -107,7 +108,7 @@ class HandlerProviderQuotaReset:
     ) -> ModelProviderQuotaResetResult:
         reset = None
         if request.reset_from == "message_reset_timestamp":
-            reset = parse_reset_instant(request.message)
+            reset = parse_reset_instant(request.message, request.naive_reset_timezone)
         elif request.reset_from == "message_retry_delay":
             reset = parse_retry_delay(request.message, reference=request.reference)
         elif request.reset_from == "rate_limit_reset_milliseconds":
