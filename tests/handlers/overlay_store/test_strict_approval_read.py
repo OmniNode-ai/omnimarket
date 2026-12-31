@@ -20,12 +20,14 @@ from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 from uuid import uuid4
 
 import asyncpg
 import pytest
 import yaml
+from _pytest.mark import KeywordMatcher
+from _pytest.mark.expression import Expression
 from aiokafka.structs import ConsumerRecord, TopicPartition
 from omnibase_infra.topics.topic_namespace import apply_topic_namespace
 from temporalio.client import WorkflowFailureError
@@ -4154,3 +4156,52 @@ def test_one_claim_one_request_asks_the_same_claim_for_a_listed_ticket(
     claimed = plan_for(claim(store), limits=run_limits())
     assert sources.list_tickets(claimed).ticket_ids == (TICKET,)
     assert names.asked == 1
+
+
+_OLD_CONTRACT_SELECTORS: Final[tuple[tuple[str, int], ...]] = (
+    ("complete_read_or_unread", 9),
+    ("highest_revision_decides", 27),
+    ("read_anew_in_a_warm_worker", 6),
+    ("order_of_sources", 9),
+    ("decision_point_is_stated", 2),
+    ("one_claim_one_request", 203),
+    ("one_claim_one_request_at_the_starter", 34),
+    (
+        "claimed_run_is_not_ready or right_ticket_is_ready or stores_an "
+        "or names_every_ticket",
+        11,
+    ),
+    (
+        "one_claim_one_request and (settle or every_order or eligibility or verdict)",
+        77,
+    ),
+    ("moved_while_judged or after_the_wait or empty_state or stood_still", 16),
+    ("live_run_reads_a_ticket or asks_the_same_claim", 3),
+    ("claimed_done", 13),
+    ("only_the_genuine_notice", 14),
+)
+
+
+def test_the_criterion_selectors_keep_their_tests(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Every selector the ticket's contract named still selects as many tests as at the head.
+
+    The contract's checks share one command that runs this whole file, so a deleted, renamed or
+    skipped test would no longer leave a check red on its own; this guard is that red.
+    """
+    module = request.node.parent
+    own = list(module.collect())
+    assert own, "this file collected no tests of its own"
+    for expression, at_least in _OLD_CONTRACT_SELECTORS:
+        parsed = Expression.compile(expression)
+        selected = [
+            item for item in own if parsed.evaluate(KeywordMatcher.from_item(item))
+        ]
+        assert len(selected) >= at_least, (
+            f"the old selector '{expression}' selects {len(selected)} tests here, "
+            f"fewer than the {at_least} it selected at the head this guard was written at"
+        )
+        for item in selected:
+            marks = {mark.name for mark in item.iter_markers()}
+            assert not marks & {"skip", "xfail"}, (item.nodeid, sorted(marks))
