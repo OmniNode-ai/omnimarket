@@ -38,6 +38,14 @@ handler:
   input_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment.ModelSignInEnvironment
   output_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session.ModelSignInSession
 
+# Handlers that onex calls in its own process: no message starts them.
+in_process_handlers:
+  # OMN-27629 AC13: who is signed in to the chosen environment, and how, or why nobody is; read from disk only, no token in the answer.
+  stored_sign_in:
+    handler:
+      module: omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_stored_sign_in
+      class: HandlerStoredSignIn
+
 # The requests the handler makes, all to the environment's own Keycloak realm,
 # at the endpoints its discovery document advertises.
 endpoints:
