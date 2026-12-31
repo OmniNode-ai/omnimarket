@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -204,7 +205,9 @@ def test_the_catalog_carries_names_and_who_answered(
         ),
     )
     monkeypatch.setattr(
-        model_catalog, "recalled_provider_listing", lambda *_a, **_k: listing
+        model_catalog,
+        "recalled_provider_listing",
+        lambda *_a, **_k: (listing, datetime.now(UTC)),
     )
     rows = [
         {

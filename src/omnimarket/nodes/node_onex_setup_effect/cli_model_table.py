@@ -158,9 +158,14 @@ def _fold(line: Text, room: int) -> Text:
 
 def _say_beside(text: Text, entry: ModelCatalogEntry, gap: str = "  ") -> None:
     """What is said beside a model: that its provider's kept list has expired
-    (AC4), or that it is written in the settings file (OMN-26620 AC189)."""
-    if entry.provider_list_expired:
-        text.append(gap + _table().listing_expired, style=_colour("warning"))
+    (AC4) and when it was read (OMN-26688 AC20), or that it is written in the
+    settings file (OMN-26620 AC189)."""
+    # On use: the catalogue loads the inference code, which the start must not wait for.
+    from omnimarket.handlers.model_catalog import expired_words
+
+    text.append(
+        expired_words(gap, _table().listing_expired, entry), style=_colour("warning")
+    )
     if entry.kept_in:
         text.append(gap + _table().kept, style=_colour("muted"))
 

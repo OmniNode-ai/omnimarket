@@ -398,7 +398,7 @@ model_table:
     "yes": "Yes"
     "no": "No"
   # After a row's provider once its kept list (24 hours) has expired: the row's
-  # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
+  # facts still come from that list, and its date follows these words (OMN-26688 AC20).
   listing_expired: "provider list expired"
   # A model written in the settings file, not added in onex (OMN-26620 AC189).
   kept: "settings file"
@@ -1206,7 +1206,8 @@ words:
   # OMN-27629 AC15: a short sign-in that ended after a break.
   cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
-  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  # OMN-27629 AC13: short, or /login is cut off at 80 columns.
+  cloud_off_signed_out: "Cloud is off: not signed in to {where}. Type /login."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
   # OMN-27629 AC7: a gateway that does not answer, in the TUI's own words (no terminal command).
   cloud_no_answer: "{where} did not answer: check your internet connection, then try again."
@@ -1812,7 +1813,11 @@ words:
   gate_signing: Sign in to OmniNode
   gate_about: onex sends each task to the model that fits it and shows what you saved.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Your work stays on this computer until you add a model or sign in."
+  gate_please: "Not signed in. Your work stays here until you add a model or sign in."
+  # OMN-27629 AC13: once for each sign-out there, never for one here.
+  gate_other_window: "You signed out in another window."
+  # A long-lived sign-in that is gone: onex cannot tell a sign-out from a refusal by the server.
+  signed_in_no_more: "You are no longer signed in. Type /login to sign in again."
   # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
   gate_local: On this computer
   gate_local_text: No account needed. Also works without internet.

@@ -91,7 +91,10 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
+    UNREADABLE,
     HandlerSetupAccountWatch,
+    signs_here,
+    who_and_how,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models import (
     HandlerSetupAddModels,
@@ -141,8 +144,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _GATE_SECONDS,
     _LAST_REFUSAL,
     _LOG,
-    _LOGGED_LINES,
-    _LOGIN_ARGV,
     _ROWS,
     _SETTINGS_FILE,
     _SETUP_HANDLER,
@@ -198,6 +199,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _say,
     _shows_as_lines,
     _sign_in_cause,
+    _sign_in_says,
     _slow_job,
     _status_timeout,
     _stopped_by,
@@ -222,6 +224,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     signed_in_account,
     stay_signed_in_offered,
     tips_visible,
+    warning_text,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_dashboard import (
     DashboardScreen,
@@ -953,7 +956,7 @@ class OnexTui(OnexApp):
     async def _keep_task(self, task: str) -> None:
         """Keep ``task`` until a model is set up, say so, and go where one is added."""
         said = "task_no_model" if self.kept_task is None else "task_kept_new"
-        self._write(Text(_say(said), style=_style("warning")))
+        self._write(warning_text(_say(said)))
         self.kept_task = task
         if len(self.screen_stack) == 1:
             await self._shortcut("config")
@@ -1385,7 +1388,8 @@ class OnexTui(OnexApp):
         """
         if not self.screen_stack:
             return
-        account = signed_in_account()
+        account, kind = _sign_in_says(who_and_how, UNREADABLE)
+        start_screen_next = account is None and sign_in_required() and not self.gated()
         step = self.account_watch.handle(
             ModelSetupAccountLook(
                 environment=run_environment()[0],
@@ -1397,9 +1401,14 @@ class OnexTui(OnexApp):
                 busy=self.busy(),
                 again=again,
                 glance=glance,
+                kind=kind,
+                start_screen_next=start_screen_next,
             )
         )
         self._seen = step.seen
+        if step.notice:
+            self.toast(_say(step.notice), "info")
+        self.gate_notice = step.gate_notice or self.gate_notice
         if step.show_account:
             self.show_account(account)
         if step.recheck_cloud:
@@ -1412,12 +1421,15 @@ class OnexTui(OnexApp):
             for screen in self.screen_stack:
                 if isinstance(screen, SettingsScreen):
                     screen.follow(step.tell_settings)
-        if account is None:
-            if step.look_again:
-                self.set_timer(0.5, partial(self.sync_gate, again=True))
-            elif sign_in_required() and not self.gated():
-                self.push_screen(SignInScreen())
-        elif isinstance(self.screen, SignInScreen) and not self.screen.again:
+        if step.look_again:
+            self.set_timer(0.5, partial(self.sync_gate, again=True))
+        elif start_screen_next:
+            self.push_screen(SignInScreen())
+        elif (
+            account is not None
+            and isinstance(self.screen, SignInScreen)
+            and not self.screen.again
+        ):
             self.screen.dismiss()
         self._bring_back()
 
@@ -1594,7 +1606,7 @@ class OnexTui(OnexApp):
                 blocked = self._cloud_blocked()
                 if blocked is not None:  # E7: nothing is sent; Local comes back
                     self._write(task_echo_renderable(text), kind="user")
-                    self._write(Text(blocked, style=_style("warning")))
+                    self._write(warning_text(blocked))
                     self._cloud = False
                     self._render_status()
                     return
@@ -1909,7 +1921,7 @@ class OnexTui(OnexApp):
         takes keys and Esc or Ctrl+C cancels it.
         """
         if self._active_task is not None:
-            self._write(Text(_say("task_running"), style=_style("warning")))
+            self._write(warning_text(_say("task_running")))
             return
         if command == "login" and not self.signed_out():
             account = self._status.account or signed_in_account() or ""
@@ -1942,12 +1954,9 @@ class OnexTui(OnexApp):
             self.push_screen(SignInScreen(again=True, replaces=False, token=True))
 
     async def _run_sign_in(self, command: str) -> None:
+        self._seen = signs_here(self._seen, command)
         ended = await self.sign_command.handle(
-            ModelSetupSignCommand(
-                command=command,
-                argv=_LOGIN_ARGV if command == "login" else (command,),
-                kept_lines=_LOGGED_LINES,
-            ),
+            ModelSetupSignCommand(command=command),
             self._runner,
             _log_failed_command,
             _sign_in_cause,
@@ -1956,7 +1965,7 @@ class OnexTui(OnexApp):
             self._finish_welcome()
             again = self.sign_command_failed(command)
             words = _say(ended.words_again if again else ended.words)
-            self._write(Text(words, style=_style("warning")))
+            self._write(warning_text(words))
             self.toast(words, "error")
         else:
             self.sign_command_worked(command)
@@ -1972,7 +1981,7 @@ class OnexTui(OnexApp):
         the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
         words = _say(notice)
         self._finish_welcome()
-        self._write(Text(words, style=_style("warning")))
+        self._write(warning_text(words))
         gate = self._gate()
         if gate:  # the stored sign-in went before the command ended
             gate.say(words)
@@ -1991,7 +2000,7 @@ class OnexTui(OnexApp):
             return
         if action == "dashboard" and self.must_sign_in():
             # AC10: signed out, the dashboard opens nothing and says what to do.
-            self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
+            self._write(warning_text(_say("dashboard_signed_out")))
             return
         if action in ("login", "logout"):
             await self._sign_in_command(action)
@@ -2061,7 +2070,7 @@ class OnexTui(OnexApp):
             self._write(Text(_say("feedback_opened")))
             return
         by_hand = _say("feedback_by_hand", page=page, used=used)
-        self._write(Text(by_hand, style=_style("warning")))
+        self._write(warning_text(by_hand))
 
     async def _print_metering(self) -> None:
         """Print what `onex metering` counts, so both views agree (AC48, AC206)."""
@@ -2666,7 +2675,7 @@ class OnexTui(OnexApp):
         too_long = refused == _say("cloud_too_long")  # it was not sent
         for noted, words in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
             if noted in err and not too_long:
-                self._write(Text(_say(words), style=_style("warning")))
+                self._write(warning_text(_say(words)))
         if not document:
             _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
             said = refused or _say("cloud_could_not_start")

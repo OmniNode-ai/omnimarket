@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27629"
 title: "onex 0.0.5 talks to dev, staging and prod, each with its own sign-in, and runs cloud work from the CLI and TUI"
-summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) are not claimed here; AC13 is claimed with its locked keychain simulated, not yet seen on a real Mac; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version. AC45 pins the onex package to omnimarket 0.4.356, the first release carrying that code."
-delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC13", "AC15", "AC16", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44", "AC45"]
+summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) are not claimed here; AC13 is claimed with its locked keychain simulated, not yet seen on a real Mac; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version. AC45 pins the onex package to omnimarket 0.4.356, the first release carrying that code. AC22: signed in, onex sends the cloud no address and no key of a server that a person runs."
+delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC13", "AC15", "AC16", "AC22", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44", "AC45"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -25,7 +25,7 @@ requirements:
       - id: "AC12"
         statement: "AC12: plain onex uses prod, onex --staging and onex --dev use staging and dev for that run, each keeps its own sign-in, and local work runs signed out while cloud work asks for sign-in -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/nodes/node_onex_sign_in_effect/test_sign_in_flag_omn27282.py tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/unit/cli/test_cli_cloud_sign_in_omn27629.py -q -k 'onex_env_flags_prod_default or local_command_runs_without or e17 or environment_switch_keeps_sign_in' in omnimarket"
       - id: "AC13"
-        statement: "AC13: the onex TUI handles every signed-out case at 80x24 and 140x40: the header, the Settings account line, the Dashboard tab, the next start's sign-in screen, a cloud task refused with nothing sent, a local task still running, a sign-out in another window, a sign-out while offline, a locked keychain (simulated; onex keeps its sign-in in its own files, and its sign-in, start and sign-out call neither the security command nor the keyring package; a native keychain call would not be seen), a sign-in the server ends during a cloud task, and an environment switch -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py in omnimarket, failing when a case's handling is removed or a sign-in starts to call the security command or the keyring package"
+        statement: "AC13: after a sign-out the onex TUI says so and sends no cloud work. The header, Settings and the start screen say that nobody is signed in; the Dashboard tab too, at 80x24 only with the empty dot. A cloud task is refused with one plain sentence and the fix, and nothing reaches the gateway; a local task still runs. A sign-out in another window and one while offline each show their own line. A sign-in that ends during a cloud task keeps the answer and turns Cloud off with a line; choosing Cloud again says that the sign-in ended. After an environment switch the header and Settings name the new environment and its person, or that nobody is signed in. A locked keychain changes nothing, because onex does not use it (simulated; a native keychain call would not be seen) -- falsifier: uv run pytest tests -q -k signed_out_edge_cases in omnimarket, failing when a case's handling is removed; it saves a picture of every case at 80x24 and 140x40"
       - id: "AC15"
         statement: "AC15: onex login --create-token keeps the sign-in after 35 minutes unused and after the short access token expires, and the onex TUI and onex setup offer it -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC16"
@@ -184,6 +184,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py -k "no_line or catches_up or task_end_bad_look or status_read_bad_look or read_mid_local or keychain" -q -n 0 --no-cov -p no:cacheprovider'
         cwd: "."
+  - id: "dod-omn27629-ac13-words"
+    description: "Binds AC13: a sign-out in another window shows its own line once, on the start screen or over the prompt; one made here, a short sign-in that ended, and a switch show none; a long-lived sign-in that is gone gets words that are true whether it was signed out or refused; the start screen says that nobody is signed in; the Cloud notice is whole at 80x24. It runs every test of the file at 80x24, the size where words are cut first, to stay far below the limit of one check; the 140x40 cases run with the rest of the test suite."
+    source: "manual"
+    binds_ac: ["AC13"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_lines_omn27629.py -k 80x24 -x -q -n 4 --no-cov -p no:cacheprovider'
+        cwd: "."
   - id: "dod-omn27629-ac15"
     description: "Binds AC15: its tests pass at the head and fail on onex 0.0.5 as released."
     source: "manual"
@@ -223,6 +231,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac16-local-picture"
+    description: "Tests only, part of AC16: the Local Provider window shows its whole hint and its example addresses at 140x40, and the run saves the picture. No product code changes, so there is no earlier behaviour to compare with."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py -k o12 -q -n 0 --no-cov -p no:cacheprovider'
         cwd: "."
   - id: "dod-omn27629-ac16-unfinished"
     description: "Binds AC16's cloud offer to an answer 503, which the cloud also gives after it stored the key: the command says that the key may or may not be saved. Fails at the merge base, which says that nothing was stored."
