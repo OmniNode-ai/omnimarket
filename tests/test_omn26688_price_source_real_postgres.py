@@ -13,11 +13,13 @@ variables, and the test skips when none is reachable.
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
 from omnimarket.enums.enum_cost_source import EnumCostSource
+from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
@@ -41,14 +43,18 @@ from tests.unit.projection.test_delegation_data_source_experiment_omn19448 impor
 _COST = 0.0000132
 
 
-def _call(backend: str, tier: str, cost: str, source: str | None) -> SimpleNamespace:
+def _call(
+    backend: str, tier: str, cost: str, source: str | None, answered: str = "a-model"
+) -> SimpleNamespace:
     return SimpleNamespace(
-        model_id="a-model",
+        model_id=answered,
+        asked_model_id="a-model",
         backend=backend,
         tier=tier,
         result=SimpleNamespace(
             actual_cost_usd=cost,
             cost_source=EnumCostSource.ESTIMATED,
+            cost_usage_source=EnumUsageSource.MEASURED,
             price_source=source,
             price_read_at=None,
             tokens_in=11,
@@ -62,6 +68,13 @@ _CALLS = (
     _call("a-model", "local", "0", None),
     _call("byok-zai", "cheap_cloud", str(_COST), "models.dev"),
 )
+# The provider answered with another model than the one asked.
+_OTHER = (
+    _CALLS[0],
+    _call("byok-zai", "cheap_cloud", str(_COST), "models.dev", "vendor/other"),
+)
+# The comparison fails, and so nobody can tell which model the cost belongs to.
+_BROKEN = (_CALLS[0], SimpleNamespace(**{**vars(_CALLS[1]), "asked_model_id": 7}))
 
 
 @pytest.mark.integration
@@ -73,11 +86,13 @@ _CALLS = (
         # Every terminal from the bus: the local store clears its two columns then.
         None,
         # The local dispatch: worked out from the run's calls.
-        "worked out",
+        _CALLS,
+        _OTHER,
+        _BROKEN,
     ],
 )
 async def test_a_run_is_stored_without_a_price_source(
-    price: dict[str, object] | str | None,
+    price: dict[str, object] | tuple[SimpleNamespace, ...] | None,
 ) -> None:
     async with _provisioned_runner() as (_runner, conn, schema):
         registry_migration = (
@@ -99,13 +114,19 @@ async def test_a_run_is_stored_without_a_price_source(
             "cost_measured": True,
         }
         terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
-        if isinstance(price, str):
-            price = HandlerRunPriceSource().columns(_CALLS, terminal)
-            assert price["price_source"] == "models.dev"
+        store = PostgresSyncProjectionAdapter(_base_dsn(), schema=schema)
+        if isinstance(price, tuple):
+            says = "models.dev" if price is _CALLS else "other_model_answered"
+            # The usage tables of the shared store keep what they got before.
+            owner, paid = HandlerRunPriceSource(), price[1]
+            assert owner.usage_source(paid, store) is EnumUsageSource.MEASURED
+            assert owner.run_cost(Decimal(str(_COST)), price, store) == _COST
+            price = owner.columns(price, terminal)
+            assert price["price_source"] == says
         written = await asyncio.to_thread(
             HandlerProjectionDelegation().project_delegate_skill_terminal,
             terminal,
-            PostgresSyncProjectionAdapter(_base_dsn(), schema=schema),
+            store,
             price=price,
         )
         assert written.rows_upserted == 1

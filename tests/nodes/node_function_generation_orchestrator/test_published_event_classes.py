@@ -60,6 +60,7 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
     ModelDelegationRequest as NodeDelegationRequest,
 )
 from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers.handler_function_generation_open_run_read import (
+    HandlerFunctionGenerationEarlierRunRead,
     HandlerFunctionGenerationOpenRunRead,
 )
 from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator import (
@@ -647,7 +648,7 @@ async def test_earlier_run_read_survives_the_state_outbox(
         str(due.correlation_id)
         in reducer.row(job_key_of(request.correlation_id))["run"]["pending"]
     )
-    reader = HandlerFunctionGenerationOpenRunRead(settings=lambda: None)
+    reader = HandlerFunctionGenerationEarlierRunRead(settings=lambda: None)
     refused = await reader.handle(due)
     assert refused.unread
     assert type(refused).__name__ == "GenerationEarlierRunFound"

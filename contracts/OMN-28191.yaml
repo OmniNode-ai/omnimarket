@@ -106,6 +106,26 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k file_contents
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac6-whole-value
+  description: The tests for values over several lines pass, and the second step only adds lines to the first.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k "a_value_is_hidden_whole
+      or a_value_made_by_rule or only_adds_lines"
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac6-rest-readable
+  description: Lists of ids below a word that only holds a secret's letters stay readable, and more long values are hidden to their end.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k "a_list_of_ids_far_below
+      or a_long_key_below_such or a_value_in_the_ways or the_plain_lines_of or a_text_above_a_name or below_the_end_of_a_text or at_the_end_of_a_line or a_list_of_plain_names or a_key_in_short_lines or short_lines_that_are_no_key or code_that_changes_a_name or a_text_in_three_quotes or a_name_above_a_long_text or a_long_key_with_a_sign or words_far_below or such_a_text_without or beside_made_values or a_key_of_letters_only or a_passphrase_with or an_open_cdata or empty_texts_behind or a_long_line_above or no_line_of_a_short_key or a_key_in_pieces"
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28191-ac7
   description: The instructions sent match what the model is offered.
   source: manual
