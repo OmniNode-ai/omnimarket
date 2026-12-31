@@ -400,7 +400,8 @@ def delivery_table(monkeypatch: pytest.MonkeyPatch) -> _SettingsTable:
     # A file-only read would load a valid document without this condition's owner.
     bootstrap = ModelDeliveryOverlay.model_validate(delivery_raw)
     monkeypatch.setattr(conditions_module, "load_delivery_overlay", lambda: bootstrap)
-    monkeypatch.setattr(deployment, "load_overlay", lambda: bootstrap)
+    # The merge base loads the file only in the runtime module.
+    monkeypatch.setattr(deployment, "load_overlay", lambda: bootstrap, raising=False)
     delivery_raw["owner_routes"][CONDITION] = delivery_raw["owner_routes"].pop(
         "example_condition"
     )
@@ -413,14 +414,24 @@ def delivery_table(monkeypatch: pytest.MonkeyPatch) -> _SettingsTable:
     return table
 
 
-def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handler(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delivery_table: _SettingsTable
+@pytest.mark.parametrize(
+    "refuse",
+    [None, "channel refused"],
+    ids=["success", "refused"],
+)
+def test_deployment_alarm_delivery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delivery_table: _SettingsTable,
+    refuse: str | None,
 ) -> None:
     """Each tick rebuilds the real router. Only the clock, kubectl, store and delivery I/O stand in."""
     overlay = _runtime_overlay(tmp_path)
     ledger = InMemoryAlarmLedger()
+    channel = InMemoryAlarmChannel()
+    channel.refuse = refuse
     parts = routed._Parts(
-        InMemoryAlarmChannel(), ledger, InMemoryDeliveryState(), InMemoryDeliveryState()
+        channel, ledger, InMemoryDeliveryState(), InMemoryDeliveryState()
     )
     monkeypatch.setitem(routed._PARTS_BUILDERS, "inmemory", lambda *_: parts)
     now = [_START]
@@ -444,8 +455,20 @@ def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handl
     )
     assert code == 2
     assert any(line.startswith("ALARM example-customer/gateway: ") for line in lines)
-    assert any(line.startswith("DELIVERY ") for line in lines), lines
+    [delivery] = [line for line in lines if line.startswith("DELIVERY ")]
+    assert f"{CONDITION}:example-customer/gateway" in delivery
     assert DELIVERY_RECORD in delivery_table.reads
+    if refuse is not None:
+        assert channel.posts == []
+        assert "channel=failed" in delivery
+        assert f"failure=channel: {refuse}" in delivery
+        return
+
+    assert "channel=delivered" in delivery
+    # The owner push uses a separate category on the same channel.
+    [alarm] = [text for category, text in channel.posts if category == "lab-alarm"]
+    assert CONDITION in alarm
+    assert "example-customer/gateway" in alarm
 
     def messages() -> list[str]:
         return [row for _, row in ledger.rows if " | MSG | " in row]
