@@ -55,7 +55,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_failure_line,
     cloud_failure_turns_off,
     cloud_reason_turns_off,
-    cloud_refusal_line,
     cloud_runs_dir,
     next_task_type,
     run_environment,
@@ -89,7 +88,6 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     HandlerOnexCommand,
     on_daemon_thread,
     route_commands,
-    stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
     UNREADABLE,
@@ -102,6 +100,10 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models i
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
     HandlerSetupCloudKey,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli import (
+    HandlerSetupOwnComputer,
+    OwnComputerApp,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
     HandlerSetupSaveModels,
@@ -139,7 +141,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiUsage
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import plain_message
-from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp, ProtocolSignIn
+from omnimarket.nodes.node_onex_setup_effect.tui_app import ProtocolSignIn
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _CATALOG,
     _GATE_SECONDS,
@@ -547,10 +549,6 @@ def header_renderable(model: str | None, width: int) -> Text:
     return text
 
 
-#: How long onex may take to end by itself once its window has closed (AC186).
-_HUNG_UP_SECONDS = 5
-
-
 class _Conversation(Vertical):
     """The output with the live line under it. The room for both changes with the window,
     with the command menu and when the first task takes the welcome's place."""
@@ -559,7 +557,7 @@ class _Conversation(Vertical):
         cast(OnexTui, self.app).fit_log()
 
 
-class OnexTui(OnexApp):
+class OnexTui(OwnComputerApp):
     """The onex terminal UI."""
 
     SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
@@ -600,6 +598,7 @@ class OnexTui(OnexApp):
             load_usage=load_usage or _load_usage,
             check_updates=check_updates,
         )
+        self.own_computer = HandlerSetupOwnComputer()
         #: The update that /update began. It goes on while its window is closed.
         self._update: UpdateJob | None = None
         self._update_ticker: Timer | None = None
@@ -659,13 +658,6 @@ class OnexTui(OnexApp):
         watch = getattr(self._driver, "watch_window", None)
         if watch is not None:  # there is none on Windows, or without a terminal
             watch(closed)
-
-    @staticmethod
-    def _end_soon() -> None:
-        from omnimarket.nodes.node_onex_setup_effect.tui_terminal import end_after
-
-        end_after(_HUNG_UP_SECONDS)
-        stop_running()
 
     def _hung_up(self) -> None:
         self._end_soon()
@@ -1271,8 +1263,9 @@ class OnexTui(OnexApp):
         elif any(getattr(screen, "_busy", False) for screen in self._screen_stack):
             self.push_screen(QuitWhileBusyScreen(), self._quit_if_chosen)
         elif job is not None and job.runs:
-            question = QuitWhileBusyScreen("quit_update_question")
-            self.push_screen(question, self._quit_if_chosen)
+            self.push_screen(
+                QuitWhileBusyScreen("quit_update_question"), self._quit_if_chosen
+            )
         else:
             self.exit(0)
 
@@ -1409,7 +1402,8 @@ class OnexTui(OnexApp):
         self._seen = step.seen
         if step.notice:
             self.toast(_say(step.notice), "info")
-        self.gate_notice = step.gate_notice or self.gate_notice
+        if step.gate_notice:
+            self.gate_notice = _say(step.gate_notice)
         if step.show_account:
             self.show_account(account)
         if step.recheck_cloud:
@@ -1671,8 +1665,12 @@ class OnexTui(OnexApp):
     async def _run(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
         is_page = entry.path == ("doctor",) and not entry.needs_terminal
         if not is_page:  # a page is the answer; the command echo is noise
-            echo = _say("command_echo", command=shlex.join(argv))
-            self._write(Text(echo, style=_style("muted")))
+            self._write(
+                Text(
+                    _say("command_echo", command=shlex.join(argv)),
+                    style=_style("muted"),
+                )
+            )
         if is_page:
             json_argv = argv if "--json" in argv else (*argv, "--json")
             collected: list[str] = []
@@ -1925,8 +1923,10 @@ class OnexTui(OnexApp):
             self._write(warning_text(_say("task_running")))
             return
         if command == "login" and not self.signed_out():
-            account = self._status.account or signed_in_account() or ""
-            self.push_screen(SignedInScreen(account), self._sign_in_again)
+            self.push_screen(
+                SignedInScreen(self._status.account or signed_in_account() or ""),
+                self._sign_in_again,
+            )
             return
         if command == "login":
             # OMN-27629: the sign-in screen shows the browser link and the code;
@@ -1970,24 +1970,24 @@ class OnexTui(OnexApp):
             self.toast(words, "error")
         else:
             self.sign_command_worked(command)
-            if ended.outcome == "unconfirmed":
-                self._say_unconfirmed_logout(ended.words)
+            if ended.outcome == "unconfirmed" or ended.own_computer:
+                self._say_unconfirmed_logout(ended.words, ended.own_computer)
             else:
                 self.toast(_say(ended.words), "success")
         self.refresh_status_soon()
         self.sync_gate()
 
-    def _say_unconfirmed_logout(self, notice: str) -> None:
-        """Say that the server did not confirm a sign-out, where it will be read:
-        the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
-        words = _say(notice)
+    def _say_unconfirmed_logout(self, notice: str, own_computer: str) -> None:
+        """Say what a sign-out left open, at the server or of this computer's connection, where it will
+        be read: the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
+        words = self.own_computer.with_end(_say(notice), own_computer)
         self._finish_welcome()
         self._write(warning_text(words))
         gate = self._gate()
         if gate:  # the stored sign-in went before the command ended
             gate.say(words)
         else:
-            self.gate_notice = notice
+            self.gate_notice = words
         self.toast(words, "warning")
 
     async def _shortcut(self, action: str) -> None:
@@ -2083,8 +2083,9 @@ class OnexTui(OnexApp):
             found = None if code else parse_metering(out or err)
             if found is not None and (found.tasks or found.models):
                 table = MeteringTable(found)
-                output = self._main().query_one("#output", OutputPane)
-                output.write(table, kind="facts", plain=table.plain)
+                self._main().query_one("#output", OutputPane).write(
+                    table, kind="facts", plain=table.plain
+                )
                 return
             if found is not None or (code and metering_never_used(f"{out}\n{err}")):
                 line, role = "metering_empty", "muted"
@@ -2711,11 +2712,7 @@ class OnexTui(OnexApp):
                 with contextlib.suppress(OSError):
                     save_cloud(False)
                 self._render_status()
-            said = cloud_refusal_line(
-                document.get("failure_code"),
-                self._cloud_where(),
-                document.get("failure_reason"),
-            ) or _say(
+            said = self.own_computer.refusal(document, self._cloud_where()) or _say(
                 "cloud_failed",
                 run=_printable(str(document.get("workflow_id") or ""))[:8],
             )
@@ -2753,6 +2750,7 @@ class OnexTui(OnexApp):
             kind="facts",
             plain="\n".join(line.plain for line in lines),
         )
+        self._say_away(document)
         dashboard = document.get("dashboard")
         if isinstance(dashboard, str) and dashboard.startswith("https://"):
             self._write(
@@ -2908,3 +2906,4 @@ def tui_command() -> None:
         if os.sep not in program:
             program = shutil.which(program) or program
         os.execv(program, [program])
+    tui.own_computer.leave()

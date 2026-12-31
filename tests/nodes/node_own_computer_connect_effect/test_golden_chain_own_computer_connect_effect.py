@@ -7,8 +7,12 @@ The real node over HTTPS against a stand-in cloud, and over HTTP against a stand
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
+import pytest
+import yaml
+
+import omnimarket
 from tests.nodes.node_own_computer_connect_effect.conftest import (
     Computer,
     Terminal,
@@ -175,3 +179,15 @@ def test_onex_connect_this_computer_answers_from_a_real_onex_process(
         assert answer["content"] == "Paris", (answer, window.said)
         window.types("\x03")
         assert window.ends() == 0, window.said
+
+
+def test_onex_connect_this_computer_names_both_ways_to_start_it_in_its_contract() -> (
+    None
+):
+    """Whoever looks for what holds a connection open reads it there: the CLI, and the TUI's /config."""
+    node = Path(omnimarket.__file__).parent / "nodes/node_own_computer_connect_effect"
+    text = (node / "contract.yaml").read_text(encoding="utf-8")
+    trigger = yaml.safe_load(text)["runtime_dispatch"]["external_trigger"]
+    assert "onex cloud connect" in trigger
+    assert "/config" in trigger
+    assert "TUI will" not in text

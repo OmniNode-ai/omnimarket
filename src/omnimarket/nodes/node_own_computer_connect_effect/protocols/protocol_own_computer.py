@@ -83,6 +83,8 @@ class ProtocolSignIns(Protocol):
         self, environment: str, refused: str | None
     ) -> ProtocolSignedIn | None: ...
 
+    def gateway(self, environment: str) -> str: ...
+
 
 @runtime_checkable
 class ProtocolModelAnswer(Protocol):
