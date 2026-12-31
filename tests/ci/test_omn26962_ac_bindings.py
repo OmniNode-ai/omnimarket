@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-26962: contracts/OMN-26962.yaml declares AC1 to AC7 and pins the added AC2 and AC3 by hash.
+"""OMN-26962: contracts/OMN-26962.yaml declares AC1 to AC8 and pins the added AC2 and AC3 by hash.
 
 The ticket gained AC2 and AC3 after the contract bound AC1 only. Each added label needs its own acceptance
 record under context.ac_binding_provenance, so these tests read the contract the way the acceptance gate does.
@@ -46,6 +46,7 @@ def test_contract_declares_every_live_label() -> None:
         "AC5",
         "AC6",
         "AC7",
+        "AC8",
     }
 
 

@@ -64,6 +64,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    HELD_REFUSAL,
     NO_HOST,
     RESEND_HELD,
     RESEND_REFUSED,
@@ -818,11 +819,17 @@ def plan_tick(
     rows = queue.rows()
     changed: list[str] = []
     for lane, (at, code, said) in (runner_refused or {}).items():
-        row = rows.get(lane) or {}
-        age = _age(row, "placed_at", now)
-        if row.get("state") != STATE_DONE or age is None or at <= now - age:
-            continue
-        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+        row = rows.get(lane, {})
+        # A hold reported by the host leaves the line's restart budget intact.
+        if (
+            row.get("state") != STATE_DONE
+            or (age := _age(row, "placed_at", now)) is None
+            or at <= now - age
+            or not queue.reopen(
+                lane, "refused-on-host", counted=not HELD_REFUSAL.search(said)
+            )
+            or not queue.lease(lane, placer)
+        ):
             continue
         line = _line_of(queue, lane)
         verdict = judge(

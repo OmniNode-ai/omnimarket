@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: MIT
 """What one placement's answer means for its queue line (OMN-26962): placed, put back (repaired, or later), or refused by name.
 
-The rules are the ones the session fill learned one refusal at a time. A refusal that names its own fix in the brief (an
-acknowledgement, a cited or continued pull request) gets that fix and goes back at once; a line that was refused for
-something that passes (a newer ledger row, a ticket another lane holds) goes back later; any other refusal ends the line
-with the runner's own words, so a line is never dropped without its reason.
+A refusal that names a repair gets the updated brief back at once. A ticket or pull request
+held by another lane can be retried as soon as the holder finishes. The planner checks
+known holders, but the runner can see additional claims, so a hold can recur on each pass.
 """
 
 from __future__ import annotations
@@ -32,7 +31,8 @@ LINE_OWN_REFUSALS = (
 )
 # The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
 CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
-HELD_TICKET_DELAY_SECONDS = 1800
+# Only a runner refusal counts as a hold. Other lines in the host log can mention a holder.
+HELD_REFUSAL = re.compile(r"\bREFUSED\b.* is held by lane ")
 RETRY_DELAY_SECONDS = 300
 REASON_CHARS = 400
 
@@ -273,42 +273,36 @@ def judge(
         return verdict("release", reason, counted=False, stops_run=True)
     if CONTROLLER_KEEPS_OUT in output:
         return verdict("refuse", reason)
-    # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own
-    # and spend no attempt: a line on its last one, or a site several open pull requests change, is still sent again.
-    sited = any(
+    # Holds expire when the other lane finishes. New site citations change the brief
+    # once per pull request. Both must be retried even on the last attempt.
+    held = HELD_REFUSAL.search(output) is not None
+    uncounted = held or any(
         not re.search(rf"-pr={re.escape(found)}(?!\d)", brief)
         for found in _SITE_OVERLAP.findall(refusal)
     )
-    if attempts + 1 >= max_attempts and not sited:
+    if attempts + 1 >= max_attempts and not uncounted:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
     new_brief, new_pr = repaired(brief, pr, refusal)
     # Remembering a stale ack is not a repair: a brief that changed in nothing else would be sent again as it was.
-    if (_STALE_MEMORY.sub("", new_brief).rstrip(), new_pr) != (
+    changed = (_STALE_MEMORY.sub("", new_brief).rstrip(), new_pr) != (
         _STALE_MEMORY.sub("", brief).rstrip(),
         pr,
-    ):
+    )
+    if changed or held or "REFUSED stale:" in refusal:
         return verdict(
             "release",
-            f"repaired: {reason}",
+            f"repaired: {reason}" if changed else reason,
             brief=new_brief,
             pr=new_pr,
-            counted=not sited,
-        )
-    if "REFUSED stale:" in refusal:
-        return verdict("release", reason, brief=new_brief)
-    if "is held by lane" in refusal:
-        return verdict(
-            "release",
-            reason,
-            brief=new_brief,
-            delay_seconds=HELD_TICKET_DELAY_SECONDS,
+            counted=not uncounted,
         )
     return verdict("refuse", reason)
 
 
 __all__ = [
+    "HELD_REFUSAL",
     "NO_HOST",
     "RESEND_HELD",
     "RESEND_REFUSED",
