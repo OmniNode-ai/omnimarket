@@ -6,20 +6,101 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from types import MappingProxyType
+from typing import Any
 
 from omnibase_core.models.projection.model_upsert_plan import build_upsert_plan
 
+from omnimarket.handlers.routing.byok_provider_backends import (
+    BYOK_MODEL_UNRESOLVED,
+)
 from omnimarket.models.model_credential_route_write import ModelCredentialRouteWrite
 from omnimarket.models.model_credential_row_write import ModelCredentialRowWrite
 
 _CREDENTIALS = "tenant_inference_credentials"
+_ROUTES = "delegation_routing_tenant_overlay"
+
+
+def registered_model(data: dict[str, Any]) -> str:
+    metadata = data.get("metadata")
+    model = metadata.get("model") if isinstance(metadata, dict) else None
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return BYOK_MODEL_UNRESOLVED
+
+
+def registered_models(data: dict[str, Any]) -> list[str]:
+    models = data.get("models")
+    if models is None:
+        model = registered_model(data)
+        return [] if model == BYOK_MODEL_UNRESOLVED else [model]
+    if (
+        not isinstance(models, list)
+        or not models
+        or any(
+            not isinstance(model, str) or not model.strip() or len(model) > 200
+            for model in models
+        )
+        or len(set(models)) != len(models)
+    ):
+        raise ValueError(
+            "credential models must be a nonempty ordered list of distinct provider IDs"
+        )
+    return models
+
+
+def registered_expected_version(data: dict[str, Any]) -> int | None:
+    version = data.get("expected_version")
+    if version is not None and (type(version) is not int or version < 1):
+        raise ValueError("credential expected_version must be a positive integer")
+    return version
 
 
 class HandlerCredentialRouteWrite:
     """Bind one guarded SQL statement for the existing projection writer."""
 
     @staticmethod
-    def prepare(
+    def superseded(
+        ref: str,
+        tenant: str,
+        task_type: str,
+        *,
+        credentials: str = _CREDENTIALS,
+        routes: str = _ROUTES,
+    ) -> str:
+        """SQL: a newer committed save keeps the route from the key ``ref`` (OMN-26992 AC16).
+
+        Two saves of one company have no order between their events, so the
+        older one can arrive last. The rule is the selector's
+        (``tenant_key_selection._newest_revision_per_slot``), except that an
+        expiry date is not read: only live keys count, the highest revision of
+        the slot decides, and a key without a revision gives way only to a
+        winner that was stored after it, so a writer rolled back to an older
+        build still gets its route. An undone save is revoked and holds nothing
+        back. ``'provider'`` is the selector's ``BETA_KEY_SLOT``.
+
+        Only a company without a route row always gets one: the newer save may
+        have stored its key and failed before its route. A row that a revoke has
+        emptied stays empty: the newer key would be used at the older save's
+        address, and nothing would put that right.
+        """
+        return (
+            f"EXISTS (SELECT 1 FROM {credentials} mine JOIN {credentials} newest "
+            f"ON newest.api_key_ref = (SELECT live.api_key_ref FROM {credentials} live "
+            "WHERE live.tenant_id = mine.tenant_id AND live.provider = mine.provider "
+            "AND COALESCE(live.workspace_id, '') = COALESCE(mine.workspace_id, '') "
+            "AND COALESCE(live.member_id, '') = COALESCE(mine.member_id, '') "
+            "AND COALESCE(live.key_slot, 'provider') = COALESCE(mine.key_slot, 'provider') "
+            "AND live.winner_revision IS NOT NULL AND live.revoked_at IS NULL "
+            "AND live.bound_host IS NULL ORDER BY live.winner_revision DESC LIMIT 1) "
+            f"WHERE mine.api_key_ref = {ref} "
+            "AND (mine.winner_revision < newest.winner_revision "
+            "OR (mine.winner_revision IS NULL AND mine.created_at <= newest.created_at)) "
+            f"AND EXISTS (SELECT 1 FROM {routes} held WHERE held.tenant_id = {tenant} "
+            f"AND held.task_type = {task_type}))"
+        )
+
+    @staticmethod
+    def handle(
         row: dict[str, object], expected_version: int | None
     ) -> ModelCredentialRouteWrite:
         """Own the complete route SQL; adapters only execute this bound plan."""
@@ -34,7 +115,14 @@ class HandlerCredentialRouteWrite:
             expected_version=expected_version,
             parameters=MappingProxyType(parameters),
             sqlite_write=sqlite_write,
-            postgres_write=postgres_write,
+            # OMN-26992: the check for a newer save and the write are one step only
+            # when they see the same rows. The lock is a statement of its own and
+            # comes first, so the write's snapshot is taken after the save before.
+            postgres_write=(
+                "SELECT pg_advisory_xact_lock("
+                "hashtextextended('credential-route:' || %(tenant_id)s, 0)); "
+                f"{postgres_write}"
+            ),
             sqlite_read=(
                 "SELECT version FROM delegation_routing_tenant_overlay "
                 "WHERE tenant_id = :tenant_id AND task_type = :task_type"
@@ -78,7 +166,8 @@ class HandlerCredentialRouteWrite:
         """One guarded statement; expected-version writes never insert missing rows.
 
         Identifier validation is delegated to the canonical upsert-plan builder.
-        The credential tombstone guard also applies to the conflict-update arm.
+        The credential tombstone guard and the newer-save guard also apply to the
+        conflict-update arm.
         """
         table = "delegation_routing_tenant_overlay"
         build_upsert_plan(table=table, conflict_key="tenant_id,task_type", row=row)
@@ -88,7 +177,8 @@ class HandlerCredentialRouteWrite:
         params = dict(row)
         guard = (
             "NOT EXISTS (SELECT 1 FROM tenant_inference_credentials "
-            f"WHERE api_key_ref = {bind('secret_ref')} AND revoked_at IS NOT NULL)"
+            f"WHERE api_key_ref = {bind('secret_ref')} AND revoked_at IS NOT NULL) "
+            f"AND NOT {HandlerCredentialRouteWrite.superseded(bind('secret_ref'), bind('tenant_id'), bind('task_type'))}"
         )
         fields = [
             key for key in row if key not in {"tenant_id", "task_type", "created_at"}

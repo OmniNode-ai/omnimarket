@@ -85,10 +85,6 @@ protocol_dependencies:
       name: HandlerDelegateCli
       module: omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli
 env_dependencies:
-  ONEX_HOOK_DELEGATE_TIMEOUT_S:
-    required: false
-    default: "240"
-    description: "Seconds one delegated Claude Code prompt may run."
   CLAUDE_CODE_SESSION_ID:
     required: false
     default: ""

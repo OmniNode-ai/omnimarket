@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from omnimarket.models.model_node_trigger import ModelRuntimeDispatchTriggers
 
 
 class ModelDiscoveryPhaseSpec(BaseModel):
@@ -40,6 +43,19 @@ class ModelDiscoveryContract(BaseModel):
     runtime_dispatch: dict[str, str]
     event_bus: dict[str, tuple[str, ...]]
     terminal_event: str
+
+    @field_validator("runtime_dispatch", mode="before")
+    @classmethod
+    def without_start_declarations(cls, value: object) -> object:
+        """Declared node starts are the trigger check's to read, not coordination's."""
+        if not isinstance(value, Mapping):
+            return value
+        ModelRuntimeDispatchTriggers.model_validate(value)
+        return {
+            key: entry
+            for key, entry in value.items()
+            if key not in ModelRuntimeDispatchTriggers.model_fields
+        }
 
     @field_validator("phases")
     @classmethod

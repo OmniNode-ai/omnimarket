@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The settings record an install ships, and a count of the reads made of each of its fields.
 
-``handlers/operating_limits.py`` reads the shipped record only for a process that names no settings store. Where the
+``handlers/operating_limits.py`` asks ``process_store`` which settings store answers this process, and reads the
+shipped record only when none does. Where the
 record and the count are kept is declared in the contract of ``node_overlay_store_read_effect``.
 """
 
@@ -12,14 +13,19 @@ import contextlib
 import logging
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.models.model_limits_record import (
     ModelLimitsRecordRequest,
     ModelLimitsRecordResult,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +38,24 @@ class InstallRecordError(RuntimeError):
 
 class HandlerLimitsRecord:
     """Look up one record of the install's own settings file."""
+
+    @staticmethod
+    def process_store(*, own_reader: bool = False) -> ProtocolOverlayStore | None:
+        """The store that answers this process's limits, or None when the shipped record does.
+
+        The declared store, else the lab's store wherever ``onex settings get`` would find it
+        (``files=True``): a lab host that declares no overlay root still names that store, so a
+        record missing there refuses and is never answered from the record the install ships.
+        """
+        store, inputs = declared_source.resolve_process_overlay_store(
+            own_reader=own_reader
+        )
+        if store is not None:
+            return store
+        lane = declared_source.resolve_lane_overlay_store(
+            inputs, files=True, own_reader=own_reader
+        )
+        return None if lane is None else lane.store
 
     @staticmethod
     def declared() -> dict[str, str]:

@@ -17,9 +17,6 @@ from pydantic import BaseModel, ValidationError
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     document_from_store,
 )
-from omnimarket.handlers.overlay_store.declared_source import (
-    resolve_process_overlay_store,
-)
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
@@ -35,8 +32,9 @@ class LimitsUnreadError(RuntimeError):
 
 
 def _process_store(*, own_reader: bool = False) -> ProtocolOverlayStore | None:
-    store, _inputs = resolve_process_overlay_store(own_reader=own_reader)
-    return store
+    from omnimarket.nodes.node_overlay_store_read_effect import HandlerLimitsRecord
+
+    return HandlerLimitsRecord.process_store(own_reader=own_reader)
 
 
 def read_limits[ModelT: BaseModel](

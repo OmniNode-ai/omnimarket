@@ -8,6 +8,8 @@
 # is evidence about the wait, not proof that the value is the best one. Every later
 # read of a record is counted on the machine that reads it.
 records:
+  scm_rerun_request_limits:
+    timeout_s: {value: 60.0, runs: not measured}
   scm_command_limits:
     read_s: {value: 60.0, runs: not measured}
     write_s: {value: 60.0, runs: not measured}

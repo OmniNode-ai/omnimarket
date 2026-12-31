@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operating limits the ticket closer, the local Done gate and the integration publisher read from the settings
-store (OMN-28340).
+"""Typed operating limits read from the settings store (OMN-28340).
 
 No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
 without theirs; the integration publisher sends a full copy on every pass without its own, and the verifier without its
@@ -22,6 +21,19 @@ from pydantic import (
 )
 
 from omnimarket.models.model_delegated_code_edit import CheckDuration
+
+
+class ModelScmRerunRequestLimits(BaseModel):
+    """The ``scm_rerun_request_limits`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    timeout_s: float = Field(
+        gt=0,
+        strict=True,
+        allow_inf_nan=False,
+        description="Seconds to wait for the landing workflow to answer a rerun request.",
+    )
 
 
 class ModelSprintCloserRunLimits(BaseModel):
@@ -288,6 +300,7 @@ __all__ = [
     "ModelLaneDispatchCommandLimits",
     "ModelPrStateCommandLimits",
     "ModelScmCommandLimits",
+    "ModelScmRerunRequestLimits",
     "ModelSprintCloserRunLimits",
     "ModelStackCommandLimits",
     "ModelTestLoopCommandLimits",

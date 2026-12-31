@@ -11,13 +11,18 @@ The lock is the kernel's, so a reader that is killed gives its turn up.
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+# A host with no Unix locks (Windows) still loads the commands that import the store reader.
+try:
+    import fcntl
+except ImportError:
+    _UNIX_LOCKS_MISSING = True  # only a read that takes a turn needs them
 
 _POLL_S = 0.02
 

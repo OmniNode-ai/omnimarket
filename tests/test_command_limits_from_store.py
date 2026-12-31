@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -25,6 +26,9 @@ from omnimarket.models.model_operating_limits import (
 )
 from omnimarket.nodes.node_ci_checkout_effect.handlers import (
     adapter_ci_checkout_cli as checkout,
+)
+from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
+    contract_config,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingValueInvalidError,
@@ -114,6 +118,7 @@ RECORDS = {
     "registry_units_command_limits": {"timeout_s": 69},
     "architecture_discovery_command_limits": {"timeout_s": 70},
     "integration_test_command_limits": {"timeout_s": 71},
+    "scm_rerun_request_limits": {"timeout_s": 72},
 }
 
 
@@ -162,7 +167,8 @@ def test_command_limits_from_store_reader_names_each_field(store: LimitsStore) -
         assert spec.whole_document
         assert spec.first_document == {}
         model = _document_model(spec)
-        assert operating_limits.read_limits(record, model).model_dump() == document
+        read = operating_limits.read_limits(record, model)
+        assert read.model_dump() == document
         for key in document:
             missing = dict(document)
             del missing[key]
@@ -299,14 +305,16 @@ def test_duplicate_and_credential_command_limits_from_store(
 
     runner = CliRunner()
 
-    assert GatewayOpenPrFactsSource(open_bus=Mock(), bus_opts={})._timeout_s == 13
+    facts = GatewayOpenPrFactsSource(open_bus=Mock(), bus_opts={})
+    assert facts._timeout_s == 13
     source = Mock()
     monkeypatch.setattr(scm_cli, "gateway_open_prs_source", source)
     monkeypatch.setattr(
         scm_duplicate_guard, "check", Mock(return_value=(0, {"message": "clear"}))
     )
     args = ["pr-duplicate-check", REPO, "--head", "branch"]
-    assert runner.invoke(scm_cli.scm_group, args).exit_code == 0
+    checked = runner.invoke(scm_cli.scm_group, args)
+    assert checked.exit_code == 0
     assert source.call_args.args[1] == 13
     asker = Mock()
     monkeypatch.setattr(scm_git_credential, "BusGitCredentialAsker", asker)
@@ -1271,8 +1279,55 @@ def test_integration_runner_command_limits_from_store(
 # An install ships its own settings record. It is read only by a process that names no settings store.
 
 
+# taken at import, before the suite stands its own limits store in for every test
+_PROCESS_STORE = operating_limits._process_store
+
+
 def _no_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(operating_limits, "_process_store", lambda **_: None)
+
+
+def _host(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The process's real store choice, on a host that declares no store and no overlay root."""
+    monkeypatch.setattr(operating_limits, "_process_store", _PROCESS_STORE)
+    for name in tuple(os.environ):
+        if name.startswith("ONEX_SETTINGS_STORE") or name in (
+            "OMNIBASE_PATH",
+            "ONEX_SKILL_OVERLAY_ROOTS",
+        ):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(root / "home"))
+    monkeypatch.setenv("OMNI_HOME", str(root / "registry"))
+
+
+def test_store_choice_command_limits_from_store_refuses_on_a_lab_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The overlay clone beside the registry root names the lab's store; no shipped value stands in for it."""
+    clone = contract_config()["canonical_clone_relpaths"][0]
+    loader = tmp_path / clone / "node_overlay_store_load_effect"
+    loader.mkdir(parents=True)
+    (loader / "overlay.yaml").write_text(
+        "bus: inmemory\nloaded_by: test\n", encoding="utf-8"
+    )
+    _host(monkeypatch, tmp_path)
+    with pytest.raises(operating_limits.LimitsUnreadError, match="holds no record"):
+        operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+
+
+def test_store_choice_command_limits_from_store_serves_an_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A host with no overlay clone names no store, so the install's own record answers."""
+    _ship(
+        monkeypatch,
+        tmp_path / "record.yaml",
+        "records:\n  login_command_limits:\n"
+        "    timeout_s: {value: 73.0, runs: not measured}\n",
+    )
+    _host(monkeypatch, tmp_path)
+    read = operating_limits.read_limits("login_command_limits", ModelCommandTimeout)
+    assert read.timeout_s == 73.0
 
 
 def _record_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
