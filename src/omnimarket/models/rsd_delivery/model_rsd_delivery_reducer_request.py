@@ -145,8 +145,18 @@ class ModelRsdDeliveryReducerRequest(BaseModel):
             "exactly one, the writer behind the row and never a relay."
         ),
     )
-    repair_history: Literal["from_start", "unknown"] = "from_start"
+    repair_history: Literal["from_start", "unknown"] = "unknown"
+    history_source: Text | None = Field(
+        default=None,
+        description="Where a from_start history came from; required with from_start.",
+    )
     events: tuple[Observation, ...] = ()
+
+    @model_validator(mode="after")
+    def complete_history_names_its_source(self) -> Self:
+        if self.repair_history == "from_start" and self.history_source is None:
+            raise ValueError("repair_history from_start needs a history_source")
+        return self
 
     @model_validator(mode="after")
     def declared_contract_covers_prefix(self) -> Self:

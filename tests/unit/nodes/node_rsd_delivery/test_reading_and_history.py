@@ -15,6 +15,7 @@ from omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_request import (
 
 from .support import load, project
 from .test_guards import (
+    COMPLETE,
     FAILED,
     GREEN,
     INCONCLUSIVE,
@@ -73,6 +74,7 @@ def decide(rows: list[dict[str, Any]], **overrides: Any) -> Any:
         "independent_reader": "reader",
         "events": events,
         **WRITERS,
+        **COMPLETE,
         **overrides,
     }
     return project(data)

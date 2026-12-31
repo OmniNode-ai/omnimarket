@@ -44,6 +44,11 @@ JOB = ["uv", "run", "pytest"]
 D, E = "d" * 40, "e" * 40
 # The writer of the head every synthetic chain starts with.
 WRITERS: dict[str, Any] = {"head_writers": ["writer"]}
+# A synthetic chain is its own whole history, and says so.
+COMPLETE: dict[str, Any] = {
+    "repair_history": "from_start",
+    "history_source": "synthetic chain built by this test",
+}
 
 
 def fold(rows: list[dict[str, Any]], **overrides: Any) -> ModelRsdDeliveryReducerResult:
@@ -80,6 +85,7 @@ def fold(rows: list[dict[str, Any]], **overrides: Any) -> ModelRsdDeliveryReduce
         "independent_reader": "reader",
         "events": events,
         **WRITERS,
+        **COMPLETE,
     }
     data.update(overrides)
     return HandlerRsdDeliveryReducer().handle(

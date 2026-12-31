@@ -1,4 +1,9 @@
 {
+  "provenance": {
+    "kind": "recorded_events_derived_claims",
+    "head_writers": "Not part of the recording. Taken from the closing work-record row of 2026-12-30T12:03:00Z of the worker that pushed revision 934546cc65dd574ce262a4cb52d9df85b0e19870; that row names a Claude worker.",
+    "repair_history": "unknown: the recording starts at this revision, not at the start of the change."
+  },
   "delivery": {
     "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
     "repo": "OmniNode-ai/omnimarket",
@@ -13,6 +18,7 @@
     ],
     "independent_reader": "Codex",
     "head_writers": ["Claude"],
+    "repair_history": "unknown",
     "events": [
       {
         "subject": "OmniNode-ai/omnimarket#9723/OMN-28768",

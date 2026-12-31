@@ -1,4 +1,9 @@
 {
+  "provenance": {
+    "kind": "derived",
+    "head_writers": "Derived example, not recorded: the writer name is made up.",
+    "repair_history": "Derived example, not recorded: complete by construction."
+  },
   "delivery": {
     "ticket": "EX-1",
     "repo": "example/factory",
@@ -13,6 +18,8 @@
     ],
     "independent_reader": "reader",
     "head_writers": ["writer"],
+    "repair_history": "from_start",
+    "history_source": "synthetic example: the events listed here are the whole history of this change",
     "events": [
       {
         "subject": "example/factory#1/EX-1",
