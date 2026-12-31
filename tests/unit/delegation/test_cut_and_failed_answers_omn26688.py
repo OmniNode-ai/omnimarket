@@ -268,6 +268,34 @@ async def test_an_unknown_word_never_repeats_the_key(
 
 
 @both_places
+@pytest.mark.parametrize(
+    "word",
+    [
+        "ended Bearer " + "never-sent-" + "WxYz",
+        "ended " + "sk-" + "proj****" + "WxYz",
+        "ended " + "sk-" + "proj\u2026" + "WxYz",
+    ],
+    ids=["a token", "a masked key", "a masked key, one sign"],
+)
+async def test_a_key_that_was_not_sent_is_not_written_down_either(
+    place: str,
+    word: str,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    stand_in.says = (200, chat_answer(GLM, finish_reason=word))
+
+    done, said = await _answer(place, monkeypatch, tmp_path)
+
+    assert done, said
+    assert "(it held a key)" in caplog.text
+    assert "WxYz" not in said + caplog.text
+
+
+@both_places
 async def test_an_empty_end_word_is_not_called_a_key(
     place: str,
     stand_in: StandIn,
