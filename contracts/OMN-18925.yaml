@@ -13,10 +13,14 @@ context:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
         proposed_by: "lane=q-walkcache18925-0325"
+        accepted_by: "lane=q-rd9791-0032"
+        accepted_at: "2026-12-31T01:15:12Z"
     dod-omn18925-claim-read-one-walk-deploy:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
         proposed_by: "lane=q-walkcache18925-0325"
+        accepted_by: "lane=q-rd9791-0032"
+        accepted_at: "2026-12-31T01:15:12Z"
     dod-omn18925-run-record-read:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
