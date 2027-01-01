@@ -75,8 +75,8 @@ _HELD = pytest.mark.parametrize(
     ],
 )
 
-#: A floor of one, which the one running lane of each case meets, so the pass has no room.
-_NO_ROOM = ("--min-lanes", "1")
+#: A floor and ceiling of one, which the one running lane of each case fills, so the pass has no room.
+_NO_ROOM = ("--min-lanes", "1", "--max-lanes", "1")
 
 
 @_HELD

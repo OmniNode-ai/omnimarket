@@ -370,10 +370,10 @@ class HandlerLaneFillTick:
         floor_bound = min(min_lanes, ceiling)
         endings = tuple(e.lane for e in settled.endings)
         ended = _ended_since(previous, lanes, endings, self._not_workers)
-        # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
-        # A count at the floor with lanes ending is under it before the next pass, so it replaces them too (OMN-19998).
-        free = max(0, ceiling - running - others)
-        room = max(0, min(free, floor_bound - running + ended))
+        # The pass fills the open places under the ceiling; the floor only says how short the fill is (OMN-24873).
+        room = max(0, ceiling - running - others)
+        # Lanes end faster than passes come, so the floor step counts those ended as short too (OMN-28003 AC11).
+        short = max(0, min(room, floor_bound - running + ended))
 
         try:
             placer = self._make_placer(settings)
@@ -409,7 +409,7 @@ class HandlerLaneFillTick:
         if room and not capacity:
             late = (
                 f"no placement can start: the pass is {-left:.0f} s past its last start time, "
-                f"with {room} under the floor"
+                f"with {room} places open"
             )
         room = min(room, capacity)
         width = max(0, ceiling - running - others)
@@ -417,7 +417,7 @@ class HandlerLaneFillTick:
         fit = self._runner_fit()
         if fit is not None:
             if room and not fit:
-                late = f"no placement can start: the pod's memory holds no runner, with {room} under the floor"
+                late = f"no placement can start: the pod's memory holds no runner, with {room} places open"
             room, width = min(room, fit), min(width, fit)
         # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
         lease = room * self._lease_factor
@@ -429,7 +429,7 @@ class HandlerLaneFillTick:
             # The plan's ticket fence reads the running lanes the hosts report, as the count does.
             plan = self._plan(lease, lanes._replace(running=frozenset(settled.running)))
             record.done("plan-done")
-            # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
+            # The open places are the target: lines are tried side by side up to the ceiling's room, so the
             # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
             launched = self._launch(plan, placer, room, width)
         except LaneQueueError as exc:
@@ -475,7 +475,7 @@ class HandlerLaneFillTick:
                 count=running + launched.placed,
                 floor=floor_bound,
                 pending=plan.pending - launched.placed,
-                unfilled=max(0, room - launched.placed),
+                unfilled=max(0, min(short, room) - launched.placed),
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
                 remote_claims=lanes.remote_claims,
                 running_claims=tuple(

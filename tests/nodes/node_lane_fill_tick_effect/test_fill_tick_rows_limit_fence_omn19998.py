@@ -144,6 +144,8 @@ class _Pass:
 
         return place
 
+    max_lanes = "40"
+
     def run(self, limits: InMemoryOverlayStore) -> int:
         return main(
             [
@@ -154,7 +156,7 @@ class _Pass:
                 "--min-lanes",
                 "30",
                 "--max-lanes",
-                "40",
+                self.max_lanes,
             ],
             store=self.store,
             environ=self.environ,

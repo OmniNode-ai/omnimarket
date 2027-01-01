@@ -228,6 +228,7 @@ def test_no_more_lines_wait_than_the_floor(tmp_path: Path, home: Path) -> None:
         _change(i + 1, head, ticket=f"OMN-{9001 + i}") for i, head in enumerate(heads)
     ]
     lab = _lab(tmp_path, home, [_issue(9001 + i) for i in range(3)], changes, running=2)
+    lab.max_lanes = "2"
     assert lab.run(floor=2) == 0
     assert lab.run(floor=2) == 0
     assert len(_stored(lab)) == 2

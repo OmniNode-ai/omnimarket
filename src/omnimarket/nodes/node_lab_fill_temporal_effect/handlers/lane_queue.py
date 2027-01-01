@@ -35,7 +35,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from omnimarket.handlers.pr_repair_facts import LANE_PREFIX
 from omnimarket.handlers.rsd_version import (
     VERSION_LINE_PREFIX,
     decide_rsd_version,
@@ -744,21 +743,6 @@ def _lines_in_flight(
     return lines
 
 
-def _repairs_draft(
-    queue: HandlerFloorFillWorkQueue, lane: str, draft_pr: DraftPrReader
-) -> bool:
-    """Whether ``lane`` is a repair line of a change that is a draft now. A repair line is made only for a change that
-    is not a draft, so its red checks were read before the change was held. A line that no longer parses is not one:
-    the intake refusal handles it."""
-    if not lane.startswith(LANE_PREFIX):
-        return False
-    try:
-        line = _line_of(queue, lane)
-    except LaneQueueError:
-        return False
-    return any(draft_pr(pr) for pr in named_prs(line.pr, line.brief))
-
-
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -940,7 +924,7 @@ def plan_tick(
     pr_merged: list[str] = []
     pr_closed: list[str] = []
     held_draft: list[str] = []
-    waiting = queue.pending_ranks(rows)
+    waiting = places.waiting(queue, rows, bounds.pool_host)
     for lane in waiting:
         if lane in hosts:
             continue
@@ -962,7 +946,7 @@ def plan_tick(
                 pr_closed.append(lane)
                 _told(on_refused, queue, lane, gone.reason)
             continue
-        if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
+        if draft_pr is not None and places.repairs_draft(queue, lane, draft_pr):
             held_draft.append(lane)
             continue
         full = len(hosts) >= room

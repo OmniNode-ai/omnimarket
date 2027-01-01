@@ -81,7 +81,7 @@ def _run(lab: _Lab, ledger: _Ledger) -> int:
             "--min-lanes",
             "30",
             "--max-lanes",
-            "40",
+            "30",
         ],
         store=lab.store,
         environ=ledger.env(),

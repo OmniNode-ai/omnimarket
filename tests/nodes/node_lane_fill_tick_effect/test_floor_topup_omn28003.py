@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A pass places the shortfall plus the lanes that ended since the previous pass (OMN-28003 AC11, OMN-19998).
+"""A pass places up to the open places and counts the lanes ended since the previous pass (OMN-28003 AC11, OMN-24873).
 
-Every test but one runs ``main`` twice over one queue store: the first pass is at or over the floor with nothing ended
-and places nothing, the second reads lane rows in which some lanes ended between the two.
+Every test but one runs ``main`` twice over one queue store; the second reads lane rows in which some lanes ended
+between the two. The ended count feeds the floor step's shortfall; it no longer bounds the room.
 """
 
 from __future__ import annotations
@@ -110,17 +110,12 @@ def test_lanes_ended_since_previous_pass_are_added_to_the_shortfall(
 ) -> None:
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c")
-    assert lab.tick(T0, floor=3)["room"] == 0
+    assert lab.tick(T0, floor=3, ceiling=3)["room"] == 0
     lab.live = _lanes("a", "b")
     lab.ended = {"c": T0 + timedelta(minutes=4)}
     capsys.readouterr()
-    kept = lab.tick(LATER, floor=3)
-    assert (kept["running"], kept["ended"], kept["room"], kept["placed"]) == (
-        2,
-        1,
-        2,
-        2,
-    )
+    kept = lab.tick(LATER, floor=3, ceiling=5, dry=True)
+    assert (kept["running"], kept["ended"], kept["room"]) == (2, 1, 3)
     assert " ended=1" in capsys.readouterr().out
 
 
@@ -139,12 +134,12 @@ def test_room_for_lanes_ended_since_previous_pass_never_passes_the_ceiling(
 def test_lanes_ended_since_previous_pass_are_replaced_at_the_floor(
     tmp_path: Path,
 ) -> None:
-    """A count that reads exactly at the floor falls under it before the next pass when lanes are ending."""
+    """A count that reads exactly at the floor still fills every open place."""
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c")
-    lab.tick(T0, floor=3)
+    lab.tick(T0, floor=3, ceiling=3)
     lab.ended = {n: T0 + timedelta(minutes=4) for n in ("d", "e")}
-    kept = lab.tick(LATER, floor=3)
+    kept = lab.tick(LATER, floor=3, ceiling=5)
     assert (kept["running"], kept["ended"], kept["room"], kept["placed"]) == (
         3,
         2,
@@ -159,21 +154,22 @@ def test_floor_30_running_30_and_7_ended_since_previous_pass_gives_room_for_7(
     """The reading of 2026-12-26 14:02Z: this pass took room 0, and the next one read 18 running."""
     lab = _Rows(tmp_path)
     lab.live = tuple(f"live-{n}" for n in range(30))
-    lab.tick(T0, floor=30)
+    lab.tick(T0, floor=30, ceiling=37)
     lab.ended = {f"ended-{n}": T0 + timedelta(minutes=4) for n in range(7)}
     # A dry run reads the room before the one-worker test queue bounds how many lines can start in time.
-    kept = lab.tick(LATER, floor=30, dry=True)
+    kept = lab.tick(LATER, floor=30, ceiling=37, dry=True)
     assert (kept["running"], kept["ended"], kept["room"]) == (30, 7, 7)
 
 
 def test_over_the_floor_by_more_than_ended_since_previous_pass_places_nothing(
     tmp_path: Path,
 ) -> None:
+    """Only a count at the ceiling leaves no place, whatever the floor."""
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c", "d")
-    lab.tick(T0, floor=2)
+    lab.tick(T0, floor=2, ceiling=4)
     lab.ended = {"e": T0 + timedelta(minutes=4)}
-    kept = lab.tick(LATER, floor=2)
+    kept = lab.tick(LATER, floor=2, ceiling=4)
     assert (kept["ended"], kept["room"], kept["placed"]) == (1, 0, 0)
 
 
@@ -182,11 +178,11 @@ def test_only_lanes_ended_since_previous_pass_and_counted_as_running_add_room(
 ) -> None:
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c")
-    lab.tick(T0, floor=3)
+    lab.tick(T0, floor=3, ceiling=3)
     lab.live = _lanes("a", "b")
     lab.ended = {"old": T0 - timedelta(minutes=4)}
     lab.local_ended = {"a-subagent": T0 + timedelta(minutes=4)}
-    kept = lab.tick(LATER, floor=3)
+    kept = lab.tick(LATER, floor=3, ceiling=3)
     assert (kept["ended"], kept["room"]) == (0, 1)
 
 
@@ -194,7 +190,7 @@ def test_the_first_pass_has_nothing_ended_since_previous_pass(tmp_path: Path) ->
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b")
     lab.ended = {"c": T0 - timedelta(minutes=4)}
-    kept = lab.tick(T0, floor=3)
+    kept = lab.tick(T0, floor=3, ceiling=3)
     assert (kept["ended"], kept["room"]) == (0, 1)
 
 
@@ -203,15 +199,15 @@ def test_an_ending_this_pass_wrote_counts_once_as_ended_since_previous_pass(
 ) -> None:
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c", "d")
-    lab.tick(T0, floor=4)
+    lab.tick(T0, floor=4, ceiling=4)
     lab.live = _lanes("a", "b", "c")
     lab.endings = _lanes("d")
-    first = lab.tick(LATER, floor=4)
-    assert (first["ended"], first["room"]) == (1, 2)
+    first = lab.tick(LATER, floor=4, ceiling=4)
+    assert (first["ended"], first["room"]) == (1, 1)
     # The TERMINAL that pass wrote is stamped after it read, and the next pass reads it.
     lab.endings = ()
     lab.ended = {"d": LATER + timedelta(seconds=30)}
-    second = lab.tick(LATER + timedelta(minutes=10), floor=4)
+    second = lab.tick(LATER + timedelta(minutes=10), floor=4, ceiling=4)
     assert (second["ended"], second["room"]) == (0, 1)
 
 
@@ -220,13 +216,13 @@ def test_a_dry_run_leaves_the_mark_of_lanes_ended_since_previous_pass(
 ) -> None:
     lab = _Rows(tmp_path)
     lab.live = _lanes("a", "b", "c")
-    lab.tick(T0, floor=3)
+    lab.tick(T0, floor=3, ceiling=3)
     lab.live = _lanes("a", "b")
     lab.ended = {"c": T0 + timedelta(minutes=4)}
-    dry = lab.tick(LATER, floor=3, dry=True)
-    assert (dry["ended"], dry["room"]) == (1, 2)
-    real = lab.tick(LATER + timedelta(minutes=1), floor=3)
-    assert (real["ended"], real["room"]) == (1, 2)
+    dry = lab.tick(LATER, floor=3, ceiling=3, dry=True)
+    assert (dry["ended"], dry["room"]) == (1, 1)
+    real = lab.tick(LATER + timedelta(minutes=1), floor=3, ceiling=3)
+    assert (real["ended"], real["room"]) == (1, 1)
 
 
 def test_top_up_at_the_floor_with_an_empty_queue_counts_no_pass_under_and_stores_no_line(

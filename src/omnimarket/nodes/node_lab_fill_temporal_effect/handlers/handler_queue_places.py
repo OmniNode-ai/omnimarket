@@ -4,17 +4,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from omnimarket.handlers.pr_repair_facts import LANE_PREFIX
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
     second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    COLUMNS,
     NO_TICKET,
+    LaneQueueError,
+    parse_line,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    NO_HOST,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
@@ -31,6 +38,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_pla
 #: The row's reason of a line a plan did not lease because another lane or line holds its ticket or pull request.
 HELD_TICKET = "not taken: another lane or line holds its ticket"
 HELD_PR = "not taken: a live lane or line holds its pull request"
+#: How a row's reason starts after a host refused to start its line: no host took it, or a host refused it after.
+REFUSED_START = (NO_HOST, "host-state: ")
 
 
 def held_reason(by_pr: bool, holder: str) -> str:
@@ -44,6 +53,41 @@ class HandlerQueuePlaces:
 
     held_ticket = HELD_TICKET
     held_pr = HELD_PR
+
+    def waiting(
+        self,
+        queue: ProtocolQueueRows,
+        rows: Mapping[str, Mapping[str, Any]],
+        pool_host: str,
+    ) -> dict[str, int | None]:
+        """The waiting lines by rank. A line a host refused to start is first stored with no host pin (OMN-24873).
+
+        A brief's own ``Required host:`` line still holds: the runner reads it.
+        """
+        at = COLUMNS.index("host")
+        for lane, row in rows.items():
+            if not str(row.get("reason", "")).startswith(REFUSED_START):
+                continue
+            cells = (queue.document(lane) or "").split("\t")
+            if len(cells) > at and cells[at] != pool_host:
+                cells[at] = pool_host
+                queue.put_document(lane, "\t".join(cells))
+        return queue.pending_ranks(rows)
+
+    def repairs_draft(
+        self, queue: ProtocolQueueRows, lane: str, draft_pr: Callable[[str], bool]
+    ) -> bool:
+        """Whether ``lane`` is a repair line of a change that is a draft now. A repair line is made only for a change
+        that is not a draft, so its red checks were read before the change was held. A line that no longer parses is not
+        one: the intake refusal handles it."""
+        document = queue.document(lane)
+        if not lane.startswith(LANE_PREFIX) or document is None:
+            return False
+        try:
+            line = parse_line(document, umbrella_tickets=queue.umbrella_tickets)
+        except LaneQueueError:
+            return False
+        return any(draft_pr(pr) for pr in named_prs(line.pr, line.brief))
 
     def running_holders(
         self, claims: Iterable[ModelOpenClaim], running: Collection[str]

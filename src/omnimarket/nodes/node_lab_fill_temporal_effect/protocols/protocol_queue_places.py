@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -31,6 +31,14 @@ class ProtocolHoldingLine(Protocol):
 
 
 class ProtocolQueueRows(Protocol):
+    umbrella_tickets: tuple[str, ...] | None
+
+    def pending_ranks(
+        self, rows: Mapping[str, Mapping[str, Any]]
+    ) -> dict[str, int | None]: ...
+
+    def put_document(self, item: str, document: str) -> None: ...
+
     def row(self, item: str) -> dict[str, Any] | None: ...
 
     def document(self, item: str) -> str | None: ...
@@ -49,6 +57,17 @@ class ProtocolQueueRows(Protocol):
 
 
 class ProtocolQueuePlaces(Protocol):
+    def waiting(
+        self,
+        queue: ProtocolQueueRows,
+        rows: Mapping[str, Mapping[str, Any]],
+        pool_host: str,
+    ) -> dict[str, int | None]: ...
+
+    def repairs_draft(
+        self, queue: ProtocolQueueRows, lane: str, draft_pr: Callable[[str], bool]
+    ) -> bool: ...
+
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
     def owners(
