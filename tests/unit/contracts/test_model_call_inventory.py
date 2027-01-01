@@ -138,12 +138,9 @@ def test_every_file_naming_the_chat_route_has_one_classified_row() -> None:
     assert problems == []
 
 
-def test_every_real_direct_call_names_scope_and_callers_that_exist() -> None:
+def test_ac2_no_real_direct_call_is_on_a_customer_path() -> None:
     rows = _load(INVENTORY)["rows"]
-    real = [r for r in rows if r["class"] == "real_direct_call"]
-    assert real, "the committed inventory lists no real direct call"
-    problems = [p for r in real for p in _caller_problems(r, REPO_ROOT)]
-    assert problems == []
+    assert [r["path"] for r in rows if r["class"] == "real_direct_call"] == []
 
 
 DEV_ADDED_FILES = (
@@ -162,19 +159,8 @@ def test_the_five_files_dev_added_each_have_a_classified_row() -> None:
     assert all(rows[f]["class"] in CLASSES for f in DEV_ADDED_FILES)
 
 
-def test_ac2_no_real_direct_call_is_on_a_customer_path() -> None:
-    rows = _load(INVENTORY)["rows"]
-    real = [r for r in rows if r["class"] == "real_direct_call"]
-    assert real, "the committed inventory lists no real direct call"
-    on_customer_path = [r["path"] for r in real if r.get("scope") != "internal"]
-    assert on_customer_path == []
-
-
 def test_ac3_real_direct_calls_are_on_the_baseline_and_the_ci_gate_runs() -> None:
-    rows = _load(INVENTORY)["rows"]
-    real = {r["path"] for r in rows if r["class"] == "real_direct_call"}
-    assert real, "the committed inventory lists no real direct call"
-    assert real <= _baseline_paths()
+    assert _baseline_paths() == set()
     workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )

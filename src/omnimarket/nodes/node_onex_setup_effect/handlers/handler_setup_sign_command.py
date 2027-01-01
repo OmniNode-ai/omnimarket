@@ -27,6 +27,9 @@ _UNCONFIRMED: Final = (
     "could not be confirmed:"
 )
 
+#: `onex logout` begins a line so only when the cloud may still count this computer as connected.
+_OWN_COMPUTER: Final = "This computer "
+
 
 class ProtocolCommandStream(Protocol):
     """Runs one onex command and hands over its output line by line."""
@@ -81,5 +84,10 @@ class HandlerSetupSignCommand:
         else:
             words = "signed_in_toast" if login else "signed_out_toast"
         return ModelSetupSignCommandResult(
-            outcome="unconfirmed" if line else "done", words=words, words_again=words
+            outcome="unconfirmed" if line else "done",
+            words=words,
+            words_again=words,
+            own_computer=""
+            if login
+            else next((x for x in said if x.startswith(_OWN_COMPUTER)), ""),
         )

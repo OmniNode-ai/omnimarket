@@ -83,9 +83,8 @@ def _make_qdrant_hit(
 def _make_mock_http_client(fake_embedding: list[float]) -> AsyncMock:
     mock_http = AsyncMock()
     mock_response = MagicMock()
-    mock_response.raise_for_status = MagicMock()
-    mock_response.json.return_value = {"data": [{"embedding": fake_embedding}]}
-    mock_http.post = AsyncMock(return_value=mock_response)
+    mock_response.embeddings = [MagicMock(vector=fake_embedding)]
+    mock_http.execute = AsyncMock(return_value=mock_response)
     mock_http.__aenter__ = AsyncMock(return_value=mock_http)
     mock_http.__aexit__ = AsyncMock(return_value=None)
     return mock_http
@@ -198,10 +197,12 @@ class TestHandlerAntipatternMatchEffect:
         ]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -231,10 +232,12 @@ class TestHandlerAntipatternMatchEffect:
         ]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -256,10 +259,12 @@ class TestHandlerAntipatternMatchEffect:
         hits = [_make_qdrant_hit(score=0.90, name=f"ap_{i}") for i in range(10)]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -279,10 +284,12 @@ class TestHandlerAntipatternMatchEffect:
     async def test_search_called_with_correct_params(self) -> None:
         qdrant = _make_mock_qdrant(results=[])
         fake_embedding = [0.5] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -306,10 +313,12 @@ class TestHandlerAntipatternMatchEffect:
         hits = [_make_qdrant_hit(score=0.88, name="test_ap")]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -341,7 +350,9 @@ class TestHandlerAntipatternMatchEffect:
         on the response topic; the handler answers with the reason instead."""
         monkeypatch.delenv("EMBEDDING_MODEL_URL", raising=False)
         qdrant = _make_mock_qdrant()
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         result = await handler.handle(
             ModelAntipatternMatchRequest(
@@ -364,7 +375,9 @@ class TestHandlerAntipatternMatchEffect:
             similarity_threshold=0.8,
             enforcement_mode="blocking",
         )
-        handler = HandlerAntipatternMatchEffect(qdrant_client=_make_mock_qdrant())
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=_make_mock_qdrant()
+        )
 
         with patch(
             "omnimarket.nodes.node_antipattern_match_effect.handlers."
@@ -384,7 +397,9 @@ class TestHandlerAntipatternMatchEffect:
 
     @pytest.mark.asyncio
     async def test_both_code_and_description_none_raises(self) -> None:
-        handler = HandlerAntipatternMatchEffect(qdrant_client=_make_mock_qdrant())
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=_make_mock_qdrant()
+        )
         with pytest.raises(ValueError, match=r"code_text.*description"):
             await handler.handle(
                 ModelAntipatternMatchRequest(
@@ -397,7 +412,9 @@ class TestHandlerAntipatternMatchEffect:
     async def test_qdrant_unavailable_returns_empty_matches(self) -> None:
         import os
 
-        handler = HandlerAntipatternMatchEffect(qdrant_client=None)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=None
+        )
         backup = os.environ.pop("QDRANT_HOST", None)
         try:
             result = await handler.handle(
@@ -417,13 +434,15 @@ class TestHandlerAntipatternMatchEffect:
     @pytest.mark.asyncio
     async def test_embedding_failure_returns_empty_matches(self) -> None:
         qdrant = _make_mock_qdrant(results=[])
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_http = AsyncMock()
-            mock_http.post = AsyncMock(side_effect=Exception("Connection refused"))
+            mock_http.execute = AsyncMock(side_effect=Exception("Connection refused"))
             mock_http.__aenter__ = AsyncMock(return_value=mock_http)
             mock_http.__aexit__ = AsyncMock(return_value=None)
             mock_cls.return_value = mock_http
@@ -455,10 +474,12 @@ class TestHandlerAntipatternMatchEffect:
         ]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -486,10 +507,12 @@ class TestHandlerAntipatternMatchEffect:
         ]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -511,10 +534,12 @@ class TestHandlerAntipatternMatchEffect:
     async def test_correlation_id_propagated(self) -> None:
         qdrant = _make_mock_qdrant(results=[])
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -532,10 +557,12 @@ class TestHandlerAntipatternMatchEffect:
     async def test_query_text_used_populated_in_response(self) -> None:
         qdrant = _make_mock_qdrant(results=[])
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -554,10 +581,12 @@ class TestHandlerAntipatternMatchEffect:
         hits = [_make_qdrant_hit(score=0.88, name="desc_match")]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -579,10 +608,12 @@ class TestHandlerAntipatternMatchEffect:
         hits = [_make_qdrant_hit(score=0.9), _make_qdrant_hit(score=0.7)]
         qdrant = _make_mock_qdrant(results=hits)
         fake_embedding = [0.1] * 4096
-        handler = HandlerAntipatternMatchEffect(qdrant_client=qdrant)
+        handler = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant
+        )
 
         with patch(
-            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
         ) as mock_cls:
             mock_cls.return_value = _make_mock_http_client(fake_embedding)
 
@@ -629,7 +660,7 @@ async def test_integration_match_returns_results() -> None:
     except Exception as exc:
         pytest.skip(f"Qdrant unreachable: {exc}")
 
-    handler = HandlerAntipatternMatchEffect(qdrant_client=client)
+    handler = HandlerAntipatternMatchEffect(container=MagicMock(), qdrant_client=client)
     result = await handler.handle(
         ModelAntipatternMatchRequest(
             correlation_id="integration-match-001",

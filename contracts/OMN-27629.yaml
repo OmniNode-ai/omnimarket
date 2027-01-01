@@ -119,6 +119,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_cloud_failure_causes_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k cloud_failure_cause -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27629-ended-task"
+    description: "Binds AC7: a cloud task that has ended, and whose result does not come, is not said to be still running in the CLI and the TUI; in the Claude Code hook such a task does not run a second time. onex cloud status with a saved address that onex cannot read asks for a cloud key and does not show that address. The tests pass at the head and fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k 'ended_task or damaged_address' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27629-doctor-cloud"
     description: "Binds AC8: the doctor_checks_cloud tests pass at the head."
     source: "manual"
@@ -351,4 +359,12 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-cloud-runs-once"
+    description: "Binds AC7 (Amendment 26, points 1 to 3): a cloud task from Claude Code runs on this computer only when it is certain that the cloud never took it, and esc on a cloud task in the onex TUI says that the task may go on and cost money."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_cancel.py -k cloud_runs_once -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."

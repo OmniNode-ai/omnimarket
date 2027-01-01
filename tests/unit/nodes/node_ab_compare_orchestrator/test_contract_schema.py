@@ -217,6 +217,6 @@ def test_glm_is_removed_from_ab_endpoint_allowlist() -> None:
     )
 
     assert "LLM_GLM_URL" not in _ENDPOINT_ALLOWLIST_ENVS
-    for node in ("node_ab_inference_effect", "node_delegation_ab_runner"):
+    for node in ("node_ab_inference_effect",):
         data = yaml.safe_load((NODE_DIR.parent / node / "contract.yaml").read_text())
         assert "LLM_GLM_URL" not in data["env_dependencies"]

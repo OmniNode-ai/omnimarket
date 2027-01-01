@@ -4,9 +4,10 @@
 
 A key the gateway refuses is one sentence, and any other refusal keeps its words. When the
 gateway does not answer, the line depends on what is known, so that nobody is told to send
-a task twice: the task was not sent, it may have started, or the gateway accepted it and
-then went quiet. JSON that is not the gateway's own answer counts as no answer. These lines
-do not say the cause, so its names and numbers are kept in ~/.onex/logs/onex.log.
+a task twice: the task was not sent, it may have started, the gateway accepted it and
+then went quiet, or it said that the task ended and only the result did not come. JSON
+that is not the gateway's own answer counts as no answer. These lines do not say the
+cause, so its names and numbers are kept in ~/.onex/logs/onex.log.
 
 This is also the one place that decides what onex may say of a gateway address. One that a
 person typed can hold a password, in more ways than a rule can list, so nothing of it is
@@ -36,6 +37,7 @@ from omnimarket.handlers.cli_failure import log_detail, say
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _Environment,
     _named_by_gateway,
+    _needs_a_key,
     _onex,
     _refusal_line,
     _same_gateway,
@@ -135,6 +137,9 @@ class HandlerCloudCallFailure:
         in_use, environments = environment_in_use(
             home if isinstance(home, Path) else None
         )
+        if request.no_key is not None:
+            line = self._no_saved_key(request.error, request.no_key, in_use)
+            return ModelCloudCallFailure(line=line)
         causes = list(_causes(request.error))
         if isinstance(request.error, ModelOnexError) and not any(
             self._no_answer(cause, request.sends_a_task) for cause in causes
@@ -149,8 +154,16 @@ class HandlerCloudCallFailure:
             where = say("cloud_cli_typed_gateway")
         if request.accepted is not None:
             same = request.typed.get("base_url") is not None and ours is None
+            known = "stopped_answering"
+            if (
+                request.ended is not None
+                and request.ended.workflow_id == request.accepted.workflow_id
+                and request.ended.correlation_id == request.accepted.correlation_id
+            ):
+                known = "ended_no_result"
+                where = say("cloud_cli_typed_gateway_inside") if typed else where
             line = say(
-                f"cloud_cli_stopped_answering{'_typed' if same else ''}",
+                f"cloud_cli_{known}{'_typed' if same else ''}",
                 where=where,
                 command=self._receipt_command(request, in_use, ours),
             )
@@ -187,6 +200,16 @@ class HandlerCloudCallFailure:
             error=error, gateway=gateway, typed=typed, **known
         )
         return click.ClickException(self.handle(request).line)
+
+    def _no_saved_key(
+        self, error: Exception, by_hand: str, in_use: _Environment | None
+    ) -> str:
+        """The line when the saved key cannot be read: plain words with the fix, never the
+        store's error code. A damaged saved address is not repeated: with no environment to
+        name, the line is ``by_hand``, the way to save a key again."""
+        if in_use is not None:
+            return _needs_a_key(in_use)
+        return by_hand if isinstance(error, ValidationError) else str(error)
 
     def refuse_unreadable(self, address: str | None) -> None:
         """Stop here when the address cannot be read: nothing is sent to it."""

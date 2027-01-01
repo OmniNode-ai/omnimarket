@@ -22,9 +22,10 @@ from omnimarket.handlers.openai_compatible_endpoint import stored_base_url
 from omnimarket.handlers.routing.hand_written_models import settings_file_rows
 from omnimarket.handlers.routing.local_byok_route import is_local_url_backend
 from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_CREDENTIAL_TABLE,
+    LOCAL_INSTALL_FIRST_ORDER,
     LocalByokCredentialStore,
-    resolve_local_byok_credential_models,
-    resolve_local_byok_credential_ref,
+    declared_store_refs,
 )
 from omnimarket.models.model_endpoint_models import ModelEndpointModelsRequest
 from omnimarket.models.model_own_computer import (
@@ -34,6 +35,11 @@ from omnimarket.models.model_own_computer import (
 )
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
+)
+from omnimarket.nodes.node_model_setup_effect.credential_read_adapter import (
+    credential_models,
+    legacy_scope,
+    read_credentials,
 )
 from omnimarket.nodes.node_own_computer_connect_effect.protocols.protocol_own_computer import (
     ProtocolLocalModelsFile,
@@ -52,6 +58,25 @@ _WHY = {
     "invalid": EnumOwnComputerReason.SERVER_NO_LIST,
     "unavailable": EnumOwnComputerReason.SERVER_AWAY,
 }
+
+
+def _unnamed_key_ref() -> str | None:
+    """The key of a server saved before servers had names. ``resolve_local_byok_credential_ref``
+    finds the same one, but writes to the file, and the onex TUI looks here every second."""
+    declared = declared_store_refs()
+    if declared is not None:
+        return declared.get(_GENERIC)
+    conn = read_credentials(LocalByokCredentialStore().db_path)
+    try:
+        row = conn.execute(
+            f"SELECT secret_ref FROM {LOCAL_CREDENTIAL_TABLE} "
+            f"WHERE provider = ? AND {legacy_scope(conn)} "
+            f"ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
+            (_GENERIC,),
+        ).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else str(row["secret_ref"])
 
 
 class HandlerOwnModelServer:
@@ -145,8 +170,8 @@ class HandlerOwnModelServer:
                     kind=_GENERIC,
                     name=_free_name(_GENERIC, found),
                     url=_base(generic_url),
-                    secret_ref=resolve_local_byok_credential_ref(_GENERIC),
-                    models=resolve_local_byok_credential_models(_GENERIC),
+                    secret_ref=_unnamed_key_ref(),
+                    models=credential_models(_GENERIC),
                 )
             )
         return tuple(found)
