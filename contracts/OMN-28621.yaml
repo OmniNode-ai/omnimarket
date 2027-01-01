@@ -16,7 +16,8 @@ interfaces_touched: []
 # at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. A third reading of AC1, AC2 and AC3, after the logic moved into
 # handler files, at head 08e3b493a69c73d9b0e488144b224bd81c82cdde. A later reading of AC1, AC2 and AC3, with the three
 # tests added after it, at head 380125ef847065777fe6f539c3aa4c29e5e5e8a9. AC4 read at head f6d478f7f80f0b96b305935e24b6a71b5a135aa7,
-# with that reader's own jobs run in the lab test runtime with and without the look.
+# with that reader's own jobs run in the lab test runtime with and without the look. AC5 read at head
+# 6cf9c29b4f244cf5c32d9668910cc9f917fa9b43, its check run at that head and against the merge base.
 context:
   ac_binding_provenance:
     dod-omn28621-exact-inputs:
@@ -84,6 +85,18 @@ context:
         proposed_by: "codex"
         accepted_by: "lane=q-rsd-startreader-0015"
         accepted_at: "2026-12-29T01:38:00Z"
+    dod-omn28621-record-can-start-from-nothing:
+      - label: AC5
+        criterion_hash: "537f0c368356898b0cdd62595aa99c9d9f74ae8b44ae3cb88411bf220f4dd1ef"
+        proposed_by: "lane=q-rsd-wholerecord-0625"
+        accepted_by: "lane=q-rsd-wholerecordread2-2030"
+        accepted_at: "2027-01-01T02:06:00Z"
+    dod-omn28621-record-is-only-begun:
+      - label: AC5
+        criterion_hash: "537f0c368356898b0cdd62595aa99c9d9f74ae8b44ae3cb88411bf220f4dd1ef"
+        proposed_by: "lane=q-rsd-wholerecordbegin-1620"
+        accepted_by: "lane=q-rsd-wholerecordread2-2030"
+        accepted_at: "2027-01-01T02:06:00Z"
 requirements:
   - id: req-omn28621-start-look
     statement: One look at the finished job text writes down what it saw and changes no start.
