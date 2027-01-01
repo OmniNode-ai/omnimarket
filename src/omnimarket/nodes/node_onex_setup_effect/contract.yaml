@@ -171,6 +171,10 @@ tui_bounds:
   gate_seconds: 3.0
   update_poll_seconds: 0.4
   tests_poll_seconds: 2.0
+  # How often a model server's row reads whether this computer is connected (OMN-28703).
+  own_computer_look_seconds: 1.0
+  # How long onex may take to end by itself once its window has closed (OMN-26620 AC186).
+  hung_up_seconds: 5
   # The window /update: how often it looks for running tasks, how long a question must have been
   # read before enter answers it, how long a task of another window is waited for at the switch,
   # and the bytes a second below which a long load is called slow (OMN-26620 AC231 to AC233).
@@ -303,6 +307,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer"
         class: "HandlerSetupKeyAnswer"
       description: "OMN-27629 AC16: reads the cloud's answer to a provider key, and says a refusal in the server's words without the key, or that the key may or may not be saved."
+    - operation: "tui_own_computer"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli"
+        class: "HandlerSetupOwnComputer"
+      description: "OMN-28703: connects this computer from a model server's row, so that it answers cloud tasks, and disconnects it."
     - operation: "tui_result_line"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line"

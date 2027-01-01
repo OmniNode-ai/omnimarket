@@ -995,7 +995,12 @@ words:
   # ends "esc back · ? keys" and "? keys" opens every key (AC63).
   hint_config: "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
   hint_config_local: "enter models · t test · x remove · esc back · ? keys"
+  # OMN-28703: a server that can answer the account's cloud tasks
+  hint_config_connect: "enter models · n connect · t test · x remove · esc back · ? keys"
+  hint_config_disconnect: "enter models · n disconnect · t test · x remove · esc back · ? keys"
   hint_config_available: "enter add · esc back · ? keys"
+  # OMN-28703: its server was removed while this computer is still connected.
+  hint_config_held: "enter add · n disconnect · esc back · ? keys"
   hint_config_none: "esc back · ? keys"
   # OMN-26620 AC190: a model server found on this computer
   hint_config_here: "enter models · r refresh · esc back · ? keys"
@@ -1236,6 +1241,19 @@ words:
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"
+  # OMN-28703: this computer answers the account's cloud tasks. The question and the state are
+  # the sentences of onex cloud connect and onex cloud status, from their node's contract.
+  own_computer_question: "{question}"
+  own_computer_about: "It stays connected while onex is open. Your server's address and key stay on this computer."
+  own_computer_yes: "Yes, connect this computer"
+  own_computer_which: "Which model answers your cloud tasks?"
+  own_computer_model: "{model} on {server}"
+  own_computer_title: "Cloud tasks"
+  own_computer_sign_in: "Sign in with /login first. Then this computer can answer your cloud tasks."
+  own_computer_problem: "The connection to the cloud broke. Press n to connect again."
+  own_computer_unread: "onex could not read your saved servers just now. Press n to try again."
+  own_computer_held: "{damaged}\n\n{state} Press n to disconnect."
+  own_computer_ending: "Disconnecting this computer from the cloud. onex closes after that."
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from {page} here. onex checks it with the cloud and keeps it safe on this computer."
@@ -2292,6 +2310,8 @@ keys:
     rows:
       - ["ctrl+k", "change the key (k too)"]
       - ["t", "test its models"]
+      # OMN-28703
+      - ["n", "cloud tasks on your server"]
       - ["x", "remove the provider"]
       - ["u", "undo a removal, for 8 s"]
       - ["r", "refresh"]
