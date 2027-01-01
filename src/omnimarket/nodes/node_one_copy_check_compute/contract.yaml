@@ -39,6 +39,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation; the effect node node_one_copy_check_effect reads the files and reports.
+  on_demand:
+    command: onex node node_one_copy_check_compute --input <request.json>
+    owner: OmniNode Platform Team
 metadata:
   ticket: OMN-24558
   transport_type: local

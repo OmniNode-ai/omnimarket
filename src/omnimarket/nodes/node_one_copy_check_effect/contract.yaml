@@ -39,6 +39,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with a container that registers the two dependencies below.
+  on_demand:
+    command: the caller builds HandlerOneCopyCheckEffect with a container that registers ProtocolOneCopyDecision and ProtocolEmissionSink, then calls handle(request)
+    owner: OmniNode Platform Team
 protocol_dependencies:
 - name: ProtocolOneCopyDecision
   module: omnimarket.nodes.node_one_copy_check_effect.protocols.protocol_one_copy_decision
