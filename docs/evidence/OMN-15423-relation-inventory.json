@@ -7645,6 +7645,7 @@
     {
       "accessor_nodes": [
         "node_hook_event_capture",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -7663,6 +7664,7 @@
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_hook_event_capture/contract.yaml",
+        "src/omnimarket/nodes/node_projection_dlq_redrive_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_hook_ledger/contract.yaml"
       ],
       "current_schema": [
@@ -7705,12 +7707,14 @@
         "node_hook_events_by_correlation_read_effect",
         "node_lab_job_check_effect",
         "node_lane_liveness_compute",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
         "node_hook_event_capture",
+        "node_projection_dlq_redrive_effect",
         "node_projection_hook_ledger",
         "service:omnimarket_projection_migration_runner"
       ]
