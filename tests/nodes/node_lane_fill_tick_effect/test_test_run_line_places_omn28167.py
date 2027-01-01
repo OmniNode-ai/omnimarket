@@ -34,7 +34,7 @@ from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import (
     _settings,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 GB = 1024**3
 TABLE = ModelLabHostsTable(
