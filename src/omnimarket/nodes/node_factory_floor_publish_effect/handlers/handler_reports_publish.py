@@ -33,6 +33,7 @@ from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_factory
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_process_health_payload import (
     HandlerProcessHealthPayload,
+    load_payload_policy,
     process_health_path,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_floor_publish import (
@@ -119,7 +120,7 @@ class HandlerReportsPublish:
         for entry in reports.entries:
             data_rows: list[dict[str, object]] = []
             for item in entry.data:
-                row, payload = self.read_data(home, item, environ=env)
+                row, payload = self.read_data(home, item, environ=env, now=now)
                 data_rows.append(row)
                 if payload is None:
                     unread.append(f"{entry.id}:{item.remote}")
@@ -171,7 +172,11 @@ class HandlerReportsPublish:
 
     @staticmethod
     def read_data(
-        home: Path, item: ModelReportData, *, environ: Mapping[str, str] | None = None
+        home: Path,
+        item: ModelReportData,
+        *,
+        environ: Mapping[str, str] | None = None,
+        now: datetime | None = None,
     ) -> tuple[dict[str, object], bytes | None]:
         """The manifest row of one data file and its bytes; the bytes are ``None`` when the file is unread."""
         row: dict[str, object] = {
@@ -182,29 +187,34 @@ class HandlerReportsPublish:
             "as_of_basis": None,
             "reason": "",
         }
-        path = (
-            process_health_path(home, environ or {})
-            if item.projection == "process_health_summary"
-            else home / item.relpath
-        )
-        try:
-            stat = path.stat()
-            if item.projection == "process_health_summary":
-                health = HandlerProcessHealthPayload().handle(
-                    ModelProcessHealthPayloadRequest(source_path=str(path))
+        # OMN-23391: the process-health series is the bus projection, never the writer's file.
+        projected_at: datetime | None = None
+        if item.projection == "process_health_summary":
+            health = HandlerProcessHealthPayload().handle(
+                ModelProcessHealthPayloadRequest(
+                    source_path=str(process_health_path(home, environ or {})),
+                    bundle_path=str(
+                        home / load_payload_policy().projection_reads_relpath
+                    ),
+                    now=now or datetime.now(UTC),
                 )
-                if health.summary is None:
-                    row["reason"] = health.reason
-                    return row, None
-                raw = health.summary
-            elif stat.st_size > MAX_DATA_BYTES:
-                row["reason"] = f"larger than {MAX_DATA_BYTES} bytes"
+            )
+            if health.summary is None:
+                row["reason"] = health.reason
                 return row, None
-            else:
+            raw = health.summary
+            projected_at = health.generated_at
+        else:
+            path = home / item.relpath
+            try:
+                stat = path.stat()
+                if stat.st_size > MAX_DATA_BYTES:
+                    row["reason"] = f"larger than {MAX_DATA_BYTES} bytes"
+                    return row, None
                 raw = path.read_bytes()
-        except OSError as exc:
-            row["reason"] = f"not readable ({type(exc).__name__})"
-            return row, None
+            except OSError as exc:
+                row["reason"] = f"not readable ({type(exc).__name__})"
+                return row, None
         if item.remote.endswith(".json") or item.as_of_key:
             try:
                 document = json.loads(raw)
@@ -226,7 +236,10 @@ class HandlerReportsPublish:
             except UnicodeDecodeError:
                 row["reason"] = "not UTF-8 text"
                 return row, None
-        if row["as_of"] is None:
+        if row["as_of"] is None and projected_at is not None:
+            row["as_of"] = _isoz(projected_at)
+            row["as_of_basis"] = "the projection's own time"
+        elif row["as_of"] is None:
             row["as_of"] = _isoz(datetime.fromtimestamp(stat.st_mtime, UTC))
             row["as_of_basis"] = "the file's modified time"
         row["status"] = "read"

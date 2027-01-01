@@ -49,3 +49,4 @@ class ModelProcessHealthRunResult(BaseModel):
 
     output_path: str
     sources: tuple[ModelProcessHealthRunSource, ...]
+    projection: str = ""

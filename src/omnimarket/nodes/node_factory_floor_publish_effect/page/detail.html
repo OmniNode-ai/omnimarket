@@ -352,6 +352,8 @@ const SITE = "";
 const DATA_FILE = "factory-floor.json";
 const STATUS_FILE = "publish-status.json";
 const HEALTH_FILE = "process-health.json";
+// OMN-23391: a series that says it is unread, or is older than its own limit, is drawn as unread.
+const readHealthDoc = (h) => !h || h.unread || (h.max_age_s && Date.now() - Date.parse(h.generated_at) > h.max_age_s * 1000) ? null : h;
 const REPORTS_FILE = "reports/manifest.json";
 const DELEGATION_FILE = "delegation.json";
 const POLL_MS = 60000;
@@ -975,7 +977,7 @@ function freshRows(rec, status, health, manifest, delegation){
   const d = status && status.lines_declared;
   flag("Factory record", "Lines declared by the overlay", !!(d && d.state === "read"), d && d.state === "read" ? `${plural(d.plan_path_contains.length, "line", "lines")} declared` : (d && d.reason) || "");
   if (health) timed("Reports and series", "Process-health series", health.generated_at, healthNote(health));
-  else rows.push({group: "Reports and series", name: "Process-health series", ok: false, flag: true, note: "not published"});
+  else rows.push({group: "Reports and series", name: "Process-health series", ok: false, flag: true, note: "unread"});
   // Count snapshots predate the explicit read status; an unread report never supplies freshness.
   if (delegation && (delegation.status === undefined || delegation.status === "read")) timed("Reports and series", "Delegation counts", delegation.generated_at);
   else rows.push({group: "Reports and series", name: "Delegation counts", ok: false, flag: true, note: delegation && delegation.reason || "lab projection read unavailable"});
@@ -1478,7 +1480,7 @@ async function load(){
     async function add(name, field){
       const result = await fetchOptional(name);
       if (id !== readId || !result.data) return;
-      view[field] = field === "status" ? readPublisher(result.data) : result.data;
+      view[field] = field === "status" ? readPublisher(result.data) : field === "health" ? readHealthDoc(result.data) : result.data;
       try { render({...view}); }
       catch { view[field] = null; render({...view}); }
     }

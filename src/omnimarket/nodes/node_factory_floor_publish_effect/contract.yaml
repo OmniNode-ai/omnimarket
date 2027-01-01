@@ -185,6 +185,8 @@ runtime:
     max_source_bytes: 268435456
     max_summary_bytes: 8388608
     detail_file: process-health-detail.json.gz
+    projection: process_health
+    projection_reads_relpath: .onex_state/floor-projection/projection-reads.json
   # The publisher reads the lab projection through the existing delegation_health overlay.
   # Both windows share one database clock and snapshot; unread reads replace stale counts.
   delegation_relpath: .onex_state/delegation-report/delegation-window.json

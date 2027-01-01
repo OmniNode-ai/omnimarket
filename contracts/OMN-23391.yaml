@@ -16,6 +16,14 @@ evidence_requirements:
   - kind: "tests"
     description: "The work-state publication, the lane list read from the projection with the work-state file absent, and a lane list older than its bound read as a cause."
     command: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
+requirements:
+  - id: "req-inputs-inventoried-and-projected"
+    statement: "Every input the floor reads is inventoried, and the inputs named move to bus projections with their own freshness."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
+      - id: "AC2"
+        statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -61,3 +69,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn23391-process-health-projection"
+    description: "AC1 for the process-health input: the inventory names the series the publisher now reads from its projection and the range detail it still reads from a file, each with the node and topic that replace it. The series is published with its own time, served with no local series file, and an absent or old publication is served as unread over a good local file."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_process_health_effect/test_publish_process_health_omn23391.py tests/nodes/node_factory_floor_publish_effect/test_process_health_projection_omn23391.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]

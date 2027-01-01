@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.handlers.floor_projection import load_bundle, projection_payload
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_process_health_payload import (
     ModelProcessHealthPayloadPolicy,
     ModelProcessHealthPayloadRequest,
@@ -45,10 +46,72 @@ def process_health_path(home: Path, env: Mapping[str, str]) -> Path:
     return home / policy.registry_relpath
 
 
+def unread_document(reason: str) -> bytes:
+    """What is served in place of a series that cannot be read, so the served copy never stays as the last value."""
+    return json.dumps(
+        {"schema_version": 1, "unread": reason}, separators=(",", ":")
+    ).encode()
+
+
 class HandlerProcessHealthPayload:
-    """Read once, cap allocation, and produce the two representations together."""
+    """Read once, cap allocation, and produce the two representations together.
+
+    With a ``bundle_path`` the series is the process_health bus projection (OMN-23391); without one it is the writer's
+    file, which the writer's own freshness gate reads.
+    """
 
     def handle(
+        self, request: ModelProcessHealthPayloadRequest
+    ) -> ModelProcessHealthPayloadResult:
+        if request.bundle_path:
+            return self._from_projection(request)
+        return self._from_file(request)
+
+    def _from_projection(
+        self, request: ModelProcessHealthPayloadRequest
+    ) -> ModelProcessHealthPayloadResult:
+        policy = load_payload_policy()
+
+        def unread(reason: str) -> ModelProcessHealthPayloadResult:
+            return ModelProcessHealthPayloadResult(reason=reason, source="projection")
+
+        if request.now is None:
+            return unread("the reading has no time to age the projection against")
+        bundle = load_bundle(Path(request.bundle_path))
+        read = projection_payload(bundle, policy.projection, request.now)
+        if read.payload is None or read.as_of is None or bundle is None:
+            return unread(read.reason)
+        record = read.payload
+        if (
+            not isinstance(record.get("generated_at"), str)
+            or not isinstance(record.get("days"), list)
+            or not isinstance(record.get("summary"), dict)
+        ):
+            return unread("not a process-health series")
+        document = {
+            **record,
+            "max_age_s": bundle.entries[policy.projection].max_age_s,
+        }
+        # The range observations are over a broker record, so the projection does not carry them. The writer's file adds
+        # them only when it is the same build as the publication; it never stands in for the summary.
+        detail = None
+        if Path(request.source_path).is_file():
+            local = self._from_file(request)
+            if local.detail is not None and local.generated_at == read.as_of:
+                detail = local.detail
+                document["detail_file"] = policy.detail_file
+        summary = json.dumps(document, separators=(",", ":")).encode()
+        if len(summary) > policy.max_summary_bytes:
+            return unread("process-health summary exceeds its byte limit")
+        return ModelProcessHealthPayloadResult(
+            summary=summary,
+            generated_at=read.as_of,
+            detail=detail,
+            detail_file=policy.detail_file if detail is not None else "",
+            source="projection",
+        )
+
+    def _from_file(
         self, request: ModelProcessHealthPayloadRequest
     ) -> ModelProcessHealthPayloadResult:
         policy = load_payload_policy()

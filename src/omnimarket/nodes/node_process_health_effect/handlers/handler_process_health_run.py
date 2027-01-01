@@ -4,14 +4,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import JsonValue
 
+from omnimarket.handlers.floor_projection import (
+    max_record_bytes,
+    publish_envelope,
+    split_envelope,
+)
 from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionEnvelope,
+    ModelFloorProjectionPublishOverlay,
+)
 from omnimarket.models.process_health import (
     ModelProcessHealthConfig,
     ModelProcessHealthRequest,
@@ -155,6 +167,69 @@ def write_output(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
+async def _send_parts(
+    overlay: ModelFloorProjectionPublishOverlay,
+    environ: Mapping[str, str],
+    topic: str,
+    envelope: ModelFloorProjectionEnvelope,
+    headroom_bytes: int,
+) -> None:
+    """Every record of the publication on one bus; a summary over the producer's limit goes out in parts."""
+    bootstrap = overlay.kafka_bootstrap
+    async with open_lane_bus(
+        bus="kafka",
+        lane=None if bootstrap else overlay.bus_lane,
+        kafka_bootstrap=bootstrap,
+        root=workspace_root(environ),
+    ) as bus:
+        for part in split_envelope(envelope, max_record_bytes(headroom_bytes)):
+            await publish_envelope(
+                bus, topic, part, size_warning_share=overlay.size_warning_share
+            )
+
+
+def publish_series(
+    document: dict[str, JsonValue],
+    generated_at: datetime,
+    environ: Mapping[str, str],
+    runtime_io: Mapping[str, Any],
+) -> str:
+    """Publish the series as the ``process_health`` floor projection; the answer says what happened.
+
+    The publish settings are the file the contract's variable names. ``not configured`` when it names none,
+    ``not published`` for the in-memory bus.
+    """
+    settings = runtime_io["publish"]
+    named = environ.get(settings["file_env"], "")
+    if not named:
+        return "not configured"
+    overlay = ModelFloorProjectionPublishOverlay.model_validate(
+        yaml.safe_load(Path(named).read_text(encoding="utf-8"))
+    )
+    if overlay.bus == "inmemory":
+        return "not published"
+    envelope = ModelFloorProjectionEnvelope(
+        projection_id=overlay.projection_id,
+        as_of=generated_at,
+        producer="node_process_health_effect",
+        payload={
+            key: value
+            for key, value in document.items()
+            if key not in settings["omitted_keys"]
+        },
+    )
+    asyncio.run(
+        _send_parts(
+            overlay,
+            environ,
+            settings["topic"],
+            envelope,
+            int(settings["envelope_headroom_bytes"]),
+        )
+    )
+    return "published"
+
+
 class HandlerProcessHealthRun:
     """Effect: read the named sources, call the pure compute, write the JSON."""
 
@@ -173,8 +248,18 @@ class HandlerProcessHealthRun:
         sources = read_sources(config, runtime_io, request, self._rows_reader)
         result = HandlerProcessHealth().handle(build_request(config, sources, request))
         write_output(output, result.model_dump_json(indent=2) + "\n")
+        try:
+            projection = publish_series(
+                result.model_dump(mode="json"),
+                request.generated_at,
+                request.environ,
+                runtime_io,
+            )
+        except Exception as exc:  # a bus that refuses is a reading: the projection ages and the floor reads it unknown
+            projection = f"not published ({type(exc).__name__}: {exc})"
         return ModelProcessHealthRunResult(
             output_path=str(output),
+            projection=projection,
             sources=tuple(
                 ModelProcessHealthRunSource(
                     name=r.name, status=r.status, reason=r.reason

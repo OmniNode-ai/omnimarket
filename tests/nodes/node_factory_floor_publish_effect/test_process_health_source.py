@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The process writer, refresh gate, published series and reports manifest agree."""
+"""The process writer's path and refresh gate; the published series and reports manifest come from its projection."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from tests.nodes.node_factory_floor_publish_effect.test_factory_floor_publish im
     _program_calls,
     _refresh_request,
 )
+from tests.nodes.node_floor_simple_effect.support import put_projection
 
 pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 17, 13, tzinfo=UTC)
@@ -67,15 +68,19 @@ def test_publication_and_manifest_follow_writer_even_with_old_registry_copy(
     series = {**HEALTH, "generated_at": "2026-12-17T12:52:49Z"}
     current.write_text(json.dumps(series))
     os.utime(current, (NOW.timestamp(), NOW.timestamp()))
+    as_of = datetime.fromisoformat(series["generated_at"])
+    put_projection(Path(request.home or ""), "process_health", series, as_of=as_of)
+    request = request.model_copy(update={"now": NOW})
     runner = Scripted({"--json": (0, b"[]", b"")})
     HandlerFactoryFloorPublish(runner, wall_clock=lambda: NOW).handle(
         request, environ=env
     )
     assert HEALTH_MODULE not in _program_calls(runner)
     site = tmp_path / "site"
-    assert json.loads((site / "process-health.json").read_bytes()) == series
+    served = json.loads((site / "process-health.json").read_bytes())
+    assert served == {**series, "max_age_s": 900}
     HandlerReportsPublish(LocalSsh()).handle(
-        ModelReportsPublishRequest(home=request.home, overlay=request.overlay),
+        ModelReportsPublishRequest(home=request.home, overlay=request.overlay, now=NOW),
         environ=env,
     )
     manifest = json.loads((site / "reports/manifest.json").read_bytes())

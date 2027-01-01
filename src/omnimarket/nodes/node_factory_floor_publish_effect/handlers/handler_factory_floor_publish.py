@@ -59,6 +59,7 @@ from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_process
     HandlerProcessHealthPayload,
     load_payload_policy,
     process_health_path,
+    unread_document,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_delegation_report import (
     ModelDelegationReportRequest,
@@ -512,9 +513,11 @@ class HandlerFactoryFloorPublish:
             (name, (NODE_DIR / rt.icons_relpath / name).read_bytes())
             for name in rt.names.icons
         ]
-        health_payload = self._fresh_health or self._health_reader.handle(
+        health_payload = self._health_reader.handle(
             ModelProcessHealthPayloadRequest(
-                source_path=str(process_health_path(home, env))
+                source_path=str(process_health_path(home, env)),
+                bundle_path=str(home / load_payload_policy().projection_reads_relpath),
+                now=now,
             )
         )
         health = health_payload.summary
@@ -544,6 +547,10 @@ class HandlerFactoryFloorPublish:
             "delegation_history": "published" if history_data is not None else "absent",
             "process_health": "published" if health is not None else "absent",
             "process_health_reason": health_payload.reason,
+            "process_health_source": health_payload.source,
+            "process_health_as_of": health_payload.generated_at.isoformat()
+            if health_payload.generated_at
+            else None,
             "delegation": "published" if delegation is not None else "absent",
             "lines_declared": self._declared_lines(rt, env),
             "serve_urls": list(overlay.serve_urls),
@@ -578,6 +585,10 @@ class HandlerFactoryFloorPublish:
             if health_payload.detail is not None:
                 files.append((health_payload.detail_file, health_payload.detail))
             files.append((rt.names.process_health, health))
+        else:
+            files.append(
+                (rt.names.process_health, unread_document(health_payload.reason))
+            )
         if delegation is not None:
             files.append((rt.names.delegation, delegation))
         files.append((rt.names.data, data))

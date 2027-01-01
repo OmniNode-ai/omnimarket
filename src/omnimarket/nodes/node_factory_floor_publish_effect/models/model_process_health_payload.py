@@ -15,12 +15,16 @@ class ModelProcessHealthPayloadPolicy(BaseModel):
     max_source_bytes: int = Field(gt=0)
     max_summary_bytes: int = Field(gt=0)
     detail_file: str = Field(pattern=r"^[a-z0-9-]+\.json\.gz$")
+    projection: str = Field(min_length=1)
+    projection_reads_relpath: str = Field(min_length=1)
 
 
 class ModelProcessHealthPayloadRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     source_path: str
+    bundle_path: str = ""
+    now: AwareDatetime | None = None
 
 
 class ModelProcessHealthPayloadResult(BaseModel):
@@ -33,3 +37,4 @@ class ModelProcessHealthPayloadResult(BaseModel):
     detail: bytes | None = None
     detail_file: str = ""
     reason: str = ""
+    source: str = ""

@@ -42,6 +42,7 @@ from omnimarket.nodes.node_factory_floor_publish_effect.runtime_factory_floor_pu
     main,
 )
 from tests.nodes.node_factory_floor_publish_effect.limits_support import TEST_LIMITS
+from tests.nodes.node_floor_simple_effect.support import put_projection
 
 pytestmark = pytest.mark.unit
 
@@ -82,7 +83,13 @@ def _sources(home: Path) -> dict[str, str]:
         d.remote: d.relpath for e in load_runtime().reports.entries for d in e.data
     }
     _put(home, paths["factory-floor.json"], json.dumps(FLOOR_RECORD).encode())
-    _put(home, paths["process-health.json"], json.dumps(HEALTH).encode())
+    put_projection(
+        home,
+        "process_health",
+        HEALTH,
+        as_of=datetime.fromisoformat(str(HEALTH["generated_at"])),
+        max_age_s=10**9,
+    )
     _put(
         home,
         paths["delegation.json"],
@@ -261,9 +268,7 @@ def test_reports_an_unreadable_source_is_listed_unread_and_not_published(
         d.remote: d.relpath for e in load_runtime().reports.entries for d in e.data
     }
     (Path(request.home or "") / paths["reports/decision-map/decisions.json"]).unlink()
-    (Path(request.home or "") / paths["process-health.json"]).write_text(
-        "{not json", encoding="utf-8"
-    )
+    put_projection(Path(request.home or ""), "process_health", {"generated_at": "x"})
     (Path(request.home or "") / paths["factory-floor.json"]).write_text(
         '{"lines": []}', encoding="utf-8"
     )
@@ -278,7 +283,7 @@ def test_reports_an_unreadable_source_is_listed_unread_and_not_published(
     reports = _manifest(tmp_path)
     for rid, reason in (
         ("decision_map", "not readable"),
-        ("process_health", "not JSON"),
+        ("process_health", "not a process-health series"),
         ("factory_floor", "no readable time at key generated_at"),
     ):
         row = reports[rid]["data"][0]
