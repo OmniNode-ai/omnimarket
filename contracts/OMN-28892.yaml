@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2027 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28892
+title: Send the overnight node's skill sessions through delegation
+summary: 'The overnight node publishes a delegation target request for each skill dispatch item and waits for the completed event; it starts no model CLI itself. Not in this change: a delegated session run on a lab runtime.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+requirements:
+- id: req-omn28892-delegate
+  statement: The overnight node sends no model request of its own.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: in omnimarket, the overnight skill session is moved behind delegation -- falsifier: a pytest fails when the moved call is put back as a direct call'
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28892-ac1
+  description: 'AC1: the gate passes the overnight handler as it stands and refuses it with a direct call put back; the dispatch tests show where each skill item goes.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_direct_model_call_moved_places_omn28882.py tests/unit/nodes/node_overnight/test_dispatch_items_executor.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn28892-integration-proof
+  description: the same tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28892 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_direct_model_call_moved_places_omn28882.py tests/unit/nodes/node_overnight/test_dispatch_items_executor.py -q --no-cov
+    cwd: .

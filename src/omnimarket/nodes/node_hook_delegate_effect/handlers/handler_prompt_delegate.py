@@ -421,14 +421,13 @@ def answer_output(
 
 def notice_output(line: str) -> str:
     """One plain line instead of an answer (OMN-27629 C4): the cloud took the
-    prompt and did not answer it in time, so it is not run again here."""
+    prompt, or may have, and gave no answer, so it is not run again here. The line itself
+    names the way to Claude."""
     return context_output(
         "ONEX delegation did not answer the user's prompt. Reply with exactly the "
         "text between the markers, and nothing else: no tool calls, no preface, "
         "no comment of your own.\n"
-        f"<delegated-answer>\n{line}\n"
-        f"To ask Claude instead, start your prompt with {SKIP_PREFIX}.\n"
-        "</delegated-answer>"
+        f"<delegated-answer>\n{line}\n</delegated-answer>"
     )
 
 

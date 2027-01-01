@@ -2,43 +2,51 @@
 # SPDX-License-Identifier: MIT
 """The pod's memory, as the pass reads it: what its stage lines say and how many placement runners fit (OMN-28003 AC12).
 
-Each placement starts a runner that stays in the pod following its lane, so a pass that places many lines holds many of
-them at once, and the pod was OOMKilled at its limit (2026-12-24). The pass therefore starts no more runners than the
-memory left holds. A host with no cgroup limit, or no cgroup files, is not bounded.
+Each placement starts a runner that stays in the pod following its lane. The pass limits placements
+to the smaller of the stored runner count and the number that fit in the remaining memory.
+On an unbounded host the stored runner count still applies.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelFillPodLimits
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
+    HandlerLaneFillTick,
+)
 
-_MIB = 1024 * 1024
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 
-class ModelPassMemorySettings(BaseModel):
-    """The contract's ``pass_memory``."""
+class ModelPassMemorySettings(ModelFillPodLimits):
+    """The stored runner budget and the contract's cgroup location."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    #: Private memory one placement runner holds while it follows its lane.
-    runner_mib: int = Field(ge=1)
-    #: Memory no runner may take: the pass's own, and the floor step's process.
-    reserve_mib: int = Field(ge=0)
     #: Where the pod's own cgroup is mounted.
     cgroup_dir: str = Field(min_length=1)
 
 
-def pass_memory_settings() -> ModelPassMemorySettings:
-    return ModelPassMemorySettings.model_validate(
-        load_packaged_contract_section("node_lane_fill_tick_effect", "pass_memory")
+def pass_memory_settings(
+    store: ProtocolOverlayStore | None = None,
+) -> ModelPassMemorySettings:
+    section = cast(
+        "Mapping[str, str]",
+        load_packaged_contract_section("node_lane_fill_tick_effect", "pass_memory"),
+    )
+    limits = read_limits(section["limits_overlay"], ModelFillPodLimits, store)
+    return ModelPassMemorySettings(
+        **limits.model_dump(), cgroup_dir=section["cgroup_dir"]
     )
 
 
@@ -65,14 +73,14 @@ def _working_set(cgroup: Path) -> int | None:
     return current
 
 
-def runners_that_fit(settings: ModelPassMemorySettings) -> int | None:
-    """The placement runners the memory left holds; None when the pod has no limit to read."""
+def runners_that_fit(settings: ModelPassMemorySettings) -> int:
+    """Bound resident runners by the stored count and the available cgroup memory."""
     cgroup = Path(settings.cgroup_dir)
-    limit, used = _number(cgroup / "memory.max"), _working_set(cgroup)
-    if limit is None or used is None:
-        return None
-    left = limit - used - settings.reserve_mib * _MIB
-    return max(0, left // (settings.runner_mib * _MIB))
+    return HandlerLaneFillTick.runner_capacity(
+        settings,
+        limit_bytes=_number(cgroup / "memory.max"),
+        used_bytes=_working_set(cgroup),
+    )
 
 
 def stage_writer(
@@ -80,11 +88,16 @@ def stage_writer(
 ) -> Callable[[str], None]:
     """Write one ``STAGE`` line at once, so a pass that is killed says where it died and what it held."""
     cgroup = Path(settings.cgroup_dir)
+    limit = _number(cgroup / "memory.max")
 
     def write(text: str, /) -> None:
-        used, peak = _working_set(cgroup), _number(cgroup / "memory.peak")
-        held = "" if used is None else f" mem_mib={used // _MIB}"
-        held += "" if peak is None else f" peak_mib={peak // _MIB}"
+        held = HandlerLaneFillTick.memory_fields(
+            text,
+            settings,
+            used_bytes=_working_set(cgroup),
+            peak_bytes=_number(cgroup / "memory.peak"),
+            limit_bytes=limit,
+        )
         sys.stderr.write(f"STAGE {text} at={clock():%Y-%m-%dT%H:%M:%SZ}{held}\n")
         sys.stderr.flush()
 

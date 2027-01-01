@@ -11,9 +11,21 @@ from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_co
 from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_publish_attribution_record import (
     HandlerPublishAttributionRecord,
 )
+from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_check_run import (
+    HandlerRecordCheckRun,
+)
+from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_record_store import (
+    HandlerFileRecordStore,
+)
+from omnimarket.nodes.node_test_selector_miss_collect_effect.handlers.handler_serve_commands import (
+    HandlerServeCommands,
+)
 
 __all__: list[str] = [
     "HandlerCheckSlotResult",
     "HandlerCollectNightly",
+    "HandlerFileRecordStore",
     "HandlerPublishAttributionRecord",
+    "HandlerRecordCheckRun",
+    "HandlerServeCommands",
 ]

@@ -269,6 +269,9 @@ from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handl
 from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
     CUSTOMER_MODEL_LIST,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_terminal_evidence import (
+    TERMINAL_EVIDENCE,
+)
 from omnimarket.nodes.node_delegation_orchestrator.enums import (
     EnumDelegationState,
 )
@@ -2860,10 +2863,23 @@ def _build_v2_terminal(
     if any(not criterion.strip() for criterion in inputs.failed_acceptance_criteria):
         return (None, ("failed_acceptance_criteria_blank_entry",))
 
-    routed_identity: dict[str, object] = {
+    routed_fields: dict[str, object] = {
         "backend_ref": inputs.backend_ref,
         "pricing_manifest_version": inputs.pricing_manifest_version,
     }
+
+    # OMN-28794: pass the measured evidence through unchanged, only on a
+    # routed terminal whose Core version supports it. Older readers forbid extras.
+    terminal_type = (
+        ModelDelegationTerminalCompletedV2
+        if inputs.completed
+        else ModelDelegationTerminalFailedRoutedV2
+    )
+    if (
+        inputs.response_contract_evidence is not None
+        and "response_contract_evidence" in terminal_type.model_fields
+    ):
+        routed_fields["response_contract_evidence"] = inputs.response_contract_evidence
 
     if inputs.completed:
         if not inputs.quality_passed:
@@ -2875,7 +2891,7 @@ def _build_v2_terminal(
         return (
             ModelDelegationTerminalCompletedV2(
                 **common,
-                **routed_identity,
+                **routed_fields,
                 routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
                 terminal_outcome=EnumDelegationTerminalOutcome.COMPLETED,
                 quality_passed=True,
@@ -2903,7 +2919,7 @@ def _build_v2_terminal(
     return (
         ModelDelegationTerminalFailedRoutedV2(
             **common,
-            **routed_identity,
+            **routed_fields,
             routing_disposition=EnumDelegationRoutingDisposition.ROUTED,
             terminal_outcome=EnumDelegationTerminalOutcome.FAILED,
             quality_passed=False,
@@ -3975,10 +3991,11 @@ class HandlerDelegationWorkflow:
             prior_prompt_tokens -= prompt_tokens
             prior_completion_tokens -= completion_tokens
         content, history_dicts = _terminal_response_fields(workflow, "")
-        reason = (
+        reason = CUSTOMER_MODEL_LIST.name_every_model_asked(
             f"the request time limit of {request.requested_timeout_seconds}s "
             f"passed before the next model could be tried; {attempts} attempt(s) "
-            f"ran and no further one was started."
+            f"ran and no further one was started.",
+            workflow.customer_model_failures,
         )
         terminal_inputs = TerminalEmissionInputs(
             completed=False,
@@ -4310,6 +4327,17 @@ class HandlerDelegationWorkflow:
             context_pack_hash=workflow.context_pack_hash,
             provenance=(
                 workflow.request.provenance if workflow.request is not None else None
+            ),
+            # OMN-28794: the record rides this terminal only beside content
+            # from the same reply. Every way out -- this boundary terminal and
+            # the ordinary terminal below -- asks the ONE handler for that
+            # rule, so a retained draft (content from an earlier reply while
+            # the latest reply yielded no deliverable) pairs with no record,
+            # and a reply that never folded leaves the evidence None it was.
+            response_contract_evidence=TERMINAL_EVIDENCE.handle(
+                content=content,
+                inference_content=workflow.inference_content,
+                evidence=workflow.response_contract_evidence,
             ),
             # OMN-18223: whatever the workflow already knows about the call that
             # ran. A boundary failure on a LATER leg (the gate) follows an
@@ -5000,6 +5028,27 @@ class HandlerDelegationWorkflow:
             f"contract-declared completion bound of {bound}s; recorded as "
             f"expired and not re-routed. Resubmit the request."
         )
+        # OMN-28736: each model that the customer chose and the task asked is named with
+        # its reason, this late one too. A late refusal is still the refusal.
+        if (
+            workflow.current_tier_name == TENANT_OVERLAY_TIER_NAME
+            and not _is_house_overlay_route(workflow)
+        ):
+            late = EnumChosenModelFailure.NO_ANSWER_IN_TIME
+            if response.error_message:
+                late = CUSTOMER_MODEL_LIST.why(
+                    _inference_error_failure_class(
+                        response.error_message, typed=response.failure_class
+                    ),
+                    response.error_message,
+                )
+            reason = CUSTOMER_MODEL_LIST.name_every_model_asked(
+                reason,
+                {
+                    **workflow.customer_model_failures,
+                    workflow.routing_decision.selected_model: late,
+                },
+            )
         # The answering attempt is the final rung of this run, so it is recorded
         # in the history like every other failure terminal's final attempt. This
         # appends history only: the spend is priced once by ``_emit_terminal``
@@ -7217,6 +7266,18 @@ class HandlerDelegationWorkflow:
                     detail=away,
                 ),
             )
+        # OMN-28736: when no model answered, the failed terminal says it in its reason.
+        if (
+            inputs.completed
+            and workflow is not None
+            and workflow.routing_decision is not None
+        ):
+            without_answer = CUSTOMER_MODEL_LIST.without_answer(
+                workflow.customer_model_failures,
+                answered_by=workflow.routing_decision.selected_model,
+            )
+            if without_answer is not None:
+                rule_evaluations = (*rule_evaluations, without_answer)
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
@@ -7555,7 +7616,16 @@ class HandlerDelegationWorkflow:
             route=workflow.inference_route,
             provider=workflow.inference_provider,
             credential_source=workflow.inference_credential_source,
-            response_contract_evidence=workflow.response_contract_evidence,
+            # When extraction yielded nothing, a failed run can return an
+            # earlier draft. The bank stores no contract evidence for that
+            # draft. Neither terminal may pair it with the latest response:
+            # OMN-28794 moved that rule into the ONE handler every way out
+            # asks, next to its boundary sibling above.
+            response_contract_evidence=TERMINAL_EVIDENCE.handle(
+                content=content,
+                inference_content=workflow.inference_content,
+                evidence=workflow.response_contract_evidence,
+            ),
             output_refusal=workflow.output_refusal,
             preamble_chars=workflow.preamble_chars,
             provenance=workflow.request.provenance,

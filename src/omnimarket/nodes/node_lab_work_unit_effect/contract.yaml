@@ -65,6 +65,12 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "carry_lab_lane_bus"
+      handler:
+        name: "HandlerLabLaneBusEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_lane_bus_effect"
+      input_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusRequest"
+      output_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusResult"
     - operation: "wait_for_lab_place"
       handler:
         name: "HandlerLabUnitWaitEffect"
@@ -161,6 +167,13 @@ test_run:
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# Before a unit that runs pytest is started, the seconds the repository records for the test files its command names are
+# summed and divided by the parallel workers it asks for; a unit whose time limit cannot cover that is refused. A path or
+# repository with no record is not judged. A run that selects part of those files (-k, --splits, ...) is not judged, nor
+# is one under a -m expression the record was not measured with.
+recorded_time:
+  record_path: config/test_file_durations.json
+  recorded_marker_expressions: ["not kafka", ""]
 # OMN-28805: while a serve holds a unit, from before its checkout until its receipt is published, it keeps a file
 # <work_root>/<directory>/<work_unit_id>.<one per hold> with the serve process id in it. node_host_installer_serve_units
 # reads the directory under the same name from its own contract, so an install never restarts a serve whose unit has no

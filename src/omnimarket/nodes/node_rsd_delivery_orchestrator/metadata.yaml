@@ -1,0 +1,22 @@
+name: node_rsd_delivery_orchestrator
+version: "2.0.0"
+description: "Select one next action without dispatching it."
+omnibase_core_compat: ">=0.47.100,<1.0.0"
+pack: rsd_delivery
+display_name: "RSD Delivery Orchestrator"
+entry_points:
+  onex.nodes:
+    node_rsd_delivery_orchestrator: "omnimarket.nodes.node_rsd_delivery_orchestrator"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: [omnibase-core, pyyaml, pydantic]
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["rsd", "orchestrator"]
+node_role: "orchestrator"

@@ -398,7 +398,7 @@ model_table:
     "yes": "Yes"
     "no": "No"
   # After a row's provider once its kept list (24 hours) has expired: the row's
-  # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
+  # facts still come from that list, and its date follows these words (OMN-26688 AC20).
   listing_expired: "provider list expired"
   # A model written in the settings file, not added in onex (OMN-26620 AC189).
   kept: "settings file"
@@ -750,9 +750,21 @@ words:
   dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
   local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
-  # onex cloud: a key file with nothing in it, and a run that ended without a result
+  # onex cloud: a key file with nothing in it, and a computer with another kind of credential
   cloud_key_file_empty: "{path} is empty — it must contain the onxk_ API key."
-  cloud_run_ended: "delegation {run} reached terminal status '{status}'{code} — {detail} The receipt above records what the platform did; it was NOT retried."
+  cloud_machine_credential: "this computer holds a client-credential pair, not the dashboard API key this command presents. {fix}"
+  # onex cloud: a gateway that does not answer (OMN-27629 AC7). Only the first two say to try again.
+  cloud_cli_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_cli_no_answer_at_address: "{where} did not answer: check that address and your internet connection, then try again."
+  # an address that a person typed can hold a password: it is never shown
+  cloud_cli_typed_gateway: "The gateway at the address you typed (not shown)"
+  cloud_cli_typed_gateway_inside: "the gateway at the address you typed (not shown)"
+  cloud_cli_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_cli_stopped_answering: "{where} stopped answering, but your task may still finish: get it later with {command}."
+  cloud_cli_stopped_answering_typed: "{where} stopped answering, but your task may still finish: get it later with {command}, and add the same --base-url."
+  # the gateway said that the task ended: whether it worked is known only from the result
+  cloud_cli_ended_no_result: "Your task has ended, but {where} did not send its result: get it later with {command}."
+  cloud_cli_ended_no_result_typed: "Your task has ended, but {where} did not send its result: get it later with {command}, and add the same --base-url."
   # onex setup: what in the shell stands against the setup
   shell_conflict_line: "{place} line {line}"
   shell_conflict_profile: "{where}: {setting} is set by this profile line; {remedy}"
@@ -983,7 +995,12 @@ words:
   # ends "esc back · ? keys" and "? keys" opens every key (AC63).
   hint_config: "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
   hint_config_local: "enter models · t test · x remove · esc back · ? keys"
+  # OMN-28703: a server that can answer the account's cloud tasks
+  hint_config_connect: "enter models · n connect · t test · x remove · esc back · ? keys"
+  hint_config_disconnect: "enter models · n disconnect · t test · x remove · esc back · ? keys"
   hint_config_available: "enter add · esc back · ? keys"
+  # OMN-28703: its server was removed while this computer is still connected.
+  hint_config_held: "enter add · n disconnect · esc back · ? keys"
   hint_config_none: "esc back · ? keys"
   # OMN-26620 AC190: a model server found on this computer
   hint_config_here: "enter models · r refresh · esc back · ? keys"
@@ -1198,8 +1215,14 @@ words:
   # OMN-27629 AC15: a short sign-in that ended after a break.
   cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
-  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  # OMN-27629 AC13: short, or /login is cut off at 80 columns.
+  cloud_off_signed_out: "Cloud is off: not signed in to {where}. Type /login."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC7: a gateway that does not answer, in the TUI's own words (no terminal command).
+  cloud_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_stopped_answering: "{where} stopped answering, but your task may still finish: look for it on your dashboard before you send it again."
+  cloud_ended_no_result: "Your task has ended, but {where} did not send its result: look for it on your dashboard."
   # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
   in_cloud_question: "Also use this key in the cloud?"
   in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
@@ -1213,18 +1236,33 @@ words:
   in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
   # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
   in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  # A 503: the cloud may have stored the key before it failed (Amendment 20).
+  in_cloud_unfinished: "The cloud could not finish saving your {provider} key, so it may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"
+  # OMN-28703: this computer answers the account's cloud tasks. The question and the state are
+  # the sentences of onex cloud connect and onex cloud status, from their node's contract.
+  own_computer_question: "{question}"
+  own_computer_about: "It stays connected while onex is open. Your server's address and key stay on this computer."
+  own_computer_yes: "Yes, connect this computer"
+  own_computer_which: "Which model answers your cloud tasks?"
+  own_computer_model: "{model} on {server}"
+  own_computer_title: "Cloud tasks"
+  own_computer_sign_in: "Sign in with /login first. Then this computer can answer your cloud tasks."
+  own_computer_problem: "The connection to the cloud broke. Press n to connect again."
+  own_computer_unread: "onex could not read your saved servers just now. Press n to try again."
+  own_computer_held: "{damaged}\n\n{state} Press n to disconnect."
+  own_computer_ending: "Disconnecting this computer from the cloud. onex closes after that."
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
-  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
+  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from {page} here. onex checks it with the cloud and keeps it safe on this computer."
   cloud_setup_placeholder: "API key (starts with onxk_)"
   cloud_setup_save: Save
   cloud_setup_cancel: Cancel
   cloud_setup_checking: Checking the key with the cloud...
   cloud_setup_empty: Paste your API key first.
-  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
+  cloud_setup_failed: "That key didn't work: check it on the page named above and try again."
   cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
   card_where: "  ·  {where}"
   # Where the text of a finished task went (OMN-26620 AC218).
@@ -1240,8 +1278,24 @@ words:
   line_to_two: "to {provider}, {other}"
   line_to_more: "to {provider}, {count} more"
   line_to_cloud: "to Cloud{where}"
-  cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
+  # A cloud task that ran and failed (OMN-27629 AC7), the same in the onex CLI, the onex TUI
+  # and Claude Code. "Send the task again" only where a second try can help.
+  cloud_failed: "The cloud task did not finish, and onex does not know why (run {run}). Look at the run on your dashboard before you send it again."
+  cloud_failed_model: "The provider does not offer this model to your team's key on {where}. Ask for another model, then send the task again."
+  cloud_failed_billing: "The provider says your team's account has no credit. Add credit with the provider, then send the task again."
+  cloud_failed_account: "The provider refused this request for your team's account. The key is not bad: check the account with the provider."
+  cloud_failed_rate: "The provider is getting too many requests, or a limit there is used up. Wait a minute, then send the task again. If it fails again, check your limits with the provider."
+  cloud_failed_rate_other_key: "The provider is getting too many requests. Wait a minute, then send the task again."  # the key was not the team's own
+  cloud_failed_no_answer: "The cloud model did not answer. Send the task again in a moment."
+  cloud_failed_no_answer_above: "The text above is not a finished answer: the cloud model did not answer in the end. Send the task again in a moment."
+  cloud_failed_quality: "The answer did not pass its quality check, so it is not shown. Send the task again, or word it differently."
+  cloud_failed_quality_above: "The answer above did not pass its quality check. Send the task again, or word it differently."
+  cloud_failed_own_server: "The cloud cannot use your team's own server, because its address is not public. Use this server from onex."
+  cloud_failed_run: "(run {run})"  # after every sentence but the first
+  cloud_where_own: "your gateway"  # a person's own; its address is never shown
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
+  cloud_no_provider_key_own: "Your gateway has no model provider key for your team. Ask the person who runs it to add one."  # a person's own gateway
+  cloud_provider_key_rejected_own: "The model provider refused the provider key on your gateway. Ask the person who runs it for a new one."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
   cloud_too_long: "This task is too long for OmniNode Cloud. Shorten it, or take a file out of it."
   cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
@@ -1782,7 +1836,11 @@ words:
   gate_signing: Sign in to OmniNode
   gate_about: onex sends each task to the model that fits it and shows what you saved.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Your work stays on this computer until you add a model or sign in."
+  gate_please: "Not signed in. Your work stays here until you add a model or sign in."
+  # OMN-27629 AC13: once for each sign-out there, never for one here.
+  gate_other_window: "You signed out in another window."
+  # A long-lived sign-in that is gone: onex cannot tell a sign-out from a refusal by the server.
+  signed_in_no_more: "You are no longer signed in. Type /login to sign in again."
   # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
   gate_local: On this computer
   gate_local_text: No account needed. Also works without internet.
@@ -2036,6 +2094,8 @@ words:
   update_installed: "onex {version} is installed. It opens the next time."
   update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"
+  # OMN-27629 Amendment 26: the cloud has no way to cancel a task, so it may go on
+  cloud_wait_stopped: "onex stopped waiting after {seconds}s. The task may still run on {where} and cost money: look for it on your dashboard before you send it again."
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
   not_a_tui_command: "That is an onex CLI command: run onex {command} in a terminal."
@@ -2250,6 +2310,8 @@ keys:
     rows:
       - ["ctrl+k", "change the key (k too)"]
       - ["t", "test its models"]
+      # OMN-28703
+      - ["n", "cloud tasks on your server"]
       - ["x", "remove the provider"]
       - ["u", "undo a removal, for 8 s"]
       - ["r", "refresh"]

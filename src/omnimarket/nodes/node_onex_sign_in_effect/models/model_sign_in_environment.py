@@ -32,6 +32,10 @@ class ModelSignInEnvironment(BaseModel):
     # through. Unset means the dashboard address itself.
     dashboard_sign_in: str | None = Field(default=None, min_length=1)
     gateway: str = Field(min_length=1)
+    # Where a person makes a cloud key, as a line ends "paste one from ...": the
+    # customer app's API Keys page (OMN-27629 C1). A person's own environments file
+    # may name none, and the line then sends them to no address.
+    key_page: str = Field(default="your OmniNode dashboard", min_length=1)
     # What a person is told the environment is (OMN-26620 AC55).
     label: str | None = Field(default=None, min_length=1)
 

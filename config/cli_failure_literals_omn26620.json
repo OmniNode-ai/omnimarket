@@ -6,7 +6,6 @@
   "f'--max-poll-interval ({max_poll_interval:g}s) is below --poll-interval ({poll_interval:g}s). The cadence backs OFF from the first toward the second, so a ceiling under the floor describes no schedule.'",
   "f'no API key file at {path}.'",
   "f'submitted delegation {workflow_id}'",
-  "f'this machine holds a client-credential pair, not the dashboard API key this command presents. {_CLOUD_LOGIN_REMEDIATION}'",
   "f'{path} is mode {mode:04o}; it must be 0600 (owner-only). Fix with: chmod 600 {path}'"
  ],
  "src/omnimarket/cli/cli_local.py": [

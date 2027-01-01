@@ -171,6 +171,10 @@ tui_bounds:
   gate_seconds: 3.0
   update_poll_seconds: 0.4
   tests_poll_seconds: 2.0
+  # How often a model server's row reads whether this computer is connected (OMN-28703).
+  own_computer_look_seconds: 1.0
+  # How long onex may take to end by itself once its window has closed (OMN-26620 AC186).
+  hung_up_seconds: 5
   # The window /update: how often it looks for running tasks, how long a question must have been
   # read before enter answers it, how long a task of another window is waited for at the switch,
   # and the bytes a second below which a long load is called slow (OMN-26620 AC231 to AC233).
@@ -253,11 +257,21 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command"
         class: "HandlerOnexCommand"
       description: "Runs the installed onex for the TUI: palette commands, delegations and setup, streamed or captured; a cancelled run stops its process."
+    - operation: "cloud_call_failure_line"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure"
+        class: "HandlerCloudCallFailure"
+      description: "OMN-27629 AC7: the one line for a failed cloud call; for a gateway that does not answer, by whether the task was sent or accepted."
+    - operation: "cloud_failure_cause"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_failure_cause"
+        class: "HandlerCloudFailureCause"
+      description: "OMN-27629 AC7: why a cloud task that ran has failed, and the one line that says it in the CLI, the TUI and Claude Code."
     - operation: "tui_account_watch"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"
         class: "HandlerSetupAccountWatch"
-      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment."
+      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment, and what it says when the person is gone."
     - operation: "tui_settings_page"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page"
@@ -287,12 +301,17 @@ metadata:
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud"
         class: "HandlerSetupSameCloud"
-      description: "OMN-27629 AC16: refuses to send a provider key to another cloud or team than the one asked for."
+      description: "OMN-27629 AC16: refuses to send a provider key to another cloud or team than the one asked for, and (AC22) the key or address of a server that a person runs to any cloud."
     - operation: "tui_key_answer"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer"
         class: "HandlerSetupKeyAnswer"
-      description: "OMN-27629 AC16: reads the cloud's answer to a provider key, and says a refusal in the server's words without the key."
+      description: "OMN-27629 AC16: reads the cloud's answer to a provider key, and says a refusal in the server's words without the key, or that the key may or may not be saved."
+    - operation: "tui_own_computer"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli"
+        class: "HandlerSetupOwnComputer"
+      description: "OMN-28703: connects this computer from a model server's row, so that it answers cloud tasks, and disconnects it."
     - operation: "tui_result_line"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line"

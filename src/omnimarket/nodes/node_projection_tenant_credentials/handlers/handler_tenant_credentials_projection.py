@@ -62,12 +62,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.events.topics import (
     DELEGATE_SKILL_COMPLETED_TOPIC_V1,
     DELEGATE_SKILL_FAILED_TOPIC_V1,
@@ -83,6 +84,10 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
+)
+from omnimarket.models.model_computer_providers import (
+    ModelComputerProvidersLimits,
+    ModelComputerProvidersReportedEvent,
 )
 from omnimarket.models.model_credential_models_changed import (
     SECRET_SHAPED_KEYS,
@@ -111,21 +116,30 @@ from omnimarket.projection.tenant_registry_resolution import (
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
-from .handler_tenant_credentials_store import (
+from .handler_credential_route_write import (
+    HandlerCredentialRouteWrite,
     registered_expected_version,
     registered_models,
 )
 
 logger = logging.getLogger(__name__)
 
+COMPUTER_PROVIDERS_TABLE = "tenant_computer_providers"
+
 KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
     {
         "tenant_inference_credentials",
         "delegation_routing_tenant_overlay",
         "tenant_registry_mirror",
+        COMPUTER_PROVIDERS_TABLE,
     }
 )
 
+
+_SUPERSEDED_LOG = (
+    "credential-registered for tenant_id=%s provider=%s arrived after "
+    "a newer save of the same key slot; the route stays with that save."
+)
 
 #: The full credential-state row: every catalog column, never a secret.
 #: OMN-19996: last_used_at rides along so a register or revoke publishes the
@@ -144,6 +158,143 @@ _OVERLAY_STATE_COLUMNS = (
     "id, tenant_id, task_type, backend_id, provider, endpoint_url, model_name, "
     "secret_ref, timeout_ms, max_tokens, models, version, created_at, updated_at"
 )
+
+
+# OMN-28737 AC10: the list of a signed-in computer. Its statements name only
+# tenant_computer_providers, so a report can never change a saved key or a route.
+
+#: Lists of one account are stored one after the other, so the count below is
+#: exact also when several new computers arrive at the same moment.
+_ONE_LIST_AT_A_TIME = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+
+#: Newer than the stored row, and only while the account shows fewer than the
+#: largest number of other computers.
+_STORE_LIST = f"""
+    INSERT INTO {COMPUTER_PROVIDERS_TABLE} AS stored (
+      tenant_id, computer_id, reported_at, computer_name, providers, signed_out_at
+    )
+    SELECT $1, $2, $3, $4, $5::JSONB, NULL
+    WHERE (
+      SELECT count(*) FROM {COMPUTER_PROVIDERS_TABLE}
+      WHERE tenant_id = $1 AND computer_id <> $2
+        AND signed_out_at IS NULL AND reported_at > $6
+    ) < $7
+    ON CONFLICT (tenant_id, computer_id) DO UPDATE SET
+      reported_at = EXCLUDED.reported_at,
+      computer_name = EXCLUDED.computer_name,
+      providers = EXCLUDED.providers,
+      signed_out_at = NULL
+    WHERE stored.reported_at < EXCLUDED.reported_at
+"""
+
+#: A sign-out changes a row and never makes one. A list and a sign-out of one
+#: computer have one key on the topic, so they keep their order.
+_SIGN_OUT_COMPUTER = f"""
+    UPDATE {COMPUTER_PROVIDERS_TABLE}
+    SET reported_at = $3, signed_out_at = $3, computer_name = NULL,
+        providers = '[]'::JSONB
+    WHERE tenant_id = $1 AND computer_id = $2 AND reported_at < $3
+"""
+
+#: The writer has no right to delete, so an old row stays, without its names.
+_EMPTY_OLD_LISTS = f"""
+    UPDATE {COMPUTER_PROVIDERS_TABLE}
+    SET computer_name = NULL, providers = '[]'::JSONB
+    WHERE tenant_id = $1 AND reported_at < $2 AND computer_name IS NOT NULL
+"""
+
+
+def reported_event(data: dict[str, Any]) -> ModelComputerProvidersReportedEvent | str:
+    """The event, or why it is refused. The reason names fields, never values."""
+    try:
+        return ModelComputerProvidersReportedEvent.model_validate(
+            {k: v for k, v in data.items() if not k.startswith("_")}
+        )
+    except ValidationError as exc:
+        fields = sorted(
+            {str(e["loc"][0]) if e["loc"] else "event" for e in exc.errors()}
+            & {*ModelComputerProvidersReportedEvent.model_fields, "event"}
+        )
+        return f"computer-providers-reported refused: {fields or ['unknown field']}"
+
+
+def _not_installed_yet(exc: Exception) -> str | None:
+    """What of omnibase_infra's migration is missing, by SQLSTATE; None: another error.
+
+    A row that breaks the tenant policy has the SQLSTATE of a missing right. It is
+    another error."""
+    sqlstate = getattr(exc, "sqlstate", None)
+    if sqlstate == "42P01":
+        return "the table is missing"
+    if sqlstate == "42501" and str(exc).startswith("permission denied for"):
+        return "the right to write it is missing"
+    return None
+
+
+async def store_computer_providers(
+    db: AsyncpgAdapter,
+    event: ModelComputerProvidersReportedEvent,
+    *,
+    tenant: str,
+    limits: ModelComputerProvidersLimits,
+) -> None:
+    """Write the row, unless the stored one is as new or newer.
+
+    A list over the largest number of computers is not stored; onex-api refuses it
+    before, as far as its reading of the table is up to date.
+
+    Without the table, or without the right to write it, the list is logged as an
+    error and skipped. This consumer also stores the saved keys, and they must not
+    wait for a list of names; onex sends the full list again. Every other error
+    is raised.
+    """
+    try:
+        await _write_computer_row(db, event, tenant=tenant, limits=limits)
+    except Exception as exc:
+        reason = _not_installed_yet(exc)
+        if reason is None:
+            raise
+    else:
+        return
+    logger.error(
+        "%s: %s. The list of one computer was skipped; "
+        "omnibase_infra's migration and grant must be applied (OMN-28737)",
+        COMPUTER_PROVIDERS_TABLE,
+        reason,
+    )
+
+
+async def _write_computer_row(
+    db: AsyncpgAdapter,
+    event: ModelComputerProvidersReportedEvent,
+    *,
+    tenant: str,
+    limits: ModelComputerProvidersLimits,
+) -> None:
+    key = (tenant, event.computer_id, event.reported_at)
+    if event.signed_out:
+        await db.execute_in_transaction([(_SIGN_OUT_COMPUTER, key)], tenant=tenant)
+        return
+    await db.execute_in_transaction(
+        [
+            (_ONE_LIST_AT_A_TIME, (f"{COMPUTER_PROVIDERS_TABLE}:{tenant}",)),
+            (
+                _STORE_LIST,
+                (
+                    *key,
+                    event.computer_name,
+                    json.dumps([p.model_dump(mode="json") for p in event.providers]),
+                    event.reported_at - timedelta(days=limits.hidden_after_days),
+                    limits.max_computers,
+                ),
+            ),
+            (
+                _EMPTY_OLD_LISTS,
+                (tenant, event.reported_at - timedelta(days=limits.emptied_after_days)),
+            ),
+        ],
+        tenant=tenant,
+    )
 
 
 def _decoded_state_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -389,7 +540,32 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             return await self._apply_overlay_state(data)
         if topic in self._terminal_topics:
             return await self._project_last_used(data, meta)
+        # Read last and only here, so a fault in this section stops no saved key.
+        if (
+            topic in subscribe
+            and topic == self._contract["computer_providers"]["reported_topic"]
+        ):
+            return await self._project_computer_providers(data, meta)
         return False
+
+    async def _project_computer_providers(
+        self, data: dict[str, Any], meta: MessageMeta
+    ) -> bool:
+        """OMN-28737 AC10: store the provider list a signed-in computer reported."""
+        event = reported_event(data)
+        if isinstance(event, str):
+            # Only the names of the refused fields go on: the payload may hold
+            # what may not be stored.
+            return await self._route_malformed_to_dlq({}, event, meta)
+        await store_computer_providers(
+            self.db_for(COMPUTER_PROVIDERS_TABLE, operation="write"),
+            event,
+            tenant=await self._registry_tenant_uuid(event.tenant_id),
+            limits=ModelComputerProvidersLimits.model_validate(
+                self._contract["computer_providers"]["limits"]
+            ),
+        )
+        return True
 
     async def _publish_snapshot_if_available(
         self,
@@ -868,6 +1044,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         # The route write also records the key's own model choices on its
         # catalog row (OMN-21217); that later row is the one to publish.
         chosen = _credential_state(route) if route is not None else None
+        if route is not None and route.get("superseded"):
+            route = None  # OMN-26992: only the key's own models were written.
         committed = chosen if chosen is not None else (rows[0] if rows else None)
         await self._publish_snapshot_if_available(committed, meta, data)
         await self._publish_snapshot_if_available(
@@ -900,6 +1078,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         Returns the committed route row, carrying the key's catalog row as the
         route write left it under ``credential_state``, when a route exists
         for this credential afterwards, ``None`` when none was minted.
+        OMN-26992: when a newer save of the same key slot holds the route, the
+        route stays as it is and only the key's own models are written; the
+        result is then ``superseded`` and carries the catalog row alone.
         ``None`` is not an error: an undeclared provider is catalogued and left
         unrouted rather than inheriting a platform backend and its house
         credential.
@@ -938,20 +1119,31 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             )
             return None
 
-        # Runs after the route write in one statement, and only when it wrote:
-        # the key's own choices change exactly when the route's do.
-        chosen_models = f"""
+        def newer_save(ref: str) -> str:
+            return HandlerCredentialRouteWrite.superseded(
+                ref,
+                "$1::TEXT",
+                "$2::TEXT",
+                credentials=self._table_credentials,
+                routes=self._table_routing_overlay,
+            )
+
+        superseded = newer_save("$7::TEXT")
+
+        # Runs after the route write in one statement: the key's own choices
+        # change when the route's do, and for a save that came too late for it.
+        def chosen_models(when: str) -> str:
+            return f"""
             , chosen AS (
               UPDATE {self._table_credentials}
               SET models = NULLIF($10::JSONB, '[]'::JSONB),
                   version = {self._table_credentials}.version + 1
               WHERE api_key_ref = $7::TEXT AND tenant_id = $1::TEXT
                 AND revoked_at IS NULL
-                AND EXISTS (SELECT 1 FROM route)
+                AND ({when})
               RETURNING {_CREDENTIAL_STATE_COLUMNS}
             )
             SELECT route.*, (SELECT to_jsonb(chosen) FROM chosen) AS credential_state
-            FROM route
             """
 
         if expected_version is not None:
@@ -968,9 +1160,11 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 WHERE tenant_id = $1 AND task_type = $2 AND version = $11
                   AND NOT EXISTS (SELECT 1 FROM {self._table_credentials}
                       WHERE api_key_ref = $7 AND revoked_at IS NOT NULL)
+                  AND NOT {superseded}
                 RETURNING {_OVERLAY_STATE_COLUMNS}
                 )
-                {chosen_models}
+                {chosen_models("EXISTS (SELECT 1 FROM route)")}
+                FROM route
                 """,
                 tenant_id,
                 BYOK_ALL_TASK_TYPES,
@@ -989,11 +1183,17 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 current = await self.db_for(
                     self._table_routing_overlay, operation="write"
                 ).execute(
-                    f"SELECT version FROM {self._table_routing_overlay} WHERE tenant_id = $1 AND task_type = $2",
+                    f"SELECT version, {newer_save('$3::TEXT')} AS superseded "
+                    f"FROM {self._table_routing_overlay} "
+                    "WHERE tenant_id = $1 AND task_type = $2",
                     tenant_id,
                     BYOK_ALL_TASK_TYPES,
+                    api_key_ref,
                     tenant=tenant_id,
                 )
+                if current and current[0].get("superseded"):
+                    logger.info(_SUPERSEDED_LOG, tenant_id, provider)
+                    return None
                 logger.warning(
                     "credential_models_version_conflict tenant_id=%s current_version=%s",
                     tenant_id,
@@ -1010,57 +1210,87 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         # a live route from the later register would hand the tenant a working
         # route to a credential they already revoked. ON CONFLICT still covers
         # the ordinary re-delivery case, so the write stays idempotent.
-        rows = await self.db_for(
-            self._table_routing_overlay, operation="write"
-        ).execute(
-            f"""
-            WITH route AS (
-            INSERT INTO {self._table_routing_overlay} (
-              tenant_id, task_type, backend_id, provider, endpoint_url, model_name,
-              secret_ref, timeout_ms, max_tokens, created_at, updated_at, models, version
+        # OMN-26992: the subqueries of ON CONFLICT ... WHERE read the statement's
+        # own snapshot, so a newer save that lands while this statement waits for
+        # the row is not seen there. The row's version is: when it is no longer
+        # the one this snapshot saw, nothing is written and a new statement looks
+        # again. A newer save stores its key before its route, so it is either
+        # seen here or writes its route afterwards.
+        writes = self._contract["credential_writes"]["deployed_projection"]
+        for _ in range(writes["route_write_attempts"]):
+            rows = await self.db_for(
+                self._table_routing_overlay, operation="write"
+            ).execute(
+                f"""
+                WITH verdict AS (
+                SELECT {superseded} AS superseded,
+                  EXISTS (SELECT 1 FROM {self._table_credentials}
+                    WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL) AS revoked,
+                  (SELECT version FROM {self._table_routing_overlay}
+                    WHERE tenant_id = $1::TEXT AND task_type = $2::TEXT) AS seen_version
+                ), route AS (
+                INSERT INTO {self._table_routing_overlay} (
+                  tenant_id, task_type, backend_id, provider, endpoint_url, model_name,
+                  secret_ref, timeout_ms, max_tokens, created_at, updated_at, models, version
+                )
+                SELECT
+                  $1::TEXT, $2::TEXT, $3::TEXT, $4::TEXT, $5::TEXT, $6::TEXT,
+                  $7::TEXT, $8::INTEGER, $9::INTEGER, NOW(), NOW(), $10::JSONB, 1
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM {self._table_credentials}
+                   WHERE api_key_ref = $7::TEXT
+                     AND revoked_at IS NOT NULL
+                )
+                  AND NOT (SELECT superseded FROM verdict)
+                ON CONFLICT (tenant_id, task_type) DO UPDATE SET
+                  backend_id = EXCLUDED.backend_id,
+                  provider = EXCLUDED.provider,
+                  endpoint_url = EXCLUDED.endpoint_url,
+                  model_name = EXCLUDED.model_name,
+                  secret_ref = EXCLUDED.secret_ref,
+                  timeout_ms = EXCLUDED.timeout_ms,
+                  max_tokens = EXCLUDED.max_tokens,
+                  models = EXCLUDED.models,
+                  version = {self._table_routing_overlay}.version + 1,
+                  updated_at = NOW()
+                WHERE NOT EXISTS (SELECT 1 FROM {self._table_credentials}
+                    WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL)
+                  AND {self._table_routing_overlay}.version IS NOT DISTINCT FROM
+                    (SELECT seen_version FROM verdict)
+                RETURNING {_OVERLAY_STATE_COLUMNS}
+                )
+                {
+                    chosen_models(
+                        "EXISTS (SELECT 1 FROM route) OR (SELECT superseded FROM verdict)"
+                    )
+                }, verdict.superseded,
+                  (route.id IS NULL AND NOT verdict.superseded) AS overtaken
+                FROM verdict LEFT JOIN route ON TRUE
+                WHERE route.id IS NOT NULL OR NOT verdict.revoked
+                """,
+                tenant_id,
+                BYOK_ALL_TASK_TYPES,
+                backend.backend_id,
+                backend.provider,
+                backend.endpoint_url,
+                model,
+                api_key_ref,
+                backend.timeout_ms,
+                backend.max_tokens,
+                json.dumps(models or []),
+                # OMN-15919: bind app.tenant_id to the tenant this statement
+                # actually names. The adapter previously derived the GUC on its
+                # own from resolve_read_tenant(None) -- a second resolver that
+                # has never seen this row -- so the RLS policy compared a value
+                # this writer chose against one it did not.
+                tenant=str(tenant_id),
             )
-            SELECT
-              $1::TEXT, $2::TEXT, $3::TEXT, $4::TEXT, $5::TEXT, $6::TEXT,
-              $7::TEXT, $8::INTEGER, $9::INTEGER, NOW(), NOW(), $10::JSONB, 1
-            WHERE NOT EXISTS (
-              SELECT 1 FROM {self._table_credentials}
-               WHERE api_key_ref = $7::TEXT
-                 AND revoked_at IS NOT NULL
+            if not rows or not rows[0].get("overtaken"):
+                break
+        else:
+            raise RuntimeError(
+                "the delegation route changed during every attempt to write it"
             )
-            ON CONFLICT (tenant_id, task_type) DO UPDATE SET
-              backend_id = EXCLUDED.backend_id,
-              provider = EXCLUDED.provider,
-              endpoint_url = EXCLUDED.endpoint_url,
-              model_name = EXCLUDED.model_name,
-              secret_ref = EXCLUDED.secret_ref,
-              timeout_ms = EXCLUDED.timeout_ms,
-              max_tokens = EXCLUDED.max_tokens,
-              models = EXCLUDED.models,
-              version = {self._table_routing_overlay}.version + 1,
-              updated_at = NOW()
-            WHERE NOT EXISTS (SELECT 1 FROM {self._table_credentials}
-                WHERE api_key_ref = $7::TEXT AND revoked_at IS NOT NULL)
-            RETURNING {_OVERLAY_STATE_COLUMNS}
-            )
-            {chosen_models}
-            """,
-            tenant_id,
-            BYOK_ALL_TASK_TYPES,
-            backend.backend_id,
-            backend.provider,
-            backend.endpoint_url,
-            model,
-            api_key_ref,
-            backend.timeout_ms,
-            backend.max_tokens,
-            json.dumps(models or []),
-            # OMN-15919: bind app.tenant_id to the tenant this statement
-            # actually names. The adapter previously derived the GUC on its
-            # own from resolve_read_tenant(None) -- a second resolver that
-            # has never seen this row -- so the RLS policy compared a value
-            # this writer chose against one it did not.
-            tenant=str(tenant_id),
-        )
         if not rows:
             logger.info(
                 "credential-registered for tenant_id=%s provider=%s minted no "
@@ -1070,6 +1300,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 provider,
             )
             return None
+        if rows[0].get("superseded"):
+            logger.info(_SUPERSEDED_LOG, tenant_id, provider)
+            return dict(rows[0])
         logger.info(
             "BYOK delegation route minted for tenant_id=%s provider=%s "
             "backend_id=%s (task_type=%r) -- delegations for this tenant now "
