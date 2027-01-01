@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC172: the disk decision acts by how full the drive is, and a pass over the fail mark that frees
-  nothing is a failed pass with an alarm.
-delivers: ["AC172"]
+  This change delivers AC180: a lab work unit completes its mirror's history before it runs, and is refused with a
+  reason when it cannot.
+delivers: ["AC180"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -200,6 +200,11 @@ requirements:
     acceptance:
       - id: "AC172"
         statement: "AC172: isolated: one cleaner acts by how full the drive is: the owner of a folder is known by its job name or run id, an ended job loses its folders wherever they lie, nothing in use, nothing with uncommitted or unpushed own work and nothing on a keep list is touched, over 70 percent it takes the oldest first until under, and a pass over 75 percent that frees nothing is a failed pass with an alarm -- falsifier: uv run pytest tests -q -k temp_retention_by_fill fails when a full drive pass that frees nothing ends as success"
+  - id: "req-omn28167-unit-mirror-history"
+    statement: "A lab work unit runs only on a mirror that holds the history of its commit."
+    acceptance:
+      - id: "AC180"
+        statement: "AC180: isolated: a lab work unit completes the history of its shared mirror before its command runs, and a history that cannot be completed refuses the unit by name -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_mirror_history_completed_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -565,4 +570,23 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_temp_retention_by_fill_jobs_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-unit-mirror-history"
+    description: >-
+      The unit runner with real git: a mirror marked shallow or holding a commit without its parents is completed before
+      the command runs; one that cannot be completed refuses the unit by name; a whole mirror is not fetched. The file
+      fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC180"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_mirror_history_completed_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-mirror-history"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's unit handler carries the completion step."
+    source: "manual"
+    binds_ac: ["AC180"]
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_lab_work_unit_effect.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def complete_mirror(' > /dev/null"
         cwd: "."

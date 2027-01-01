@@ -52,7 +52,8 @@ import socket
 import subprocess
 import time
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -486,6 +487,87 @@ class HandlerLabWorkUnitEffect:
         return await asyncio.to_thread(
             self._runner.run, request, self._host, file_entry_budget=budget
         )
+
+    @staticmethod
+    def hold_commit(
+        mirror: Path,
+        url: str,
+        commit_sha: str,
+        where: str,
+        git: Callable[..., subprocess.CompletedProcess[str]],
+        lock: Callable[[], AbstractContextManager[None]],
+    ) -> tuple[str, str]:
+        """Give the bare mirror ``commit_sha`` with the history a unit walks (OMN-28167).
+
+        Every unit's tree shares the mirror, so one depth-limited fetch marks it
+        shallow for all later units. Returns why the unit must not run, empty when
+        it may, and a note for its receipt. ``git`` runs one git command.
+        """
+
+        def here(*args: str) -> subprocess.CompletedProcess[str]:
+            return git("-C", str(mirror), *args)
+
+        def fetch(*options: str) -> subprocess.CompletedProcess[str]:
+            return git(
+                "-c",
+                "credential.helper=",
+                "-c",
+                "credential.helper=!gh auth git-credential",
+                "-C",
+                str(mirror),
+                "fetch",
+                "--no-tags",
+                "-q",
+                *options,
+                url,
+                commit_sha,
+            )
+
+        if here("cat-file", "-e", f"{commit_sha}^{{commit}}").returncode != 0:
+            fetched = fetch()
+            if fetched.returncode != 0:
+                return (
+                    f"fetch of {commit_sha[:12]} {where}: "
+                    f"{fetched.stderr.strip()[:500]}"
+                ), ""
+        shallow = mirror / "shallow"
+
+        def boundaries() -> list[str]:
+            return (
+                shallow.read_text(encoding="utf-8").split() if shallow.exists() else []
+            )
+
+        def walk() -> subprocess.CompletedProcess[str]:
+            # The commit graph can list commits the store no longer holds.
+            return here("-c", "core.commitGraph=false", "rev-list", commit_sha)
+
+        if not boundaries() and walk().returncode == 0:
+            return "", ""
+        errors: list[str] = []
+        with lock():
+            # Another unit may have completed the mirror while this one waited.
+            if walk().returncode != 0:
+                # A plain fetch skips a commit the mirror already has.
+                errors.append(fetch("--refetch").stderr.strip())
+            if boundaries():
+                # One unshallow clears every boundary the remote knows.
+                done = fetch("--unshallow")
+                errors.append(done.stderr.strip())
+            walked = walk()
+        cause = " ".join(e for e in errors if e)[:500]
+        if walked.returncode != 0:
+            return (
+                f"mirror history of {commit_sha[:12]} has objects missing after a "
+                f"fetch: {cause or walked.stderr.strip()[:500]}"
+            ), ""
+        if set(walked.stdout.split()) & set(boundaries()):
+            return (
+                f"mirror history of {commit_sha[:12]} is still cut short after a "
+                f"fetch: {cause}"
+            ), ""
+        if boundaries():
+            return "", "mirror is still shallow outside this commit"
+        return "", "mirror history was completed"
 
     @classmethod
     def prepare_unit(
