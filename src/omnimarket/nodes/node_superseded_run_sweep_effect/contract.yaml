@@ -109,6 +109,8 @@ github_identity:
       actions: read
   personal_operations:
     cancel_run: "Actions: Read and write (repository)"
+    force_cancel_run: "Actions: Read and write (repository)"
+    rerun_run: "Actions: Read and write (repository)"
 
 secrets:
   GITHUB_TOKEN:

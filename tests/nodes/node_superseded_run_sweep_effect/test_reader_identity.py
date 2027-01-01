@@ -48,7 +48,11 @@ def test_the_step_names_the_identity_of_the_node_it_starts() -> None:
     declared = yaml.safe_load(SWEEP_CONTRACT.read_text(encoding="utf-8"))["secrets"]
 
     assert step == cancel
-    assert set(step.personal_operations) == {"cancel_run"}
+    assert set(step.personal_operations) == {
+        "cancel_run",
+        "force_cancel_run",
+        "rerun_run",
+    }
     assert {
         step.app.app_id_secret,
         step.app.private_key_secret,

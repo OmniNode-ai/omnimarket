@@ -88,11 +88,11 @@ entries:
 - node: node_receipt_gate_pin_advance_effect
   not_checked: true
 - node: node_superseded_run_cancel_effect
-  file: handlers/handler_superseded_run_cancel.py
-  line: 245
-  code: response = await transport.send(cancel_run_request(repo, run_id))
+  file: handlers/handler_run_line_decide.py
+  line: 133
+  code: and r.run_attempt == run.run_attempt
   verdict: harmless
-  why: Cancels by run id out of a fresh list of live runs; a run already cancelled stays cancelled.
+  why: Every run reads the live runs again. A cancelled run stays cancelled, and a run started again is no longer cancelled at that attempt, so it is not started twice.
 - node: node_superseded_run_sweep_effect
   not_checked: true
 - node: node_swarm_fleet_discovery_effect
