@@ -13,6 +13,14 @@ delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24676-zone-key-accepted:
+      - label: AC7
+        criterion_hash: "4ae146f3c1de10496181cb88faa19ee3b844a0d806489706ba7f617d3e5aa520"
+        proposed_by: "lane=q-rsd-zonekey-1750"
+        accepted_by: "lane=q-rsd-zoneread-2200"
+        accepted_at: "2027-01-01T03:42:04Z"
 requirements:
   - id: req-omn24676-quota-gate
     statement: The GLM plan-limit gate reads reset stamps in the provider's zone, holds on the declared codes, and never fails the step.
