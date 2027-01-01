@@ -27,13 +27,11 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import fcntl
 import io
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
@@ -74,6 +72,9 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_launch import (
     HandlerLabFillLaunch,
 )
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_pass_lock import (
+    HandlerLabFillPassLock,
+)
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select import (
     HandlerLabFillSelect,
 )
@@ -82,6 +83,9 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import
 )
 from omnimarket.nodes.node_lab_fill_effect.handlers.helpers_lab_fill_mac_step import (
     appender_or_unwired,
+)
+from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_pass_lock import (
+    ModelLabFillPassHolderRequest,
 )
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_select import (
     ModelLabFillSelectRequest,
@@ -148,8 +152,6 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_erro
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EVIDENCE_FILE = "last-run.json"
-#: Held by the pass that is launching lanes, beside its briefs.
-PASS_LOCK = "launch.lock"
 #: The seconds the scheduler gives this step (the schedule's activity bound); unset, the pass has no end of its own.
 PASS_SECONDS_ENV = "ONEX_LAB_FILL_PASS_SECONDS"
 _EXIT_INPUT_UNAVAILABLE = 69
@@ -524,9 +526,14 @@ def run_once(
     if plan_only:
         stdout.write(request.model_dump_json() + "\n")
         return 0
-    with _only_pass(Path(request.brief_dir).parent) as alone:
+    state_dir = Path(request.brief_dir).parent
+    lock = HandlerLabFillPassLock()
+    with lock.hold(state_dir, now) as alone:
         if not alone:
-            detail = "another pass is still launching on this host"
+            holder = lock.handle(
+                ModelLabFillPassHolderRequest(state_dir=state_dir, now=clock())
+            )
+            detail = f"another pass is still launching on this host {holder.cells}"
             stderr.write(
                 f"lab-fill unit: step={_STEP} REFUSED reason=pass-running detail={detail}\n"
             )
@@ -549,23 +556,6 @@ def run_once(
         )
 
 
-@contextmanager
-def _only_pass(state_dir: Path) -> Iterator[bool]:
-    """Whether this is the host's only launching pass, held until it ends.
-
-    A scheduler that loses its worker starts the step again and leaves the first one running: two passes that each read a
-    ticket as free would each place a lane on it (OMN-19998). The kernel drops the lock with the process that holds it.
-    """
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with (state_dir / PASS_LOCK).open("a", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        yield True
-
-
 def _launch_pass(
     overlay: ModelLabFillTickOverlay,
     request: ModelLabFillTickRequest,
@@ -581,6 +571,7 @@ def _launch_pass(
 ) -> int:
     """Launch the planned request's lanes and print the tick's result."""
     if ticker is None:
+        HandlerLabFillPassLock().note("ledger-snapshot")
         try:
             snapshot = write_ledger_snapshot(
                 ledger_rows if ledger_rows is not None else bus_ledger_rows(environ),
@@ -607,12 +598,15 @@ def _launch_pass(
         ticker = HandlerLabFillTick(
             approved=live,
             owners=StateTableOwnerReader(SubprocessLedgerRowsReader(environ)),
-            launch=HandlerLabFillLaunch(
-                approved=live,
-                checks=LocalLiveChecks(ticket_facts_reader(environ)),
-                appender=appender_or_unwired(),
+            launch=HandlerLabFillPassLock().noting(
+                HandlerLabFillLaunch(
+                    approved=live,
+                    checks=LocalLiveChecks(ticket_facts_reader(environ)),
+                    appender=appender_or_unwired(),
+                )
             ),
         )
+    HandlerLabFillPassLock().note("tick")
     return run_tick_entry(
         stdin=io.StringIO(request.model_dump_json()),
         stdout=stdout,

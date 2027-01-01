@@ -6,6 +6,7 @@ from .handler_lab_fill_approved_work import HandlerLabFillApprovedWork
 from .handler_lab_fill_fallback_host import HandlerLabFillFallbackHost
 from .handler_lab_fill_launch import HandlerLabFillLaunch
 from .handler_lab_fill_owner_facts import HandlerLabFillOwnerFacts
+from .handler_lab_fill_pass_lock import HandlerLabFillPassLock
 from .handler_lab_fill_probe import HandlerLabFillProbe
 from .handler_lab_fill_receipts import HandlerLabFillReceipts
 from .handler_lab_fill_select import HandlerLabFillSelect
@@ -21,6 +22,7 @@ __all__ = [
     "HandlerLabFillFallbackHost",
     "HandlerLabFillLaunch",
     "HandlerLabFillOwnerFacts",
+    "HandlerLabFillPassLock",
     "HandlerLabFillProbe",
     "HandlerLabFillReceipts",
     "HandlerLabFillSelect",

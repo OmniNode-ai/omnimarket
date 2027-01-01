@@ -149,6 +149,13 @@ handler_routing:
         module: "omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick"
       input_model: "omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_tick.ModelLabFillTickRequest"
       output_model: "omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_tick.ModelLabFillTickResult"
+    # OMN-27592: the fill lock of a launching pass records its holder; this reads the record.
+    - operation: "read_lab_fill_pass_holder"
+      handler:
+        name: "HandlerLabFillPassLock"
+        module: "omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_pass_lock"
+      input_model: "omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_pass_lock.ModelLabFillPassHolderRequest"
+      output_model: "omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_pass_lock.ModelLabFillPassHolder"
 # OMN-21881: behind the overlay flag cloud.enabled (default off), the tick passes
 # --placement auto for a row whose lane_kind is one of the overlay's cloud.lane_kinds,
 # when this node's route action does not refuse it, and reads the cloud credit left

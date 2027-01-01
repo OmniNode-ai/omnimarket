@@ -1,0 +1,48 @@
+schema_version: 1.0.0
+ticket_id: OMN-27592
+title: The lab fill lock records its holder's process, start and step
+summary: A lab fill pass that is refused because another pass holds the fill lock now names that pass's process id, start
+  time, age and current step. The holder writes them into the lock file; a holder that wrote none is reported as
+  unrecorded. No other criterion of the ticket is delivered by this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC10
+requirements:
+- id: req-omn27592-fill-lock-holder
+  statement: A refused lab fill pass names the process, start, age and step of the pass that holds the fill lock.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: isolated: a lab fill pass refused because another pass holds the fill lock names that pass process
+      id, start time, age and current step -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -q -k refused_pass_names_the_lock_holder
+      fails at the merge base and passes on the change'
+evidence_requirements:
+- kind: tests
+  description: A second pass started while the first is launching is refused and names the holder.
+  command: uv run pytest tests/nodes/node_lab_fill_effect/test_pass_lock_names_holder_omn27592.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27592-fill-lock-holder
+  description: A second pass run while the first is on its second launch is refused and prints the holder's process id,
+    start time, age and step. Both cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_pass_lock_names_holder_omn27592.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27592-fill-lock-integration-proof
+  description: Run the slice's test file at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git
+      rev-parse HEAD)" --lane dod-integration-proof-27592 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/nodes/node_lab_fill_effect/test_pass_lock_names_holder_omn27592.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .

@@ -22,6 +22,9 @@ import pytest
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
 )
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_pass_lock import (
+    HandlerLabFillPassLock,
+)
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import _owner
 from omnimarket.nodes.node_lab_fill_effect.protocols import (
     local_lab_fill_adapters as adapters,
@@ -36,7 +39,6 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_effect im
 )
 from omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick import (
     PASS_SECONDS_ENV,
-    _only_pass,
     load_lab_fill_overlay,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lab_fill_temporal import (
@@ -376,7 +378,7 @@ def test_a_second_pass_on_the_host_launches_nothing_while_the_first_runs(
 ) -> None:
     env = write_unit(tmp_path)
     write_snapshot(tmp_path)
-    with _only_pass(tmp_path) as alone:
+    with HandlerLabFillPassLock().hold(tmp_path, datetime.now(UTC)) as alone:
         assert alone
         code, out, err, runner = run(env, tmp_path)
         assert code == 69
