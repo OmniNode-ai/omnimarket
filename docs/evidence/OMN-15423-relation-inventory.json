@@ -9877,6 +9877,7 @@
         "node_test_selector_nightly_sender_scheduled_effect",
         "node_ticket_closer_scheduled_effect",
         "node_ticket_hand_edit_alarm_effect",
+        "node_work_drive_scheduled_effect",
         "node_work_ledger_reader_effect",
         "node_work_ledger_reducer_scheduled_effect",
         "node_work_state_projection_scheduled_effect",
@@ -10615,7 +10616,8 @@
         "node_remote_lane_prepare_compute",
         "node_rsd_arm_outcomes_compute",
         "node_sprint_closer_effect",
-        "node_wip_admission_compute"
+        "node_wip_admission_compute",
+        "node_work_drive_scheduled_effect"
       ],
       "target_schema": "omninode_internal",
       "writers": [
