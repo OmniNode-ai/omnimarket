@@ -110,41 +110,47 @@ def wire_manifest(
 ) -> str:
     """
     Everything of a contract that another side can see, as one line of JSON. Two contracts that send and read the same
-    have the same text, whatever their descriptions, the order of their fields or the names of their enum members.
+    have the same text, whatever their descriptions, the order of their fields, the names of their records, enums and
+    enum members, and the records and enums of the module that neither model reaches.
     An object with these keys: "name" contract.name; "major" contract.contract_version.major; "command_topic" the one
-    subscribed topic; "terminal_event" contract.terminal_event; "operation", "input" and "output" from the one
-    operation, the two models by the part after their last dot; "records" an object with one key per record, its value
-    an object with one key per field, its value the list [type, presence]; "enums" an object with one key per enum, its
-    value the sorted list of its members' texts.
-    type is the field's type without a trailing " | None". presence is "required" without that ending, "nullable" with
+    subscribed topic; "terminal_event" contract.terminal_event; "operation" the name of the one operation; "input" and
+    "output" the FORM of its two models, each found by the part after the last dot.
+    FORM of a record: an object with one key per field, its value the list [FORM of the field's type, presence].
+    FORM of an enum: the sorted list of its members' texts. FORM of any other type: its name, as the text it is.
+    A record or an enum is written out at every place where it is used and its own name stands nowhere.
+    The field's type is taken without a trailing " | None". presence is "required" without that ending, "nullable" with
     it and no default (default is None), "optional" with it and a default.
     Written by json.dumps with sort_keys=True and separators=(",", ":"), without a line end.
     """
+    by_name = {record.name: record for record in records}
+    enum_by_name = {enum.name: enum for enum in enums}
+
+    def form(type_name: str) -> object:
+        if type_name in by_name:
+            return {
+                field.name: [
+                    form(field.type.removesuffix(" | None")),
+                    "required"
+                    if not field.type.endswith(" | None")
+                    else "nullable"
+                    if field.default is None
+                    else "optional",
+                ]
+                for field in by_name[type_name].fields
+            }
+        if type_name in enum_by_name:
+            return sorted(text for _, text in enum_by_name[type_name].members)
+        return type_name
+
     operation = contract.handler_routing.handlers[0]
-    record_data: dict[str, dict[str, list[str]]] = {}
-    for record in records:
-        fields: dict[str, list[str]] = {}
-        for field in record.fields:
-            if field.type.endswith(" | None"):
-                base = field.type[: -len(" | None")]
-                presence = "nullable" if field.default is None else "optional"
-            else:
-                base = field.type
-                presence = "required"
-            fields[field.name] = [base, presence]
-        record_data[record.name] = fields
     manifest = {
         "name": contract.name,
         "major": contract.contract_version.major,
         "command_topic": contract.event_bus.subscribe_topics[0],
         "terminal_event": contract.terminal_event,
         "operation": operation.operation,
-        "input": operation.input_model.rsplit(".", 1)[-1],
-        "output": operation.output_model.rsplit(".", 1)[-1],
-        "records": record_data,
-        "enums": {
-            enum.name: sorted(member[1] for member in enum.members) for enum in enums
-        },
+        "input": form(operation.input_model.rsplit(".", 1)[-1]),
+        "output": form(operation.output_model.rsplit(".", 1)[-1]),
     }
     return json.dumps(manifest, sort_keys=True, separators=(",", ":"))
 
@@ -210,7 +216,8 @@ def _read(
     """The contract and the keys at its top that are not carried, or why it is not one."""
     try:
         document: object = yaml.safe_load(source)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        # a date that does not exist, a number too long to read and lists nested too deep are no YAML errors
         return ModelFrameRefusal(reason=f"the contract does not parse: {exc}")
     if not isinstance(document, Mapping) or not all(
         isinstance(key, str) for key in document
@@ -222,13 +229,13 @@ def _read(
     try:
         # JSON has no tuple: the strict model reads a list as one only from JSON.
         contract = ModelSwiftContract.model_validate_json(json.dumps(carried))
-    except TypeError:
-        return ModelFrameRefusal(reason=_NOT_JSON)
     except ValidationError as exc:
         first = exc.errors()[0]
         return ModelFrameRefusal(
             parameter=".".join(str(part) for part in first["loc"]), reason=first["msg"]
         )
+    except (TypeError, ValueError, RecursionError):  # a list that holds itself
+        return ModelFrameRefusal(reason=_NOT_JSON)
     return contract, tuple(sorted(set(document).difference(carried)))
 
 

@@ -10,6 +10,7 @@ or run. The same request gives the same bytes. A form the table does not hold is
 from __future__ import annotations
 
 import ast
+import re
 import unicodedata
 from collections.abc import Mapping
 from typing import Final, Literal
@@ -87,6 +88,8 @@ _KEYWORDS: Final = frozenset(
         "while",
     ]
 )
+# A type name begins with a capital: every other name of the written text and nearly every word of Swift does not.
+_TYPE_NAME: Final = re.compile(r"[A-Z][A-Za-z0-9_]*")
 # Names the written file or the Swift language itself uses for a type.
 _TAKEN_TYPES: Final = frozenset(
     [
@@ -94,6 +97,7 @@ _TAKEN_TYPES: Final = frozenset(
         "AnyObject",
         "Array",
         "Bool",
+        "CaseIterable",
         "Character",
         "Codable",
         "CodingKey",
@@ -399,7 +403,11 @@ class HandlerNodeFrameSwift:
             if not isinstance(node, ast.ClassDef):
                 return _refused(ModelFrameRefusal(reason=_ONLY))
             foreign.pop(node.name, None)
-            if node.name in known or node.name in _TAKEN_TYPES:
+            if (
+                _TYPE_NAME.fullmatch(node.name) is None
+                or node.name in known
+                or node.name in _TAKEN_TYPES
+            ):
                 return _refused(
                     ModelFrameRefusal(method=node.name, reason="a reserved name")
                 )

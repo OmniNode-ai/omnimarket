@@ -76,11 +76,10 @@ class ModelMoved(BaseModel):
     moved: bool
 '''
 _MANIFEST = (
-    '{"command_topic":"onex.cmd.sample.move-parcel.v1","enums":{"EnumShelf":["low","top"]},'
-    '"input":"ModelMove","major":2,"name":"move_parcel_effect","operation":"move_parcel",'
-    '"output":"ModelMoved","records":{"ModelMove":{"note":["str","optional"],'
-    '"parcel_id":["str","required"],"shelf":["EnumShelf","nullable"]},'
-    '"ModelMoved":{"moved":["bool","required"]}},"terminal_event":"onex.evt.sample.parcel-moved.v1"}'
+    '{"command_topic":"onex.cmd.sample.move-parcel.v1",'
+    '"input":{"note":["str","optional"],"parcel_id":["str","required"],"shelf":[["low","top"],"nullable"]},'
+    '"major":2,"name":"move_parcel_effect","operation":"move_parcel",'
+    '"output":{"moved":["bool","required"]},"terminal_event":"onex.evt.sample.parcel-moved.v1"}'
 )
 _SHAPE = hashlib.sha256(_MANIFEST.encode()).hexdigest()
 _MARK = f"MoveParcelEffectV2Shape_{_SHAPE[:12]}"
@@ -179,6 +178,17 @@ def test_another_form_of_the_contract_has_another_mark(old: str, new: str) -> No
     assert changed.shape != _SHAPE
 
 
+_UNUSED = """
+
+class EnumUnused(StrEnum):
+    ONE = "one"
+
+
+class ModelUnused(BaseModel):
+    what: EnumUnused
+"""
+
+
 @pytest.mark.parametrize(
     ("contract", "models"),
     [
@@ -187,6 +197,12 @@ def test_another_form_of_the_contract_has_another_mark(old: str, new: str) -> No
         (_CONTRACT + "metadata:\n  tags: []\n", _MODELS),
         (_CONTRACT, _MODELS.replace("One move.", "Another word.")),
         (_CONTRACT, _MODELS.replace("TOP =", "HIGH =")),
+        pytest.param(_CONTRACT, _MODELS + _UNUSED, id="unused types"),
+        (_CONTRACT, _MODELS.replace("EnumShelf", "EnumBoard")),
+        (
+            _CONTRACT.replace("models.ModelMove\n", "models.ModelCarry\n"),
+            _MODELS.replace("ModelMove(", "ModelCarry("),
+        ),
         (
             _CONTRACT,
             _MODELS.replace(
@@ -304,6 +320,29 @@ def test_the_first_reason_of_several_is_given() -> None:
     ("contract", "parameter", "reason"),
     [
         ("a: [\n", "", "the contract does not parse: "),
+        ("a: 2020-13-45\n", "", "the contract does not parse: "),
+        pytest.param(
+            "a: " + "9" * 5000 + "\n",
+            "",
+            "the contract does not parse: ",
+            id="a number too long to read",
+        ),
+        pytest.param(
+            "a: " + "[" * 3000 + "]" * 3000 + "\n",
+            "",
+            "the contract does not parse: ",
+            id="lists nested too deep",
+        ),
+        (
+            _CONTRACT.replace("terminal_event: ", "terminal_event: &end [*end]  # "),
+            "",
+            written._NOT_JSON,
+        ),
+        (
+            _CONTRACT.replace("major: 2", f"major: {2**63}"),
+            "contract_version.major",
+            "Input should be less than or equal to 9223372036854775807",
+        ),
         ("- a\n", "", written._NOT_A_MAPPING),
         ("1: a\n", "", written._NOT_A_MAPPING),
         (
@@ -345,10 +384,27 @@ def test_a_refusal_of_the_models_is_passed_on() -> None:
     assert (refusal.method, refusal.parameter) == ("ModelMoved", "at")
 
 
-def test_a_model_with_a_name_of_the_protocol_is_refused() -> None:
-    models = _MODELS + "\n\nclass MoveParcelEffectV2(BaseModel):\n    a: str\n"
-    (refusal,) = _write(models=models).refusals
-    assert (refusal.method, refusal.reason) == ("MoveParcelEffectV2", written._TAKEN)
+@pytest.mark.parametrize("name", ["MoveParcelEffectV2", "MoveParcelEffectV2Descriptor"])
+@pytest.mark.parametrize(
+    "body", ["(BaseModel):\n    a: str\n", '(StrEnum):\n    A = "a"\n']
+)
+def test_a_model_with_a_name_of_the_protocol_is_refused(name: str, body: str) -> None:
+    (refusal,) = _write(models=f"{_MODELS}\n\nclass {name}{body}").refusals
+    assert (refusal.method, refusal.reason) == (name, written._TAKEN)
+
+
+def test_a_record_inside_a_record_is_written_out_where_it_stands() -> None:
+    inner = (
+        "class ModelInner(BaseModel):\n    shelf: EnumShelf\n    size: int | None\n\n\n"
+    )
+    models = _MODELS.replace("class ModelMove(", inner + "class ModelMove(").replace(
+        "    parcel_id: str\n",
+        "    parcel_id: str\n    one: ModelInner\n    two: ModelInner | None = None\n",
+    )
+    form = {"shelf": [["low", "top"], "required"], "size": ["int", "nullable"]}
+    sent = json.loads(_write(models=models).wire_manifest)["input"]
+    assert (sent["one"], sent["two"]) == ([form, "required"], [form, "optional"])
+    assert "Inner" not in _write(models=models).wire_manifest
 
 
 def test_a_text_with_half_a_character_is_refused() -> None:
@@ -388,6 +444,15 @@ def test_texts_of_the_contract_are_written_as_swift_reads_them() -> None:
         'public static let operation = "a \\"b\\" \\\\(c)"\n' in result.protocol_source
     )
     assert json.loads(result.wire_manifest)["operation"] == 'a "b" \\(c)'
+
+
+def test_topics_are_written_as_swift_reads_them() -> None:
+    odd = _CONTRACT.replace(
+        "onex.cmd.sample.move-parcel.v1", "'c \"1\" \\(x)'"
+    ).replace("onex.evt.sample.parcel-moved.v1", "'e \"2\" \\(y)'")
+    text = _write(contract=odd).protocol_source
+    assert 'public static let commandTopic = "c \\"1\\" \\\\(x)"\n' in text
+    assert 'public static let terminalEvent = "e \\"2\\" \\\\(y)"\n' in text
 
 
 def test_the_contract_names_the_handler_that_writes_the_protocol() -> None:

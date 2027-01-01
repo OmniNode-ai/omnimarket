@@ -20,7 +20,7 @@ class ModelSwiftContractVersion(BaseModel):
 
     model_config = _PART
 
-    major: int = Field(ge=0)
+    major: int = Field(ge=0, le=2**63 - 1)  # what a Swift Int holds
 
 
 class ModelSwiftContractOperation(BaseModel):

@@ -419,3 +419,123 @@ def test_the_contract_names_the_handler_that_runs_in_process() -> None:
     assert declared["frame_swift"] == {
         "handler": {"module": handler.__module__, "class": handler.__name__}
     }
+
+
+# Written out here on purpose: a word that gets lost in the handler's own list must be missed by somebody.
+_WORDS = [
+    "as",
+    "associatedtype",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "continue",
+    "default",
+    "defer",
+    "deinit",
+    "do",
+    "else",
+    "enum",
+    "extension",
+    "fallthrough",
+    "false",
+    "fileprivate",
+    "for",
+    "func",
+    "guard",
+    "if",
+    "import",
+    "in",
+    "init",
+    "inout",
+    "internal",
+    "is",
+    "let",
+    "nil",
+    "operator",
+    "precedencegroup",
+    "private",
+    "protocol",
+    "public",
+    "repeat",
+    "rethrows",
+    "return",
+    "static",
+    "struct",
+    "subscript",
+    "super",
+    "switch",
+    "throw",
+    "throws",
+    "true",
+    "try",
+    "typealias",
+    "var",
+    "where",
+    "while",
+]
+_TAKEN = [
+    "Any",
+    "AnyObject",
+    "Array",
+    "Bool",
+    "CaseIterable",
+    "Character",
+    "Codable",
+    "CodingKey",
+    "CodingKeys",
+    "Data",
+    "Date",
+    "Decodable",
+    "Decoder",
+    "Dictionary",
+    "Double",
+    "Encodable",
+    "Encoder",
+    "Equatable",
+    "Error",
+    "Hashable",
+    "Int",
+    "Int64",
+    "Never",
+    "Optional",
+    "Protocol",
+    "Self",
+    "Sendable",
+    "Set",
+    "String",
+    "Type",
+    "Void",
+]
+
+
+@pytest.mark.parametrize("word", _WORDS)
+def test_a_word_of_swift_is_written_between_backticks(word: str) -> None:
+    assert handler_node_frame_swift.swift_name(word.upper()) == f"`{word}`"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *_TAKEN,
+        "guard",
+        "struct",
+        "init",
+        "values",
+        "decoder",
+        "item",
+        "str",
+        "_",
+        "_A",
+        "\u00c4A",
+        "A\u00e4",
+    ],
+)
+def test_a_type_with_a_name_the_written_text_cannot_hold_is_refused(name: str) -> None:
+    for body in ("(BaseModel):\n    a: int\n", '(StrEnum):\n    A = "a"\n'):
+        result = _write(f"{_HEADER}class {name}{body}")
+        assert [(r.method, r.reason) for r in result.refusals] == [
+            (name, "a reserved name")
+        ]
+    for good in ("Shelf", "S", "Kind2", "Mixed_Name"):
+        assert _write(f"{_HEADER}class {good}(BaseModel):\n    a: int\n").refusals == ()
