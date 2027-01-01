@@ -289,7 +289,11 @@ def test_catalogue_holds_every_declared_write_of_the_shipped_contracts() -> None
         (t.database_ref, t.schema_name, t.table_name) for t in catalogue
     } == declared
     assert [t.declaration_error for t in catalogue if t.declaration_error] == []
-    assert all(w.owing_topics for t in catalogue for w in t.writers)
+    # A node that subscribes to nothing runs on demand and owes no row, so it may
+    # write a table only beside a writer that does owe one.
+    assert [
+        t.relation for t in catalogue if not any(w.owing_topics for w in t.writers)
+    ] == []
 
 
 def test_deployed_standalone_writer_group_counts_as_consuming(
