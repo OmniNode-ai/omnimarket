@@ -37,6 +37,10 @@ from omnimarket.events.pr_landing_reduce import (
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     ModelPrLandingGateFacts,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch import (
+    ModelPrLandingGoalBindingRequest,
+    ModelPrLandingGoalBindingResult,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingWorkflowRow,
 )
@@ -108,6 +112,15 @@ async def call_reducer(
     return result
 
 
+@runtime_checkable
+class ProtocolPrLandingGoalBinding(Protocol):
+    """The goal binding a dispatch writes, by the stored setting (OMN-28612)."""
+
+    def handle(
+        self, request: ModelPrLandingGoalBindingRequest
+    ) -> ModelPrLandingGoalBindingResult: ...
+
+
 class LazyPrLandingReducer:
     """Use an explicitly injected reducer port; refuse an unwired default."""
 
@@ -132,6 +145,7 @@ __all__: list[str] = [
     "PrLandingPortUnavailableError",
     "ProtocolPrLandingArmGate",
     "ProtocolPrLandingGateFacts",
+    "ProtocolPrLandingGoalBinding",
     "ProtocolPrLandingHeadCheckClassifier",
     "ProtocolPrLandingReducer",
     "call_reducer",

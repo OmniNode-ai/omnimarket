@@ -28,6 +28,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_regist
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelRegistryUnitsRequest,
 )
+from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.hook_events_database import (
+    DECLARED_PSQL,
+)
 from omnimarket.nodes.node_silent_failure_alarm_effect.models import (
     ModelSilentFailureAlarmOptions,
 )
@@ -63,7 +66,7 @@ def _host(monkeypatch: pytest.MonkeyPatch) -> None:
         "ONEX_RUNTIME_SSH_HOST",
         "ONEX_ALARM_APPENDER_ROOT",
         "ONEX_ALARM_HOST_TABLE",
-        "ONEX_ALARM_HOOK_EVENTS_PSQL",
+        "ONEX_ALARM_HOOK_EVENTS_DATABASE_FILE",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -77,7 +80,7 @@ def _request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "runtime_ssh_host": "lab-user@runtime.example.test",
         "appender_root": str(tmp_path / "appender"),
         "host_table_path": str(tmp_path / "hosts.yaml"),
-        "hook_events_psql": "psql-under-test -U reader -d events",
+        "hook_events_database_file": str(tmp_path / "declared/overlay.yaml"),
         # The alarm reads the lab host table through the overlay roots, which the unit declares (OMN-23950).
         "path_overrides": {
             "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays" / "overlays")
@@ -113,9 +116,7 @@ def test_alarm_config_dry_run_renders_the_declared_document(tmp_path: Path) -> N
         "ConnectTimeout=10",
         "lab-user@runtime.example.test",
     ]
-    assert document["hook_events_command"][6].startswith(
-        "psql-under-test -U reader -d events -Atc "
-    )
+    assert document["hook_events_command"][6].startswith("@hook_events_psql@ -Atc ")
     assert "claude_hook_events" in document["hook_events_command"][6]
     assert document["drainer"]["home"] == str(tmp_path / "home")
     assert result.config_path == str(
@@ -264,26 +265,35 @@ def test_config_ledger_path_placeholder_is_not_a_built_in_and_is_refused(
 
 
 def test_hook_events_command_names_no_host_command_literal_in_the_contract() -> None:
-    """The read's host command is a declared host input, never a literal of the public contract (OMN-27962)."""
+    """Where the database runs is never a literal of the public contract (OMN-27962): the command holds the marker
+    and the document names the declaration it is filled from at each tick (OMN-19513)."""
     declared = load_units()[UNIT]["config_file"]
     remote = declared["document"]["hook_events_command"][-1]
-    assert remote.startswith("{hook_events_psql} ")
-    for forbidden in ("docker", "kubectl", "k3s", "exec "):
+    assert remote.startswith(f"{DECLARED_PSQL} ")
+    for forbidden in ("docker", "kubectl", "k3s", "exec ", "namespace"):
         assert forbidden not in remote
-    assert declared["inputs"]["hook_events_psql"]["env"] == (
-        "ONEX_ALARM_HOOK_EVENTS_PSQL"
-    )
+    assert "hook_events_psql" not in declared["inputs"]
 
 
-def test_hook_events_command_input_falls_back_to_the_shell_and_is_refused_when_unset(
+def test_installed_configuration_names_the_declaration_given_and_keeps_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    unset = _handler().handle(_request(tmp_path, hook_events_psql=""))
-    assert unset.exit_code == 1
-    assert "{hook_events_psql}" in unset.stderr
-    monkeypatch.setenv("ONEX_ALARM_HOOK_EVENTS_PSQL", "env-psql -d x")
-    shell = _handler().handle(_request(tmp_path, hook_events_psql=""))
-    assert shell.exit_code == 0, shell.stderr
-    assert json.loads(shell.config)["hook_events_command"][6].startswith(
-        "env-psql -d x -Atc "
+    """One file says where the database runs; the install records its path and a bare reinstall keeps it."""
+    declaration = str(tmp_path / "declared" / "overlay.yaml")
+    installed = _handler().handle(_request(tmp_path, mode="install"))
+    assert installed.exit_code == 0, installed.stderr
+    options = ModelSilentFailureAlarmOptions.model_validate(
+        json.loads(installed.config)
     )
+    assert options.hook_events_database_file == Path(declaration)
+    again = _handler().handle(
+        _request(tmp_path, mode="install", hook_events_database_file="")
+    )
+    assert json.loads(again.config) == json.loads(installed.config)
+
+
+def test_an_install_that_names_no_declaration_is_refused(tmp_path: Path) -> None:
+    result = _handler().handle(_request(tmp_path, hook_events_database_file=""))
+    assert result.exit_code == 1
+    assert "{hook_events_database_file}" in result.stderr
+    assert result.config == ""

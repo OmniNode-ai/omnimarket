@@ -26,7 +26,10 @@ from omnimarket.models.lab_line_proof import (
     ModelLabProofRequest,
     ModelLabProofResult,
 )
-from omnimarket.models.model_lab_line_rule import load_lab_line_rule
+from omnimarket.models.model_lab_line_rule import (
+    ModelLabLineRule,
+    load_lab_line_rule,
+)
 from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate import (
     EnumProofAnswer,
     EnumProofCode,
@@ -44,6 +47,52 @@ from omnimarket.nodes.node_landing_proof_gate_compute.protocols.protocol_proof_g
 UNREAD = "proof unreadable"
 _FULL_HEAD = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 _NAME = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
+
+
+class _HeadLabLineRule(ModelLabLineRule):
+    """The shared rule with the check on the head's own words; it can only take a pass away (OMN-28654)."""
+
+    def refusing_clause(self, line: str) -> str | None:
+        shared = super().refusing_clause(line)
+        if shared is not None:
+            return shared
+        # The red of the base with the head's tests laid over it is the base's, although the words name the head.
+        said = re.sub(self.lab_overlaid_base, r"\1", re.sub(self.lab_command, "", line))
+        given = re.findall(self.lab_given_name, said)
+        names = (
+            frozenset(name.lower() for side, name in given if side.lower() == "head"),
+            frozenset(name.lower() for side, name in given if side.lower() == "base"),
+        )
+        claim = re.sub(rf"{self.lab_start}\s*:?", "", said, count=1)
+        # The cell that opens the line is a clause of its own: it marks nothing behind it, and it states no result.
+        claim = re.sub(self.lab_head_cell, "", claim)
+        clauses = re.split(self.lab_clause_split, claim)
+        # A denied pass and a nonzero result code are read by the same clause rule, as a second reading that adds
+        # failures: one pattern with them could let a part inherit a base mark it did not have before.
+        denied = self.model_copy(
+            update={
+                "lab_head_failed": f"{self.lab_denied_pass}|{self.lab_head_code}",
+                "lab_result_words": f"{self.lab_result_words}|{self.lab_denied_pass}|{self.lab_head_code}",
+            }
+        )
+        for rule, broken in (
+            (self, (self.lab_failed,)),
+            (denied, (self.lab_failed, denied.lab_head_failed)),
+        ):
+            good_ok = any(
+                re.search(self.lab_known_good, clause)
+                and not any(re.search(pattern, clause) for pattern in broken)
+                for clause in re.split(self.lab_clause_split, said)
+            )
+            for clause in clauses:
+                if unexcused_failure(clause, names, rule, good_ok):
+                    return clause
+        return None
+
+
+def load_head_lab_line_rule() -> ModelLabLineRule:
+    """The rule every reader of a Lab line is handed."""
+    return _HeadLabLineRule(**load_lab_line_rule().model_dump())
 
 
 def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
@@ -67,11 +116,12 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
             if key and (key == author_key or key in allowed_keys):
                 eligible.append((comment.body, False, index))
 
-    rule = load_lab_line_rule()
+    rule = load_head_lab_line_rule()
     head_lower = request.head.lower()
     decided_passed = False
     decided_in_body = False
     decided_by_comment: int | None = None
+    refusing_clause = ""
     names_head = False
     has_other_named = False
     other_passing: set[str] = set()
@@ -87,7 +137,13 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
             record = rule.records(lines, i)
             if any(head_lower.startswith(name.lower()) for name in names):
                 names_head = True
-                decided_passed = rule.passes(record)
+                refused = rule.refusing_clause(record)
+                decided_passed = refused is None
+                refusing_clause = " ".join(
+                    re.sub(
+                        rf"{rule.lab_start}\s*:?", "", refused or "", count=1
+                    ).split()
+                )
                 decided_in_body = is_body
                 decided_by_comment = None if is_body else comment_index
             else:
@@ -110,9 +166,99 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
         answer=answer,
         decided_in_body=decided_in_body,
         decided_by_comment=decided_by_comment,
+        refusing_clause=refusing_clause,
         eligible_texts=tuple(text for text, _, _ in eligible),
         other_passing_names=tuple(sorted(other_passing)),
     )
+
+
+def _stands_for(token: str, name: str) -> bool:
+    if token == name:
+        return True
+    shorter, longer = (token, name) if len(token) <= len(name) else (name, token)
+    return len(shorter) >= 7 and longer.startswith(shorter)
+
+
+def unexcused_failure(
+    clause: str,
+    names: tuple[frozenset[str], frozenset[str]],
+    rule: ModelLabLineRule,
+    good_ok: bool,
+) -> bool:
+    head_names, base_names = names
+    parts = [part.strip() for part in re.split(rule.lab_part_split, clause)]
+    parts = [part for part in parts if part]
+    own_marks: list[set[str]] = []
+    bare: list[bool] = []
+    for part in parts:
+        marks: set[str] = set()
+        remaining = part
+        if re.search(rule.lab_before_change, part):
+            marks.add("BASE")
+            remaining = re.sub(rule.lab_before_change, " ", part)
+        if re.search(rule.lab_head_mark, remaining):
+            marks.add("HEAD")
+        if re.search(rule.lab_base_mark, remaining):
+            marks.add("BASE")
+        for token in re.findall(r"[\w./-]+", part.lower()):
+            token = token.rstrip(".-/")
+            if not token:
+                continue
+            if any(_stands_for(token, name) for name in head_names):
+                marks.add("HEAD")
+            # A base name excuses a failure, so a word too long to name a commit stands only for itself.
+            if any(
+                token == name
+                or (max(len(token), len(name)) <= 40 and _stands_for(token, name))
+                for name in base_names
+            ):
+                marks.add("BASE")
+        if re.search(rule.lab_known_bad, part):
+            marks.add("KNOWN_BAD")
+        if re.search(rule.lab_known_good, part):
+            marks.add("KNOWN_GOOD")
+        own_marks.append(marks)
+        rest = re.sub(rule.lab_result_words, "", part)
+        rest = re.sub(rule.lab_filler_words, "", rest)
+        bare.append(re.search(r"[^\W\d_]", rest) is None)
+    effective: list[set[str]] = []
+    for index in range(len(parts)):
+        marks = set(own_marks[index])
+        if bare[index] and not marks:
+            if index > 0 and effective[index - 1]:
+                marks = set(effective[index - 1])
+            elif not any(effective[:index]):
+                for later in range(index + 1, len(parts)):
+                    if own_marks[later]:
+                        if (
+                            re.search(rule.lab_trailing_base, parts[later])
+                            and "HEAD" not in own_marks[later]
+                        ):
+                            marks = {"BASE"}
+                        break
+        effective.append(marks)
+    # A bare "before" speaks of the base only when another part of the clause answers it with "after". It speaks
+    # for the counts of its own part, so no other part takes the mark from it.
+    paired = [bool(re.search(rule.lab_after_side, part)) for part in parts]
+    before = [
+        bool(re.search(rule.lab_before_side, part))
+        and any(answered for other, answered in enumerate(paired) if other != index)
+        for index, part in enumerate(parts)
+    ]
+    for part, marks, said_before in zip(parts, effective, before, strict=True):
+        if not re.search(rule.lab_head_failed, part):
+            continue
+        if ("BASE" in marks or said_before) and "HEAD" not in marks:
+            continue
+        if (
+            "KNOWN_BAD" in marks
+            and "HEAD" not in marks
+            and "KNOWN_GOOD" not in marks
+            and good_ok
+        ):
+            continue
+        return True
+    return False
 
 
 class HandlerLandingProofGate:
@@ -233,11 +379,18 @@ class HandlerLandingProofGate:
         if read.answer is EnumLabProofAnswer.NAMES_HEAD_NOT_PASSED or (
             read.answer is EnumLabProofAnswer.NAMES_OTHER_HEAD and not shas
         ):
+            detail = "the deciding Lab line records no pass, or a refused, failed or unfinished run"
+            if read.refusing_clause:
+                detail += (
+                    f'; the clause that decided: "{read.refusing_clause}". If it reports a refusal the change '
+                    "wants, name it as refused on purpose: call it the known-bad control in that clause, "
+                    "beside a known-good clause that records no failure"
+                )
             reasons.append(
                 ModelProofReason(
                     code=EnumProofCode.LAB_RUN_FAILED,
                     item="a Lab line recording a run that passed",
-                    detail="the deciding Lab line records no pass, or a refused, failed or unfinished run",
+                    detail=detail,
                 )
             )
             return ""

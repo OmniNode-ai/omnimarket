@@ -4,16 +4,20 @@
 
     python -m omnimarket.nodes.node_pr_landing_snapshot_effect
 
-Reads the overlay (the file ONEX_LANDING_SNAPSHOT_OVERLAY_FILE pins, for a second instance such as
-the cutover repositories' unit; otherwise <root>/node_pr_landing_snapshot_effect/overlay.yaml under
-ONEX_SKILL_OVERLAY_ROOTS), takes the tick the controller's facts file holds now, and, when that
+Reads this instance's overlay (handler_snapshot_overlay_load: the declared settings store's record
+under the instance's own name, else its file; a second instance, such as the cutover
+repositories' unit, pins its file with ONEX_LANDING_SNAPSHOT_OVERLAY_FILE). The pass takes the tick the controller's facts file holds now, and, when that
 tick is not recorded yet, fills and records it: appended to the record journal and published on
 the record topic. A tick already recorded is left alone and nothing is published. Each pass that
 takes a snapshot writes one chain (start, then success or failure) to the floor's emission
 journal under the request's correlation id.
 
+The pass holds its own time limit, counted from here (OMN-28101): the overlay's
+pass_limit_seconds. No limit is written in code (OMN-28340); an overlay that names none leaves the
+pass bounded only by whatever runs the program.
+
 Exit 0: recorded, or the tick was already recorded. Exit 1: the tick ended in the typed failed
-event. Exit 3: the overlay or the facts file could not be read; nothing was recorded.
+event, or the pass was stopped at its limit or by a signal. Exit 3: the overlay or the facts file could not be read; nothing was recorded.
 """
 
 from __future__ import annotations
@@ -26,11 +30,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from omnimarket.handlers.cycle_interrupt import CycleInterrupted, interruptible
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
-)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
@@ -45,6 +47,9 @@ from omnimarket.nodes.node_pr_landing_liveness_read_effect import (
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot import (
     HandlerPrLandingSnapshot,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_snapshot_overlay_load import (
+    HandlerSnapshotOverlayLoad,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.journal_retention import (
     retention_line,
@@ -62,9 +67,10 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_snaps
     ModelLandingSnapshotRequest,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_overlay import (
-    OVERLAY_FILE_ENV,
-    OVERLAY_ID,
     ModelSnapshotOverlay,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_overlay_load import (
+    ModelSnapshotOverlayLoadRequest,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing_snapshot import (
     ProtocolLandingSnapshotPublisher,
@@ -131,16 +137,20 @@ def run_once(
         origin="real",
     )
     chain.start()
-    result = HandlerPrLandingSnapshot(
-        overlay=overlay,
-        facts_source=facts,
-        write_source=write,
-        recorder=recorder,
-        publisher=publisher_,
-        controller_source=controller,
-        liveness_read=liveness_read,
-        merged_tree_read=merged_tree_read,
-    ).handle(request)
+    try:
+        result = HandlerPrLandingSnapshot(
+            overlay=overlay,
+            facts_source=facts,
+            write_source=write,
+            recorder=recorder,
+            publisher=publisher_,
+            controller_source=controller,
+            liveness_read=liveness_read,
+            merged_tree_read=merged_tree_read,
+        ).handle(request)
+    except CycleInterrupted as exc:
+        chain.failure(exc.code, exc.detail)
+        raise
     line: dict[str, object] = {
         "status": result.status.value,
         "tick": tick,
@@ -192,10 +202,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps({"status": PROBE_STATUS}, sort_keys=True) + "\n")
         return 0
     try:
-        overlay = load_structured_overlay(
-            OVERLAY_ID, ModelSnapshotOverlay, file_env=OVERLAY_FILE_ENV
-        )
-        code, line = run_once(overlay)
+        loader = HandlerSnapshotOverlayLoad()
+        overlay = loader.handle(ModelSnapshotOverlayLoadRequest())
+        # The template tests hand main() a stand-in overlay, which names no limit.
+        # Zero arms no deadline; a termination signal still ends the pass as a typed failure.
+        with interruptible(getattr(overlay, "pass_limit_seconds", None) or 0):
+            code, line = run_once(overlay)
+    except CycleInterrupted as exc:
+        code, line = 1, {"status": exc.code, "detail": exc.detail}
     except (NodeOverlayError, ValueError) as exc:
         code, line = 3, {"status": "overlay_refused", "detail": str(exc)}
     write_tick_heartbeat(args.state_dir, code=code, line=line)

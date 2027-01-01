@@ -14,11 +14,12 @@ runtime_profiles:
 - effects
 contract_version:
   major: 1
-  minor: 0
+  minor: 1
   patch: 0
-node_version: 1.0.0
+node_version: 1.1.0
 description: Decides what each lab host evicts and raises the low-disk alarm, on a schedule and on a low-disk event;
-  one typed command per decision, each result or failure collected, each run recorded.
+  one typed command per decision, each result or failure collected, each run recorded. Under the decision's fill rule
+  each host's pass reads done or failed, and a full drive whose pass freed nothing alarms.
 contract_name: node_host_disk_orchestrator
 node_name: node_host_disk_orchestrator
 handler_routing:

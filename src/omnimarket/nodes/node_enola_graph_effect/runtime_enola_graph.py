@@ -12,11 +12,13 @@ from pathlib import Path
 
 from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     EnolaRefusedError,
-    install_binary,
 )
 from omnimarket.nodes.node_enola_graph_effect.container.container_enola_graph import (
     build_handler,
     read_settings,
+)
+from omnimarket.nodes.node_enola_graph_effect.handlers.handler_enola_graph import (
+    install_pinned,
 )
 from omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph import (
     ModelEnolaGraphRequest,
@@ -32,7 +34,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="runtime_enola_graph")
     parser.add_argument("--settings", required=True, type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("install", help="fetch the pinned wheel and check its digests")
+    install = commands.add_parser(
+        "install", help="install the pinned build and check its digests"
+    )
+    install.add_argument(
+        "--from-file",
+        type=Path,
+        help="a pinned wheel or binary on this host; nothing is fetched",
+    )
     read = commands.add_parser("read", help="typed claims for one commit")
     read.add_argument("--repo", required=True)
     read.add_argument("--ref", default="HEAD", help="a commit or ref of the clone")
@@ -47,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = read_settings(args.settings)
     if args.command == "install":
         try:
-            path = install_binary(settings, _fetch)
+            path = install_pinned(settings, _fetch, args.from_file)
         except EnolaRefusedError as exc:
             sys.stderr.write(f"refused: {exc}\n")
             return 1

@@ -7,6 +7,9 @@ decision compute (in process) what to do, and returns the typed command envelope
 alarm, and, when no command went out, the run record at once. Otherwise the run stays open in the run book until each
 command has its typed result or failure, or its deadline passes: an unanswered command is recorded as
 ``no_result_by_deadline``, never dropped.
+
+Under the decision's fill rule a run also records one pass outcome per host, and a failed pass alarms (OMN-28167). Both
+are decided by the disk decision compute.
 """
 
 from __future__ import annotations
@@ -24,16 +27,15 @@ from omnimarket.models.model_host_disk_decision import (
     ModelHostDiskPolicy,
 )
 from omnimarket.models.model_host_disk_orchestrator import (
-    EnumHostDiskFailureReason,
     EnumHostDiskRunOutcome,
-    ModelHostDiskCommandOutcome,
     ModelHostDiskEvictRequested,
     ModelHostDiskOrchestratorOverlay,
     ModelHostDiskRunCompleted,
-    run_outcome,
 )
 from omnimarket.nodes.node_host_disk_decision_compute.handlers.handler_host_disk_decision import (
+    decide_closed_run,
     decide_host_disk,
+    decide_run_passes,
 )
 from omnimarket.nodes.node_host_disk_orchestrator.handlers.contract_config import (
     evict_requested_topic,
@@ -59,8 +61,27 @@ def _envelope(payload: object, correlation_id: uuid.UUID, topic: str) -> Envelop
     )
 
 
-def _alarm_text(alarm: ModelHostDiskAlarm) -> str:
-    return f"[host-disk] {alarm.kind.value}: {alarm.detail}"
+def _alarm_envelopes(
+    alarms: tuple[ModelHostDiskAlarm, ...],
+    channel: str,
+    at: datetime,
+    correlation_id: uuid.UUID,
+) -> tuple[Envelope, ...]:
+    """One slack-publish envelope per alarm, keyed to the hour so a repeat inside it is the same message."""
+    hour = at.strftime("%Y-%m-%dT%H")
+    return tuple(
+        _envelope(
+            ModelHostDiskSlackCommand(
+                channel=channel,
+                text=f"[host-disk] {a.kind.value}: {a.detail}",
+                idempotency_key=f"{a.idempotency_key}|{hour}",
+                correlation_id=correlation_id,
+            ),
+            correlation_id,
+            slack_publish_topic(),
+        )
+        for a in alarms
+    )
 
 
 def start_run(
@@ -106,19 +127,8 @@ def start_run(
         )
         for c in decision.commands
     )
-    hour = now.strftime("%Y-%m-%dT%H")
-    alarm_envelopes = tuple(
-        _envelope(
-            ModelHostDiskSlackCommand(
-                channel=overlay.alarm_channel,
-                text=_alarm_text(a),
-                idempotency_key=f"{a.idempotency_key}|{hour}",
-                correlation_id=correlation_id,
-            ),
-            correlation_id,
-            slack_publish_topic(),
-        )
-        for a in decision.alarms
+    alarm_envelopes = _alarm_envelopes(
+        decision.alarms, overlay.alarm_channel, now, correlation_id
     )
     run = ModelHostDiskRunCompleted(
         run_id=run_id,
@@ -138,32 +148,32 @@ def start_run(
         _envelope(r, correlation_id, evict_requested_topic()) for r in requests
     )
     if not requests:
-        return (*alarm_envelopes, _envelope(run, correlation_id, run_completed_topic()))
-    state.runs.open(OpenRun(run=run, deadline_at=deadline))
+        run, full = decide_run_passes(run)
+        return (
+            *alarm_envelopes,
+            *_alarm_envelopes(full, overlay.alarm_channel, now, correlation_id),
+            _envelope(run, correlation_id, run_completed_topic()),
+        )
+    state.runs.open(
+        OpenRun(run=run, deadline_at=deadline, alarm_channel=overlay.alarm_channel)
+    )
     return (*command_envelopes, *alarm_envelopes)
 
 
-def close_run(open_run: OpenRun, *, finished_at: datetime) -> Envelope:
-    """Close an open run: each command without an outcome fails as ``no_result_by_deadline``."""
-    outcomes = dict(open_run.outcomes)
-    for waiting in open_run.waiting_for():
-        outcomes[waiting.idempotency_key] = ModelHostDiskCommandOutcome(
-            idempotency_key=waiting.idempotency_key,
-            host_name=waiting.command.host_name,
-            class_name=waiting.command.class_name,
-            status="failed",
-            failure_reason=EnumHostDiskFailureReason.NO_RESULT_BY_DEADLINE,
-            detail=f"no result by {open_run.deadline_at.isoformat()}",
-        )
-    ordered = tuple(outcomes[c.idempotency_key] for c in open_run.run.commands)
-    closed = open_run.run.model_copy(
-        update={
-            "finished_at": finished_at.astimezone(UTC),
-            "results": ordered,
-            "outcome": run_outcome(ordered),
-        }
+def close_run(open_run: OpenRun, *, finished_at: datetime) -> tuple[Envelope, ...]:
+    """Close an open run: the alarms of its failed passes, then its record."""
+    closed, full = decide_closed_run(
+        open_run.run,
+        open_run.outcomes,
+        deadline_at=open_run.deadline_at,
+        finished_at=finished_at.astimezone(UTC),
     )
     correlation_id = uuid.uuid5(
         uuid.NAMESPACE_URL, f"omnimarket:host-disk-run:{closed.run_id}"
     )
-    return _envelope(closed, correlation_id, run_completed_topic())
+    return (
+        *_alarm_envelopes(
+            full, open_run.alarm_channel, closed.finished_at, correlation_id
+        ),
+        _envelope(closed, correlation_id, run_completed_topic()),
+    )

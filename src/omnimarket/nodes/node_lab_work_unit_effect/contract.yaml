@@ -39,7 +39,10 @@ node_version: "0.1.0"
 description: >
   Runs one heavy command (test suite, build, lint, lab-model code draft) at one exact
   pushed commit on the pool host it is addressed to, and returns a receipt
-  with the exit code, the log path on that host and a bounded output tail.
+  with the exit code, the log path on that host and a bounded output tail; a
+  request that names a byte count gets that much of the end of the output, with
+  counts of what was left out; a count the producer's record cannot carry is
+  lowered and named in the receipt.
   Each hosting process also advertises its host's capacity on a fixed cadence
   for placement.
 input_model:
@@ -62,6 +65,24 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "carry_lab_lane_bus"
+      handler:
+        name: "HandlerLabLaneBusEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_lane_bus_effect"
+      input_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusRequest"
+      output_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusResult"
+    - operation: "wait_for_lab_place"
+      handler:
+        name: "HandlerLabUnitWaitEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect"
+      input_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceRequest"
+      output_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceOutcome"
+    - operation: "admit_lab_work_unit"
+      handler:
+        name: "HandlerLabPlaceAdmissionEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect"
+      input_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalRequest"
+      output_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalResult"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
@@ -133,6 +154,45 @@ published_events:
   - event_type: ModelHostCapacityAdvertisement
     topic: onex.evt.omnimarket.lab-host-capacity-advertised.v1
     description: "This host's cores, load1, available memory, tools and running units."
+# Test runs get a private TMPDIR, and a file-entry budget read from the settings
+# store (no budget number is declared here). pytest removes a passed test's folder
+# during the run. The count stays above 0: with 0 pytest puts no lock on its base
+# folder, and a pytest started by a test inside the suite removes it.
+test_run:
+  # All unit kinds use this path relative to the host account's home, even with a temporary HOME.
+  uv_python_install_dir: ".local/share/uv/python"
+  pytest_addopts: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+  file_entry_budget_setting:
+    folder: "/shared/lab_work/"
+    key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
+  budget_poll_seconds: 2
+  budget_exceeded_reason: file-entry-budget-exceeded
+# Before a unit that runs pytest is started, the seconds the repository records for the test files its command names are
+# summed and divided by the parallel workers it asks for; a unit whose time limit cannot cover that is refused. A path or
+# repository with no record is not judged. A run that selects part of those files (-k, --splits, ...) is not judged, nor
+# is one under a -m expression the record was not measured with.
+recorded_time:
+  record_path: config/test_file_durations.json
+  recorded_marker_expressions: ["not kafka", ""]
+# A unit that reaches its time limit or its file-entry budget is told first (SIGTERM, so a lane guard stops its scope and
+# writes its end line), and every process of it still running after the grace is killed, before its folder is removed
+# (OMN-28657). The grace covers the guard's own scope stop (30 seconds).
+time_limit_stop:
+  grace_seconds: 60
+  poll_seconds: 0.2
+# Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
+# whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
+# writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these
+# variables of the unit environment name. When none does, the host says so and placement takes the unit. spare_excludes
+# names the needs and kinds that stay refused: they write through a service or an account outside those folders (the
+# container store, the agent transcripts). Folders compare by the device they sit on; an unreadable one refuses, and so
+# does a serve process started without --work-root.
+disk_mark:
+  unit_work_folders: [repos, runs, logs, tmp, state, requests]
+  unit_home_folders: [".", .cache, .local/share]
+  unit_fixed_folders: [/tmp, /var/tmp]
+  unit_folder_variables: [XDG_CACHE_HOME, XDG_DATA_HOME, XDG_STATE_HOME, UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR, PRE_COMMIT_HOME]
+  spare_excludes: [docker, claude, claude-login, code_draft]
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"
@@ -147,3 +207,14 @@ metadata:
     - "OMN-20105"
     - "OMN-20101"
     - "OMN-16737"
+
+# OMN-28708: the one setting of the waiting of `onex lab-work run --wait-seconds`. The contract names it and holds no
+# value; an unread or absent record means no waiting.
+settings:
+  lab_unit_longest_wait_seconds:
+    overlay_id: lab_unit_wait_limits
+    model: omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitWaitSetting
+    unit: seconds
+    meaning: >-
+      The longest a lab unit's caller may wait for a place after a full-lab refusal. A caller's own number above it is
+      cut to it.

@@ -25,6 +25,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -97,6 +100,7 @@ class _Lab:
             bounds=BOUNDS,
             runner_refused=lanes.runner_refused if lanes else None,
             on_refused=lambda *said: self.told.append(said),
+            places=HandlerQueuePlaces(),
         )
 
     def row(self) -> dict[str, object]:

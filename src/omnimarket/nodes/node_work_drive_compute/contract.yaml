@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_work_drive_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Say, for one change, whether its newest revision waits for a reader nobody has claimed, and whether that is still true
+  of the change as it stands now. The request carries the rows of the change, the outcome words after which a draft can be
+  read (the caller reads them from the settings store; there is no default here) and a reading of the change. The answer
+  carries both results and, when the step is due, an obligation id that is the same for the same facts. No I/O, no bus,
+  no clock.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: "work_drive.decide"
+      handler:
+        name: HandlerWorkDriveCompute
+        module: omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute
+      description: "Decide whether a reader is still due for one change."
+      input_model:
+        name: ModelWorkDriveComputeRequest
+        module: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute
+      output_model:
+        name: ModelWorkDriveComputeResult
+        module: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute
+
+handler:
+  module: omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute
+  class: HandlerWorkDriveCompute
+  input_model: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute.ModelWorkDriveComputeRequest
+  output_model: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute.ModelWorkDriveComputeResult
+
+input_model:
+  name: ModelWorkDriveComputeRequest
+  module: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute
+  description: "The rows of one change, the outcome words, and the change as read."
+output_model:
+  name: ModelWorkDriveComputeResult
+  module: omnimarket.nodes.node_work_drive_compute.models.model_work_drive_compute
+  description: "Reader answer, step answer and obligation id."
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: >-
+    No bus topic reaches this node. It is called by name with one request file; the reading of the record, the schedule
+    and the topics are later pieces of the same work.
+  external_trigger: >-
+    A caller runs the node by name. There is no caller in the repository yet: the program that reads the rows of a change
+    and asks this node is the follow-on to this change.
+  on_demand:
+    command: "onex node node_work_drive_compute --input <request.json> --output receipt"
+    owner: OmniNode Platform Team
+
+lifecycle: experimental
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+lab_proof_surface:
+  runs_by: command
+  reason: >-
+    The node has no bus surface, so no runtime attaches it.
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one run of the node by name"
+    host_classes: [lab]
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 2000
+  runtime_profiles: []
+
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+
+metadata:
+  transport_type: local
+  description: "Pure compute node: is a reader due for one change"
+  author: "OmniNode Platform Team"

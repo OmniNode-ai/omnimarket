@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28675
+title: "The test overflow keeps its state in one reducer, and no question starts two runs"
+summary: >-
+  node_ci_overflow_reducer gives one new state for one event. Thirteen function bodies are a lab model's, one is a lab
+  model's with one line changed by hand, and four are written by hand; the node's contract names each. Nothing calls
+  the node. AC1, AC2, AC3 and AC4 of the ticket stay open.
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28675-reducer-as-built:
+      - label: AC5
+        criterion_hash: "sha256:98d319ae3e9ae479edff2342044c05e8db83083549fb40a80fe38cd5af71eca7"
+        proposed_by: "lane=q-latchcommit2-1850"
+        accepted_by: "lane=q-latchreader-0225"
+        accepted_at: "2026-12-29T04:28:50Z"
+      - label: AC5
+        criterion_hash: "sha256:98d319ae3e9ae479edff2342044c05e8db83083549fb40a80fe38cd5af71eca7"
+        proposed_by: "lane=q-latchcommit2-1850"
+        accepted_by: "lane=q-rd9529-1150-r2"
+        accepted_at: "2026-12-29T16:53:20Z"
+requirements:
+  - id: req-omn28675-reducer
+    statement: One pure reducer keeps the state of one question.
+    acceptance:
+      - id: AC5
+        statement: "AC5: the reducer node of the overflow state is on the branch and answers every visible frozen case as written, each planted wrong version of the visible list is refused by a named case, no running workflow calls it, and its contract names for each of its functions whether a program, a lab model or a person wrote the body"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_ci_overflow_reducer -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28675-reducer-as-built
+    description: >-
+      The visible frozen cases against the node, the visible planted versions, a search for callers, and an author
+      named in the node's contract for each function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ci_overflow_reducer -q --no-cov -n 0 -p no:randomly -k overflow_state_reducer_as_built
+        cwd: .
+  - id: dod-omn28675-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      node's fold function.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def fold_decided(' > /dev/null"
+        cwd: .
+  - id: dod-omn28675-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28675 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_overflow_reducer -q --no-cov -n 0 -p no:randomly'
+        cwd: .

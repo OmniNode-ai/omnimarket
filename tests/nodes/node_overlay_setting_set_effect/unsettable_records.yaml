@@ -435,9 +435,6 @@ records:
   - record: node_integration_reading_publish_effect
     read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
     decides: no-row-yet
-  - record: node_item_owner_dispatch_effect
-    read_by: nodes/node_item_owner_dispatch_effect/overlay.py
-    decides: no-row-yet
   - record: node_job_start_source_effect
     read_by: nodes/node_job_start_source_effect/overlay.py
     decides: no-row-yet
@@ -592,7 +589,7 @@ records:
     read_by: nodes/node_pr_landing_orchestrator/overlay.py
     decides: no-row-yet
   - record: node_pr_landing_snapshot_effect
-    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
+    read_by: nodes/node_pr_landing_snapshot_effect/handlers/handler_snapshot_overlay_load.py
     decides: no-row-yet
   - record: node_pr_landing_tick_orchestrator
     read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py
@@ -773,9 +770,6 @@ records:
     decides: no-row-yet
   - record: node_work_ledger_no_file_readings_effect
     read_by: nodes/node_work_ledger_no_file_readings_effect/overlay.py
-    decides: no-row-yet
-  - record: node_work_ledger_query_effect
-    read_by: nodes/node_work_ledger_query_effect/handlers/work_ledger_rows_bound.py
     decides: no-row-yet
   - record: node_work_ledger_seam_counter_compute
     read_by: nodes/node_work_ledger_seam_counter_compute/handlers/seam_sources.py

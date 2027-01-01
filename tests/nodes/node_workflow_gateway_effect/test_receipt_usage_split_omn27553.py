@@ -202,6 +202,8 @@ def test_the_old_field_sets_survive_and_the_pinned_hash_does_not_move() -> None:
         # OMN-28107: only a receipt the tenant's own machine answered carries these two.
         "answering_backend",
         "target_runtime_id",
+        # OMN-27599: only a request routed while the tenant's machine was away carries this one.
+        "own_machine_away",
     }
     assert status_fields - FROZEN_STATUS_FIELDS == set(_NEW)
 

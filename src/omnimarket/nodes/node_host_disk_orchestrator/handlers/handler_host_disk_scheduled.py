@@ -86,7 +86,9 @@ class HandlerHostDiskScheduled:
         )
         now = request.now.astimezone(dt.UTC)
         events: list[ModelEventEnvelope[object]] = [
-            close_run(o, finished_at=now) for o in self._state.runs.overdue(now)
+            e
+            for o in self._state.runs.overdue(now)
+            for e in close_run(o, finished_at=now)
         ]
         try:
             overlay = self._gate.declaration()

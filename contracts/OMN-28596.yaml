@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28596"
+title: "A check names a lab deployment that stays short of its ready copies"
+summary: >-
+  node_lab_alarm gains the deployment-not-ready condition. It lists the Deployments of the namespaces the overlay names and
+  alarms, naming namespace and deployment, when one has had fewer ready copies than it wants for longer than the bound of
+  the settings store record node_lab_alarm_deployment_not_ready. An unset bound or an unread namespace is INDETERMINATE.
+  The read right it needs is declared as a draft and applied by nobody. This change delivers AC3; AC1 and AC2 are not here.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28596-deployment-not-ready:
+      - label: AC3
+        criterion_hash: 87abfb9e2cce78475dc71a388b0dc291511bbe73daf2ee94b65c22f6663a2263
+        proposed_by: lane=q-labcustalarm28596-0718
+        accepted_by: lane=q-rd9366b-1109
+        accepted_at: '2026-12-27T11:29:59Z'
+requirements:
+  - id: "req-omn28596-deployment-not-ready"
+    statement: "A lab deployment short of ready copies past the bound is an alarm that names it."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: isolated: the lab alarm raises one condition naming namespace and deployment when a declared deployment of a lab namespace, the lab customer's included, has fewer ready copies than wanted for longer than a bound read from the settings store -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_deployment_not_ready_omn27599.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: "tests"
+    description: "A short deployment alarms only past the bound; an unset bound or an unread namespace is never OK."
+    command: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deployment_not_ready_omn27599.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28596-deployment-not-ready"
+    description: >-
+      Past the store's bound the customer namespace's deployment alarms by namespace and name; inside it, recovered,
+      scaled to zero or deleted it does not; an unset bound, an unread namespace and an unkept clock are INDETERMINATE.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deployment_not_ready_omn27599.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28596-deploy-head-content"
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's lab alarm
+      contract carries the condition.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_alarm/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'operation: deployment_not_ready' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28596-integration-proof"
+    description: "On a lab host, at the pushed sha, the condition's tests run through the lab work service. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28596 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deployment_not_ready_omn27599.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

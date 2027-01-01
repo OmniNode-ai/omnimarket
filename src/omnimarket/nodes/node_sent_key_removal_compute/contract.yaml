@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_sent_key_removal_compute
+contract_name: node_sent_key_removal_compute
+node_name: node_sent_key_removal_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Cuts the keys a call was made with out of what the server answered, a text or a whole JSON body: the key as it is,
+  masked, sent as a number, or as JSON writes it with escapes. Every other word stays. The caller leaves out a very
+  short key, because it would cut ordinary words too. No I/O and no log.
+
+  The request holds keys. So the node has no topic, no route and no command, and its handler logs neither the request
+  nor the result.
+
+handler:
+  module: omnimarket.handlers.handler_sent_key_removal
+  class: HandlerSentKeyRemoval
+  input_model: omnimarket.models.delegation.model_sent_key_removal.ModelSentKeyRemovalRequest
+  output_model: omnimarket.models.delegation.model_sent_key_removal.ModelSentKeyRemovalResult
+
+input_model:
+  name: ModelSentKeyRemovalRequest
+  module: omnimarket.models.delegation.model_sent_key_removal
+  description: What the server answered, and the keys the call was made with.
+output_model:
+  name: ModelSentKeyRemovalResult
+  module: omnimarket.models.delegation.model_sent_key_removal
+  description: The same answer without the keys.
+
+# No topic on purpose: a request on the bus would carry the keys.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python call, in the same process, by the text scrubbing that both call steps of node_llm_delegation_call_effect share, and by its call step for a local run (OMN-28736)."
+  callers:
+    - path: src/omnimarket/handlers/provider_secret_scrubbing.py
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_llm_delegation_call.py
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  ticket: OMN-28736
+  tags: [compute, credentials, delegation]

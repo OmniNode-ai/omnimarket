@@ -89,7 +89,7 @@ def _canonical_payload() -> dict[str, object]:
         "final_attempt_cost": 0.0,
         "prompt_tokens": 319,
         "completion_tokens": 154,
-        "cost_tier_name": "local_qwen",
+        "cost_tier_name": "local",
         "timestamp": "2026-10-01T12:23:59.100000+00:00",
     }
 

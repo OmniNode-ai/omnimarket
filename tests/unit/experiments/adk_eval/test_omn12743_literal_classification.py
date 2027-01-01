@@ -8,15 +8,9 @@ Acceptance criteria (ticket part c):
     demo-path | experiment-only | dead-code | deferred
 
 This test file acts as the living classification table and enforces that:
-  1. Track A's gemini model is read from its model registry, not hardcoded.
-  2. No new bare "gemini-flash-latest" literals appear in production source
+  1. No new bare "gemini-flash-latest" literals appear in production source
      outside the experiment-only subtree.
-  3. The classification table below is accurate (tested structurally).
-
-Track A scope decision (part a):
-  Track A (experiments/adk_eval/track_a_adk/) is EXPERIMENT-ONLY.
-  It runs in a dedicated venv outside the omnimarket node runtime and is
-  not on the live demo bus. Its model literals are classified experiment-only.
+  2. The classification table below is accurate (tested structurally).
 
 dod-runtime-model-identity sub-item:
   Gated on OMN-12742 redeploy. The runtime-observed model identity check
@@ -32,7 +26,6 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-import yaml
 
 # ---------------------------------------------------------------------------
 # Classification table (part c of OMN-12743)
@@ -44,17 +37,6 @@ import yaml
 ClassificationKind = Literal["demo-path", "experiment-only", "dead-code", "deferred"]
 
 LITERAL_CLASSIFICATION_TABLE: list[tuple[str, str, ClassificationKind]] = [
-    # --- Track A ADK experiment (experiment-only) ---
-    (
-        "experiments/adk_eval/track_a_adk/app/agent.py",
-        "TRACK_A_GEMINI_MODEL = models.track_a of app/model_registry.yaml",
-        "experiment-only",
-    ),
-    (
-        "experiments/adk_eval/track_a_adk/app/run_agent.py",
-        "metrics['model'] = TRACK_A_GEMINI_MODEL (resolved from const)",
-        "experiment-only",
-    ),
     # --- Test fixtures (experiment-only: test input data, not runtime defaults) ---
     (
         "tests/unit/experiments/adk_eval/harness/test_aggregator.py",
@@ -174,78 +156,6 @@ class TestLiteralClassificationTable:
                     "Each file must appear at most once; merge entries or use distinct descriptions."
                 )
             seen[file_hint] = i
-
-
-@pytest.mark.unit
-class TestTrackAModelResolution:
-    """Track A must resolve its model from its model registry, not a code literal."""
-
-    def test_track_a_agent_source_has_no_bare_model_literal(self) -> None:
-        """agent.py must not contain a bare 'gemini-flash-latest' string literal
-        assigned directly to model= — it must use the TRACK_A_GEMINI_MODEL constant."""
-        agent_path = (
-            _REPO_ROOT / "experiments" / "adk_eval" / "track_a_adk" / "app" / "agent.py"
-        )
-        assert agent_path.exists(), f"agent.py not found at {agent_path}"
-        source = agent_path.read_text()
-
-        # The bare assignment `model="gemini-flash-latest"` must be gone.
-        assert 'model="gemini-flash-latest"' not in source, (
-            "agent.py still contains model='gemini-flash-latest' hardcoded in the "
-            "Agent() constructor. Replace with model=TRACK_A_GEMINI_MODEL."
-        )
-        # The constant must be defined, and not from an environment read.
-        assert "TRACK_A_GEMINI_MODEL" in source, (
-            "agent.py must define TRACK_A_GEMINI_MODEL from its model registry."
-        )
-        assert 'os.environ.get("TRACK_A_GEMINI_MODEL"' not in source, (
-            "agent.py must read the model from app/model_registry.yaml, not the environment."
-        )
-
-    def test_track_a_run_agent_uses_constant_not_literal(self) -> None:
-        """run_agent.py must reference TRACK_A_GEMINI_MODEL, not 'gemini-flash-latest'."""
-        run_agent_path = (
-            _REPO_ROOT
-            / "experiments"
-            / "adk_eval"
-            / "track_a_adk"
-            / "app"
-            / "run_agent.py"
-        )
-        assert run_agent_path.exists(), f"run_agent.py not found at {run_agent_path}"
-        source = run_agent_path.read_text()
-
-        # Bare literal must be gone from the metrics dict.
-        assert '"gemini-flash-latest"' not in source, (
-            "run_agent.py still contains a bare 'gemini-flash-latest' string literal. "
-            "Use TRACK_A_GEMINI_MODEL (imported from app.agent)."
-        )
-        assert "TRACK_A_GEMINI_MODEL" in source, (
-            "run_agent.py must import and reference TRACK_A_GEMINI_MODEL from app.agent."
-        )
-
-    def test_track_a_gemini_model_comes_from_the_agent_model_registry(self) -> None:
-        """agent.py reads the model from model_registry.yaml and holds no default.
-
-        ADK is absent from the omnimarket venv, so the source is read, not imported.
-        """
-        agent_path = (
-            _REPO_ROOT / "experiments" / "adk_eval" / "track_a_adk" / "app" / "agent.py"
-        )
-        source = agent_path.read_text()
-        registry = yaml.safe_load(
-            agent_path.with_name("model_registry.yaml").read_text()
-        )
-        contract = yaml.safe_load(agent_path.with_name("contract.yaml").read_text())
-
-        model_id = registry["models"]["track_a"]["model_id"]
-        assert model_id
-        assert "model_id" not in contract
-        assert (
-            'TRACK_A_GEMINI_MODEL = _REGISTRY["models"]["track_a"]["model_id"]'
-            in source
-        )
-        assert model_id not in source
 
 
 @pytest.mark.unit

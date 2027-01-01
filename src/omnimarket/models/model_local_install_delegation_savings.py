@@ -20,6 +20,8 @@ from __future__ import annotations
 import sqlite3
 from importlib.resources import files
 
+from omnimarket.models.model_local_install_schema import add_later_columns
+
 _PACKAGE = "omnimarket.nodes.node_projection_savings"
 
 DELEGATION_SAVINGS_VIEW_STEPS = (
@@ -73,14 +75,27 @@ DELEGATION_SAVINGS_VIEW_STEPS = (
         "sqlite/delegation_savings_view_free_model_zero.sql",
         "priced a run on a ':free' model id with a stored zero and tokens at 0 on any route",
     ),
+    (
+        "omn26688_delegation_savings_recorded_price",
+        "sqlite/delegation_savings_view_recorded_price.sql",
+        "priced a run at its stored cost when it recorded where its price came from",
+    ),
+    (
+        "omn26688_delegation_savings_other_model_answered",
+        "sqlite/delegation_savings_view_other_model_answered.sql",
+        "left a run unpriced when another model than the one asked answered it",
+    ),
 )
 
 
 def create_delegation_savings_view(conn: sqlite3.Connection, resource: str) -> None:
     """Drop the savings view and create the revision ``resource`` defines.
 
-    Dropped first so a store that holds an older definition takes this one.
+    Dropped first so a store that holds an older definition takes this one. The columns
+    that a later revision reads are added before any view names them: these are the first
+    steps that need them, and SQLite refuses the table rename of a later step while a view
+    names a missing column (OMN-26688).
     """
-    ddl = files(_PACKAGE).joinpath(resource).read_text(encoding="utf-8")
+    add_later_columns(conn)
     conn.execute("DROP VIEW IF EXISTS projection_delegation_savings")
-    conn.execute(ddl)
+    conn.execute(files(_PACKAGE).joinpath(resource).read_text("utf-8"))

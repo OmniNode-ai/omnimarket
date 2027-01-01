@@ -27,6 +27,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
 from omnimarket.nodes.node_code_gate_digest_compute import (
     EnumCodeGate,
     ModelCodeGateDigestRequest,
@@ -45,13 +47,15 @@ from omnimarket.nodes.node_delegated_test_loop_orchestrator import (
     ModelGateDigestSeam,
     ModelGateToolRun,
     ModelPrompt,
+    ModelQuestionBound,
     ModelRunDigest,
     ModelRunReceipt,
-    parse_test_reply,
 )
-from omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.delegate_receipt import (
-    delegate_run,
-    delegate_usage,
+from omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.handler_whole_question import (
+    delegate_reply,
+    read_question_bound,
+    report_was_cut,
+    start_delegate,
 )
 from omnimarket.nodes.node_delegated_test_prompt_compute import (
     ModelDelegatedTestPromptRequest,
@@ -63,6 +67,9 @@ from omnimarket.nodes.node_push_validation_effect import (
     ModelFocusedTestRunRequest,
     ModelSourceMutation,
 )
+from omnimarket.nodes.node_push_validation_effect.models.model_focused_test_run_receipt import (
+    MAX_JUNIT_BYTES,
+)
 from omnimarket.nodes.node_pytest_failure_digest_compute import (
     ModelPytestRunReport,
     digest_pytest_run,
@@ -70,6 +77,9 @@ from omnimarket.nodes.node_pytest_failure_digest_compute import (
 
 _DELEGATE_TIMEOUT_SECONDS = 900
 _HOST_BUSY_BACKOFF_SECONDS = 30
+_WHOLE_FAILURE_FIELDS = tuple(
+    f for f in ModelRunDigest.model_fields if f.startswith(("whole_", "problem_"))
+)
 
 #: The first slice's delegate flags: the delegate orchestrator runs in this
 #: process and only the model call leaves the machine.
@@ -118,6 +128,7 @@ class DelegatedTestLoopPorts:
         run_delegate: Callable[[list[str]], subprocess.CompletedProcess[str]]
         | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        settings_store: ProtocolOverlayStore | None = None,
     ) -> None:
         self._test_path = test_path
         self._onex = onex
@@ -127,6 +138,7 @@ class DelegatedTestLoopPorts:
         self._delegate_flags = delegate_flags
         self._run_delegate = run_delegate or _run_subprocess
         self._sleep = sleep
+        self._settings_store = settings_store
         self._loop_dir: Path | None = None
 
     def read_target(self, repo: str, ref: str, path: str) -> str:
@@ -136,6 +148,9 @@ class DelegatedTestLoopPorts:
             text=True,
             check=True,
         ).stdout
+
+    def question_bound(self) -> ModelQuestionBound:
+        return read_question_bound(self._settings_store)
 
     def build_prompt(
         self,
@@ -154,6 +169,8 @@ class DelegatedTestLoopPorts:
                 message=last.message,
                 frames=last.frames,
                 failing_node_id=last.failing_node_id[:500],
+                input_cut=last.input_cut,
+                **{name: getattr(last, name) for name in _WHOLE_FAILURE_FIELDS},
             )
         )
         bundle = build_prompt_bundle(
@@ -167,10 +184,19 @@ class DelegatedTestLoopPorts:
                 failure=failure,
                 gate_findings=gate.digest_text if gate is not None else "",
                 forbidden_fragments=request.forbidden_fragments,
+                whole_gate_findings=(
+                    gate.whole_digest_text if gate is not None else None
+                ),
+                gate_input_cut=gate is not None and gate.input_cut,
+                question_max_bytes=request.question_max_bytes,
             )
         )
         return ModelPrompt(
-            prompt=bundle.prompt, response_contract=bundle.response_contract
+            prompt=bundle.prompt,
+            response_contract=bundle.response_contract,
+            question_form=bundle.question_form,
+            question_form_reason=bundle.question_form_reason,
+            today_prompt=bundle.today_prompt,
         )
 
     def delegate(self, prompt: ModelPrompt, attempt: int) -> ModelDelegateReply:
@@ -189,52 +215,15 @@ class DelegatedTestLoopPorts:
             "--state-root",
             str(self._state_root),
         ]
-        result = self._run_delegate(argv)
-        run = delegate_run(result.stdout, result.stderr, self._state_root)
-        run_id = run.run_id
-        if run.problem:
-            # No verifiable run, or a receipt that is not that run's own: nothing
-            # under runs/ is read, and the loop is told why.
-            exited = (
-                f"onex delegate exited {result.returncode}: {result.stderr[-300:]}; "
-                if result.returncode != 0
-                else ""
-            )
-            return ModelDelegateReply(
-                run_id=run_id, ok=False, invalid_reason=f"{exited}{run.problem}"
-            )
-        model, tokens_in, tokens_out = delegate_usage(run.receipt)
-        if result.returncode != 0 or run.outcome:
-            # A failed run (a gate veto, an exhausted ladder, a timeout) can still
-            # leave a result.txt, so a run that did not end in success is never
-            # parsed as an answer, whatever that file holds.
-            ended = [f"onex delegate exited {result.returncode}"]
-            if result.stderr:
-                ended[0] += f": {result.stderr[-300:].rstrip()}"
-            if run.outcome:
-                ended.append(run.outcome)
-            return ModelDelegateReply(
-                run_id=run_id,
-                ok=False,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                model=model,
-                invalid_reason="; ".join(ended),
-            )
-        text = ""
-        result_path = self._state_root / "runs" / run_id / "result.txt"
-        if result_path.is_file():
-            text = result_path.read_text()
-        source, reason = parse_test_reply(text, self._test_path)
-        return ModelDelegateReply(
-            run_id=run_id,
-            ok=not reason,
-            test_source=source,
-            invalid_reason=reason,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            model=model,
+        result, fallback = start_delegate(self._run_delegate, argv, prompt)
+        reply = delegate_reply(
+            result, self._state_root, self._test_path, self._result_text
         )
+        return reply.model_copy(update={"question_fallback": fallback})
+
+    def _result_text(self, run_id: str) -> str:
+        path = self._state_root / "runs" / run_id / "result.txt"
+        return path.read_text() if path.is_file() else ""
 
     def run(
         self,
@@ -282,6 +271,7 @@ class DelegatedTestLoopPorts:
             status=receipt.status.value,
             exit_code=receipt.exit_code,
             junit_xml=receipt.junit_xml,
+            junit_truncated=receipt.junit_truncated,
             detail=receipt.detail,
             gate_outputs=tuple(
                 ModelGateToolRun(
@@ -307,6 +297,10 @@ class DelegatedTestLoopPorts:
             top_frame=digest.top_frame,
             failing_node_id=digest.failing_node_id,
             fingerprint=digest.fingerprint,
+            **{name: getattr(digest, name) for name in _WHOLE_FAILURE_FIELDS},
+            input_cut=report_was_cut(
+                receipt.junit_xml, receipt.junit_truncated, MAX_JUNIT_BYTES
+            ),
         )
 
     def digest_gates(
@@ -333,6 +327,9 @@ class DelegatedTestLoopPorts:
             finding_count=digest.finding_count,
             digest_text=digest.digest_text,
             fingerprint=digest.fingerprint,
+            whole_digest_text=digest.whole_digest_text,
+            whole_digest_length=digest.whole_digest_length,
+            input_cut=digest.input_at_limit,
         )
 
     def grade(

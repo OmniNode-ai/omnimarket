@@ -11,9 +11,9 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 15, patch: 0}
+contract_version: {major: 1, minor: 16, patch: 0}
 node_type: EFFECT_GENERIC
-node_version: {major: 1, minor: 13, patch: 0}
+node_version: {major: 1, minor: 14, patch: 0}
 
 description: >
   EFFECT: the PR authoring writes a lane makes. One ModelRepoWriteRequest on
@@ -159,6 +159,12 @@ description: >
   that manifest requires for the changed files, appending the missing ones
   (OMN-18257). Any other repository costs the one read that finds no manifest.
   With no overlay or no lab_parity key nothing is read.
+  A pull request that a lane opens is a draft whatever the lane asked, and the
+  answer notes it when the lane asked for a ready one; only a requester named in
+  ready_right.automations (a release or version change) keeps the draft state it
+  asks for. pr_ready, and pr_edit with draft false, are refused
+  ready_not_allowed before any GitHub call, in either mode, unless the requesting
+  lane matches ready_right.lanes.
   The repository's own gate stays the only verdict. A manifest that declares
   surfaces and cannot be read is refused lab_parity_unreadable before any write;
   a branch with no manifest or no surfaces requires nothing.
@@ -186,7 +192,7 @@ output_model:
 # table) read. Names are stable and match the gh verb each one replaces.
 operations:
   - name: pr_create
-    description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr create. POST /repos/{o}/{r}/pulls; an open PR for the head is returned replayed instead."
+    description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr create. An existing pull request for the head is replayed. Before POST /repos/{o}/{r}/pulls the handler checks cited contracts against the merge base and evaluates evidence exemptions on that comparison."
     transport: rest
   - name: pr_edit
     description: "Request ModelRepoWriteRequest, result ModelRepoWriteCompleted or ModelRepoWriteFailed; replaces gh pr edit. GET the PR (expected head), PATCH title/body/base, GraphQL convertPullRequestToDraft or markPullRequestReadyForReview for draft."
@@ -278,6 +284,25 @@ lab_parity:
   compare_files: 300
   pull_files: 3000
   pull_file_pages: 30
+
+# The empty-release title and exact compose artifact admitted by the hosted
+# evidence workflow. Pin the path by digest to keep installation names local.
+evidence_diff:
+  release_ticket: OMN-18595
+  runner_compose_path_sha256: "4a044b587fc35efdafc28ab66deef1e2b7ad61d5e00ec2600a49198060585ea2"
+
+# OMN-28340: who may mark a pull request ready, and which automations keep the draft state they ask.
+ready_right:
+  # lanes that may mark a pull request ready (pr_ready, pr_edit --no-draft): the orchestrator session, after a
+  # second reader accepted the change, a takeover session doing the same, and the ready limit, which brings back the
+  # drafts it holds.
+  lanes:
+    - orchestrator-*
+    - rsd-takeover-*
+    - landing-ready-limit
+  # requesters that are automations opening a release or version change: pr_create keeps the draft state they ask.
+  automations:
+    - receipt-gate-pin-advance
 
 quota_floor:
   # The landing effect's rule (OMN-19826): quota is read only from response

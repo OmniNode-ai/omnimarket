@@ -8,9 +8,12 @@ The verifier script still owns health, refusal ownership, observation and floor 
 
 from __future__ import annotations
 
+import argparse
 import errno
+import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -19,18 +22,39 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from types import FrameType
-from typing import Literal
+from typing import IO, Any, Literal, cast
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.flock_wait import wait_for_flock
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_or_lane_store,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
+from omnimarket.handlers.rules_overlay_root_declared import (
+    OVERLAYS_REPO,
+    OverlayRootRefusedError,
+    declared_overlay_root,
+)
+from omnimarket.models.host_installer_registry_units import (
+    ModelRegistryUnitsRequest,
+    ModelRegistryUnitsResult,
+)
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -49,6 +73,18 @@ from omnimarket.models.model_host_reconcile import (
     ModelSurfaceUncoveredFact,
     ModelSurfaceUnhealthyFact,
 )
+from omnimarket.models.model_host_units_sweep import (
+    ModelHostUnitFailure,
+    ModelHostUnitRow,
+    ModelHostUnitsPolicy,
+    ModelHostUnitsRead,
+    ModelHostUnitsReport,
+    ModelHostUnitsRowTable,
+    ModelHostUnitsTarget,
+)
+from omnimarket.models.overlay_documents.model_host_units_reach_overlay import (
+    ModelHostUnitsReachOverlay,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.required_inputs import (
     units_missing_inputs,
 )
@@ -66,6 +102,7 @@ from .adapter_holder import (
     read_holder,
     terminate_holder,
 )
+from .adapter_schedule_cli import host_unit_targets
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
 from .reconcile_failure_alarm import (
     append_friction,
@@ -77,10 +114,742 @@ from .venv_build_lock_facts import venv_build_lock_fact
 from .venv_floor_facts import venv_floor_fact
 
 _INSTALLER_MODULE = "omnimarket.nodes.node_host_installer_registry_units"
+_UNITS_MODULE = "omnimarket.nodes.node_host_reconcile_effect.runtime_host_units"
 
 # What creating or reclaiming the lock raises on a root mounted read-only or
 # denied to the caller.
 _UNWRITABLE_ROOT_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+
+
+_INSTALLER_PACKAGE = "omnimarket.nodes.node_host_installer_registry_units"
+# The installer's status lines that say the installed unit is not what the merged tree renders.
+_DIFFERS = (
+    "UNIT DIFFERS FROM RENDER",
+    "RETIRED DROP-IN PRESENT",
+    "DROP-IN SYNCS AN ENVIRONMENT",
+)
+_NOT_COMPARED = "UNIT TEXT NOT COMPARED"
+_IN_SYNC = "UNIT TEXT IN SYNC"
+# The stored setting that names the hosts the sweep may install on (OMN-28581).
+REACH_OVERLAY = "host_units_reach"
+_ALARM_STATE = ".onex_state/host-units-sweep/install-alarms.json"
+_UNFILLED = re.compile(r"\{([a-z_]+)\}")
+
+Installer = Callable[[ModelRegistryUnitsRequest], ModelRegistryUnitsResult]
+Runner = Callable[[Sequence[str], int], "subprocess.CompletedProcess[str]"]
+
+
+def contract_text() -> str:
+    return (
+        resources.files(_INSTALLER_PACKAGE)
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+
+
+def contract_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_policy(text: str) -> tuple[ModelHostUnitsPolicy, dict[str, dict[str, Any]]]:
+    contract = yaml.safe_load(text)
+    policy = ModelHostUnitsPolicy.model_validate(contract["host_units_reconcile"])
+    return policy, contract["units"]
+
+
+def _record(root: Path, unit: str) -> Path | None:
+    return next(
+        iter(sorted((root / ".onex_state").glob(f"*/{unit}.installed.json"))), None
+    )
+
+
+def _held_back(
+    root: Path,
+    unit: str,
+    spec: Mapping[str, Any],
+    policy: ModelHostUnitsPolicy,
+    *,
+    absent: bool = False,
+) -> str:
+    """Why a stale or absent unit must not be installed by the reconcile; empty when it may be.
+
+    An ``absent`` unit that declares ``hosts`` needs no earlier install record.
+    """
+    if unit in policy.protected:
+        return "carries other work"
+    if spec.get("kind") not in policy.installable_kinds:
+        return f"kind {spec.get('kind')} is not installed by the reconcile"
+    record = _record(root, unit)
+    if record is None:
+        return "" if absent and spec.get("hosts") else "no install record"
+    try:
+        data = yaml.safe_load(record.read_text(encoding="utf-8"))
+        if data.get("held"):
+            return "held by an operator"
+        if not data.get("project_is_canonical", False):
+            return "installed from another tree (the pinned tree pass owns it)"
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        return "unreadable install record"
+    return ""
+
+
+def _unit_files(home: Path, label: str) -> bool:
+    units = home / ".config/systemd/user"
+    return any(
+        path.is_file()
+        for path in (
+            units / f"{label}.service",
+            units / f"{label}.timer",
+            home / "Library/LaunchAgents" / f"{label}.plist",
+        )
+    )
+
+
+def read_reach(
+    environ: Mapping[str, str] | None = None, *, store: Any = None
+) -> tuple[frozenset[str], str]:
+    """The hosts the sweep may install on, and why there are none when there are none.
+
+    No record, or a record that cannot be read, installs nothing anywhere and says so by name.
+    """
+    named = f"settings record {REACH_OVERLAY} key install_hosts"
+    try:
+        chosen = store or resolve_declared_or_lane_store(REACH_OVERLAY, environ)[0]
+        record = load_store_setting(
+            REACH_OVERLAY, ModelHostUnitsReachOverlay, environ, store=chosen
+        )
+    except NodeOverlayNotFoundError:
+        return frozenset(), f"no reach record: {named}"
+    except (NodeOverlayError, OSError, ValueError) as exc:
+        return frozenset(), f"reach record unread: {named} ({type(exc).__name__})"
+    return frozenset(record.install_hosts), ""
+
+
+def declared_inputs(
+    row: Mapping[str, Any] | None, host_name: str, root: Path
+) -> dict[str, str]:
+    """The inputs the lab host table declares for ``host_name``, by request field name.
+
+    ``row`` is the host's row of the sweeper's snapshot; None declares only the host name. An
+    ``overlays_root`` key means the row declares that clone.
+    """
+    if not host_name:
+        return {}
+    found = {"host_name": host_name, "ledger_host_name": host_name}
+    if row is None:
+        return found
+    if row.get("ledger_path"):
+        found["ledger_path"] = str(row["ledger_path"]).replace(
+            "$OMNI_HOME", str(root), 1
+        )
+    if any(clone.get("repo") == OVERLAYS_REPO for clone in row.get("clones") or ()):
+        try:
+            declared = declared_overlay_root({"hosts": [dict(row)]}, host_name, root)
+            found["overlays_root"] = os.path.normpath(str(declared))
+        except OverlayRootRefusedError:
+            # Declared but unusable is not absent: the installer refuses it by name.
+            found["overlays_root"] = ""
+    return found
+
+
+def merge_declared_inputs(
+    from_unit_file: Mapping[str, str], declared: Mapping[str, str]
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """``declared`` (the lab host table) leads and the installed unit file fills only what it lacks.
+
+    The second value names each input both hold with different values; it carries no value (OMN-28581).
+    """
+    merged = dict(from_unit_file)
+    merged.update({name: value for name, value in declared.items() if value})
+    differing = sorted(
+        name
+        for name in from_unit_file.keys() & declared.keys()
+        if from_unit_file[name]
+        and declared[name]
+        and from_unit_file[name] != declared[name]
+    )
+    return merged, tuple(differing)
+
+
+def declared_rerender(
+    root: Path,
+    unit: str,
+    home: Path,
+    units: Mapping[str, Mapping[str, Any]],
+    declared: Mapping[str, str],
+) -> tuple[ModelRegistryUnitsRequest, tuple[str, ...]]:
+    """The re-render request and the names of the inputs on which ``declared`` and the unit file differ.
+
+    A path override read back from the old file never hides what the table declares.
+    """
+    old = trees.rerender_request(root, unit, str(home))
+    spec = units.get(unit) or {}
+    donor = units.get(str(spec.get("environment_from"))) or {}
+    templates = {**donor.get("environment", {}), **(spec.get("environment") or {})}
+    fields = set(ModelRegistryUnitsRequest.model_fields)
+    named = {name: value for name, value in declared.items() if name in fields}
+    merged, differing = merge_declared_inputs(
+        {name: str(getattr(old, name)) for name in named}, named
+    )
+    kept = dict(old.path_overrides)
+    for name, value in old.path_overrides.items():
+        template = str(templates.get(name, ""))
+        if "{overlays_root}" in template and "overlays_root" in declared:
+            root_now = declared["overlays_root"]
+            if root_now and root_now not in value.split(os.pathsep):
+                differing = tuple(dict.fromkeys((*differing, "overlays_root")))
+            del kept[name]
+        elif "{host_name}" in template and declared.get("host_name"):
+            del kept[name]
+    request = ModelRegistryUnitsRequest.model_validate(
+        {**old.model_dump(), **merged, "path_overrides": kept}
+    )
+    return request, differing
+
+
+def _missing_inputs(
+    spec: Mapping[str, Any], request: ModelRegistryUnitsRequest
+) -> list[str]:
+    """The required inputs of a unit that no source gives a value for."""
+    missing = []
+    for name in spec.get("required_environment_inputs") or []:
+        if name in (spec.get("environment") or {}):
+            continue
+        field = (spec.get("environment_inputs") or {}).get(name)
+        if field and getattr(request, field, ""):
+            continue
+        missing.append(str(field or name))
+    return missing
+
+
+def _unfilled_input(reason: str) -> str:
+    """The input an installer refusal says it lacks; empty when the reason is another."""
+    if "does not set" not in reason and "needs" not in reason:
+        return ""
+    found = _UNFILLED.search(reason)
+    return found.group(1) if found else ""
+
+
+def read_units(
+    root: Path,
+    home: Path,
+    text: str,
+    installer: Installer,
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]],
+    platform: str,
+    *,
+    declared_values: Mapping[str, str] | None = None,
+    table_unread: bool = False,
+) -> ModelHostUnitsRead:
+    """Compare each contract unit on this host; ``platform`` is ``linux`` or ``darwin``."""
+    policy, units = load_policy(text)
+    scheduler = "systemd" if platform == "linux" else "launchd"
+    rows: list[ModelHostUnitRow] = []
+    for unit, declared in units.items():
+        spec = platform_view(declared)
+        if spec.get("platform") not in (scheduler, "any"):
+            rows.append(ModelHostUnitRow(unit=unit, state="not_applicable"))
+            continue
+        if not _unit_files(home, str(spec.get("label") or unit)):
+            why = _held_back(root, unit, spec, policy, absent=True)
+            rows.append(
+                ModelHostUnitRow(
+                    unit=unit, state="not_installed", detail=why, installable=not why
+                )
+            )
+            continue
+        if table_unread:
+            rows.append(
+                ModelHostUnitRow(unit=unit, state="unread", detail="host_table_unread")
+            )
+            continue
+        try:
+            request, differing = declared_rerender(
+                root, unit, home, units, declared_values or {}
+            )
+            lacking = _missing_inputs(spec, request)
+            if lacking:
+                rows.append(
+                    ModelHostUnitRow(
+                        unit=unit,
+                        state="unread",
+                        detail=f"input_missing: {','.join(lacking)}",
+                    )
+                )
+                continue
+            done = installer(
+                ModelRegistryUnitsRequest.model_validate(
+                    {**request.model_dump(), "mode": "status"}
+                )
+            )
+        except (OSError, ValueError) as exc:
+            rows.append(
+                ModelHostUnitRow(unit=unit, state="unread", detail=str(exc)[:200])
+            )
+            continue
+        lines = done.stdout.splitlines()
+        if any(line.startswith(_DIFFERS) for line in lines):
+            why = _held_back(root, unit, spec, policy)
+            rows.append(
+                ModelHostUnitRow(
+                    unit=unit,
+                    state="differs",
+                    detail=why,
+                    installable=not why,
+                    input_differences=differing,
+                )
+            )
+        elif any(line.startswith(_IN_SYNC) for line in lines) and not any(
+            line.startswith(_NOT_COMPARED) for line in lines
+        ):
+            rows.append(ModelHostUnitRow(unit=unit, state="in_sync"))
+        else:
+            reason = next(
+                (line for line in lines if line.startswith(_NOT_COMPARED)),
+                done.stderr or "the installer's status compares no text for this unit",
+            )
+            name = _unfilled_input(reason)
+            rows.append(
+                ModelHostUnitRow(
+                    unit=unit,
+                    state="unread",
+                    detail=f"input_missing: {name}" if name else reason[:200],
+                )
+            )
+    return ModelHostUnitsRead(contract_digest=contract_digest(text), rows=tuple(rows))
+
+
+def install_unit(
+    root: Path,
+    home: Path,
+    unit: str,
+    text: str,
+    installer: Installer,
+    *,
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]] = dict,
+    host_name: str = "",
+    declared_values: Mapping[str, str] | None = None,
+    table_unread: bool = False,
+    reach_refusal: str = "",
+) -> ModelRegistryUnitsResult:
+    """Install one stale or missing unit through the declared installer; refused unless the contract lets it restart alone."""
+    policy, units = load_policy(text)
+    why = "not a unit of the registry units contract"
+    spec: dict[str, Any] = {}
+    if unit in units:
+        spec = platform_view(units[unit])
+        absent = not _unit_files(home, str(spec.get("label") or unit))
+        why = _held_back(root, unit, spec, policy, absent=absent) or reach_refusal
+    if not why and table_unread:
+        why = "host_table_unread"
+    if not why:
+        values = dict(declared_values or declared_inputs(None, host_name, root))
+        request, _ = declared_rerender(root, unit, home, units, values)
+        lacking = _missing_inputs(spec, request)
+        if lacking:
+            why = f"input_missing: {','.join(lacking)}"
+    if why:
+        return ModelRegistryUnitsResult(
+            unit=unit,
+            mode="install",
+            status="failure",
+            exit_code=2,
+            stderr=f"REFUSED: {unit}: {why}",
+        )
+    return installer(request)
+
+
+def is_this_host(target: ModelHostUnitsTarget, names: Sequence[str]) -> bool:
+    return any(
+        name and (name in target.names or name.split(".")[0] in target.names)
+        for name in names
+    )
+
+
+def remote_script(
+    roots: Sequence[str], policy: ModelHostUnitsPolicy, verb: Sequence[str]
+) -> str:
+    """The shell line that runs ``<verb>`` in the first registry root that exists there."""
+    names = " ".join(
+        '"{}"'.format("$HOME" + r[1:] if r.startswith("~") else r) for r in roots
+    )
+    words = shlex.join(verb)
+    # Units are rendered with the registry root's resolved path, so a linked folder is resolved first.
+    return (
+        f'PATH="{policy.remote_path_prefix}:$PATH"; for d in {names}; do '
+        'if [ -d "$d/omnimarket" ]; then d=$(cd -P "$d" && pwd -P); cd "$d/omnimarket" && '
+        f'exec uv run --frozen --no-sync python -m {_UNITS_MODULE} {words} --omni-home "$d"; fi; done; '
+        'echo "no registry root" >&2; exit 66'
+    )
+
+
+class HostUnitsSweep:
+    """One pass over the lab hosts. ``run`` executes one argv with a time limit; nothing else is touched."""
+
+    def __init__(
+        self,
+        *,
+        text: str,
+        root: Path,
+        run: Runner,
+        local_command: Sequence[str],
+        local_names: Sequence[str],
+        roots: Sequence[str],
+        reach: Collection[str] = (),
+        reach_note: str = "",
+        revision: str = "",
+    ) -> None:
+        self.reach = frozenset(reach)
+        self.reach_note = reach_note
+        self.revision = revision
+        self.text = text
+        self.policy, self.units = load_policy(text)
+        self.root = root
+        self.run = run
+        self.local_command = list(local_command)
+        self.local_names = list(local_names)
+        self.roots = list(roots)
+
+    def _call(
+        self, row: ModelHostUnitsTarget, verb: Sequence[str], limit: int
+    ) -> subprocess.CompletedProcess[str]:
+        if is_this_host(row, self.local_names):
+            return self.run(
+                [*self.local_command, *verb, "--omni-home", str(self.root.resolve())],
+                limit,
+            )
+        script = remote_script(self.roots, self.policy, verb)
+        done = subprocess.CompletedProcess([], 255, "", "no ssh route")
+        for route in row.routes:
+            done = self.run([*route, script], limit)
+            # 255 is ssh's own failure: the next declared destination is tried.
+            if done.returncode != 255:
+                break
+        return done
+
+    def _read(self, row: ModelHostUnitsTarget) -> ModelHostUnitsRead | str:
+        try:
+            done = self._call(row, self._verb(row, "read"), self.policy.read_timeout_s)
+            lines = done.stdout.strip().splitlines()
+            if done.returncode or not lines:
+                return f"read exited {done.returncode}: {done.stderr.strip()[-160:]}"
+            return ModelHostUnitsRead.model_validate_json(lines[-1])
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            return f"{type(exc).__name__}: {str(exc)[:160]}"
+
+    def host(self, row: ModelHostUnitsTarget, *, repair: bool) -> ModelHostUnitsReport:
+        declared = len(self.units)
+        reached = row.name in self.reach
+        reach = "in_reach" if reached else (self.reach_note or "not_in_reach")
+        read = self._read(row)
+        if isinstance(read, str):
+            return ModelHostUnitsReport(
+                host=row.name,
+                declared=declared,
+                compared=0,
+                unread=tuple(self.units),
+                unread_reason=read,
+                reach=reach,
+            )
+        rows = {r.unit: r for r in read.rows if r.unit in self.units}
+        same = read.contract_digest == contract_digest(self.text)
+        differs: list[str] = []
+        installed: list[str] = []
+        failed: list[str] = []
+        only: list[str] = []
+        missing: list[str] = []
+        unread: list[str] = []
+        details: list[str] = []
+        differing: list[str] = []
+        failures: list[ModelHostUnitFailure] = []
+        for unit in self.units:
+            seen = rows.get(unit)
+            if seen is not None:
+                differing += [
+                    f"{unit}:{name}(lab_hosts_table!=installed_unit_file)"
+                    for name in seen.input_differences
+                ]
+            if seen is None or seen.state == "unread":
+                unread.append(unit)
+                if seen is not None and seen.detail.startswith(
+                    ("input_missing", "host_table_unread")
+                ):
+                    details.append(f"{unit}:{seen.detail}")
+            elif seen.state == "differs" or (
+                seen.state == "not_installed" and self._declared_for(unit, row)
+            ):
+                (differs if seen.state == "differs" else missing).append(unit)
+                # Both sides must allow it: the host's row and this contract's set.
+                if (
+                    not (same and seen.installable and reached)
+                    or unit in self.policy.protected
+                ):
+                    only.append(unit)
+                elif repair:
+                    ok, revision = self._install(row, self._verb(row, "install", unit))
+                    if ok:
+                        installed.append(unit)
+                    else:
+                        failed.append(unit)
+                        failures.append(
+                            ModelHostUnitFailure(unit=unit, revision=revision)
+                        )
+            elif not same:
+                unread.append(unit)
+        return ModelHostUnitsReport(
+            host=row.name,
+            declared=declared,
+            compared=declared - len(unread),
+            differs=tuple(differs),
+            installed=tuple(installed),
+            install_failed=tuple(failed),
+            reported_only=tuple(only),
+            missing=tuple(missing),
+            unread=tuple(unread),
+            unread_reason=""
+            if same
+            else "the host's registry units contract is not this one",
+            reach=reach,
+            unread_details=tuple(details),
+            input_differences=tuple(differing),
+            failures=tuple(failures),
+        )
+
+    def _declared_for(self, unit: str, row: ModelHostUnitsTarget) -> bool:
+        """Whether the unit's ``hosts`` list names this host: ``every`` or its row name."""
+        declared = set(self.units[unit].get("hosts") or ())
+        return bool(declared & {"every", row.name})
+
+    def _verb(self, row: ModelHostUnitsTarget, *words: str) -> list[str]:
+        """``words`` for ``row``'s host, with its name and its row of the one host table snapshot."""
+        snapshot = ["--host-row", row.declared_row] if row.declared_row else []
+        return [*words, "--host-name", row.name, *snapshot]
+
+    def _install(
+        self, row: ModelHostUnitsTarget, verb: Sequence[str]
+    ) -> tuple[bool, str]:
+        """Whether the install ended well, and the revision it was installing."""
+        try:
+            done = self._call(row, verb, self.policy.install_timeout_s)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, self.revision
+        revision = ""
+        with suppress(ValueError, AttributeError, IndexError):
+            answer = json.loads(done.stdout.strip().splitlines()[-1])
+            revision = str(answer.get("revision") or "")
+        return done.returncode == 0, revision or self.revision
+
+    def sweep(
+        self, targets: Sequence[ModelHostUnitsTarget], *, repair: bool
+    ) -> list[ModelHostUnitsReport]:
+        return [self.host(row, repair=repair) for row in targets]
+
+
+def message_row(report: ModelHostUnitsReport, *, to: str, at: datetime) -> str:
+    """The one ledger MSG of a host with a difference or an unread unit."""
+
+    def names(values: Sequence[str]) -> str:
+        return ",".join(values) or "none"
+
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reason = " ".join(report.unread_reason.replace("|", "/").split()) or "none"
+    # An id ends in its row's from= and names one row, so each swept host sends under its own name.
+    sender = "onex-host-reconcile-" + re.sub(r"[^A-Za-z0-9_.:-]", "-", report.host)
+    return (
+        f"{stamp} | MSG | from={sender} | to={to}"
+        f" | id={stamp}-{sender} | ticket=OMN-28581 | host={report.host}"
+        f" | units_declared={report.declared} | units_compared={report.compared}"
+        f" | differs={names(report.differs)} | installed={names(report.installed)}"
+        f" | install_failed={names(report.install_failed)} | reported_only={names(report.reported_only)}"
+        f" | missing={names(report.missing)}"
+        f" | unread={names(report.unread)} | unread_reason={reason}"
+        f" | reach={report.reach.replace('|', '/')}"
+        f" | unread_detail={names(report.unread_details)}"
+        f" | input_differs={names(report.input_differences)}"
+        f" | Host unit comparison for {report.host}: {len(report.differs)} differ,"
+        f" {len(report.missing)} missing,"
+        f" {len(report.unread)} unread (unread is not equal)."
+    )
+
+
+def send_failure_alarms(
+    root: Path,
+    report: ModelHostUnitsReport,
+    *,
+    units: Mapping[str, Mapping[str, Any]],
+    report_to: str,
+    digest: str,
+    at: datetime,
+    append: Callable[[str], str],
+) -> list[str]:
+    """One MSG for each install that failed, not sent again while nothing changed (OMN-28581).
+
+    ``append`` writes a row and returns why it could not. An undelivered alarm is not remembered, so the next
+    pass sends it again. Returns the reasons of the undelivered ones.
+    """
+    path = root / _ALARM_STATE
+    sent: dict[str, str] = {}
+    with suppress(OSError, ValueError):
+        sent = dict(json.loads(path.read_text(encoding="utf-8")))
+    failing = {f.unit for f in report.failures}
+    for key in [k for k in sent if k.startswith(f"{report.host}/")]:
+        unit = key.split("/", 1)[1]
+        if unit not in failing and unit not in report.unread:
+            del sent[key]
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    host = re.sub(r"[^A-Za-z0-9_.:-]", "-", report.host)
+    refused: list[str] = []
+    for failure in report.failures:
+        key, seen = f"{report.host}/{failure.unit}", f"{failure.revision}|{digest}"
+        if sent.get(key) == seen:
+            continue
+        owner = str(units.get(failure.unit, {}).get("owner") or report_to)
+        sender = f"onex-host-reconcile-{host}-{failure.unit}"
+        why = append(
+            f"{stamp} | MSG | from={sender} | to={report_to}"
+            f" | id={stamp}-{sender} | ticket=OMN-28581 | host={report.host}"
+            f" | unit={failure.unit} | revision={failure.revision or 'unread'}"
+            f" | way_back=onex-host-install-units {failure.unit} --rollback"
+            f" | owner={owner} | Install of {failure.unit} on {report.host} failed."
+        )
+        if why:
+            refused.append(why)
+        else:
+            sent[key] = seen
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(sent, sort_keys=True), encoding="utf-8")
+    return refused
+
+
+def unit_sweep_tick(
+    root: Path, state_dir: Path, *, check: bool, branch: str, append_command: str
+) -> int:
+    """One timer tick of the sweep alone: scope ``registry_units``, with a ``last-run.json`` receipt."""
+    command = ModelHostReconcileCommand(
+        workspace_root=str(root),
+        branch=branch,
+        mode="check" if check else "repair",
+        scope="registry_units",
+        ledger_append_command=append_command,
+        target_host=socket.gethostname(),
+    )
+    # The sweep alone evaluates no surface and publishes no event.
+    result = _ReconcilePass(
+        command,
+        cast("ProtocolHostReconcileEvaluator", None),
+        cast("ProtocolHostReconcileEventPublisher", None),
+        "",
+    ).run_unit_sweep()
+    for diagnostic in result.diagnostics:
+        sys.stderr.write(f"[host-units-sweep] {diagnostic}\n")
+    code = 0 if result.exit_code == 4 else result.exit_code
+    state_dir.mkdir(parents=True, exist_ok=True)
+    held = state_dir / "last-run.json.tmp"
+    held.write_text(
+        json.dumps(
+            {
+                "ran_at": datetime.now(UTC).isoformat(),
+                "exit_code": code,
+                "diagnostics": list(result.diagnostics),
+            }
+        ),
+        encoding="utf-8",
+    )
+    held.replace(state_dir / "last-run.json")
+    return code
+
+
+def host_verb(
+    argv: Sequence[str] | None,
+    installer_class: Callable[..., Any],
+    platform_view: Callable[[dict[str, Any]], dict[str, Any]],
+    platform: str,
+) -> int:
+    """One host's side of the sweep: ``read`` every unit, or ``install`` one; prints one JSON line."""
+    parser = argparse.ArgumentParser(prog="node_host_reconcile_effect.units")
+    # With no verb this is the sweeping host's timer tick (``unit_sweep_tick``).
+    parser.add_argument(
+        "verb", nargs="?", choices=("read", "install", "tick"), default="tick"
+    )
+    parser.add_argument("unit", nargs="?", default="")
+    parser.add_argument("--omni-home", dest="workspace_root", required=True)
+    parser.add_argument("--host-name", default="")
+    parser.add_argument("--host-row", default="")
+    parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--branch", default="dev")
+    parser.add_argument("--ledger-append-command", default="")
+    parser.add_argument("--check", action="store_true", help="report, install nothing")
+    parser.add_argument("--probe", action="store_true", help="parse and exit")
+    args = parser.parse_args(argv)
+    if args.probe:
+        return 0
+    root, home = Path(args.workspace_root), Path("~").expanduser()
+    if args.verb == "tick":
+        if args.state_dir is None:
+            parser.error("the tick needs --state-dir")
+        return unit_sweep_tick(
+            root,
+            args.state_dir,
+            check=args.check,
+            branch=args.branch,
+            append_command=args.ledger_append_command,
+        )
+    text = contract_text()
+    host_row: dict[str, Any] | None = None
+    unread = False
+    if args.host_row:
+        try:
+            host_row = dict(json.loads(args.host_row))
+        except (ValueError, TypeError):
+            unread = True
+    values = declared_inputs(host_row, args.host_name, root)
+    # A given row is the installer's whole host table: the sweeper's one snapshot (OMN-28581).
+    table = None if host_row is None else ModelHostUnitsRowTable(hosts=(host_row,))
+    installer: Installer = installer_class(
+        **({} if table is None else {"hosts": lambda: table})
+    ).handle
+    if args.verb == "read":
+        read = read_units(
+            root,
+            home,
+            text,
+            installer,
+            platform_view,
+            platform,
+            declared_values=values,
+            table_unread=unread,
+        )
+        sys.stdout.write(read.model_dump_json() + "\n")
+        return 0
+    reach, note = read_reach()
+    done = install_unit(
+        root,
+        home,
+        args.unit,
+        text,
+        installer,
+        platform_view=platform_view,
+        host_name=args.host_name,
+        declared_values=values,
+        table_unread=unread,
+        reach_refusal=""
+        if args.host_name in reach
+        else note or f"{args.host_name or 'this host'} is not in the install reach",
+    )
+    sys.stdout.write(done.model_dump_json() + "\n")
+    return done.exit_code
+
+
+def run_bounded(argv: Sequence[str], limit: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(argv), capture_output=True, text=True, timeout=limit, check=False
+    )
+
+
+def _cut(marker: Path) -> str:
+    """When the history was cut and at which commits, as the report line says it."""
+    at = datetime.fromtimestamp(marker.stat().st_mtime, UTC)
+    return f"cut_at={at:%Y-%m-%dT%H:%M:%SZ} boundary={','.join(marker.read_text().split())}"
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -142,16 +911,16 @@ class HandlerHostReconcileEffect:
             reconcile = _ReconcilePass(
                 command, self.evaluator, self.publisher, self.slack_topic
             )
-            result = (
-                reconcile.run_pinned_trees()
-                if command.scope == "pinned_trees"
-                else reconcile.run()
-            )
+            alone = {
+                "pinned_trees": reconcile.run_pinned_trees,
+                "registry_units": reconcile.run_unit_sweep,
+            }
+            result = alone.get(command.scope, reconcile.run)()
         finally:
             for restored_signum, handler in previous.items():
                 signal.signal(restored_signum, handler)
-        # A pinned tree pass is not a host reconcile run: it publishes no run-completed event.
-        if command.scope == "pinned_trees":
+        # A single pass is not a host reconcile run: it publishes no run-completed event.
+        if command.scope in alone:
             return result
         if result.exit_code:
             result = self._raise_failure(command, reconcile, result)
@@ -269,6 +1038,9 @@ class _ReconcilePass:
         self.pinned: list[ModelPinnedTreeRow] = []
         # Installed units that lack a required input (OMN-27963).
         self.missing_inputs: list[str] = []
+        # What the unit sweep met: installs that failed, and whether it or a message of it did not get through.
+        self.install_failures = 0
+        self.sweep_fault = False
         # Set when `finish` has sent the surface-failure alert, so a failure row never alerts twice.
         self.alerted = False
         self.child: subprocess.Popen[str] | None = None
@@ -295,7 +1067,7 @@ class _ReconcilePass:
             for arg in args[1:]:
                 if skip:
                     skip = False
-                elif arg == "-C":
+                elif arg in ("-C", "-c"):
                     skip = True
                 elif not arg.startswith("-"):
                     label = f"git {arg}"
@@ -828,20 +1600,199 @@ class _ReconcilePass:
             self._clone_lock_policy = load_clone_lock_policy()
         return self._clone_lock_policy
 
-    def clones(self, repos: list[str]) -> None:
-        self.plan_owner(repos)
+    def restore_cut_history(self, listed: list[str]) -> None:
+        """Make each listed clone whose history was cut short whole again (OMN-18984).
 
-        def fetch() -> None:
-            for repo in repos:
-                self.git(
-                    self.root / repo,
+        A clone cut short answers ``merge-base`` and ``rev-list`` wrongly with no error, and a
+        fetch of its branch leaves it cut. A check names it and changes nothing. A folder the
+        host's clone list does not name may be cut on purpose: it is named and left alone.
+        """
+        for clone in sorted(self.root.iterdir()):
+            marker = clone / ".git" / "shallow"
+            cut = ""
+            try:
+                if clone.is_symlink() or not marker.is_file():
+                    continue
+                cut = _cut(marker)
+                if clone.name not in listed:
+                    self.say(
+                        f"history cut short: clone={clone.name} {cut}; "
+                        "not in the host's clone list, left alone"
+                    )
+                elif self.request.mode == "check":
+                    self._history_fact(clone, cut, "check mode changes nothing")
+                else:
+                    self._restore_history(clone, marker, cut)
+            except ReconcileStopError as exc:
+                self._history_fact(
+                    clone, cut, f"not restored: {exc.detail}", refused=True
+                )
+                raise
+            except TimeoutError:
+                self._history_fact(
+                    clone,
+                    cut,
+                    "not restored: the clone's sync lock stayed held",
+                    refused=True,
+                )
+            except OSError as exc:
+                if clone.name in listed:
+                    self._history_fact(clone, cut, f"not restored: {exc}", refused=True)
+                else:
+                    self.say(f"history not read: clone={clone.name}: {exc}")
+
+    def _restore_history(self, clone: Path, marker: Path, cut: str) -> None:
+        """Fetch the missing history under the sync lock, then read it back.
+
+        A plain git process takes no lock of ours, so the verdict is what the clone holds
+        after the fetch, never the fetch's exit code alone.
+        """
+        with self._sync_lock(clone):
+            # Another holder of the lock may have repaired it meanwhile.
+            if not marker.is_file():
+                return
+            cut = _cut(marker)
+            # The source is named and the ref map is empty, so no ref moves, whatever
+            # the clone's own settings map or prune.
+            fetch = self.command(
+                [
+                    "git",
+                    "-C",
+                    str(clone),
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "-c",
+                    "fetch.writeCommitGraph=false",
                     "fetch",
                     "--quiet",
-                    "--prune",
+                    "--unshallow",
+                    "--no-tags",
+                    "--no-prune",
+                    "--no-prune-tags",
+                    "--no-recurse-submodules",
+                    "--no-write-fetch-head",
+                    "--refmap=",
                     "origin",
-                    self.request.branch,
+                    "HEAD",
+                ],
+                owner=True,
+            )
+            still_cut = marker.exists()
+            whole = (
+                not still_cut
+                and self.command(
+                    ["git", "-C", str(clone), "rev-list", "--quiet", "--all"],
                     owner=True,
+                ).returncode
+                == 0
+            )
+            if whole:
+                how = (
+                    "restored to full history"
+                    if fetch.returncode == 0
+                    else "history is whole, though the repair's fetch exited "
+                    f"{fetch.returncode}"
                 )
+                self.say(f"history cut short: clone={clone.name} {cut}; {how}")
+                return
+            errors = fetch.stderr.strip().splitlines()
+            left = (
+                "the history is still cut"
+                if still_cut
+                else "a commit of the history is missing"
+            )
+            self._history_fact(
+                clone,
+                cut,
+                f"not restored: fetch exited {fetch.returncode}: "
+                f"{errors[0] if errors else left}",
+                refused=True,
+            )
+
+    def _history_fact(
+        self, clone: Path, cut: str, outcome: str, *, refused: bool = False
+    ) -> None:
+        prefix = "REFUSED " if refused else ""
+        line = f"{prefix}history cut short: clone={clone.name} {cut}; {outcome}"
+        self.say(line)
+        self.facts.append(
+            ModelSurfaceUnhealthyFact(surface=f"history:{clone.name}", reason=line)
+        )
+
+    @contextmanager
+    def _sync_lock(self, clone: Path) -> Iterator[None]:
+        """The lock the canonical clone sync takes: its ``refs/`` file, then the older one.
+
+        A check creates neither file and opens neither for writing: it takes the lock on a
+        file that exists, which a read-only clone allows.
+        """
+        handles: list[IO[str]] = []
+        try:
+            for name in self.clone_lock_policy().persistent_flock_files:
+                for path in (
+                    clone / ".git" / "refs" / name,
+                    clone / ".git" / name,
+                ):
+                    check = self.request.mode == "check"
+                    if not path.exists():
+                        if check:
+                            continue
+                        # As the clone's owner, so the sync can still open it.
+                        self.command(["touch", str(path)], owner=True)
+                    handles.append(path.open("r" if check else "a"))
+                    wait_s = min(
+                        self.request.step_timeout_s, self.deadline - time.monotonic()
+                    )
+                    wait_for_flock(handles[-1], path, wait_s)
+            yield
+        finally:
+            for handle in handles:
+                handle.close()
+
+    def _name_unwritable(self, repos: list[str]) -> None:
+        """Say which clones a check could not refresh: that is no fault of the clone.
+
+        The probe runs as the clone's owner, the user git writes as, and writes nothing.
+        """
+        for repo in repos:
+            git_dir = self.root / repo / ".git"
+            if (
+                git_dir.is_dir()
+                and self.command(["test", "-w", str(git_dir)], owner=True).returncode
+            ):
+                self.say(f"clone={repo} not refreshed, not writable")
+
+    def clones(self, repos: list[str]) -> None:
+        self.plan_owner(repos)
+        self.restore_cut_history(repos)
+
+        def fetch() -> dict[str, str]:
+            unrefreshed: dict[str, str] = {}
+            for repo in repos:
+                clone = self.root / repo
+                try:
+                    # The lock the repair takes: the two never run over each other.
+                    with (
+                        self._sync_lock(clone)
+                        if (clone / ".git").is_dir()
+                        else nullcontext()
+                    ):
+                        self.git(
+                            clone,
+                            "fetch",
+                            "--quiet",
+                            "--prune",
+                            "origin",
+                            self.request.branch,
+                            owner=True,
+                        )
+                except TimeoutError:
+                    unrefreshed[repo] = "the clone's sync lock stayed held"
+                except OSError as exc:
+                    unrefreshed[repo] = str(exc)
+            return unrefreshed
 
         fetch()
         before = {
@@ -870,7 +1821,14 @@ class _ReconcilePass:
                     ],
                     owner=True,
                 )
-        fetch()
+        for repo, why in fetch().items():
+            line = f"REFUSED refresh: clone={repo}; not refreshed: {why}"
+            self.say(line)
+            self.facts.append(
+                ModelSurfaceUnhealthyFact(surface=f"refresh:{repo}", reason=line)
+            )
+        if self.request.mode == "check":
+            self._name_unwritable(repos)
         for repo in repos:
             clone = self.root / repo
             health = self.verify("clone-health", "--clone", str(clone))
@@ -1478,6 +2436,92 @@ class _ReconcilePass:
             if row.action != "rerendered":
                 self.say(trees.drift_line(tree, revision, facts, row.action))
 
+    def unit_sweep_pass(self) -> None:
+        """Compare every registry unit on every lab host, from the one host the contract names (OMN-28581).
+
+        It never changes the run's verdict or exit code: a pass that cannot run says so. Check mode
+        installs nothing and sends nothing.
+        """
+        try:
+            text = contract_text()
+            policy, _ = load_policy(text)
+            targets, sweeper, roots = host_unit_targets(policy, self.env)
+            names = (self.host, self.env.get("ONEX_LEDGER_HOST_NAME", ""))
+            if not any(t.name == sweeper and is_this_host(t, names) for t in targets):
+                self.say(f"unit sweep: {sweeper or 'no host'} sweeps, not this host")
+                return
+            reach, note = read_reach(self.env)
+            if note:
+                self.say(f"unit sweep: {note}; nothing is installed on any host")
+            self.say(
+                "unit sweep ordered steps, only reported: "
+                + ",".join(policy.carries_other_work.get("ordered_steps", ()))
+            )
+            head = self.command(
+                ["git", "-C", str(self.root / "omnimarket"), "rev-parse", "HEAD"]
+            )
+            _, units = load_policy(text)
+
+            def append(row: str) -> str:
+                if not self.request.ledger_append_command.strip():
+                    return "no ledger append command"
+                why = append_friction(
+                    append_command=self.request.ledger_append_command,
+                    host=self.host,
+                    row=row,
+                )
+                return why or ""
+
+            sweep = HostUnitsSweep(
+                text=text,
+                root=self.root,
+                run=run_bounded,
+                local_command=[sys.executable, "-m", _UNITS_MODULE],
+                local_names=names,
+                roots=roots or (str(self.root),),
+                reach=reach,
+                reach_note=note,
+                revision=head.stdout.strip() if head.returncode == 0 else "",
+            )
+            repair = self.request.mode != "check"
+            for report in sweep.sweep(targets, repair=repair):
+                self.say(
+                    f"unit sweep {report.host}: compared={report.compared}/{report.declared} "
+                    f"differs={len(report.differs)} installed={len(report.installed)} "
+                    f"unread={len(report.unread)}"
+                    + (f" missing={len(report.missing)}" if report.missing else "")
+                )
+                undelivered: list[str] = []
+                if repair:
+                    self.install_failures += len(report.failures)
+                    # A clean host is passed on too: it forgets the alarms already sent.
+                    undelivered = send_failure_alarms(
+                        self.root,
+                        report,
+                        units=units,
+                        report_to=policy.report_to,
+                        digest=contract_digest(text),
+                        at=datetime.now(UTC),
+                        append=append,
+                    )
+                if not (report.needs_report or report.missing):
+                    continue
+                row_text = message_row(
+                    report, to=policy.report_to, at=datetime.now(UTC)
+                )
+                if not repair:
+                    self.say(f"unit sweep report: {row_text}")
+                    continue
+                failed = append(row_text)
+                for why in (*undelivered, *([failed] if failed else [])):
+                    self.sweep_fault = True
+                    self.say(
+                        f"WARNING: unit sweep MSG for {report.host} not written: {why}"
+                    )
+        except (OSError, ValueError, KeyError) as exc:
+            self.sweep_fault = True
+            self.say(f"WARNING: unit sweep not run: {type(exc).__name__}: {exc}")
+
     def required_input_pass(self) -> None:
         """Refuse by name, before its next run, each installed unit that lacks a required input (OMN-27963)."""
         home = self.env.get("HOME", "")
@@ -1522,6 +2566,37 @@ class _ReconcilePass:
             pinned_trees=tuple(self.pinned),
         )
 
+    def run_unit_sweep(self) -> ModelHostReconcileRunResult:
+        """The unit sweep alone, for its own timer (OMN-28581).
+
+        Exit 2: an install failed. Exit 3: the sweep or one of its messages did not get through, which is
+        never counted as no work. Exit 4: a live reconcile holds the host lock; nothing was done.
+        """
+        code: Literal[0, 2, 3, 4] = 0
+        try:
+            self.report_holder()
+            self.unit_sweep_pass()
+            if self.sweep_fault:
+                code = 3
+            elif self.install_failures:
+                code = 2
+        except ReconcileStopError as exc:
+            self.say(exc.detail)
+            code = 4 if exc.code == 4 else 3
+        except (OSError, ValueError) as exc:
+            self.say(f"INDETERMINATE: {exc}")
+            code = 3
+        finally:
+            self.stop_child()
+        return ModelHostReconcileRunResult(
+            exit_code=code,
+            host=self.host,
+            correlation_id=self.request.correlation_id,
+            surfaces=(),
+            diagnostics=tuple(self.diagnostics),
+            floor_stamped=False,
+        )
+
     def run(self) -> ModelHostReconcileRunResult:
         try:
             repos, governed = self.setup()
@@ -1557,6 +2632,8 @@ class _ReconcilePass:
             self.guards()
             self.pinned_tree_pass()
             self.required_input_pass()
+            # Before finish, so the verdict lines stay the last diagnostics.
+            self.unit_sweep_pass()
             code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
             if self.missing_inputs and code == 0:
                 code = 2

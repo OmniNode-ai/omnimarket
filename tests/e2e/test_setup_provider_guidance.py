@@ -99,7 +99,7 @@ def test_live_metadata_orders_suggestions_but_preserves_literal_choice(
     original = next(iter(registry.load_byok_provider_catalog().values()))
     document = original.model_dump()
     document.update(
-        provider="new-hosted",
+        provider="gemini",  # setup asks for one of the ten only (OMN-26688 AC7)
         key_page="https://provider.example/keys",
         key_prefixes=["new-specific-"],
         first_key=True,
@@ -157,7 +157,7 @@ def test_live_metadata_orders_suggestions_but_preserves_literal_choice(
     selected = CliRunner().invoke(choose, input="\ny\nunknown.vendor:beta,future-12\n")
     assert selected.exit_code == 0, selected.output
     assert calls == ["catalog", "probe"]
-    assert "new-hosted" in selected.output
+    assert "[gemini]" in selected.output
     assert "Recommendation basis:" in selected.output
     displayed = [
         line.split(" ", 1)[0]

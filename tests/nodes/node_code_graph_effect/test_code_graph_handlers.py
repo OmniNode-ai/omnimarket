@@ -20,8 +20,12 @@ from omnimarket.models.model_code_graph_handlers import (
 )
 from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
+    EnumLookupServedFrom,
     ModelCodeGraphLookupCommand,
     ModelCodeGraphLookupResult,
+)
+from omnimarket.nodes.node_code_graph_effect.adapters.memgraph_version_store import (
+    MemgraphVersionStore,
 )
 from omnimarket.nodes.node_code_graph_effect.adapters.version_stores import (
     InMemoryCommitClock,
@@ -33,12 +37,16 @@ from omnimarket.nodes.node_code_graph_effect.handlers.code_graph_handlers import
 from omnimarket.nodes.node_code_graph_effect.handlers.code_graph_lookup import (
     CodeGraphLookup,
 )
+from omnimarket.nodes.node_code_graph_effect.handlers.code_graph_lookup_routed import (
+    MemgraphFirstLookup,
+)
 from tests.nodes.node_code_graph_effect.lookup_support import (
     BASE,
     CORRELATION,
     REPO,
     version,
 )
+from tests.nodes.node_code_graph_effect.memgraph_support import FakeBoltDriver
 
 pytestmark = pytest.mark.unit
 
@@ -108,6 +116,23 @@ def _answer(files: dict[str, str]) -> ModelCodeGraphLookupResult:
     store = InMemoryVersionStore(retention_versions=3)
     store.put(version("c1", files))
     return CodeGraphLookup(store, InMemoryCommitClock({})).handle(_command())
+
+
+def test_handlers_is_answered_from_memgraph_when_it_is_reachable() -> None:
+    """AC3: a reachable Memgraph answers the handlers question with the file store's rows."""
+    driver = FakeBoltDriver()
+    MemgraphVersionStore(driver).put(version("c1", FILES))
+
+    def fallback(command: ModelCodeGraphLookupCommand) -> ModelCodeGraphLookupResult:
+        raise AssertionError("a reachable Memgraph must not fall back")
+
+    result = MemgraphFirstLookup(
+        open_store=lambda: MemgraphVersionStore(driver), fallback=fallback
+    ).handle(_command())
+    assert result.served_from is EnumLookupServedFrom.MEMGRAPH
+    assert result.fallback_reason is None
+    assert result.handler_rows == _answer(FILES).handler_rows
+    assert result.matches == _answer(FILES).matches
 
 
 def _operations_in(files: dict[str, str]) -> list[tuple[str, str]]:

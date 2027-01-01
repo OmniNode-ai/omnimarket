@@ -32,6 +32,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -40,6 +41,10 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_answer_bound import (
     bound_answer,
     load_work_ledger_answer_bound,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_caller_share import (
+    caller_of,
+    member_caller_share,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_history import (
     history_answer,
@@ -76,7 +81,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bo
     load_full_read_allowed,
     load_rows_limit,
     load_rows_read_bound,
-    load_rows_window,
+    load_rows_windows,
     load_shape_log_over_rows,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_page import (
@@ -158,7 +163,7 @@ class HandlerWorkLedgerQuery:
         self.terminal_event = contract_publish_topics(self._contract_path)[0]
         self._answer_bound = load_work_ledger_answer_bound(self._contract_path)
         self._hold_stale_after = load_hold_stale_after(self._contract_path)
-        self._rows_window = load_rows_window(self._contract_path)
+        self._rows_window, self._max_window = load_rows_windows(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
         self._full_read_allowed = load_full_read_allowed(self._contract_path)
         self._shape_log_over_rows = load_shape_log_over_rows(self._contract_path)
@@ -195,9 +200,34 @@ class HandlerWorkLedgerQuery:
             raise TypeError("work ledger query handler requires its contract payload")
         if request.deadline is not None and self._now() >= request.deadline:
             return self._count(request, self._expired(request))
-        return self._count(
-            request,
-            bound_answer(request, self._answer_request(request), self._answer_bound),
+        if request.query in POINT_QUERY_KINDS:
+            answer = self._answer_request(request)
+        else:
+            caller = caller_of(request.sender)
+            share = member_caller_share(self._contract_path)
+            with share.lease(caller) as granted:
+                answer = (
+                    self._answer_request(request)
+                    if granted
+                    else self._over_share(request, caller, share.max_reads_in_flight)
+                )
+        return self._count(request, bound_answer(request, answer, self._answer_bound))
+
+    def _over_share(
+        self, request: ModelWorkLedgerQueryRequest, caller: str, share: int
+    ) -> ModelWorkLedgerQueryResult:
+        """A typed error, never an empty answer: the caller already holds its share (OMN-24239)."""
+        return ModelWorkLedgerQueryResult(
+            correlation_id=request.correlation_id,
+            query=request.query,
+            window_since=request.since,
+            window_until=request.until or self._now(),
+            status="error",
+            error=(
+                f"caller_share_exceeded: caller {caller} already has "
+                f"{share} reads in flight, its share; "
+                "ask again when one has answered"
+            ),
         )
 
     @staticmethod
@@ -337,6 +367,10 @@ class HandlerWorkLedgerQuery:
                 )
         if cursor_error is not None:
             return self._fail(base, str(cursor_error), page_size=request.page_size)
+        if request.query not in POINT_QUERY_KINDS and (
+            effective_since is None or until - effective_since > self._max_window
+        ):
+            return self._refuse_over_window(base, until, effective_since)
         key = self._held_key(request, until, effective_since) if page_request else None
         held = (
             self._held_windows.get(key)
@@ -387,7 +421,7 @@ class HandlerWorkLedgerQuery:
                 window.ordered, page_size=request.page_size, after=after
             )
             if held is None and key is not None and more:
-                self._held_windows.put(key, window)
+                self._held_windows.put(key, window, caller_of(request.sender))
             answer = {
                 "matched": total,
                 "rows": () if request.lines_only else tuple(page),
@@ -445,6 +479,35 @@ class HandlerWorkLedgerQuery:
                         f"(work_ledger_query.rows_full_read_allowed); ask without full to read the last "
                         f"{days} days capped to the newest {self._rows_limit} rows, or name since and "
                         "page_size to read a range a page at a time"
+                    ),
+                ),
+            }
+        )
+
+    def _refuse_over_window(
+        self,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+        since: datetime | None,
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a window over the declared maximum: no row is read, none is cut (OMN-26609)."""
+        most = self._max_window.days
+        asked = None if since is None else -((since - until) // timedelta(days=1))
+        named = (
+            "a read with no since is a read of the whole record"
+            if asked is None
+            else f"the window asked is {asked} days"
+        )
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerWindowBoundRefusal(
+                    max_window_days=most,
+                    asked_window_days=asked,
+                    suggestion=(
+                        f"{named}; one read covers at most {most} days, so it was not read; "
+                        "name a since and an until no further apart than that. "
+                        "Repeating this request refuses again."
                     ),
                 ),
             }
@@ -513,7 +576,7 @@ class HandlerWorkLedgerQuery:
                 else None
             )
             if extended is not None:
-                self._held_reads.put(key, extended)
+                self._held_reads.put(key, extended, caller_of(request.sender))
                 parsed, rows_read = extended.cut(effective_since)
                 oldest_held = extended.oldest_ts
                 path = "extended"
@@ -538,7 +601,7 @@ class HandlerWorkLedgerQuery:
                     records=records,
                 )
                 if fresh is not None and records:
-                    self._held_reads.put(key, fresh)
+                    self._held_reads.put(key, fresh, caller_of(request.sender))
         _LOG.info(
             "work ledger window read path=%s rows=%d query=%s",
             path,

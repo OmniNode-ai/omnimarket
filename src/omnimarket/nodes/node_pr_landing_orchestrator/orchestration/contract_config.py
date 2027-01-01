@@ -61,8 +61,8 @@ _KEYS = frozenset(
         "github_mode_by_repository",
         "dry_run_operations",
         "served_base_refs",
-        "companion_exempt_repositories",
         "queue_repositories",
+        "main_without_grant_repositories",
         "observed_prompt_repositories",
         "arm_policy",
     }
@@ -179,8 +179,8 @@ def config_from_block(block: object) -> PrLandingOrchestratorConfig:
         dry_run_operations=dry_run_operations,
         served_base_refs=_served_bases(block),
         arm_policy=arm_policy,
-        companion_exempt_repos=_repositories(block, "companion_exempt_repositories"),
         queue_repos=_repositories(block, "queue_repositories"),
+        grant_free_repos=_repositories(block, "main_without_grant_repositories"),
         observed_prompt_repos=_repositories(block, "observed_prompt_repositories"),
     )
 
@@ -240,6 +240,13 @@ def goal_fact_max_age_from_block(block: object) -> timedelta:
         msg = f"{GOAL_FACTS_KEY} must declare one positive integer max_age_seconds"
         raise PrLandingContractConfigError(msg)
     return timedelta(seconds=seconds)
+
+
+def load_window_store_names(path: Path = CONTRACT_PATH) -> tuple[str, str]:
+    """The schema and table of the window's rows, from the contract (OMN-28609)."""
+    with path.open(encoding="utf-8") as stream:
+        source = yaml.load(stream, Loader=YAML_LOADER)["window_store"]
+    return str(source["schema"]), str(source["table"])
 
 
 def load_contract_config(path: Path = CONTRACT_PATH) -> PrLandingOrchestratorConfig:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from omnimarket.events.pr_landing.enum_pr_landing_state import (
     EnumPrLandingState,
@@ -18,12 +18,11 @@ from omnimarket.events.pr_landing.model_pr_landing_observation import (
     HEAD_SHA_PATTERN,
     REPOSITORY_PATTERN,
 )
+from omnimarket.models.model_landing_decision_record import ModelLandingDecisionRecord
 
 
-class ModelPrLandingTransitioned(BaseModel):
+class ModelPrLandingTransitioned(ModelLandingDecisionRecord):
     """Emitted on every transition, with the per-key ``seq`` that orders them."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     repository: str = Field(..., pattern=REPOSITORY_PATTERN)
     pr_number: int = Field(..., ge=1)
@@ -38,13 +37,6 @@ class ModelPrLandingTransitioned(BaseModel):
     )
     intents: tuple[ModelPrLandingIntent, ...] = Field(default=())
     transitioned_at: datetime = Field(...)
-    withheld_reason: str | None = Field(
-        default=None,
-        description=(
-            "Why a head was not armed or written: '<code>: <detail>' (ledger_hold_*, ledger_holds_unknown, "
-            "lab_pass_*, goal_held, goal_unknown), or only the EnumPrLandingWithheldReason code of a write."
-        ),
-    )
 
 
 __all__: list[str] = ["ModelPrLandingTransitioned"]

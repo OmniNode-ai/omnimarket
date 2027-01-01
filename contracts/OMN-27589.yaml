@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC22"]
+delivers: ["AC91", "AC92"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -81,17 +81,51 @@ requirements:
     acceptance:
       - id: "AC18"
         statement: "AC18: a recorded roll hold naming the commit it waits for, its owner and its expiry makes the scheduled rollout apply nothing while it holds, still write the runtime merged_not_running row counting every missing change, and end by itself once the newest build holds that commit or it expires -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q"
+  - id: "req-omn27589-ac92"
+    statement: "the scheduled lab roll keeps held members, moves the work record writer last, drains and starts once a day"
+    acceptance:
+      - id: "AC92"
+        statement: "AC92: isolated: the scheduled lab roll keeps a member on a recorded hold with an owner and an expiry, moves the work record writer last and alone, waits for running delegations through runtime_delegation_runs_in_flight, and starts at most once a day inside a stored window -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k roll_holds_members_drains_and_runs_once_a_day, failing at the merge base"
   - id: "req-omn27589-ac22"
     statement: "the lane client settings give the consumer check's admin client the lane's declared SASL login"
     acceptance:
       - id: "AC22"
         statement: "AC22: isolated: the lane client settings give the consumer check's admin client the lane's declared SASL login -- falsifier: uv run pytest tests/unit/test_lane_client_kwargs_sasl_omn27589.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27589-ac91"
+    statement: "a scheduled lab roll that brings new schema steps waits for the day's restored database backup"
+    acceptance:
+      - id: "AC91"
+        statement: "AC91: isolated: the scheduled lab roll starts an image that brings new schema steps only after the day's database backup is complete and its restore was read back, and otherwise holds with one row naming what is missing -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k roll_waits_for_a_restored_backup, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27589-roll-waits-for-restored-backup"
+    description: >-
+      The scheduled rollout handler applies a build with new schema steps only when every declared database has a backup
+      completed that day whose job log states the restore was read back; otherwise it applies nothing and writes one row
+      naming what is missing. The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC91"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k roll_waits_for_a_restored_backup"
+        cwd: "."
+  - id: "dod-omn27589-roll-holds-drains-once-a-day"
+    description: >-
+      The scheduled rollout handler the factory builds keeps a member on a recorded hold with an owner and an expiry,
+      moves the work record writer last and alone, applies nothing while a delegation run is in flight or outside the
+      stored window, and starts once a day. The commands it runs are a fixture. The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC92"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k roll_holds_members_drains_and_runs_once_a_day"
+        cwd: "."
   - id: "dod-omn27589-lane-admin-sasl"
     description: >-
       On a SASL lane whose login is held in the environment, the lane client settings and the delegation consumer

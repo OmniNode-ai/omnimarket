@@ -64,8 +64,8 @@ def render(tmp_path: Path, unit: str, entry: str | None = None) -> dict[str, Any
             project_path=str(branch),
             expected_revision=revision,
             appender_root=str(tmp_path / "appender"),
-            hook_events_psql="psql-under-test -d events",
             host_table_path=str(tmp_path / "hosts.yaml"),
+            hook_events_database_file=str(tmp_path / "declared/overlay.yaml"),
         )
     )
     assert result.status == "success", result.stderr

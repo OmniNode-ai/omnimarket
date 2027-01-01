@@ -10,5 +10,8 @@ existing GitHub GraphQL/REST transport; it does not mutate GitHub state.
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
     HandlerGithubRepoGatewayEffect,
 )
+from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
+    HandlerMergedPrRead,
+)
 
-__all__ = ["HandlerGithubRepoGatewayEffect"]
+__all__ = ["HandlerGithubRepoGatewayEffect", "HandlerMergedPrRead"]

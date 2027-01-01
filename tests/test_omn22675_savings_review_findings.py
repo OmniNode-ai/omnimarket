@@ -1,11 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-22675: the AC3 read command bounds the latency, and the oracle comparison ignores tie order."""
+"""OMN-22675: the AC3 read command bounds the latency and refuses an empty answer, and the oracle comparison ignores tie order."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -28,16 +34,58 @@ def _integration_proof_command() -> str:
     return str(item["checks"][0]["check_value"])
 
 
-def _verdict(reply: str) -> int:
-    """Run the check's decision stage on a curl reply of ``<http code> <seconds>``."""
+_ONE_ROW = json.dumps({"rows": [{"tenant_id": "t"}]})
+_NO_ROWS = json.dumps({"rows": []})
+
+
+def _verdict(reply: str, body: str = _ONE_ROW) -> int:
+    """Run the check's decision stage on a curl reply: body, then ``<code> <seconds>``."""
     command = _integration_proof_command()
-    found = re.search(r"\| (awk '[^']*')\)\" = (\S+)$", command)
+    found = re.search(r"\| (python3 -c '[^']*')\)\" = (\S+)$", command)
     assert found, "the command decides on more than the http code"
-    awk, expected = found.groups()
+    decide, expected = found.groups()
     said = subprocess.run(
-        ["sh", "-c", awk], input=reply, text=True, check=False, capture_output=True
+        ["sh", "-c", decide],
+        input=f"{body}\n{reply.strip()}",
+        text=True,
+        check=False,
+        capture_output=True,
     ).stdout.strip()
     return 0 if said == expected else 1
+
+
+@contextmanager
+def _exposure(status: int, body: str) -> Iterator[str]:
+    """A local stand-in for the projection API that gives one fixed answer."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _run_the_ac3_command(status: int, body: str) -> int:
+    """Run the whole check, curl included, against a stub exposure."""
+    with _exposure(status, body) as url:
+        return subprocess.run(
+            ["sh", "-c", _integration_proof_command()],
+            env={**os.environ, "DEV_PROJECTION_API_URL": url, "no_proxy": "*"},
+            check=False,
+            capture_output=True,
+        ).returncode
 
 
 @pytest.mark.parametrize("reply", ["200 0.8\n", "200 4.99\n"])
@@ -48,6 +96,15 @@ def test_golden_a_fast_answer_passes_the_ac3_command(reply: str) -> None:
 @pytest.mark.parametrize("reply", ["200 8.0\n", "200 5.0\n", "503 0.2\n"])
 def test_error_a_slow_or_failed_answer_fails_the_ac3_command(reply: str) -> None:
     assert _verdict(reply) != 0
+
+
+def test_golden_the_ac3_command_passes_an_exposure_that_serves_a_row() -> None:
+    assert _run_the_ac3_command(200, _ONE_ROW) == 0
+
+
+@pytest.mark.parametrize("body", [_NO_ROWS, "{}", "", "<html></html>"])
+def test_error_the_ac3_command_fails_a_fast_200_with_no_row(body: str) -> None:
+    assert _run_the_ac3_command(200, body) != 0
 
 
 def test_the_ac3_command_measures_the_time_the_read_took() -> None:

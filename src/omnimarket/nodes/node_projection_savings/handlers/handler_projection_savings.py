@@ -22,8 +22,8 @@ from omnimarket.handlers.handler_modelled_terminal_savings import (
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillSavingsProjection,
     ModelDelegateSkillTerminalProjection,
-    ModelTaskDelegatedSavingsSource,
 )
+from omnimarket.nodes import node_projection_savings as savings_node
 from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SAVINGS_METHOD_VALUES,
@@ -204,10 +204,11 @@ class HandlerProjectionSavings:
             or _is_delegate_skill_terminal_payload(payload)
         ):
             terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
-            projection = ModelDelegateSkillSavingsProjection.from_terminal_event(
+            projection = savings_node.HandlerRunSavingsCost().row_of_second_event(
                 terminal,
                 baseline_model=self._delegate_skill_baseline_model,
-            ) or modelled_terminal_savings(terminal)  # OMN-21208
+                harness_row=modelled_terminal_savings,
+            )
             if projection is None:
                 return ModelProjectionResult(rows_upserted=0).model_dump(mode="json")
             result = self.project_delegate_skill_savings(projection, db_raw)
@@ -225,12 +226,9 @@ class HandlerProjectionSavings:
             or "delegation-failed" in event_type
             or _is_canonical_delegation_source_payload(payload)
         ):
-            source = ModelTaskDelegatedSavingsSource.from_canonical_payload(
+            projection = savings_node.HandlerRunSavingsCost().row_of_first_event(
                 payload,
                 counterfactual_builder=build_premium_counterfactual,
-            )
-            projection = ModelDelegateSkillSavingsProjection.from_task_delegated_event(
-                source,
                 baseline_model=self._delegate_skill_baseline_model,
             )
             if projection is None:

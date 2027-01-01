@@ -239,6 +239,11 @@ class ModelLabHostRow(_ModelOverlayBase):
     lab_cache_root: (
         Annotated[str, StringConstraints(pattern=r"^/[A-Za-z0-9_./+-]+$")] | None
     ) = None
+    # The size in GiB the host's system volume (the logical volume mounted at ``/``) is wanted at (OMN-28167). The host
+    # installer's system-volume step grows the volume to it online and never shrinks one. Omitted: the step refuses.
+    system_volume_gib: int | None = Field(default=None, ge=1, strict=True)
+    # The minute of the hour at which the host's adopt-merged timer fires (OMN-25621). Omitted: the timer renderer refuses the host.
+    adopt_merged_minute: int | None = Field(default=None, ge=0, le=59, strict=True)
     report_retention_days: int | None = Field(default=None, ge=1)
     # Variables set in the environment of a lane that runs on this host (OMN-19998), by environment variable name; the lane
     # launcher reads them from the host row, so a value is declared once per host and never in the lane's own command.

@@ -42,6 +42,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
     load_policy,
     resolve_policy,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
+    PytestRun,
+)
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
@@ -207,7 +210,7 @@ def _ran(result: ModelRsdHandoverCheckResult) -> str:
 def test_selects_the_always_run_triggered_and_changed_tests(tmp_path: Path) -> None:
     result = _check(_repo(tmp_path, contract=_contract()))
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     ran = _ran(result)
     assert "tests of every change, 1 (1): 0 red" in ran
     assert "tests of every change, 2 (1): 0 red" in ran
@@ -225,7 +228,7 @@ def test_selects_the_tests_that_name_a_changed_file(tmp_path: Path) -> None:
     result = _check(root)
 
     assert result.line == (
-        "RSD-HANDOVER NOT-READY item=tests/deep/test_named.py::test_named"
+        "RSD-HANDOVER NOT-READY item=tests/deep/test_named.py::test_named owed=0"
     ), result
 
 
@@ -234,7 +237,10 @@ def test_selects_and_names_a_failing_changed_test(tmp_path: Path) -> None:
     result = _check(root)
 
     assert result.verdict is EnumHandoverVerdict.NOT_READY, result
-    assert result.line == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it"
+    assert (
+        result.line
+        == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it owed=0"
+    )
     assert "assert False" in result.tail
 
 
@@ -259,7 +265,7 @@ def test_recorded_contract_fault_names_the_unbound_delivered_label(
     result = _check(root)
 
     assert result.line == (
-        "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:unbound:AC2"
+        "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:unbound:AC2 owed=not-selected"
     ), result
 
 
@@ -268,7 +274,7 @@ def test_recorded_contract_fault_in_an_evidence_command(tmp_path: Path) -> None:
     root = _repo(tmp_path, contract=contract)
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert result.tail
 
 
@@ -276,7 +282,7 @@ def test_cannot_check_a_missing_contract(tmp_path: Path) -> None:
     result = _check(_repo(tmp_path))
 
     assert result.line == (
-        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml"
+        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml owed=not-selected"
     )
 
 
@@ -361,7 +367,7 @@ def test_the_command_line_prints_the_verdict(tmp_path: Path) -> None:
 
     assert done.returncode == 2, done.stdout + done.stderr
     assert (
-        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml"
+        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml owed=not-selected"
         in done.stdout.splitlines()
     )
 
@@ -393,7 +399,7 @@ def test_bounded_minutes_a_hook_reads_the_whole_change_as_staged(
     )
     result = _check(root, policy=_policy(_checks(hooks=["staged-word"])))
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=staged-word", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=staged-word owed=0", result
     listed = subprocess.run(
         ["git", "-C", str(root), "worktree", "list"],
         capture_output=True,
@@ -445,7 +451,7 @@ def test_bounded_minutes_a_declared_test_may_be_one_test_of_a_file(
         for name in ("test_it", "test_other")
     )
 
-    assert one.line == "RSD-HANDOVER READY", one
+    assert one.line == "RSD-HANDOVER READY owed=0", one
     assert "test_two.py::test_other: red on the base too" in _ran(other)
 
 
@@ -459,7 +465,7 @@ def test_bounded_minutes_a_slow_test_file_is_left_to_ci(tmp_path: Path) -> None:
     )
     result = _check(root, policy=_policy(heavy_test_seconds=60))
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert "test files left to CI: 1" in result.notes
 
 
@@ -478,7 +484,7 @@ def test_bounded_minutes_runs_only_the_evidence_the_change_adds(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert "evidence dod-fixture-value" in _ran(result)
     assert "evidence dod-old" not in _ran(result)
 
@@ -493,14 +499,14 @@ def test_bounded_minutes_a_second_run_takes_over_what_passed_on_the_same_tree(
 
     first = _check(root, policy=_policy(checks))
     second = _check(root, policy=_policy(checks))
-    assert first.line == second.line == "RSD-HANDOVER READY", (first, second)
+    assert first.line == second.line == "RSD-HANDOVER READY owed=0", (first, second)
     assert counter.read_text() == "x"
     assert any("passed before on this tree" in note for note in second.notes)
 
     _write(root, "value.txt", "3\n")
     _git(root, "commit", "-qam", "again")
     _git(root, "push", "-q", "origin", "change")
-    assert _check(root, policy=_policy(checks)).line == "RSD-HANDOVER READY"
+    assert _check(root, policy=_policy(checks)).line == "RSD-HANDOVER READY owed=0"
     assert counter.read_text() == "xx", "a changed tree takes nothing over"
 
 
@@ -513,15 +519,18 @@ def test_bounded_minutes_a_red_is_named_although_another_part_ran_out_of_time(
     )
     result = _check(root, policy=_policy(checks, time_limit_s=25.0))
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it"
+    assert (
+        result.line
+        == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it owed=0"
+    )
     assert any(note.startswith("slow: did not finish") for note in result.notes)
 
 
-def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
+def test_bounded_minutes_the_version_2_steps_finish_on_cannot_check() -> None:
     steps = contract_default_settings().v2_steps
 
     assert "On NOT-READY fix every `red:` it names" in steps
-    assert "On CANNOT-CHECK hand off too" in steps
+    assert "On CANNOT-CHECK it is finished too" in steps
     assert "rsd-handover=<READY|NOT-READY|CANNOT-CHECK>" in steps
 
 
@@ -579,7 +588,7 @@ def test_bounded_minutes_a_red_command_shows_only_what_the_base_does_not_print(
         root, policy=_policy(_checks(commands={"scan": ["{python}", "-c", probe]}))
     )
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=scan", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=scan owed=0", result
     assert result.tail == "new finding"
 
 
@@ -614,7 +623,7 @@ def test_evidence_that_passes_at_base_is_not_ready(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert "passes on the merge base" in result.tail
     assert "red: dod-fixture-value" in result.notes
 
@@ -651,7 +660,7 @@ def test_evidence_that_passes_at_base_is_not_one_that_fails_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     listed = subprocess.run(
         ["git", "-C", str(root), "worktree", "list"],
         capture_output=True,
@@ -678,7 +687,7 @@ def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("pure-refactor" in note for note in result.notes)
 
 
@@ -706,7 +715,7 @@ def test_merge_base_control_refuses_a_wrapped_pytest_that_passes_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert "passes on the merge base" in result.tail
 
 
@@ -724,7 +733,7 @@ def test_merge_base_control_accepts_a_wrapped_pytest_that_fails_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("base control controlled" in note for note in result.notes), result
 
 
@@ -739,3 +748,214 @@ def test_merge_base_control_it_cannot_run_is_could_not_check(tmp_path: Path) -> 
 
     assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
     assert "no control on the base for dod-fixture-value" in result.why
+
+
+# An evidence command that selects by name from a folder: the control collects only the files the
+# head run selected tests from (OMN-28559). Every file of the folder records each tree it is read in.
+_SUITE = "tests/suite"
+_OTHERS = tuple(f"{_SUITE}/test_other_{number}.py" for number in range(6))
+_CHOSEN = f"{_SUITE}/test_needs_change.py"
+
+
+def _recording(log: Path, body: str) -> str:
+    return (
+        "import pathlib\n\n"
+        f"with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "    seen.write(__file__ + '\\n')\n\n"
+    ) + body
+
+
+def _control_collected(
+    tmp_path: Path, selection: str
+) -> tuple[ModelRsdHandoverCheckResult, set[str], set[str]]:
+    """The result, and the folder's files read in the control tree and in the job's own tree."""
+    log = tmp_path / "collected.log"
+    contract = _contract().replace("tests/test_value.py -q", selection)
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files={
+            **_SOURCE_AT_BASE,
+            **{path: _recording(log, PASSES) for path in _OTHERS},
+        },
+        change_files={**_SOURCE_AT_HEAD, _CHOSEN: _recording(log, _NEEDS_CHANGE)},
+    )
+    result = _check(root)
+    read = log.read_text(encoding="utf-8").splitlines()
+    control = {Path(line).name for line in read if "/control/" in line}
+    job = {Path(line).name for line in read if line.startswith(f"{root.resolve()}/")}
+    return result, control, job
+
+
+def test_handover_declared_folder_of_an_evidence_command_control_collects_selected(
+    tmp_path: Path,
+) -> None:
+    result, control, job = _control_collected(tmp_path, f"{_SUITE}/ -q -k needs_change")
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert any("base control controlled" in note for note in result.notes), result
+    assert control == {"test_needs_change.py"}
+    assert {Path(path).name for path in _OTHERS} <= job
+
+
+def test_handover_declared_folder_of_an_evidence_command_unread_option_keeps_folder(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q --import-mode prepend -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {Path(path).name for path in (*_OTHERS, _CHOSEN)}
+
+
+def test_handover_declared_folder_of_an_evidence_command_keeps_a_repeated_option(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q -p no:randomly -p no:cacheprovider -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {"test_needs_change.py"}
+
+
+def test_handover_declared_folder_narrowing_drops_a_repeated_file_path_only(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    _write(tmp_path, "tests/suite/test_there.py", PASSES)
+    _write(tmp_path, "tests/suite/test_two.py", PASSES)
+    xml = (
+        '<testsuite><testcase classname="tests.suite.test_there" name="test_it"/>'
+        '<testcase classname="tests.suite.test_two" name="test_it"/></testsuite>'
+    )
+    # Every option word is said twice, and one file is named beside the folder that holds it.
+    options = ["-p", "no:randomly", "-p", "no:cacheprovider", "-q", "-q", "-k", "it"]
+    run = PytestRun(None, ["tests/suite/test_two.py", "tests/suite", *options])
+
+    narrowed = narrow_to_selected(run, xml, tmp_path, tmp_path)
+
+    assert narrowed.arguments == [
+        "tests/suite/test_two.py",
+        "tests/suite/test_there.py",
+        *options,
+    ]
+
+
+def test_handover_declared_folder_narrowing_needs_every_file_on_the_merge_base(
+    tmp_path: Path,
+) -> None:
+    # Imported here so that the other cases still run, and fail, on the earlier code.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    head, base = tmp_path / "head", tmp_path / "base"
+    for tree in (head, base):
+        _write(tree, "tests/suite/test_there.py", PASSES)
+    _write(head, "tests/suite/test_only_here.py", PASSES)
+    case = (
+        '<testsuite><testcase classname="tests.suite.{0}" name="test_it"/></testsuite>'
+    )
+    run = PytestRun(None, ["tests/suite", "-k", "it"])
+
+    there = narrow_to_selected(run, case.format("test_there"), head, base)
+    absent = narrow_to_selected(run, case.format("test_only_here"), head, base)
+    unknown = narrow_to_selected(run, case.format("test_elsewhere"), head, base)
+
+    assert there.arguments == ["tests/suite/test_there.py", "-k", "it"]
+    assert absent == run
+    assert unknown == run
+
+
+# --- the order files are handed to the runner (OMN-28559) -------------------------------------
+
+
+def test_handover_declared_folder_files_are_handed_over_sorted_with_no_folder_split(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "ran.log"
+    body = (
+        "import os\nimport pathlib\n\n\ndef test_it():\n"
+        f"    with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "        seen.write(f'{os.getpid()} {pathlib.Path(__file__)}\\n')\n"
+    )
+    # Every test of every change, in two folders, and declared files named out of order.
+    always = [f"tests/gates/test_{n}.py" for n in ("a", "b", "c")]
+    always += [f"tests/walls/test_{n}.py" for n in ("d", "e", "f")]
+    declared = ["tests/two/test_k.py", "tests/one/test_h.py", "tests/two/test_g.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/gates/\n  - tests/walls/"
+    )
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "tests/gates/test_gate.py": body,
+            **dict.fromkeys((*always, *declared), body),
+        },
+    )
+
+    result = _check(root, policy=_policy(_checks(tests=declared)))
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    runs: dict[str, list[str]] = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        pid, _, path = line.partition(" ")
+        if path.startswith(f"{root.resolve()}/"):
+            runs.setdefault(pid, []).append(path.removeprefix(f"{root.resolve()}/"))
+    assert all(files == sorted(files) for files in runs.values()), runs
+    for folder in ("tests/gates", "tests/walls"):
+        holding = [p for p, files in runs.items() if any(folder in f for f in files)]
+        assert len(holding) == 1, (folder, runs)
+    # Two folders of every-change tests still take two processes.
+    assert "tests of every change, 1 (" in _ran(result)
+    assert "tests of every change, 2 (" in _ran(result)
+
+
+def test_handover_declared_folder_shards_keep_folders_whole_and_balance_seconds() -> (
+    None
+):
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        folder_shards,
+    )
+
+    files = ["t/b/two.py", "t/a/one.py", "t/c/one.py", "t/b/one.py", "t/one.py"]
+    seconds = {"t/a/one.py": 9.0, "t/b/one.py": 4.0, "t/b/two.py": 4.0}
+
+    first, second = folder_shards(files, seconds)
+
+    assert first == ("t/a/one.py", "t/c/one.py")
+    assert second == ("t/b/one.py", "t/b/two.py", "t/one.py")
+    assert folder_shards(["t/b.py", "t/a.py"], {}) == (("t/a.py", "t/b.py"), ())
+    assert folder_shards([], {}) == ((), ())
+
+
+def test_handover_declared_folder_shards_are_balanced_by_recorded_seconds(
+    tmp_path: Path,
+) -> None:
+    # By name the folders would pair a with c; by recorded seconds c stands alone.
+    always = ["tests/a/test_a.py", "tests/b/test_b.py", "tests/c/test_c.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/a/\n  - tests/b/\n  - tests/c/"
+    )
+    seconds = dict(zip(always, (1.0, 2.0, 40.0), strict=True))
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "config/test_file_durations.json": json.dumps(seconds),
+            **dict.fromkeys(always, PASSES),
+        },
+    )
+
+    result = _check(root)
+
+    assert "tests of every change, 1 (1): 0 red" in _ran(result), result
+    assert "tests of every change, 2 (3): 0 red" in _ran(result), result

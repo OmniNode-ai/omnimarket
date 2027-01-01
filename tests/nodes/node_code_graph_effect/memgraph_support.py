@@ -27,6 +27,13 @@ class FakeBoltSession:
         params = dict(parameters or {})
         if query.startswith("CREATE INDEX"):
             return []
+        if "RETURN r.key AS key, r.schema AS schema" in query:
+            row = graph.nodes["CgRevision"].get(params["key"])
+            return (
+                [{"key": row["key"], "schema": row.get("schema")}]
+                if row and row.get("complete")
+                else []
+            )
         if "RETURN r.key AS key ORDER BY r.built_seq DESC LIMIT 1" in query:
             rows = graph.revisions(params["repo"])
             return [{"key": rows[-1]["key"]}] if rows else []
@@ -55,6 +62,7 @@ class FakeBoltSession:
                         "repo": row["repo"],
                         "commit": row["commit"],
                         "committed_at": row.get("committed_at"),
+                        "schema": row.get("schema"),
                     }
                 ]
                 if row and row.get("complete")
@@ -64,7 +72,11 @@ class FakeBoltSession:
             "MATCH (r:CgRevision {key: $key, complete: true}) RETURN r.key"
         ):
             row = graph.nodes["CgRevision"].get(params["key"])
-            return [{"key": row["key"]}] if row and row.get("complete") else []
+            return (
+                [{"key": row["key"], "schema": row.get("schema")}]
+                if row and row.get("complete")
+                else []
+            )
         if query.startswith("MERGE (r:CgRevision"):
             row = graph.nodes["CgRevision"].setdefault(
                 params["key"], {"key": params["key"], "built_seq": params["seq"]}
@@ -76,8 +88,10 @@ class FakeBoltSession:
                 committed_at=params["committed_at"],
             )
             return []
-        if "SET r.complete = true" in query:
-            graph.nodes["CgRevision"][params["key"]].update(complete=True)
+        if "SET r.schema = $schema, r.complete = true" in query:
+            graph.nodes["CgRevision"][params["key"]].update(
+                complete=True, schema=params["schema"]
+            )
             return []
         if "DETACH DELETE" in query:
             label = query.split("(n:")[1].split(" ")[0]
@@ -86,35 +100,11 @@ class FakeBoltSession:
             }
             graph.edges = [e for e in graph.edges if e["rev"] != params["rev"]]
             return []
-        if "MERGE (m:CgModule" in query:
-            for row in params["rows"]:
-                graph.nodes["CgModule"][row["key"]] = {
-                    "key": row["key"],
-                    "path": row["path"],
-                    "rev": params["rev"],
-                }
-            return []
-        if "MERGE (s:CgSymbol" in query:
-            for row in params["rows"]:
-                graph.nodes["CgSymbol"][row["key"]] = {**row, "rev": params["rev"]}
-            return []
         if "MERGE (a)-[i:CG_IMPORTS]" in query:
             for row in params["rows"]:
                 edge = {**row, "type": "CG_IMPORTS", "rev": params["rev"]}
                 if edge not in graph.edges:
                     graph.edges.append(edge)
-            return []
-        if "MERGE (h:CgShape" in query:
-            for row in params["rows"]:
-                graph.nodes["CgShape"][row["key"]] = {**row, "rev": params["rev"]}
-            return []
-        if "MERGE (e:CgExemplar" in query:
-            for row in params["rows"]:
-                graph.nodes["CgExemplar"][row["key"]] = {**row, "rev": params["rev"]}
-            return []
-        if "MERGE (f:CgNodeFile" in query:
-            for row in params["rows"]:
-                graph.nodes["CgNodeFile"][row["key"]] = {**row, "rev": params["rev"]}
             return []
         if "MATCH (f:CgNodeFile {rev: $key})" in query:
             return [
@@ -151,6 +141,21 @@ class FakeBoltSession:
                 for e in graph.nodes["CgExemplar"].values()
                 if e["rev"] == params["key"]
             ]
+        if "SET n += row.props" in query:
+            label = query.split("MERGE (n:")[1].split(" ")[0]
+            for row in params["rows"]:
+                graph.nodes[label][row["key"]] = {
+                    **row["props"],
+                    "key": row["key"],
+                    "rev": params["rev"],
+                }
+            return []
+        if "RETURN n.payload AS payload ORDER BY n.seq" in query:
+            label = query.split("(n:")[1].split(" ")[0]
+            held = [n for n in graph.nodes[label].values() if n["rev"] == params["key"]]
+            return [
+                {"payload": n["payload"]} for n in sorted(held, key=lambda n: n["seq"])
+            ]
         raise AssertionError(f"the fake Bolt session does not know: {query}")
 
 
@@ -167,6 +172,8 @@ class FakeBoltDriver:
                 "CgShape",
                 "CgExemplar",
                 "CgNodeFile",
+                "CgReferences",
+                "CgHandlerRow",
             )
         }
         self.edges: list[dict[str, Any]] = []

@@ -20,6 +20,8 @@ class ModelLaneQueueLimits(BaseModel):
     #: The fill-tick's warning time in seconds: fewer stored lines than it places in this long prints QUEUE-LOW. With
     #: none held, the pass prints none.
     queue_low_seconds: int | None = Field(default=None, ge=1)
+    #: Ordinary lines allowed alongside P0 on independent pinned hosts. With none held, none.
+    ordinary_places: int | None = Field(default=None, ge=0)
 
 
 __all__ = ["ModelLaneQueueLimits"]
