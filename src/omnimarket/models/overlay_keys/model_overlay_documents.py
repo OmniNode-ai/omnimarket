@@ -261,6 +261,10 @@ class ModelLabHostRow(_ModelOverlayBase):
     docker: bool | None = None
     # ``min_free_gb``: this host's own memory admission bar for a unit, replacing the caller's bar.
     min_free_gb: float | None = Field(default=None, ge=0)
+    # ``min_free_disk_gb``: the GiB each volume a lane writes to must keep free before lane placement admits the host,
+    # replacing the shared disk bar of the lane priority contract (OMN-28918). A build that does not declare this field
+    # refuses the whole table, so a value is stored only after every reader of the table runs a build that declares it.
+    min_free_disk_gb: float | None = Field(default=None, gt=0, strict=True)
     # ``job_kinds``: the work kinds (test, build, lint, code_draft, other) the host takes; omitted: all.
     job_kinds: tuple[NonEmptyStr, ...] | None = None
     # ``max_weight``: the heaviest unit weight the host takes (the contract's ``placement.weights``).

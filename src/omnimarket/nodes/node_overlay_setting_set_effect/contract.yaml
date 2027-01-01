@@ -1779,6 +1779,12 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28918: the GiB a lane's volumes must keep free on one host before lane placement admits it. Taken back by removing
+  # the field from the row or by setting the old number. Store it only after every reader of the table declares the field.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.min_free_disk_gb
+    path: hosts/[name={name}]/min_free_disk_gb
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-19513: the machine names a lab host's hook events carry, the whole list of one host's row. The quiet-host alarm
   # attributes an event to the row that declares its name, so a host reached by address alone is named here.
   - overlay_id: lab_hosts
