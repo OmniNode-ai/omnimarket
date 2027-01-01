@@ -125,8 +125,8 @@ from .host_conditions import (
     DAILY_BACKUP,
     FAILED_UNITS,
     decide_daily_backup,
-    decide_failed_units,
-    read_failed_units,
+    observe_failed_units,
+    track_open_alarm,
 )
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
@@ -428,19 +428,7 @@ class HandlerSilentFailureAlarm:
                 f"silent_failure_alarm: the settings store's queue could not be read: {settings.problem}"
             )
 
-        failed_units = f"{FAILED_UNITS}-{options.host_id or 'unnamed'}"
-        units, units_problem = read_failed_units(
-            options.failed_units_command, options.hook_events_timeout_seconds
-        )
-        if units_problem:
-            warnings.append(
-                f"silent_failure_alarm: failed units could not be read: {units_problem}"
-            )
-        units_alarm = decide_failed_units(
-            options.host_id or "unnamed",
-            units,
-            options.alarm_class_tickets.get(FAILED_UNITS),
-        )
+        failed_units, units, units_alarm = observe_failed_units(options, warnings)
         backup_alarm = (
             decide_daily_backup(
                 text,
@@ -619,16 +607,25 @@ class HandlerSilentFailureAlarm:
                 }
                 opened[name] = current
             escalating = False
+            new_units, held_units, fresh = track_open_alarm(
+                current,
+                units if name == failed_units else None,
+                options,
+                HEALTHY_TICKS_TO_RESOLVE,
+            )
+            if fresh is not None:
+                cells, alert = fresh.friction_cells, fresh.alert_text
             if current is not None:
                 current["healthy_ticks"] = 0
             covered = _covered_hosts(current, newest_row_hosts.get(name))
-            if current is not None and not (hosts or set()) - covered:
+            if current is not None and not (hosts or set()) - covered and not new_units:
                 # Still the same condition: it is open, and only a first two-hour hold raises again.
                 held = _open_minutes(now, current)
                 if hosts is not None:
                     # A host that read healthy since is no longer covered: it raises a row if it goes
                     # quiet again, whatever the episode's age (OMN-22777).
                     current["hosts"] = sorted(hosts)
+                current.update(held_units)
                 if (
                     current.get("escalated") is not None
                     or held < ESCALATE_AFTER.total_seconds() / 60
@@ -682,6 +679,7 @@ class HandlerSilentFailureAlarm:
                     "escalated": _stamp(now)
                     if escalating
                     else (current or {}).get("escalated"),
+                    **held_units,
                 }
                 if delivered:
                     pending.pop(name, None)
