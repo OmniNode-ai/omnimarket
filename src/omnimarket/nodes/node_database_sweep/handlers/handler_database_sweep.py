@@ -21,7 +21,7 @@ from typing import Any, overload
 from uuid import UUID
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from omnimarket.handlers.declared_row_count import (
     DeclaredRowCountError,
@@ -32,6 +32,7 @@ from omnimarket.handlers.declared_table_sizes import (
     UNBOUND_ALARM,
     ModelDatabaseSizes,
     SizeConnect,
+    _declaration,
     read_declared_table_sizes,
     table_size_interval_seconds,
 )
@@ -40,6 +41,7 @@ from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
 )
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.projection.postgres_read_database import (
     connect_read_only,
     read_sql_composer,
@@ -176,6 +178,51 @@ class ModelRecordKeysRead(BaseModel):
     error: str = ""
 
 
+# ---------------------------------------------------------------------------
+# Declared database size limits (OMN-28763)
+# ---------------------------------------------------------------------------
+
+# The limit, the alert mark and the days kept are one record of the settings
+# store, named by the contract's ``size_limit_overlay_id``. No number is written
+# here, so a record that is absent, unread or invalid is its own alarm.
+
+# Answers the settings store's document of one overlay id, or None for no record.
+LimitRecordRead = Callable[[str], object]
+
+OVER_LIMIT_ALARM = "database-size-over-limit"
+OVER_ALERT_ALARM = "database-size-over-alert"
+LIMIT_UNREAD_ALARM = "database-size-limit-unread"
+
+
+class ModelDatabaseSizeLimit(BaseModel):
+    """The settings record that judges one database's size."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str = "1.0.0"
+    limit_bytes: int = Field(gt=0)
+    alert_bytes: int = Field(gt=0)
+    keep_days: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _alert_comes_first(self) -> ModelDatabaseSizeLimit:
+        if self.alert_bytes > self.limit_bytes:
+            raise ValueError("alert_bytes is above limit_bytes")
+        return self
+
+
+class ModelDatabaseSizeJudgement(BaseModel):
+    """One database's size beside the record that judges it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    database: str
+    # Tables, indexes and overflow of every table; None when they were not read.
+    database_bytes: int | None = None
+    size_limit: ModelDatabaseSizeLimit | None = None
+    size_alarm: str = ""
+
+
 class DatabaseSweepRequest(BaseModel):
     """Input for the database sweep handler."""
 
@@ -227,6 +274,7 @@ class DatabaseSweepResult(BaseModel):
     ledger_read_error: str = ""
     table_size_results: list[ModelDatabaseSizes] = Field(default_factory=list)
     record_key_results: ModelRecordKeysRead | None = None
+    size_limit_results: list[ModelDatabaseSizeJudgement] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +300,69 @@ _COLUMN_STATE_SQL = (
 
 _COUNT_TEXT_EMPTY_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL OR {} = ''"
 _COUNT_NULLABLE_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL"
+
+
+def _stored_limit_record(overlay_id: str) -> object:
+    store = customer_path_settings.declared_store_from_inputs(overlay_id)
+    if store is None:
+        return None
+    return customer_path_settings.document_from_store(store, overlay_id)
+
+
+def _read_size_limit(
+    overlay_id: str, limit_record: LimitRecordRead
+) -> ModelDatabaseSizeLimit | None:
+    try:
+        record = limit_record(overlay_id)
+        if record is None:
+            _log.error("%s holds no record in the settings store", overlay_id)
+            return None
+        return ModelDatabaseSizeLimit.model_validate(record)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
+        _log.error("the record %s is invalid: fields %s", overlay_id, fields)
+    except Exception as exc:  # any store failure is one fact: the record is unread
+        # The message can carry the store's address, so only the class leaves.
+        _log.error("the record %s was not read: %s", overlay_id, type(exc).__name__)
+    return None
+
+
+def judge_declared_database_sizes(
+    sizes: list[ModelDatabaseSizes],
+    limit_record: LimitRecordRead | None = None,
+    contract_path: Path = _RECORD_KEY_CONTRACT,
+) -> list[ModelDatabaseSizeJudgement]:
+    """Judge every database that names a limit record against that record."""
+    read = {entry.database: entry for entry in sizes}
+    judgements: list[ModelDatabaseSizeJudgement] = []
+    for entry in _declaration(contract_path)["databases"]:
+        if "size_limit_overlay_id" not in entry:
+            continue
+        name = str(entry["name"])
+        found = read.get(name)
+        size = (
+            None
+            if found is None or found.alarm or found.error
+            else sum(table.total_bytes for table in found.tables)
+        )
+        limit = _read_size_limit(
+            str(entry["size_limit_overlay_id"]), limit_record or _stored_limit_record
+        )
+        alarm = ""
+        if limit is None:
+            alarm = LIMIT_UNREAD_ALARM
+        elif size is not None and size >= limit.limit_bytes:
+            alarm = OVER_LIMIT_ALARM
+        elif size is not None and size >= limit.alert_bytes:
+            alarm = OVER_ALERT_ALARM
+        if alarm:
+            _log.error("ALARM %s: %s at %s bytes", alarm, name, size)
+        judgements.append(
+            ModelDatabaseSizeJudgement(
+                database=name, database_bytes=size, size_limit=limit, size_alarm=alarm
+            )
+        )
+    return judgements
 
 
 def _quoted(identifier: str) -> str:
@@ -862,6 +973,7 @@ class NodeDatabaseSweep:
         claim_counter: Callable[[str], int] | None = None,
         size_connect: SizeConnect | None = None,
         record_connect: SizeConnect | None = None,
+        size_limit_record: LimitRecordRead | None = None,
     ) -> None:
         """Wire the psql probe collaborator.
 
@@ -875,6 +987,8 @@ class NodeDatabaseSweep:
         self._psql_runner: PsqlRunner | None = psql_runner
         self._claim_counter: Callable[[str], int] | None = claim_counter
         self._size_connect: SizeConnect | None = size_connect
+        # None reads the settings store the process declares (OMN-28763).
+        self._size_limit_record: LimitRecordRead | None = size_limit_record
         self._record_connect: SizeConnect | None = record_connect
         # In-process stamp for the runtime-tick schedule, the idiom
         # node_retention_cleanup uses.
@@ -1013,11 +1127,14 @@ class NodeDatabaseSweep:
     def _read_table_sizes(self, dry_run: bool) -> DatabaseSweepResult:
         """Answer only the declared databases' sizes; any unread one is an error."""
         sizes = read_declared_table_sizes(connect=self._size_connect)
+        limited = judge_declared_database_sizes(sizes, self._size_limit_record)
         failed = any(s.alarm or s.error for s in sizes)
+        over = any(j.size_alarm for j in limited)
         return DatabaseSweepResult(
-            status="error" if failed else "healthy",
+            status="error" if failed else "issues_found" if over else "healthy",
             dry_run=dry_run,
             table_size_results=sizes,
+            size_limit_results=limited,
         )
 
     def _read_record_keys(self, dry_run: bool) -> DatabaseSweepResult:

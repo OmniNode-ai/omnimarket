@@ -43,7 +43,11 @@ pytestmark = pytest.mark.unit
 _NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
 _CONTRACT = _NODES / "node_database_sweep" / "contract.yaml"
 _NOW = dt.datetime(2026, 12, 27, 12, 0, tzinfo=dt.UTC)
-_ENV = ("OMNIDASH_ANALYTICS_DB_URL", "OMNINODE_INTERNAL_DB_URL")
+_ENV = (
+    "OMNIDASH_ANALYTICS_DB_URL",
+    "OMNINODE_INTERNAL_DB_URL",
+    "OMNIBASE_INFRA_DB_URL",
+)
 _ALARM = "retention-cleanup-database-unbound"
 
 
@@ -109,7 +113,14 @@ def _sweep(opened: list[_Connection]) -> NodeDatabaseSweep:
         opened.append(_Connection())
         return opened[-1]
 
-    return NodeDatabaseSweep(size_connect=connect)
+    return NodeDatabaseSweep(
+        size_connect=connect,
+        size_limit_record=lambda _id: {
+            "limit_bytes": 10**9,
+            "alert_bytes": 10**8,
+            "keep_days": 14,
+        },
+    )
 
 
 def test_sweep_answers_table_index_and_overflow_sizes_per_declared_database(
