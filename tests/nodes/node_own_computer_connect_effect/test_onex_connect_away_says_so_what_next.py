@@ -28,14 +28,18 @@ from tests.nodes.node_own_computer_connect_effect.stand_ins import (
 _NO_STEP = {
     Reason.DISCONNECTED,
     Reason.NOT_AGREED,
-    Reason.CLOUD_AWAY,
     Reason.STOPPED_ABRUPTLY,
 }
 #: What a person can do, as the sentences say it.
-_STEP = re.compile(r"\b(Run|run|Start|Save|Load|Choose|Ask|Update|Sign in)\b")
+_STEP = re.compile(
+    r"\b(Run|run|Start|Save|save|Load|Choose|Check|Ask|Update|Sign in)\b"
+)
+#: The end that most sentences share. These have no step but this one.
+_AGAIN = " To try again, "
+_ONLY_AGAIN = {Reason.CLOUD_AWAY, Reason.SERVER_SILENT}
 
 
-def _said(reason: Reason) -> str:
+def _said(reason: Reason, *, app: bool = False) -> str:
     return reason_words(
         reason,
         ModelOwnComputerRecord(
@@ -44,13 +48,17 @@ def _said(reason: Reason) -> str:
             server="mine",
             model="m",
         ),
+        app=app,
     )
 
 
 @pytest.mark.parametrize("reason", [one for one in Reason if one not in _NO_STEP])
 def test_onex_connect_away_says_so_and_what_to_do_next(reason: Reason) -> None:
-    said = _said(reason)
-    assert _STEP.search(said), said
+    said, again, _ = _said(reason).partition(_AGAIN)
+    if reason in _ONLY_AGAIN:
+        assert again, said
+    else:
+        assert _STEP.search(said), said
 
 
 @pytest.mark.parametrize("reason", list(Reason))
@@ -60,6 +68,21 @@ def test_onex_connect_away_says_so_with_a_command_for_its_environment(
     """Without --dev the command means prod, where it is refused."""
     said = _said(reason)
     assert "onex cloud connect" not in said, said
+
+
+@pytest.mark.parametrize(
+    # Where it is not offered the onex TUI shows no n, so nobody meets that sentence there.
+    "reason",
+    [one for one in Reason if one is not Reason.NOT_OFFERED_HERE],
+)
+def test_onex_connect_tui_matches_cli_without_a_terminal_command(
+    reason: Reason,
+) -> None:
+    """The person is in the onex TUI: its own keys and commands are named there."""
+    said = _said(reason, app=True)
+    assert not re.search(r"\bonex (--|cloud|login)", said), said
+    if "onex --dev" in _said(reason):
+        assert re.search(r"/login|press n in /config", said), said
 
 
 def test_onex_connect_away_says_so_after_the_key_was_replaced(

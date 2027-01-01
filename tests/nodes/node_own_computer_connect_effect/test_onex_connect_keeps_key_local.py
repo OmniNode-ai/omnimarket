@@ -130,7 +130,7 @@ def test_onex_connect_keeps_key_local_when_the_server_refuses_it(
         said = own_computer_words(computer.record())
         assert said == (
             "This computer is not connected: mine refused its saved key. "
-            "Save mine again with its new key."
+            "Save mine again with its new key. To try again, run onex --dev cloud connect."
         )
         assert KEY not in caplog.text
         assert server.url not in caplog.text
@@ -194,7 +194,8 @@ def test_onex_connect_keeps_key_local_in_a_log_line_after_the_end(
         else:
             server.list_seconds = 2
             run = computer.connect(wait=False, server_check_timeout_seconds=10)
-            assert until(lambda: computer.state() == "connecting")
+            # Only now the server has its question; "connecting" is said before the files are read.
+            assert until(server.listing.is_set)
         lines = len(caplog.records)
         answered = len(server.heard)
         run.stop()

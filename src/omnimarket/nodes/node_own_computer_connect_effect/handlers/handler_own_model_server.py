@@ -14,10 +14,14 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
+import yaml
 from omnibase_core.container import ModelONEXContainer
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.delegation.wire import ModelInferenceResponseData
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.cli_failure import shown_path
 from omnimarket.handlers.openai_compatible_endpoint import stored_base_url
 from omnimarket.handlers.routing.hand_written_models import settings_file_rows
 from omnimarket.handlers.routing.local_byok_route import is_local_url_backend
@@ -132,6 +136,21 @@ class HandlerOwnModelServer:
             told |= {"error_message": request.failed_answer, "content": ""}
         return answer.model_copy(update=told)
 
+    def check_models_file(self) -> None:
+        """Raises when the file with the local models is there but cannot be read: ``saved`` then
+        finds none in it, as if they had been removed."""
+        path = self._local_models.overrides_path()
+        try:
+            yaml.safe_load(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except Exception as exc:  # a value of an odd kind raises almost any error
+            raise ModelOnexError(
+                f"onex could not read your local models in {shown_path(path)}. Check its "
+                "permissions and those of its folder, and correct it or move it aside. Nothing was sent.",
+                error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
+            ) from exc
+
     def saved(self) -> tuple[ModelOwnServer, ...]:
         """Every Local Provider and OpenAI-Compatible server saved in onex, each under one name."""
         found: list[ModelOwnServer] = [
@@ -205,6 +224,8 @@ class HandlerOwnModelServer:
             return EnumOwnComputerReason.SERVER_AWAY
         if listed.status == "unavailable" and _listens(server.url, timeout_seconds):
             return EnumOwnComputerReason.SERVER_SILENT
+        if listed.status == "rejected" and key is None:
+            return EnumOwnComputerReason.SERVER_WANTS_KEY
         if listed.status != "ready":
             return _WHY[listed.status]
         if model not in listed.models:

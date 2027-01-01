@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import threading
 import time
 import uuid
@@ -113,17 +114,29 @@ _ANSWERS = contract_topic(
     _INFERENCE_CONTRACT, "publish_topics", "inference-response.v1"
 )
 
-_OWNS_NO_ACCOUNT = "owns no account"
+_ACCOUNT_REFUSED = {
+    "owns no account": EnumOwnComputerReason.NO_ACCOUNT,
+    "tenant is not active": EnumOwnComputerReason.ACCOUNT_NOT_ACTIVE,
+}
 _SIGN_IN_GONE = frozenset(
     {
         EnumCoreErrorCode.AUTHENTICATION_ERROR,
         EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
+    }
+)
+_SIGN_IN_UNREADABLE = frozenset(
+    {
         EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
         EnumCoreErrorCode.INVALID_CONFIGURATION,
         EnumCoreErrorCode.PERMISSION_DENIED,
     }
 )
-_MAYBE_BUSY = (EnumOwnComputerReason.SERVER_SILENT, EnumOwnComputerReason.SERVER_AWAY)
+#: What a look can find while the server works on a task that will still be answered.
+_MAYBE_BUSY = (
+    EnumOwnComputerReason.SERVER_SILENT,
+    EnumOwnComputerReason.SERVER_AWAY,
+    EnumOwnComputerReason.SETTINGS_UNREADABLE,
+)
 _HIDDEN = "[your model server]"
 #: So often the cloud refuses one answer before onex gives it up.
 _REFUSALS = 2
@@ -391,11 +404,10 @@ class CloudAttachToken:
         if answer.status_code == 401:
             self._end(EnumOwnComputerReason.SIGN_IN_ENDED)
         if answer.status_code == 403:
-            self._end(
-                EnumOwnComputerReason.NO_ACCOUNT
-                if _OWNS_NO_ACCOUNT in answer.text
-                else EnumOwnComputerReason.ACCOUNT_NOT_ACTIVE
-            )
+            # Any other 403 says nothing about the account: a proxy on the way can send one too.
+            for words, why in _ACCOUNT_REFUSED.items():
+                if words in answer.text:
+                    self._end(why)
         if answer.status_code != 200:
             raise InfraUnavailableError(
                 f"the token exchange answered {answer.status_code}"
@@ -414,6 +426,8 @@ class CloudAttachToken:
         except ModelOnexError as exc:
             if exc.error_code in _SIGN_IN_GONE:
                 self._end(EnumOwnComputerReason.SIGN_IN_ENDED)
+            if exc.error_code in _SIGN_IN_UNREADABLE:
+                self._end(EnumOwnComputerReason.SIGN_IN_UNREADABLE)
             raise InfraUnavailableError("the sign-in could not be renewed") from exc
         if session is None:
             self._end(EnumOwnComputerReason.SIGN_IN_ENDED)
@@ -564,11 +578,9 @@ class _Connection:
         listener = asyncio.create_task(self._listen_for_stop())
         reason = EnumOwnComputerReason.DISCONNECTED
         try:
-            server = self._server()
+            server, key = await self._server_and_key()
             with self._logs.kept():
-                self._private.update(
-                    private_words(server, await self._servers.key(server))
-                )
+                self._private.update(private_words(server, key))
                 while not self._stop.is_set():
                     await self._until_stopped(self._once())
         except ConnectionEndedError as ended:
@@ -597,7 +609,7 @@ class _Connection:
             if not self._was_connected:
                 raise ConnectionEndedError(why)
             await self._let_go()
-            self._note(EnumOwnComputerState.NOT_CONNECTED, why)
+            self._note(EnumOwnComputerState.NOT_CONNECTED, why, retrying=True)
             await asyncio.sleep(self._settings.server_check_seconds)
             return
         self._note(EnumOwnComputerState.CONNECTING)
@@ -620,10 +632,17 @@ class _Connection:
                 type(exc).__name__,
                 self._delay,
             )
+            why = EnumOwnComputerReason.CLOUD_AWAY
+            # The only SQLite file used here is the one of the deliveries.
+            if _file_failed(exc):
+                why = EnumOwnComputerReason.DELIVERY_FILE_DAMAGED
+                if not self._was_connected:
+                    raise ConnectionEndedError(why) from exc
             self._note(
                 EnumOwnComputerState.NOT_CONNECTED,
-                EnumOwnComputerReason.CLOUD_AWAY,
+                why,
                 left_open=self._left_open is not None,
+                retrying=True,
             )
             await asyncio.sleep(self._delay)
             self._delay = min(self._delay * 2, self._settings.retry_max_seconds)
@@ -640,11 +659,33 @@ class _Connection:
                 and self._yes.model in server.models
             ):
                 return server
+        # A server in a file nobody can read now was not removed.
+        self._servers.check_models_file()
         raise ConnectionEndedError(EnumOwnComputerReason.SERVER_CHANGED)
 
+    async def _server_and_key(self) -> tuple[ModelOwnServer, SecretStr | None]:
+        """Read again at each look, because the person can change both while onex is connected."""
+        try:
+            # In a thread: a file another program holds is waited for, and the heartbeats go on.
+            server = await self._asked(self._server)
+            return server, await self._servers.key(server)
+        except ConnectionEndedError:
+            raise
+        except (
+            Exception
+        ) as exc:  # whatever is wrong with the files, the cloud is not the cause
+            logger.info("the saved servers were not read (%s)", type(exc).__name__)
+            raise ConnectionEndedError(
+                EnumOwnComputerReason.SETTINGS_UNREADABLE
+            ) from exc
+
     async def _why_not_ready(self) -> EnumOwnComputerReason | None:
-        server = self._server()
-        key = await self._servers.key(server)
+        try:
+            server, key = await self._server_and_key()
+        except ConnectionEndedError as unread:
+            if unread.reason is not EnumOwnComputerReason.SETTINGS_UNREADABLE:
+                raise
+            return unread.reason
         self._private.update(private_words(server, key))
         return await self._asked(
             self._servers.why_not_ready,
@@ -713,6 +754,10 @@ class _Connection:
                 **block,
                 "https_inbound": {**block["https_inbound"], "wait_seconds": 1},
             }
+        # Moved away since the start, it is for this person only again from here on.
+        with contextlib.suppress(OSError):  # SQLite then names the fault
+            self._state.delivery_store.touch(mode=0o600)
+            self._state.delivery_store.chmod(0o600)
         named: dict[str, object] = {
             "tenant_identity": await self._token.identity(),
             "local_transport_flavor": "lightweight",
@@ -1070,22 +1115,27 @@ class _Connection:
 
     async def _answer(self, intent: ModelInferenceIntent, seconds: float) -> None:
         until = time.monotonic() + seconds
-        try:
-            server = self._server()
-        except ConnectionEndedError:
-            return  # the next look at the server ends the connection
+        # Counted from here: the read can wait for another program, and a look must see the task.
         self._calls += 1
         try:
-            answer = await self._asked(
-                self._servers.handle,
-                ModelOwnTask(
-                    intent=intent,
-                    server=server,
-                    model=self._yes.model,
-                    seconds=seconds,
-                    failed_answer=self._settings.failed_answer,
-                ),
-            )
+            try:
+                server = await self._asked(self._server)
+            except ConnectionEndedError:
+                return  # the next look at the server ends the connection
+            except Exception as exc:  # the files cannot be read now
+                logger.info("a task found no saved server (%s)", type(exc).__name__)
+                answer = self._no_answer(intent)
+            else:
+                answer = await self._asked(
+                    self._servers.handle,
+                    ModelOwnTask(
+                        intent=intent,
+                        server=server,
+                        model=self._yes.model,
+                        seconds=seconds,
+                        failed_answer=self._settings.failed_answer,
+                    ),
+                )
         finally:
             self._calls -= 1
         if await self._deliver(intent, answer, until):
@@ -1093,6 +1143,19 @@ class _Connection:
         # The task ends now, not when its time is up.
         refused = {"error_message": self._settings.failed_answer, "content": ""}
         await self._deliver(intent, answer.model_copy(update=refused), until)
+
+    def _no_answer(self, intent: ModelInferenceIntent) -> ModelInferenceResponseData:
+        """Ends a task that the server was not asked about; the cloud need not wait for its time."""
+        return ModelInferenceResponseData(
+            correlation_id=intent.correlation_id,
+            inference_attempt_id=intent.inference_attempt_id,
+            content="",
+            model_used=self._yes.model,
+            llm_call_id=str(uuid.uuid4()),
+            error_message=self._settings.failed_answer,
+            route=intent.route,
+            provider=intent.provider,
+        )
 
     async def _deliver(
         self,
@@ -1178,8 +1241,14 @@ class _Connection:
         reason: EnumOwnComputerReason | None = None,
         *,
         left_open: bool = False,
+        retrying: bool = False,
     ) -> None:
-        now = {"state": state, "reason": reason, "left_open": left_open}
+        now = {
+            "state": state,
+            "reason": reason,
+            "left_open": left_open,
+            "retrying": retrying,
+        }
         if all(getattr(self._record, name) == value for name, value in now.items()):
             return
         self._record = self._record.model_copy(
@@ -1188,6 +1257,18 @@ class _Connection:
         self._state.write(self._record)
         if self._on_change is not None:
             self._on_change(self._record)
+
+
+def _file_failed(error: BaseException) -> bool:
+    """Whether an SQLite file stands somewhere behind ``error``: damaged, not writable, or a full disk."""
+    seen: list[BaseException] = []
+    now: BaseException | None = error
+    while now is not None and now not in seen:  # two errors can name each other
+        if isinstance(now, sqlite3.Error):
+            return True
+        seen.append(now)
+        now = now.__cause__ or now.__context__
+    return False
 
 
 def _session_named(response: httpx.Response | None) -> str | None:

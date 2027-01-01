@@ -13,6 +13,7 @@ import contextlib
 import functools
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -33,6 +34,7 @@ from omnibase_core.models.delegation.wire import (
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
+from omnimarket.handlers.cli_failure import log_detail, shown_path
 from omnimarket.models.model_own_computer import (
     EnumOwnComputerReason,
     EnumOwnComputerState,
@@ -214,7 +216,14 @@ def choose_own_computer(
             f"Sign in first: run {sign_in_command(environment)}. Nothing was sent."
         )
     servers = _own_model_servers()
-    chosen = _chosen_server(servers.saved(), server, cloud_command_for(environment))
+    try:
+        saved = servers.saved()
+        if not saved or server not in (None, *(one.name for one in saved)):
+            servers.check_models_file()  # it may stand in a file that cannot be read
+    except Exception as exc:  # whatever is wrong with the files, one sentence says it
+        log_detail("onex cloud connect", type(exc).__name__)
+        raise _refused(servers_unread_words(exc)) from exc
+    chosen = _chosen_server(saved, server, cloud_command_for(environment))
     named = _chosen_model(chosen, model)
     held = OwnComputerRecord(onex_home).named()
     connection = ModelOwnComputerYes(
@@ -231,33 +240,79 @@ def choose_own_computer(
     )
 
 
+def servers_unread_words(error: Exception, *, app: bool = False) -> str:
+    """Which file cannot be read and what to do, as far as onex can tell."""
+    # Loaded only here: they bring the inference package, which slows the start of the onex TUI.
+    from omnimarket.handlers.local_settings_file import (
+        LocalSettingsUnreadableError,
+        is_settings_damage,
+        settings_unreadable_words,
+    )
+    from omnimarket.inference.local_byok_credential_adapter import (
+        LocalByokCredentialStore,
+    )
+    from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+        HandlerModelSetup,
+    )
+
+    if isinstance(error, LocalSettingsUnreadableError) or (
+        isinstance(error, sqlite3.DatabaseError) and is_settings_damage(error)
+    ):
+        return settings_unreadable_words(LocalByokCredentialStore().db_path)
+    try:
+        _own_model_servers().check_models_file()
+    except ModelOnexError as exc:
+        return str(exc.message)
+    settings = ModelOwnComputerSettings.model_validate({})
+    by_hand = HandlerModelSetup().overrides_path()
+    files = (
+        f"{shown_path(LocalByokCredentialStore().db_path)} and {shown_path(by_hand)}"
+    )
+    said = (
+        f"{settings.reasons[EnumOwnComputerReason.SETTINGS_UNREADABLE]} "
+        f"The files are {files}."
+    )
+    if not app:
+        return said
+    step = settings.try_again.format(connect=settings.steps["app"]["connect"])
+    return f"{said} {step}"
+
+
 def own_servers() -> tuple[ModelOwnServer, ...]:
     """The saved model servers of this person that can answer cloud tasks."""
     return _own_model_servers().saved()
 
 
-def end_own_computer(onex_home: Path) -> tuple[str, bool]:
+def end_own_computer(onex_home: Path, *, app: bool = False) -> tuple[str, bool]:
     """Disconnect, whichever onex holds the connection: what to say, and whether it failed."""
     ended = disconnect_own_computer(onex_home)
     now = own_computer_state(onex_home)
     if ended is False:
         return (
-            "The connection did not end in time. Close the onex that holds it, then "
+            "The connection did not end in time. Close the onex that holds it."
+            if app
+            else "The connection did not end in time. Close the onex that holds it, then "
             f"run {cloud_command_for(now.environment, 'status')}."
         ), True
-    return own_computer_words(now), still_counted(now)
+    return own_computer_words(now, app=app), still_counted(now)
 
 
 def how_it_ended(
-    onex_home: Path, ended: ModelOwnComputerConnectResult
+    onex_home: Path, ended: ModelOwnComputerConnectResult, *, app: bool = False
 ) -> tuple[str, bool]:
     """What to say after a connection of this onex, and whether it failed."""
     after = own_computer_state(onex_home)
-    said = after.model_copy(
-        update={"state": EnumOwnComputerState.NOT_CONNECTED, "reason": ended.reason}
-    )
+    # The file can hold the state of another onex, which still tries; this one does not.
+    now: dict[str, object] = {
+        "state": EnumOwnComputerState.NOT_CONNECTED,
+        "reason": ended.reason,
+        "retrying": False,
+    }
+    if ended.reason is EnumOwnComputerReason.ALREADY_CONNECTED:
+        now["sessions"] = {}  # those of the other onex are alive: nobody disconnected
+    said = after.model_copy(update=now)
     asked_to = ended.reason is EnumOwnComputerReason.DISCONNECTED
-    return own_computer_words(said), not asked_to or still_counted(after)
+    return own_computer_words(said, app=app), not asked_to or still_counted(after)
 
 
 def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
@@ -274,6 +329,11 @@ def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
         # After a damaged file nobody knows the environment.
         same = now.environment in (environment, None)
         if ended is not False and same and still_counted(now):
+            if now.reason is not EnumOwnComputerReason.STOPPED_ABRUPTLY:
+                # Who signs out is not told how to connect again.
+                now = now.model_copy(
+                    update={"reason": EnumOwnComputerReason.DISCONNECTED}
+                )
             click.echo(own_computer_words(now))
     except ModelOnexError as exc:
         ended, why = False, str(exc.message)
@@ -320,8 +380,9 @@ def _chosen_model(server: ModelOwnServer, model: str | None) -> str:
 def _connect(onex_home: Path, server: str | None, model: str | None) -> None:
     """Ask, connect, and stay until the person ends it."""
     now = own_computer_state(onex_home)
-    if now.state is not EnumOwnComputerState.NOT_CONNECTED:
-        already = reason_words(EnumOwnComputerReason.ALREADY_CONNECTED, now)
+    if now.retrying or now.state is not EnumOwnComputerState.NOT_CONNECTED:
+        settled = now.model_copy(update={"retrying": False})
+        already = reason_words(EnumOwnComputerReason.ALREADY_CONNECTED, settled)
         raise click.ClickException(f"{own_computer_words(now)} {already}")
     choice = choose_own_computer(onex_home, server=server, model=model)
     if not choice.already_agreed:
@@ -362,6 +423,7 @@ def hold_own_computer(
     *,
     on_change: Callable[[ModelOwnComputerRecord], None],
     begin: Callable[[asyncio.AbstractEventLoop, OwnComputerSwitch], None],
+    app: bool = False,
 ) -> ModelOwnComputerConnectResult:
     """Hold the connection in an event loop of its own until it ends.
 
@@ -375,7 +437,7 @@ def hold_own_computer(
 
     switch = OwnComputerSwitch(on_change=on_change)
     handler = HandlerOwnComputerConnect(
-        create_own_computer_container(onex_home, switch)
+        create_own_computer_container(onex_home, switch, app=app)
     )
     loop = asyncio.new_event_loop()
     try:
@@ -494,6 +556,8 @@ def create_own_computer_container(
     onex_home: Path,
     switch: OwnComputerSwitch,
     settings: ModelOwnComputerSettings | None = None,
+    *,
+    app: bool = False,
 ) -> ModelONEXContainer:
     """What the connection needs, for the command or the app that holds it."""
     if settings is None:
@@ -502,7 +566,7 @@ def create_own_computer_container(
         {
             type(switch): switch,
             ModelOwnComputerSettings: settings,
-            ProtocolOwnComputerRecord: OwnComputerRecord(onex_home),
+            ProtocolOwnComputerRecord: OwnComputerRecord(onex_home, app=app),
             ProtocolOwnModelServers: _own_model_servers(),
             ProtocolSignIns: _SignIns(onex_home),
         }
@@ -525,5 +589,6 @@ __all__ = [
     "how_it_ended",
     "let_threads_end",
     "own_servers",
+    "servers_unread_words",
     "signed_in_here",
 ]

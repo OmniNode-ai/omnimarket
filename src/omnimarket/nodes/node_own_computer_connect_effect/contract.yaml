@@ -121,21 +121,41 @@ config:
   reasons:
     disconnected: "This computer is not connected to the cloud."
     not_agreed: "This computer was not connected. Nothing was sent."
-    already_connected: "This computer is already connected. Run onex cloud disconnect first to change the server or the model."
+    already_connected: "An onex on this computer already holds the connection. To change the server or the model, {disconnect} first."
     not_offered_here: "Connecting this computer works in cloud dev only for now: run onex --dev cloud connect."
     switched_off: "In this version of onex, connecting this computer is switched off. Update onex and try again."
-    sign_in_ended: "This computer is not connected: your sign-in has ended. Run {sign_in}, then {connect}."
-    other_account: "This computer is not connected: another account is signed in now. Run {connect} again."
-    no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}. Sign in with one that does: run {sign_in} --again."
-    account_not_active: "This computer is not connected: your OmniNode account in {where} is not active. Sign in with an active one: run {sign_in} --again."
-    cloud_away: "This computer is not connected: {where} did not take the connection. onex keeps trying while it is open."
+    sign_in_ended: "This computer is not connected: your sign-in has ended. To go on, {sign_in}, then {connect}."
+    sign_in_unreadable: "This computer is not connected: onex could not read or write your sign-in. It is in credentials.json and config.yaml in your onex folder. Check the permissions of both and the free space; if one is damaged, move only that one aside. Then {sign_in}, then {connect}."
+    other_account: "This computer is not connected: another account is signed in now. To use that one, {connect}."
+    no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}. To sign in with one that does, {sign_in_other}."
+    account_not_active: "This computer is not connected: your OmniNode account in {where} is not active. To sign in with an active one, {sign_in_other}."
+    cloud_away: "This computer is not connected: {where} did not take the connection."
     server_away: "This computer is not connected: {server} does not answer. Start it and check that it is running."
-    server_silent: "This computer is not connected: {server} is running but did not list its models. It may be busy; run {connect} again when it is free."
+    server_silent: "This computer is not connected: {server} is running but did not list its models. It may be busy."
     server_refused_key: "This computer is not connected: {server} refused its saved key. Save {server} again with its new key."
+    server_wants_key: "This computer is not connected: {server} asks for a key, and none is saved for it. Save {server} again with its key."
     server_no_list: "This computer is not connected: {server} does not list its models, so onex cannot check {model}. Choose a server that lists them."
-    not_served: "This computer is not connected: {server} does not serve {model} now. Load {model} there, or run {connect} with another saved model."
-    server_changed: "This computer is not connected: the saved server {server} was changed or removed. Run {connect} again."
+    not_served: "This computer is not connected: {server} does not serve {model} now. Load {model} there, or choose another saved model."
+    server_changed: "This computer is not connected: the saved server {server} was changed or removed. If you removed it, save it again first."
+    settings_unreadable: "This computer is not connected: onex could not read your saved servers. Check that no other program holds your settings files, that only you may read and write them, and that none is damaged."
+    delivery_file_damaged: "This computer is not connected: onex could not use the file own-computer-delivery.sqlite3 in your onex folder. Check its permissions and the free space; if it is damaged, move it away, and onex makes a new one."
     stopped_abruptly: "This computer is not connected: onex ended without a disconnect. For up to 900 seconds the cloud can still send it tasks, which then end with an error."
+  # After the sentence, while a living onex tries again by itself, and once none does.
+  keeps_trying: "onex keeps trying while it is open."
+  try_again: "To try again, {connect}."
+  try_again_after: [cloud_away, server_away, server_silent, server_refused_key, server_wants_key, server_no_list, not_served, server_changed, settings_unreadable, delivery_file_damaged]
+  # The onex TUI names no terminal command: there, n connects and disconnects on the row in /config.
+  steps:
+    terminal:
+      sign_in: "run {command}"
+      sign_in_other: "run {command} --again"
+      connect: "run {command}"
+      disconnect: "run {command}"
+    app:
+      sign_in: "use /login"
+      sign_in_other: "use /logout, then /login"
+      connect: "press n in /config"
+      disconnect: "press n in /config"
 
 descriptor:
   node_archetype: effect

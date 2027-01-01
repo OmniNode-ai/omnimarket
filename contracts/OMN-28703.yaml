@@ -135,3 +135,20 @@ dod_evidence:
           tests/unit/delegation/test_away_machine_answer_says_so_omn27599.py
           tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so_what_next.py -x -q --no-cov -n 4
         cwd: .
+  - id: dod-omn28703-true-cause
+    description: >-
+      onex names the true cause when this computer is not connected: settings that cannot be read, are damaged or have wrong permissions, a
+      delivery file that cannot be used, a server that wants a key. A refusal from something on the way is no longer taken for a fault of
+      the account. onex says that it keeps trying only while it does, and in the sentences about the connection the terminal app names its
+      own keys. The page for a damaged settings file is not changed.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so_the_true_cause.py -x -q --no-cov -n 4
+        cwd: .
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect -x -q --no-cov -n 4 -k "without_a_terminal_command"
+        cwd: .

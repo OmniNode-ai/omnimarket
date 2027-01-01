@@ -62,7 +62,7 @@ def test_onex_connect_tui_matches_cli_a_second_connection_is_told_of_the_first(
         assert computer.connect(wait=False).ended().reason == "already_connected"
         second = Terminal("connect", terminal=False)
         assert second.ends() == 1
-        assert "already connected" in second.said
+        assert "already holds the connection" in second.said
         assert len(cloud.heard_at("attach")) == attached
         assert computer.state() == "connected"
 
