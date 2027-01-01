@@ -161,6 +161,7 @@ def test_records_digests_whole_digits_that_are_no_line_number_are_withheld(
         "Here is the secret. ",
         "the token (2) - ",
         "the secret key:\n",
+        "the secret is due:\n",
     ],
 )
 def test_records_digests_whole_secret_named_in_the_sentence_is_withheld(
