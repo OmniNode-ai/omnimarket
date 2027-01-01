@@ -30,6 +30,10 @@ class LoopReceiptExistsError(RuntimeError):
     """A loop receipt already exists for this correlation id: a rerun is refused."""
 
 
+class DelegatePinUnresolvedError(ValueError):
+    """A pinned backend id names no backend a turn can be pinned to (OMN-20514)."""
+
+
 class DelegatePinViolationError(RuntimeError):
     """A turn was answered by a backend or host other than the pinned one (OMN-20514)."""
 

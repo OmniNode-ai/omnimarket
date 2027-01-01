@@ -71,6 +71,10 @@ handler_routing:
       handler:
         name: "HandlerDelegateAnswer"
         module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer"
+    - operation: "resolve_delegate_pin"
+      handler:
+        name: "HandlerDelegatePin"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_pin"
 descriptor:
   node_archetype: orchestrator
   purity: effectful
