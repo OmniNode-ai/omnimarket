@@ -144,6 +144,9 @@ _AUTHORITY_TYPES = frozenset({"RULING", "OPERATOR-CONSENT"})
 
 
 _SUBJECT_KEYS = ("lane=", "from=")
+#: The lane that holds the refusals of the one-open-claim rule. It is never the refused lane, so a kept
+#: refusal is no row of that lane's history.
+REFUSALS_LANE = "work-ledger-refusals"
 RETRY_MESSAGE = (
     "handover in progress: the serve is changing where it appends and took nothing; "
     "send the same command again"
@@ -435,8 +438,9 @@ class HandlerWorkLedgerAppendEffect:
         cell: str,
         storage: EnumLaneStorage,
         refused: str | None,
-    ) -> tuple[str | None, str]:
-        """The refusal of the request, or None, and what an accepted answer adds (OMN-28694).
+    ) -> tuple[str | None, str, grammar.Row | None]:
+        """The refusal of the request, or None, what an accepted answer adds, and the CLAIM that another
+        open CLAIM of its lane refused (OMN-28694).
 
         Called under the append step's lock. ``refused`` is what the step's judge already answered.
         Every choice is a decision of the node; this reads, resolves and forwards."""
@@ -447,7 +451,7 @@ class HandlerWorkLedgerAppendEffect:
         rows = tuple(_lane_row(row_id, row) for row_id, row in parsed.items())
         # The container is not built for a request with no CLAIM: building it opens a socket.
         if not any(row.row_type == "CLAIM" for row in rows):
-            return refused, ""
+            return refused, "", None
         prior = EnumLanePrior.NONE if refused is None else EnumLanePrior.REFUSED
         plan = self._lane_open_plan(rows, EnumLaneSetting.NOT_READ, storage, prior)
         if (plan.action, plan.reason) == (
@@ -458,7 +462,8 @@ class HandlerWorkLedgerAppendEffect:
         # One line for each answer this caller can be given; any other answer is a fault of the step.
         match (plan.action, plan.reason):
             case (EnumLanePlanAction.CHECK, EnumLaneReason.NONE):
-                return self._judge_lanes(plan.checks, parsed, rows), ""
+                refusal, claim_id = self._judge_lanes(plan.checks, parsed, rows)
+                return refusal, "", None if claim_id is None else parsed[claim_id]
             case (
                 EnumLanePlanAction.BYPASS,
                 EnumLaneReason.NO_CLAIM_ASKED
@@ -466,12 +471,13 @@ class HandlerWorkLedgerAppendEffect:
                 | EnumLaneReason.SETTING_UNREAD
                 | EnumLaneReason.NOT_JUDGED_HERE,
             ):
-                return refused, plan.stated_reason.value if plan.stated_reason else ""
+                stated = plan.stated_reason.value if plan.stated_reason else ""
+                return refused, stated, None
             case (
                 EnumLanePlanAction.REFUSE,
                 EnumLaneReason.PRIOR_REFUSAL,
             ) if refused is not None:
-                return refused, ""
+                return refused, "", None
             case unknown:
                 raise RuntimeError(f"lane-open: no line for the plan answer {unknown}")
 
@@ -480,8 +486,11 @@ class HandlerWorkLedgerAppendEffect:
         checks: tuple[ModelLaneCheck, ...],
         parsed: dict[int, grammar.Row | None],
         rows: tuple[ModelLaneLedgerRow, ...],
-    ) -> str | None:
-        """Ask for each planned check until the completion decision needs no further read."""
+    ) -> tuple[str | None, int | None]:
+        """Ask for each planned check until the completion decision needs no further read.
+
+        Gives the refusal, and the row id of the CLAIM only when an open CLAIM is the reason: a history
+        that could not be read is no judgement, so its request may be asked again."""
         known: dict[int, ModelLaneLedgerRow] = {row.row_id: row for row in rows}
         outcomes: list[ModelLaneCheckOutcome] = []
         unavailable: LedgerStoreUnavailableError | None = None
@@ -546,9 +555,12 @@ class HandlerWorkLedgerAppendEffect:
                 case (EnumLaneAction.READ_NEXT, EnumLaneReason.NONE):
                     continue
                 case (EnumLaneAction.ACCEPT, EnumLaneReason.NONE):
-                    return None
+                    return None, None
                 case (EnumLaneAction.REFUSE, EnumLaneReason.HISTORY_UNREAD):
-                    return f"lane-open-unread: the history of lane={done.lane} could not be read; nothing was written"
+                    return (
+                        f"lane-open-unread: the history of lane={done.lane} could not be read; nothing was written",
+                        None,
+                    )
                 case (EnumLaneAction.REFUSE, EnumLaneReason.OPEN_CLAIM):
                     named = "; ".join(
                         f"run={claim.run} host={claim.host} at={claim.stamp}"
@@ -556,8 +568,11 @@ class HandlerWorkLedgerAppendEffect:
                     )
                     # The receipt keeps the end of a long message, so the word and the lane stand last.
                     return (
-                        (f"{named} are open; " if named else "")
-                        + f"lane-open: lane={done.lane} has {done.open_count} open runner CLAIM(s); nothing was written"
+                        _one_cell(
+                            (f"{named} are open; " if named else "")
+                            + f"lane-open: lane={done.lane} has {done.open_count} open runner CLAIM(s); no CLAIM was written"
+                        ),
+                        check.row_id,
                     )
                 case (
                     EnumLaneAction.RETRY,
@@ -901,7 +916,7 @@ class HandlerWorkLedgerAppendEffect:
                 )
         if recipients.refusal is not None:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
-        lane_open, not_judged = self._lane_open(
+        lane_open, not_judged, _ = self._lane_open(
             stamped_rows, cell, EnumLaneStorage.FILE, None
         )
         if lane_open is not None:
@@ -1036,6 +1051,12 @@ class HandlerWorkLedgerAppendEffect:
         store = self._require_bus_store()
         held = store.lookup(request.request_id)
         if held is not None:
+            told = _kept_refusal(
+                held.rows, blocks_digest(_request_blocks(stamped_rows, cell))
+            )
+            if told is not None:
+                held_rows.append(held)
+                return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, told)
             answer = self._bus_duplicate(
                 request, receipt, cell, stamped_rows, earlier_renderings, held
             )
@@ -1078,10 +1099,16 @@ class HandlerWorkLedgerAppendEffect:
             stage("judge"),
         ):
             refusal = judge.refusal(stamped_rows)
-        refusal, not_judged = self._lane_open(
+        refusal, not_judged, refused_claim = self._lane_open(
             stamped_rows, cell, EnumLaneStorage.DATABASE, refusal
         )
         if refusal is not None:
+            if refused_claim is not None:
+                # Kept in the same step: a repeat after the holder's closing row gets the same no, for as long as
+                # the store finds the request (the database looks through its newest REQUEST_LOOKUP_ROWS rows).
+                digest = blocks_digest(_request_blocks(stamped_rows, cell))
+                kept = refusal_row(refused_claim, digest, cell, refusal)
+                held_rows.append(store.append(request.request_id, 1, kept))
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)
         self._record_bus_acceptance(request, stamped_rows, cell, landed)
@@ -1459,6 +1486,44 @@ def blocks_digest(blocks: list[list[str]]) -> str:
     """The sha256 of a request's rows as one text, so a clash names what each side holds."""
     text = "\n".join(line for block in blocks for line in block)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _one_cell(text: str) -> str:
+    """``text`` as one cell of one row: no line break and no separator in it."""
+    return " ".join(text.splitlines()).replace("|", "/")
+
+
+def refusal_row(claim: grammar.Row, digest: str, cell: str, refusal: str) -> str:
+    """The one row that keeps the refusal of ``claim``; ``digest`` names the rows that were refused."""
+    named = (
+        ("principal", claim.value("principal")),
+        ("ticket", claim.value("ticket")),
+        ("target_lane", claim.value("lane")),
+        ("attempted_run", claim.value("run")),
+        ("refused_request", digest),
+    )
+    return " | ".join(
+        (
+            claim.stamp,
+            "STATUS",
+            f"lane={REFUSALS_LANE}",
+            *(f"{key}={value}" for key, value in named if value),
+            cell,
+            f"REFUSED {_one_cell(refusal)}",
+        )
+    )
+
+
+def _kept_refusal(rows: str, digest: str) -> str | None:
+    """What a kept refusal told the sender, when ``rows`` keeps the one of a request with this digest."""
+    row = grammar.parse_row(rows.strip())
+    if (
+        row is None
+        or (row.row_type, row.value("lane")) != ("STATUS", REFUSALS_LANE)
+        or row.value("refused_request") != digest
+    ):
+        return None
+    return row.cells[-1].strip().removeprefix("REFUSED ")
 
 
 def _request_blocks(text: str, cell: str) -> list[list[str]]:

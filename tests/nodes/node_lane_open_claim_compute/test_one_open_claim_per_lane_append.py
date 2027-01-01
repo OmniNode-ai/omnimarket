@@ -208,6 +208,12 @@ def _refused(answer: Any, *runs: str) -> None:
         assert run in answer.message, answer.message
 
 
+def _kinds(ledger: Any, name: str) -> list[str]:
+    """The kinds of the stored rows that carry ``name``."""
+    rows = [line for line in ledger.text().splitlines() if name in line]
+    return [row.split(" | ")[1] for row in rows]
+
+
 @pytest.mark.parametrize("setting", [None, "off"])
 def test_one_open_claim_per_lane_append_setting_off_changes_nothing(
     serves: Any, setting: str | None
@@ -228,7 +234,8 @@ def test_one_open_claim_per_lane_append_refuses_the_second_and_stores_nothing(
         claim_row(lane, "rlane-a-c8e50c", "2026-12-01T17:12:10Z"), host=1
     )
     _refused(second, "rlane-a-700bdc")
-    assert "rlane-a-c8e50c" not in ledger.text()
+    # No CLAIM of it: the one row that names it is the kept refusal (OMN-28694).
+    assert _kinds(ledger, "rlane-a-c8e50c") == ["STATUS"]
 
 
 def test_one_open_claim_per_lane_append_a_closing_row_frees_the_name(
@@ -307,4 +314,4 @@ def test_one_open_claim_per_lane_append_judges_a_batch_in_order(serves: Any) -> 
         claim_row(lane, "rlane-a-2", "2026-12-01T10:00:01Z"),
     )
     _refused(answer, "rlane-a-1")
-    assert lane not in ledger.text()
+    assert _kinds(ledger, lane) == ["STATUS"]
