@@ -72,6 +72,8 @@ def test_onex_connect_asks_first_and_sends_nothing_without_a_yes(
         computer.save_server("mine", server.url, ["m"])
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
+        # Python loses a Ctrl-C that comes within a millisecond of the question; nobody is that fast.
+        time.sleep(0.5)
         window.types(answer)
         window.ends()
         assert server.heard == []

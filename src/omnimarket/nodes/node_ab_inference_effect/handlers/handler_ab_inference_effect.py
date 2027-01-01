@@ -3,9 +3,9 @@
 
 """Handler that calls an LLM endpoint and returns measured token usage.
 
-Supports two protocols:
-  - openai_compatible: POST to {endpoint_url}/v1/chat/completions via httpx.
-  - anthropic: uses the anthropic SDK Messages API (import-guarded).
+Supports one protocol:
+  - openai_compatible: POST to {endpoint_url}/v1/chat/completions through the
+    delegation call effect's transport; this node sends no request of its own.
 
 On timeout or connection error the result carries a non-empty error field and
 zero token counts — it never raises.
@@ -13,14 +13,13 @@ zero token counts — it never raises.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any, Literal
 from urllib.parse import urlparse
-
-import httpx
 
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.nodes.node_ab_inference_effect.models.model_inference_request import (
@@ -29,6 +28,7 @@ from omnimarket.nodes.node_ab_inference_effect.models.model_inference_request im
 from omnimarket.nodes.node_ab_inference_effect.models.model_inference_result import (
     ModelInferenceResult,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 
 logger = logging.getLogger(__name__)
 
@@ -52,18 +52,23 @@ async def _default_http_post(
     headers: dict[str, str],
     timeout: float,
 ) -> tuple[int, dict[str, Any]]:
-    """Default httpx POST — returns (status_code, response_json)."""
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(url, json=payload, headers=headers)
-        resp.raise_for_status()
-        return resp.status_code, resp.json()
+    """POST through the delegation transport; returns (status_code, response_json)."""
+    response = await asyncio.to_thread(
+        transport.post_chat_completion,
+        endpoint_url=url,
+        payload=payload,
+        timeout_seconds=timeout,
+        extra_headers=headers,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"HTTP {response.status_code} from {url}")
+    return response.status_code, response.json_body
 
 
 class HandlerAbInferenceEffect:
     """Calls an LLM endpoint and returns measured token counts + latency.
 
     Inject ``http_post_fn`` in tests to avoid real network calls.
-    Inject ``anthropic_client_factory`` to replace the anthropic SDK in tests.
     """
 
     handler_type: Literal["node_handler"] = "node_handler"
@@ -72,11 +77,9 @@ class HandlerAbInferenceEffect:
     def __init__(
         self,
         http_post_fn: _HttpPostFn | None = None,
-        anthropic_client_factory: Callable[[], Any] | None = None,
         allowed_endpoint_urls: set[str] | None = None,
     ) -> None:
         self._http_post = http_post_fn or _default_http_post
-        self._anthropic_client_factory = anthropic_client_factory
         self._allowed_endpoint_urls = (
             allowed_endpoint_urls
             if allowed_endpoint_urls is not None
@@ -102,8 +105,6 @@ class HandlerAbInferenceEffect:
 
         if request.protocol == "openai_compatible":
             return await self._call_openai_compatible(request)
-        if request.protocol == "anthropic":
-            return await self._call_anthropic(request)
 
         return ModelInferenceResult(
             model_key=request.model_key,
@@ -139,24 +140,10 @@ class HandlerAbInferenceEffect:
                 url, payload, headers, request.timeout_seconds
             )
             return self._parse_openai_response(request, data, t0)
-        except (httpx.TimeoutException, httpx.ConnectError) as exc:
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            logger.warning(
-                "ab-inference timeout/connect error (model_key=%s): %s",
-                request.model_key,
-                exc,
-            )
-            return ModelInferenceResult(
-                model_key=request.model_key,
-                correlation_id=request.correlation_id,
-                latency_ms=latency_ms,
-                error=f"{type(exc).__name__}: {exc}",
-                usage_source=EnumUsageSource.UNKNOWN,
-            )
         except Exception as exc:
             latency_ms = int((time.monotonic() - t0) * 1000)
             logger.warning(
-                "ab-inference HTTP error (model_key=%s): %s",
+                "ab-inference call error (model_key=%s): %s",
                 request.model_key,
                 exc,
             )
@@ -189,98 +176,6 @@ class HandlerAbInferenceEffect:
 
         logger.info(
             "ab-inference complete (model_key=%s, prompt_tokens=%d, completion_tokens=%d, latency_ms=%d)",
-            request.model_key,
-            prompt_tokens,
-            completion_tokens,
-            latency_ms,
-        )
-
-        return ModelInferenceResult(
-            model_key=request.model_key,
-            correlation_id=request.correlation_id,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            latency_ms=latency_ms,
-            raw_output=raw_output,
-            usage_source=usage_source,
-        )
-
-    async def _call_anthropic(
-        self, request: ModelInferenceRequest
-    ) -> ModelInferenceResult:
-        if self._anthropic_client_factory is not None:
-            try:
-                client = self._anthropic_client_factory()
-            except Exception as exc:
-                return self._error_result(request, f"{type(exc).__name__}: {exc}")
-        else:
-            try:
-                import anthropic as _anthropic
-            except ImportError:
-                return ModelInferenceResult(
-                    model_key=request.model_key,
-                    correlation_id=request.correlation_id,
-                    error="anthropic SDK not installed; add anthropic to dependencies",
-                    usage_source=EnumUsageSource.UNKNOWN,
-                )
-            try:
-                client = _anthropic.AsyncAnthropic()
-            except Exception as exc:
-                return self._error_result(request, f"{type(exc).__name__}: {exc}")
-
-        messages: list[dict[str, str]] = [{"role": "user", "content": request.prompt}]
-
-        kwargs: dict[str, Any] = {
-            "model": request.model_id,
-            "max_tokens": 4096,
-            "messages": messages,
-        }
-        if request.system_prompt:
-            kwargs["system"] = request.system_prompt
-
-        t0 = time.monotonic()
-        try:
-            response = await client.messages.create(
-                **kwargs, timeout=request.timeout_seconds
-            )
-            return self._parse_anthropic_response(request, response, t0)
-        except Exception as exc:
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            logger.warning(
-                "ab-inference anthropic error (model_key=%s): %s",
-                request.model_key,
-                exc,
-            )
-            return ModelInferenceResult(
-                model_key=request.model_key,
-                correlation_id=request.correlation_id,
-                latency_ms=latency_ms,
-                error=f"{type(exc).__name__}: {exc}",
-                usage_source=EnumUsageSource.UNKNOWN,
-            )
-
-    def _parse_anthropic_response(
-        self, request: ModelInferenceRequest, response: Any, t0: float
-    ) -> ModelInferenceResult:
-        latency_ms = int((time.monotonic() - t0) * 1000)
-
-        usage = getattr(response, "usage", None)
-        prompt_tokens = int(getattr(usage, "input_tokens", 0))
-        completion_tokens = int(getattr(usage, "output_tokens", 0))
-        total_tokens = prompt_tokens + completion_tokens
-
-        raw_output = ""
-        content_blocks = getattr(response, "content", []) or []
-        if content_blocks:
-            raw_output = str(getattr(content_blocks[0], "text", ""))
-
-        usage_source = (
-            EnumUsageSource.MEASURED if usage is not None else EnumUsageSource.UNKNOWN
-        )
-
-        logger.info(
-            "ab-inference anthropic complete (model_key=%s, prompt_tokens=%d, completion_tokens=%d, latency_ms=%d)",
             request.model_key,
             prompt_tokens,
             completion_tokens,

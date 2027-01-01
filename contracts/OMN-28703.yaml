@@ -2,9 +2,8 @@ schema_version: "1.0.0"
 ticket_id: OMN-28703
 title: "A signed-in user connects this computer, and their own model server answers the account's cloud tasks"
 summary: >-
-  The onex part for the CLI: one effect node that connects this computer after the person's yes, onex cloud connect, onex cloud disconnect, and
-  the state in onex cloud status. AC3 is not listed below: its CLI half, one state read from one place, is tested in
-  test_onex_connect_tui_matches_cli.py, and its TUI half stays open. AC6, the runs on cloud dev, stays open.
+  The onex part: one effect node that connects this computer after the person's yes, onex cloud connect, onex cloud disconnect, the state in
+  onex cloud status, and the same on the model server rows of /config in the TUI. AC6, the runs on cloud dev, stays open.
 delivers: []
 is_seam_ticket: false
 interface_change: false
@@ -24,6 +23,12 @@ requirements:
           AC2: given an OpenAI-Compatible server with a key, when this computer answers cloud tasks, then neither the key nor the address
           leaves the computer. -- falsifier: uv run pytest
           tests/nodes/node_own_computer_connect_effect/test_onex_connect_keeps_key_local.py -x -q --no-cov
+      - id: AC3
+        statement: >-
+          AC3: given a saved server of the person's own, when the TUI or the CLI connects or disconnects this computer, then both show the
+          same state and model names. -- falsifier: uv run pytest
+          tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py -x -q --no-cov -n 4
+          -k "on_each_row or seen_and_ended or what_the_tui_connected or several_models"
       - id: AC4
         statement: >-
           AC4: given a computer that was never connected, when the person gives no answer, says no, or has no terminal, then nothing is
@@ -75,6 +80,23 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_keeps_key_local.py -x -q --no-cov
+        cwd: .
+  - id: dod-omn28703-tui-matches-cli
+    description: >-
+      The keys a person presses on the Local Provider and OpenAI-Compatible rows of /config, against the same stand-ins. The question is the
+      CLI's, the state and the model name are those of onex cloud status, and each side ends what the other connected. The other cases of the
+      file run with the normal tests.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_tui_matches_cli.py -x -q --no-cov
+        cwd: .
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py -x -q --no-cov -n 4
+          -k "on_each_row or seen_and_ended or what_the_tui_connected or several_models"
         cwd: .
   - id: dod-omn28703-asks-first
     description: >-

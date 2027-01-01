@@ -38,3 +38,5 @@ class ModelSetupSignCommandResult(BaseModel):
     words: str
     #: The words when it is the second failure in a row; the same when the cause is known.
     words_again: str
+    #: What `onex logout` says of a connection of this computer that may go on; empty without one.
+    own_computer: str = ""

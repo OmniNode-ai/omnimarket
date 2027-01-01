@@ -9,6 +9,6 @@ held-back merged PRs, run under each arm, and graded blind and offline over
 captured artifacts.
 
 proof_class = "offline over captured artifacts" — NOT a closed live runtime
-loop. The runner never grades (verifier != runner): run_smoke captures
-artifacts, grader.py scores them in a separate pass.
+loop. grader.py scores captured artifacts in a separate pass
+(verifier != runner).
 """
