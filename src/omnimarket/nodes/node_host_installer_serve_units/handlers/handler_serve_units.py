@@ -188,6 +188,8 @@ class HandlerServeUnits:
         try:
             if request.unit == "system-volume":
                 return self._system_volume(request)
+            if request.unit == "serve-drop-ins":
+                return self._serve_drop_ins(request)
             declared = self._overlay()
             if request.platform == "launchd" and request.mode in (
                 "status",
@@ -540,11 +542,19 @@ class HandlerServeUnits:
         if request.mode == "dry-run":
             if request.platform == "launchd":
                 texts = self._plists(request, declared, texts)
+            stdout = "".join(texts.values())
+            changed = False
+            if request.platform != "launchd":
+                for _role, entry in self._declared_units(declared):
+                    for drop_in, root in self._stale_drop_ins(request, entry):
+                        stdout += f"would retire drop-in: {drop_in} (takes code from {root})\n"
+                        changed = True
             return ModelServeUnitsResult(
                 unit=request.unit,
                 mode=request.mode,
                 status="success",
-                stdout="".join(texts.values()),
+                stdout=stdout,
+                changed=changed,
                 environments=texts,
                 worktree_root=worktrees.state(dry_run=True),
             )
@@ -666,6 +676,143 @@ class HandlerServeUnits:
             )
         return texts
 
+    def _drop_in_worktree_root(self, path: Path) -> str | None:
+        """The first lane-worktree root a drop-in names, or None (OMN-24239).
+
+        A hand-written rollback drop-in outlived its lane and the installer never read ``<unit>.d``;
+        a root counts when a path segment is exactly ``omni_worktrees``.
+        """
+        try:
+            raw = path.read_text("utf-8", errors="replace")
+        except OSError:
+            return None
+        lines: list[str] = []
+        pending = ""
+        for line in raw.splitlines():
+            pending += line
+            if pending.rstrip().endswith("\\"):
+                pending = pending.rstrip()[:-1] + " "
+                continue
+            lines.append(pending)
+            pending = ""
+        if pending:
+            lines.append(pending)
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", ";")) or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            roots: list[str] = []
+            if key == "WorkingDirectory":
+                candidate = value.strip()
+                if len(candidate) >= 2 and candidate[0] == '"' and candidate[-1] == '"':
+                    candidate = candidate[1:-1]
+                roots = [candidate.removeprefix("-")]
+            elif key == "Environment":
+                try:
+                    words = shlex.split(value)
+                except ValueError:
+                    words = value.split()
+                for word in words:
+                    if "=" not in word:
+                        continue
+                    name, paths = word.split("=", 1)
+                    if name in ("PYTHONPATH", "OMNIBASE_PATH"):
+                        roots.extend(paths.split(":"))
+            elif key.startswith("Exec"):
+                try:
+                    words = shlex.split(value.lstrip("-@:+!"))
+                except ValueError:
+                    words = value.lstrip("-@:+!").split()
+                if words:
+                    roots.append(words[0])
+                    for index, word in enumerate(words[:-1]):
+                        if word in ("--repo-root", "--project", "--directory"):
+                            roots.append(words[index + 1])
+            for root in roots:
+                if root and "omni_worktrees" in Path(root).parts:
+                    return root
+        return None
+
+    def _stale_drop_ins(
+        self, request: ModelServeUnitsRequest, entry: ModelUnitDeclaration
+    ) -> list[tuple[Path, str]]:
+        """Stale drop-ins for one declared unit, sorted by path (OMN-24239)."""
+        folder = (
+            Path(request.home) / str(self._unit["unit_directory"]) / f"{entry.name}.d"
+        )
+        if not folder.is_dir():
+            return []
+        stale: list[tuple[Path, str]] = []
+        for path in sorted(folder.glob("*.conf")):
+            root = self._drop_in_worktree_root(path)
+            if root is not None:
+                stale.append((path, root))
+        return stale
+
+    def _retire_drop_ins(self, stale: list[tuple[Path, str]]) -> str:
+        """Rename each stale drop-in beside itself, so systemd stops reading it and a person can restore it."""
+        out = ""
+        for drop_in, root in stale:
+            new_path = drop_in.with_name(f"{drop_in.name}.retired-{int(self._clock())}")
+            drop_in.rename(new_path)
+            out += f"retired drop-in: {drop_in} (took code from {root}; kept as {new_path.name})\n"
+        return out
+
+    def _serve_drop_ins(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
+        """Retire lane-worktree drop-ins only: no unit, environment file or work root is written (OMN-24239)."""
+        if request.platform == "launchd":
+            raise RefusalError(
+                65, "serve-drop-ins-systemd-only", "serve-drop-ins is systemd only"
+            )
+        if request.mode == "uninstall":
+            raise RefusalError(
+                65,
+                "serve-drop-ins-never-restores",
+                "a retired drop-in is kept beside the unit; restore it by hand",
+            )
+        declared = self._overlay()
+        held: list[str] = []
+        lines: list[str] = []
+        changed = False
+        for _role, entry in self._declared_units(declared):
+            stale = self._stale_drop_ins(request, entry)
+            if not stale:
+                continue
+            if request.mode == "status":
+                for drop_in, root in stale:
+                    lines.append(
+                        f"lane-worktree drop-in: {drop_in} (takes code from {root})\n"
+                    )
+            elif request.mode == "dry-run":
+                for drop_in, root in stale:
+                    lines.append(
+                        f"would retire drop-in: {drop_in} (takes code from {root})\n"
+                    )
+                changed = True
+            else:
+                was_active = self._is_active(entry)
+                if was_active and self._work_units(entry):
+                    held.append(
+                        f"held: {entry.name} runs lab work units and a drop-in takes code from a lane worktree; install again when idle\n"
+                    )
+                    continue
+                lines.append(self._retire_drop_ins(stale))
+                changed = True
+                self._checked(["systemctl", "--user", "daemon-reload"])
+                if was_active:
+                    self._checked(["systemctl", "--user", "restart", entry.name])
+        stdout = "".join([*held, *lines]) or "no change\n"
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success",
+            reason="serve-restart-held" if held else "",
+            stdout=stdout,
+            changed=changed,
+        )
+
     def _write(
         self,
         request: ModelServeUnitsRequest,
@@ -699,34 +846,47 @@ class HandlerServeUnits:
             )
             rewritten = env_differs or unit_differs
             installed = env_file.is_file() or destination.is_file()
+            stale = self._stale_drop_ins(request, entry)
             if (
-                rewritten
-                and installed
+                ((rewritten and installed) or stale)
                 and self._is_active(entry)
                 and self._work_units(entry)
             ):
                 # Nothing is written, so the next install sees the same difference and applies it.
+                why = (
+                    "a drop-in takes code from a lane worktree"
+                    if stale
+                    else "its unit or environment file differs"
+                )
                 held.append(
-                    f"held: {entry.name} runs lab work units and its unit or environment file differs; install again when idle\n"
+                    f"held: {entry.name} runs lab work units and {why}; install again when idle\n"
                 )
                 continue
+            out += self._retire_drop_ins(stale)
+            retired = bool(stale)
+            if retired:
+                changed = True
             if env_differs:
                 env_file.write_text(env_text, encoding="utf-8")
             if unit_differs:
                 destination.write_bytes(template)
                 destination.chmod(0o644)
-            if rewritten:
+            if rewritten or retired:
                 changed = True
                 self._checked(["systemctl", "--user", "daemon-reload"])
             self._checked(["systemctl", "--user", "enable", entry.name])
             running = self._is_active(entry)
-            behind = running and not rewritten and self._behind_clone(request, entry)
+            behind = (
+                running
+                and not (rewritten or retired)
+                and self._behind_clone(request, entry)
+            )
             if behind and self._work_units(entry):
                 held.append(
                     f"held: {entry.name} runs lab work units and started before its clone's HEAD; install again when idle\n"
                 )
                 behind = False
-            if rewritten or not running or behind:
+            if rewritten or retired or not running or behind:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
@@ -1010,6 +1170,8 @@ class HandlerServeUnits:
             )
             out += done.stdout or ""
             code = done.returncode or code
+            for drop_in, root in self._stale_drop_ins(request, entry):
+                out += f"lane-worktree drop-in: {drop_in} (takes code from {root})\n"
             log = home / entry.log_directory / "serve.log"
             if log.is_file():
                 out += _tail(log, LOG_TAIL_LINES)

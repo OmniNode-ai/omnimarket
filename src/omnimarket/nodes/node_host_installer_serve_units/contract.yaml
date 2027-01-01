@@ -14,7 +14,9 @@ description: >-
   host_capacity overlay. A host the overlay does not list, a missing serve interpreter, a module the serve cannot import,
   a root that is not a directory or a host with linger off is refused with a typed reason and nothing is written.
   Its declared system-volume step grows the logical volume mounted at / to the host row's system_volume_gib, online, and
-  reads the size back; it never shrinks a volume, touches another one or restarts anything (OMN-28167).
+  reads the size back; it never shrinks a volume, touches another one or restarts anything (OMN-28167). Its serve-drop-ins
+  step retires lane-worktree drop-ins of the declared units and restarts idle ones, writes no unit, environment file or work
+  root, so the work root volume bar does not apply to it.
 input_model:
   name: ModelServeUnitsRequest
   module: omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units
