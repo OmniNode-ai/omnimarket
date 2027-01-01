@@ -283,6 +283,18 @@ def test_diff_includes_untracked_files_and_leaves_the_index_alone(
     assert staged == ""
 
 
+@pytest.mark.parametrize("said", ["pass", "sys.stdout.buffer.write(bytes([255]))"])
+def test_a_check_that_runs_out_of_time_is_still_a_check_with_an_answer(
+    tree: Path, tmp_path: Path, said: str
+) -> None:
+    code = f"import sys, time; {said}; sys.stdout.flush(); time.sleep(30)"
+    check = ModelDeclaredCheck(
+        name="slow", argv=(sys.executable, "-c", code), timeout_seconds=1
+    )
+    result = _ports(tmp_path).run_check(_request(tree), check)
+    assert (result.name, result.status, result.exit_code) == ("slow", "timeout", None)
+
+
 def test_run_check_reports_pass_fail_and_a_stable_fingerprint(
     tree: Path, tmp_path: Path
 ) -> None:
