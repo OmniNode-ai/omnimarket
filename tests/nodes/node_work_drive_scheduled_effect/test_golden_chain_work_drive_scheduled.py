@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -17,6 +18,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.models.lane_settlement import ModelHostRuns
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -30,6 +32,10 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleDeclaration,
     ModelScheduleRunEvent,
 )
+from omnimarket.models.work_drive.model_work_drive_compute import (
+    ModelWorkDriveComputeRequest,
+    ModelWorkDriveComputeResult,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
@@ -39,6 +45,12 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import (
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLedgerQuery,
     ModelLedgerRead,
+)
+from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute import (
+    HandlerWorkDriveCompute,
+)
+from omnimarket.nodes.node_work_drive_scheduled_effect.handlers import (
+    handler_work_drive_scheduled,
 )
 from omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled import (
     HandlerWorkDriveScheduled,
@@ -156,6 +168,7 @@ def overlay_declaration() -> ModelWorkDriveScheduleOverlay:
 def node(
     ledger: InMemoryLedger,
     seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
+    workers: tuple[ModelHostRuns, ...] = (ModelHostRuns(host="h1"),),
 ) -> HandlerWorkDriveScheduled:
     return HandlerWorkDriveScheduled(
         gate=ScheduleGate(
@@ -166,6 +179,7 @@ def node(
         open_client=lambda _url: Client(),
         address={"projection_api_url": "projection.invalid"},
         clock=lambda: NOW,
+        read_workers=lambda _environ: workers,
     )
 
 
@@ -324,7 +338,7 @@ def test_work_drive_next_step_refused_reading_goes_to_the_writer() -> None:
     )
     steps = run(node(InMemoryLedger([end("alpha#7"), refused]), page(change_row(7))))[1]
     assert [(s.reason, s.owner, s.due) for s in steps.changes] == [
-        ("refused", "writer", False)
+        ("refused", "writer", True)
     ]
 
 
@@ -337,6 +351,25 @@ def test_work_drive_state_from_rows_claim_of_an_ended_lane_does_not_count() -> N
         node(InMemoryLedger([end("alpha#7"), claim, closing]), page(change_row(7)))
     )[1]
     assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+def test_work_drive_state_from_rows_claim_of_a_running_lane_counts() -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), claim]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
 
 
 def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head() -> (
@@ -358,6 +391,25 @@ def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head()
         )
     )[1]
     assert [(s.reason, s.owner) for s in steps.changes] == [("head_moved", "reader")]
+
+
+def test_work_drive_state_from_rows_claim_of_the_ticket_counts() -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), claim]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
 
 
 def test_work_drive_state_from_rows_claim_of_another_ticket_does_not_count() -> None:
@@ -397,6 +449,241 @@ def test_work_drive_next_step_published_topics_are_the_declared_ones() -> None:
     assert contract["event_bus"]["publish_topics"] == topics
 
 
+AT = datetime(2026, 12, 30, 22, 30, tzinfo=UTC)
+DEAD_UNIT_CLAIM = (
+    "2026-12-30T21:53:43Z | CLAIM | lane=q-secretpol28116-2155 | ticket=OMN-28116 "
+    "| actor=script:onex-remote-lane | host=h1 | run=rlane-q-secretpol28116-2155-188b37 "
+    "| a sentence"
+)
+WRITER_END = (
+    f"2026-12-30T14:18:40Z | TERMINAL | lane=q-unmoved3004-0845 | ticket=OMN-28116 "
+    f"| outcome=done | pr=alpha#7 | head={HEAD} | a sentence"
+)
+
+
+def test_work_drive_state_from_rows_claim_of_a_dead_worker_holds_nothing() -> None:
+    steps = run(
+        node(
+            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
+            page(change_row(7, observed_at=AT)),
+            (ModelHostRuns(host="h1"),),
+        ),
+        AT,
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+def test_work_drive_state_from_rows_claim_with_no_worker_holds_nothing() -> None:
+    claim = (
+        "2026-12-30T21:53:43Z | CLAIM | lane=session-lane | ticket=OMN-28116 "
+        "| a sentence"
+    )
+    steps = run(
+        node(
+            InMemoryLedger([WRITER_END, claim]),
+            page(change_row(7, observed_at=AT)),
+            (ModelHostRuns(host="h1"),),
+        ),
+        AT,
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+def test_work_drive_state_from_rows_claim_of_a_running_worker_holds() -> None:
+    steps = run(
+        node(
+            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
+            page(change_row(7, observed_at=AT)),
+            (ModelHostRuns(host="h2", live=("rlane-q-secretpol28116-2155-188b37",)),),
+        ),
+        AT,
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
+
+
+def test_work_drive_unread_is_named_claim_on_an_unread_host() -> None:
+    steps = run(
+        node(
+            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
+            page(change_row(7, observed_at=AT)),
+            (ModelHostRuns(host="h1", unread="exit 255"),),
+        ),
+        AT,
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
+def watcher_file(
+    folder: Path,
+    tick_at: str = "2026-12-30T20:59:00Z",
+    branch: dict[str, object] | None = None,
+    **records: object,
+) -> Path:
+    path = folder / "state.json"
+    settings = {"alpha": {"branches": {"dev": branch or {"contexts": ["lint"]}}}}
+    path.write_text(
+        json.dumps({"last_tick": tick_at, "prs": records, "settings": settings}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def watched(
+    number: int,
+    *,
+    red: bool = False,
+    head: str = HEAD,
+    failing: str = "lint",
+    base: str = "dev",
+    draft: bool = True,
+) -> dict[str, dict[str, object]]:
+    return {
+        "facts": {
+            "state": "OPEN",
+            "draft": draft,
+            "base": base,
+            "head_sha": head,
+            "title": "feat(OMN-7): a draft",
+        },
+        "ci": {
+            "sha": head,
+            "verdict": "RED" if red else "GREEN",
+            "red": [failing] if red else [],
+        },
+    }
+
+
+def watcher_node(
+    ledger: InMemoryLedger,
+    path: Path,
+    compute: HandlerWorkDriveCompute | None = None,
+    **overlay_changes: object,
+) -> HandlerWorkDriveScheduled:
+    declaration = overlay_declaration().model_copy(
+        update={
+            "watcher_state_env": "WATCHER",
+            "watcher_max_age_seconds": 480,
+            **overlay_changes,
+        }
+    )
+    return HandlerWorkDriveScheduled(
+        gate=ScheduleGate("node_work_drive_scheduled_effect", declaration=declaration),
+        row_source=lambda _route, _environ: ledger,
+        environ={"WATCHER": str(path)},
+        clock=lambda: NOW,
+        read_workers=lambda _environ: (ModelHostRuns(host="h1"),),
+        compute=compute or HandlerWorkDriveCompute(),
+    )
+
+
+class SeenCompute(HandlerWorkDriveCompute):
+    """The real compute, keeping what it was asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[ModelWorkDriveComputeRequest] = []
+
+    def handle(
+        self, request: ModelWorkDriveComputeRequest
+    ) -> ModelWorkDriveComputeResult:
+        self.asked.append(request)
+        return super().handle(request)
+
+
+def test_work_drive_next_step_watcher_state_is_the_list_of_open_changes(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        **{"alpha#7": watched(7), "alpha#8": watched(8, red=True, draft=False)},
+    )
+    event, steps = run(
+        watcher_node(InMemoryLedger([end("alpha#7")]), path, placing=True)
+    )
+    assert "state=watcher" in event.detail
+    found = {s.number: s for s in steps.changes}
+    assert (found[7].reason, found[7].due, found[7].ticket) == (
+        "reader_due",
+        True,
+        "OMN-7",
+    )
+    assert (found[8].reason, found[8].owner, found[8].named_in_rows) == (
+        "check_red",
+        "writer",
+        False,
+    )
+    assert found[8].red_contexts == ("lint",)
+    assert steps.placing is True
+
+
+def test_work_drive_next_step_placing_is_off_unless_the_record_says(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    _, steps = run(watcher_node(InMemoryLedger([end("alpha#7")]), path))
+    assert steps.placing is False
+
+
+@pytest.mark.parametrize("tick_at", ["2026-12-30T20:00:00Z", "not a time"])
+def test_work_drive_unread_is_named_old_watcher_state_ends_the_pass(
+    tmp_path: Path, tick_at: str
+) -> None:
+    path = watcher_file(tmp_path, tick_at, **{"alpha#7": watched(7)})
+    result = watcher_node(InMemoryLedger([end("alpha#7")]), path).handle(tick())
+    assert isinstance(result, ModelScheduleRunEvent)
+    assert (result.outcome, result.detail.startswith("unread:")) == ("failed", True)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        watched(8, red=True, draft=False, failing="optional advice"),
+        watched(8, red=True, draft=False, base="a-branch-the-file-never-read"),
+        watched(8, red=True, draft=True),
+    ],
+)
+def test_work_drive_next_step_only_a_required_red_check_wants_a_writer(
+    tmp_path: Path, record: dict[str, object]
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#8": record})
+    _event, steps = run(watcher_node(InMemoryLedger([]), path))
+    assert steps is not None
+    assert [step for step in steps.changes if step.owner == "writer" and step.due] == []
+
+
+def test_work_drive_state_from_rows_claim_of_a_lane_that_ended_holds_nothing() -> None:
+    """The run is still listed as live, but the lane wrote its end after the claim.
+
+    A second claim that is still open makes the pass read the hosts at all.
+    """
+    other = line(
+        "20:35:00",
+        "CLAIM",
+        "read-two",
+        "ticket=OMN-2",
+        "host=h1",
+        "run=rlane-read-two-1",
+    )
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    closing = line(
+        "20:40:00", "TERMINAL", "read-one", "ticket=OMN-1", "outcome=blocked"
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), claim, other, closing]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
 def test_work_drive_next_step_release_of_another_hold_lifts_nothing() -> None:
     hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#7 | wait"
     other = "2026-12-30T20:50:00Z | RELEASE | lane=owner | re=h2 | go"
@@ -413,6 +700,42 @@ def test_work_drive_next_step_hold_on_a_surface_holds_no_change() -> None:
     )
     steps = run(node(InMemoryLedger([end("alpha#7"), hold]), page(change_row(7))))[1]
     assert [s.reason for s in steps.changes] == ["reader_due"]
+
+
+def test_work_drive_next_step_refusal_in_capitals_is_counted() -> None:
+    refused = line(
+        "20:30:00",
+        "TERMINAL",
+        "read-one",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD}",
+        "verdict=REFUSED",
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7"), refused]), page(change_row(7))))[1]
+    assert [(s.reason, s.owner, s.refusals) for s in steps.changes] == [
+        ("refused", "writer", 1)
+    ]
+
+
+def test_work_drive_state_from_rows_claim_after_the_lanes_last_end_counts() -> None:
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9", "outcome=done")
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), earlier, claim]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
 
 
 def test_work_drive_next_step_hold_of_another_change_holds_only_that_one() -> None:
@@ -462,6 +785,36 @@ def test_work_drive_state_from_rows_head_cell_in_capitals_is_the_head() -> None:
     assert [(s.reason, s.writer) for s in steps.changes] == [
         ("reader_due", "build-one")
     ]
+
+
+def test_work_drive_state_from_rows_claim_before_the_lanes_newest_end_is_over() -> None:
+    """A second claim that is still open makes the pass read the hosts at all."""
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    closing = line("20:40:00", "TERMINAL", "read-one", "ticket=OMN-1")
+    other = line(
+        "20:35:00",
+        "CLAIM",
+        "read-two",
+        "ticket=OMN-2",
+        "host=h1",
+        "run=rlane-read-two-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), earlier, claim, other, closing]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
 
 
 @pytest.mark.parametrize("cells", ["lane=owner", "lane=owner | repo=beta"])
@@ -542,12 +895,228 @@ def test_work_drive_state_from_rows_outcome_cell_of_the_writer_is_read() -> None
     ]
 
 
+def writers_due(steps: ModelWorkDriveSteps) -> list[tuple[int, str]]:
+    return [
+        (s.number, s.reason) for s in steps.changes if s.owner == "writer" and s.due
+    ]
+
+
+def test_work_drive_next_step_ci_reading_of_another_head_wants_no_writer(
+    tmp_path: Path,
+) -> None:
+    record = watched(8, red=True, draft=False)
+    record["ci"] = {**record["ci"], "sha": "f" * 40}
+    path = watcher_file(tmp_path, **{"alpha#8": record})
+    compute = SeenCompute()
+    _, steps = run(watcher_node(InMemoryLedger([]), path, compute))
+    assert writers_due(steps) == []
+    assert [asked.now.required_red for asked in compute.asked] == [None]
+
+
+def test_work_drive_next_step_pass_limit_of_the_record_reaches_the_list(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    _, steps = run(
+        watcher_node(InMemoryLedger([end("alpha#7")]), path, max_lines_per_pass=3)
+    )
+    assert steps.max_lines_per_pass == 3
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        {"unread": "no access", "contexts": ["lint"]},
+        {"unread": "no access"},
+    ],
+)
+def test_work_drive_unread_is_named_unread_branch_settings_are_not_required_checks(
+    tmp_path: Path, branch: dict[str, object]
+) -> None:
+    path = watcher_file(
+        tmp_path, branch=branch, **{"alpha#8": watched(8, red=True, draft=False)}
+    )
+    compute = SeenCompute()
+    _, steps = run(watcher_node(InMemoryLedger([]), path, compute))
+    assert writers_due(steps) == []
+    assert [asked.now.required_red for asked in compute.asked] == [None]
+
+
+def test_work_drive_next_step_red_check_of_a_rule_wants_a_writer(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        branch={"rule_contexts": ["lint"]},
+        **{"alpha#8": watched(8, red=True, draft=False)},
+    )
+    _, steps = run(watcher_node(InMemoryLedger([]), path))
+    assert writers_due(steps) == [(8, "check_red")]
+
+
+def test_work_drive_state_from_rows_watcher_change_of_another_repository_is_not_listed(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        **{"alpha#7": watched(7), "gamma#3": watched(3), "alpha#x": watched(1)},
+    )
+    compute = SeenCompute()
+    run(watcher_node(InMemoryLedger([]), path, compute))
+    assert [(asked.repository, asked.number) for asked in compute.asked] == [
+        ("example-org/alpha", 7)
+    ]
+
+
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED", "unheard_of"])
+def test_work_drive_state_from_rows_only_open_changes_are_added(
+    tmp_path: Path, state: str
+) -> None:
+    record = watched(8)
+    record["facts"] = {**record["facts"], "state": state}
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7), "alpha#8": record})
+    compute = SeenCompute()
+    run(watcher_node(InMemoryLedger([]), path, compute))
+    assert [asked.number for asked in compute.asked] == [7]
+
+
+@pytest.mark.parametrize(
+    ("draft", "read_as"),
+    [
+        (True, True),
+        (False, False),
+        ("false", False),
+        (" False ", False),
+        ("TRUE", True),
+        ("no", None),
+        (None, None),
+    ],
+)
+def test_work_drive_state_from_rows_draft_flag_as_a_string(
+    tmp_path: Path, draft: object, read_as: bool | None
+) -> None:
+    record = watched(8, red=True)
+    record["facts"] = {**record["facts"], "draft": draft}
+    path = watcher_file(tmp_path, **{"alpha#8": record})
+    compute = SeenCompute()
+    _, steps = run(watcher_node(InMemoryLedger([]), path, compute))
+    assert [asked.now.draft for asked in compute.asked] == [read_as]
+    assert writers_due(steps) == ([(8, "check_red")] if read_as is False else [])
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"state": "unheard_of"}, "change_unread"),
+        ({"head_sha": ""}, "change_unread"),
+        ({"state": "open"}, "reader_due"),
+    ],
+)
+def test_work_drive_unread_is_named_watcher_facts_that_cannot_be_used(
+    tmp_path: Path, changes: dict[str, str], reason: str
+) -> None:
+    record = watched(7)
+    record["facts"] = {**record["facts"], **changes}
+    path = watcher_file(tmp_path, **{"alpha#7": record})
+    _, steps = run(watcher_node(InMemoryLedger([end("alpha#7")]), path))
+    assert [s.reason for s in steps.changes] == [reason]
+
+
+def test_work_drive_next_step_page_row_with_a_red_required_check_wants_a_writer() -> (
+    None
+):
+    red = change_row(
+        7,
+        draft=False,
+        required_verdict="RED",
+        red_contexts=["lint"],
+        title="feat(OMN-7): a change",
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(red)))[1]
+    assert [(s.reason, s.due, s.red_contexts, s.ticket) for s in steps.changes] == [
+        ("check_red", True, ("lint",), "OMN-7")
+    ]
+
+
+@pytest.mark.parametrize(("verdict", "read_as"), [("NONE", None), ("GREEN", False)])
+def test_work_drive_next_step_page_row_with_no_red_required_check_lists_none(
+    verdict: str, read_as: bool | None
+) -> None:
+    seen = change_row(
+        7, draft=False, required_verdict=verdict, red_contexts=["optional advice"]
+    )
+    compute = SeenCompute()
+    handler = node(InMemoryLedger([end("alpha#7")]), page(seen))
+    handler._compute = compute
+    steps = run(handler)[1]
+    assert [asked.now.required_red for asked in compute.asked] == [read_as]
+    assert [s.red_contexts for s in steps.changes] == [()]
+
+
+def test_work_drive_next_step_only_an_end_row_counts_as_a_refusal() -> None:
+    claim = line("20:30:00", "CLAIM", "read-one", "pr=alpha#7", "verdict=refused")
+    steps = run(node(InMemoryLedger([end("alpha#7"), claim]), page(change_row(7))))[1]
+    assert [s.refusals for s in steps.changes] == [0]
+
+
+class Recorded:
+    """A queue node that keeps what it was handed."""
+
+    def __init__(self) -> None:
+        self.handed: list[ModelWorkDriveSteps] = []
+
+    def handle(self, steps: ModelWorkDriveSteps) -> ModelScheduleRunEvent:
+        self.handed.append(steps)
+        return ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ).run_event(
+            tick_id="t",
+            scheduled_for=NOW,
+            fired_at=NOW,
+            outcome="completed",
+            detail="placed",
+        )
+
+
+@pytest.mark.parametrize(
+    ("argv", "handed", "listed"),
+    [
+        ([], 0, ["alpha#7", "alpha#8"]),
+        (["--due-only"], 0, ["alpha#7"]),
+        (["--place"], 1, ["alpha#7", "alpha#8"]),
+    ],
+)
+def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    handed: int,
+    listed: list[str],
+) -> None:
+    hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#8 | wait"
+    made = run(
+        node(
+            InMemoryLedger([end("alpha#7"), end("alpha#8"), hold]),
+            page(change_row(7), change_row(8)),
+        )
+    )
+    queue_node = Recorded()
+    monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: made)
+    monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", lambda: queue_node)
+    assert handler_work_drive_scheduled._run_by_hand(argv) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert [text.split()[0] for text in printed if text.startswith("alpha#")] == listed
+    assert len(queue_node.handed) == handed
+
+
 def claim(stamp: str, lane: str, *cells: str) -> str:
-    return line(stamp, "CLAIM", lane, *(cells or ("ticket=OMN-1",)))
+    running = ("host=h1", "run=rlane-read-one-1")
+    return line(stamp, "CLAIM", lane, *(cells or ("ticket=OMN-1",)), *running)
 
 
 def reasons(*lines: str) -> list[tuple[int, str]]:
-    steps = run(node(InMemoryLedger(lines), page(change_row(7))))[1]
+    workers = (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),)
+    steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
     return [(s.number, s.reason) for s in steps.changes]
 
 
@@ -572,13 +1141,6 @@ def test_work_drive_state_from_rows_claim_up_to_its_lanes_newest_end_is_over(
         assert reasons(end("alpha#7"), claim("20:30:00", "read-one"), *ends) == [
             (7, "reader_due")
         ]
-
-
-def test_work_drive_state_from_rows_claim_after_the_lanes_last_end_counts() -> None:
-    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
-    assert reasons(end("alpha#7"), earlier, claim("20:30:00", "read-one")) == [
-        (7, "claimed")
-    ]
 
 
 def test_work_drive_state_from_rows_end_of_another_lane_closes_no_claim() -> None:
@@ -673,7 +1235,10 @@ def test_work_drive_unread_is_named_record_of_another_kind_does_nothing() -> Non
 
 
 def test_work_drive_state_from_rows_end_with_no_lane_closes_no_claim() -> None:
-    loose_claim = "2026-12-30T20:30:00Z | CLAIM | ticket=OMN-1 | a sentence"
+    loose_claim = (
+        "2026-12-30T20:30:00Z | CLAIM | ticket=OMN-1 | host=h1 | "
+        "run=rlane-read-one-1 | a sentence"
+    )
     loose_end = "2026-12-30T20:40:00Z | TERMINAL | ticket=OMN-1 | a sentence"
     assert reasons(end("alpha#7"), loose_claim, loose_end) == [(7, "claimed")]
 

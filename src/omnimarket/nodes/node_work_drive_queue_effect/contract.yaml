@@ -1,0 +1,181 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Work Drive Queue Effect (OMN-28857)
+name: node_work_drive_queue_effect
+contract_name: node_work_drive_queue_effect
+node_name: node_work_drive_queue_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+
+description: >
+  Takes the list of changes with their next step and, while the placing switch the list carries is on, stores one line on
+  the fill's work queue for each due step, named by its change, head and kind, so the same step is never stored twice. The
+  fill places the lines under its own limits. A change no rule places is answered as an exception. It starts no worker.
+
+handler:
+  module: omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue
+  class: HandlerWorkDriveQueue
+  input_model: omnimarket.models.work_drive.model_work_drive_steps.ModelWorkDriveSteps
+
+# The bounds of the rules: a worker placed longer ago than ended_after_seconds with its step still due left no result,
+# and the refusal_limit-th refusal of one change goes to the orchestrator.
+work_drive_queue:
+  ended_after_seconds: 3600
+  refusal_limit: 2
+  git_timeout_seconds: 20
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerWorkDriveQueue
+        module: omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue
+      event_model:
+        name: ModelWorkDriveSteps
+        module: omnimarket.models.work_drive.model_work_drive_steps
+
+input_model:
+  name: ModelWorkDriveSteps
+  module: omnimarket.models.work_drive.model_work_drive_steps
+  description: The changes of one pass with the next step and owner of each, and the placing switch.
+output_model:
+  name: ModelWorkDriveQueued
+  module: omnimarket.nodes.node_work_drive_queue_effect.models.model_work_drive_queued
+  description: The lines stored, the steps left and why, and the changes no rule places.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: [effects]
+  side_effects:
+    - reads the fill's work queue and the ticket contract at a change's head
+    - stores one line on the fill's work queue for each due step while the switch is on
+
+terminal_event: onex.evt.omnimarket.work-drive-queued.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.evt.omnimarket.work-drive-steps.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.work-drive-queued.v1"
+
+published_events:
+  - event_type: ModelWorkDriveQueued
+    topic: onex.evt.omnimarket.work-drive-queued.v1
+    description: "What one pass stored on the queue, what it left and what it raised."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-drive-queued.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-28857
+  transport_type: kafka
+
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.work-drive-queued.v1
+  failures:
+    - name: queue_unread
+      topic: onex.evt.omnimarket.work-drive-queued.v1
+      discriminators:
+        unread: "unread: RuntimeError"
+  bindings:
+    - name: queue
+      target: ATTRIBUTE
+      attribute: _open_queue
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_queue
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_queue_down
+    - name: umbrella_tickets
+      target: ATTRIBUTE
+      attribute: _umbrella_tickets
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_umbrellas
+    - name: ticket_criteria
+      target: ATTRIBUTE
+      attribute: _open_criteria
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_criteria
+    - name: clock
+      target: ATTRIBUTE
+      attribute: _clock
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_clock
+  cases:
+    - case_name: golden_a_due_reader_is_stored_as_one_line
+      kind: GOLDEN
+      input:
+        topic: onex.evt.omnimarket.work-drive-steps.v1
+        payload:
+          made_at: "2026-12-30T21:00:00Z"
+          window_start: "2026-12-28T21:00:00Z"
+          counts: {reader_due: 1}
+          placing: true
+          max_lines_per_pass: 1
+          changes:
+            - repository: example-org/alpha
+              number: 7
+              head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              reason: reader_due
+              owner: reader
+              due: true
+              obligation_id: key-7
+              since: "2026-12-30T20:22:40Z"
+              writer: build-one
+              ticket: OMN-7
+      expected_events:
+        - topic: onex.evt.omnimarket.work-drive-queued.v1
+          fields: {placing: true, unread: ""}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: The switch is on and one change waits for a reader, so one line is stored.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_the_queue_cannot_be_read
+      kind: ERROR
+      failure: queue_unread
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: work_drive_queue
+      reading: NOT_WORKING
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: queue
+      input:
+        topic: onex.evt.omnimarket.work-drive-steps.v1
+        payload:
+          made_at: "2026-12-30T21:00:00Z"
+          window_start: "2026-12-28T21:00:00Z"
+          counts: {reader_due: 1}
+          placing: true
+          max_lines_per_pass: 1
+          changes:
+            - repository: example-org/alpha
+              number: 7
+              head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              reason: reader_due
+              owner: reader
+              due: true
+              obligation_id: key-7
+              since: "2026-12-30T20:22:40Z"
+              writer: build-one
+              ticket: OMN-7
+      expected_events:
+        - topic: onex.evt.omnimarket.work-drive-queued.v1
+          fields: {unread: "unread: RuntimeError"}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: A queue that cannot be read stores nothing and the pass says unread.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

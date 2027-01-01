@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.ledger_read.model_ledger_read_route import (
     ModelCommandLedgerReadRoute,
@@ -23,7 +23,29 @@ class ModelWorkDriveScheduleOverlay(ModelScheduleDeclaration):
     window_seconds: int = Field(gt=0)
     ended_with_draft: frozenset[str] = Field(min_length=1)
     repositories: tuple[str, ...] = Field(min_length=1)
+    #: The placing switch. Off unless the record turns it on: a pass with it off stores no queue line.
+    placing: bool = False
+    #: The most queue lines one pass may store; the queue's own placer keeps the limits of each host.
+    max_lines_per_pass: int = Field(default=0, ge=0)
+    #: The variable that names the PR watcher's state file, read as the list of open changes where the host holds one.
+    watcher_state_env: str | None = None
+    #: A watcher state whose last tick is older than this is unread; declared with the variable that names the file.
+    watcher_max_age_seconds: int | None = Field(default=None, gt=0)
     ledger_read: Annotated[
         ModelFileLedgerReadRoute | ModelCommandLedgerReadRoute,
         Field(discriminator="route"),
     ]
+
+    @model_validator(mode="after")
+    def _a_named_watcher_has_an_age(self) -> ModelWorkDriveScheduleOverlay:
+        if self.watcher_state_env and self.watcher_max_age_seconds is None:
+            raise ValueError("watcher_state_env needs watcher_max_age_seconds")
+        return self
+
+
+class ModelWorkDriveHandPass(BaseModel):
+    """The contract's declared values of a pass run by hand."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tick_interval_ms: int = Field(gt=0)
