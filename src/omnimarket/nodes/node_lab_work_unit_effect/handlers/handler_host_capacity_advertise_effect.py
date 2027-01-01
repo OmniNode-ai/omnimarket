@@ -183,6 +183,7 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
+        drives: Callable[[], list[str]] | None = None,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -193,6 +194,8 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
+        # The host's drive reading (OMN-28970); two producers given one reading advertise the same bytes.
+        self._drives = drives or self._disk_free_tools
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -209,7 +212,7 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        tools.update(self._disk_free_tools())
+        tools.update(self._drives())
         mark = self._watermark(request.host_name)
         tools.update(mark)
         if mark and (root := self._work_root()) is not None:
