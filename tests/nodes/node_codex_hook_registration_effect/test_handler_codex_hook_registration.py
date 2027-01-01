@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -500,3 +503,31 @@ def test_main_passes_state_dir(
     added = json.loads(capsys.readouterr().out)["added_commands"]
     assert added
     assert all(c.startswith(f"ONEX_STATE_DIR={state_dir} ") for c in added)
+
+
+def test_installer_module_call_writes_the_hooks_file(
+    plugin_root: Path, tmp_path: Path
+) -> None:
+    """The omniclaude installer runs the handler module itself with --apply."""
+    home = tmp_path / "codex"
+    home.mkdir()
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            HandlerCodexHookRegistration.__module__,
+            "--plugin-root",
+            str(plugin_root),
+            "--codex-home",
+            str(home),
+            "--apply",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert len(_commands(home / "hooks.json")) == len(EVENTS)

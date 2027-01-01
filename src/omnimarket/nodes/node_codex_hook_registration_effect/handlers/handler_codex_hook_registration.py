@@ -216,3 +216,9 @@ def run_command_line(
     )
     sys.stdout.write(result.model_dump_json() + "\n")
     return result.exit_code
+
+
+# The omniclaude drainer installer runs this module with --apply. Keep this entry
+# until that installer calls runtime_codex_hook_registration (OMN-28967).
+if __name__ == "__main__":
+    raise SystemExit(run_command_line(HandlerCodexHookRegistration()))

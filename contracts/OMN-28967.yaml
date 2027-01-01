@@ -31,14 +31,15 @@ dod_evidence:
   - id: dod-omn28967-ac2-slice-tests
     description: >-
       The state folder is pinned on every registered command, an earlier copy is rewritten in place, user hooks
-      stay, a pinned registration survives a later run without the option, and a relative folder is refused.
+      stay, a pinned registration survives a later run without the option, a relative folder is refused, and the
+      handler module run with --apply, as the installer runs it, writes the hooks file.
       Fails at the merge base, which has none of these tests.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: "uv run --frozen pytest tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_state_dir_is_pinned_on_every_command tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_state_dir_rewrites_an_earlier_registration_in_place tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_apply_without_state_dir_keeps_a_pinned_registration tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_request_rejects_a_relative_state_dir tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_main_passes_state_dir -q --no-cov"
+        check_value: "uv run --frozen pytest tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_state_dir_is_pinned_on_every_command tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_state_dir_rewrites_an_earlier_registration_in_place tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_apply_without_state_dir_keeps_a_pinned_registration tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_request_rejects_a_relative_state_dir tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_main_passes_state_dir tests/nodes/node_codex_hook_registration_effect/test_handler_codex_hook_registration.py::test_installer_module_call_writes_the_hooks_file -q --no-cov"
         cwd: .
   - id: dod-omn28967-integration-proof
     description: Run the tests of the slice at the pushed revision on a lab worker and read the receipt back. It binds no criterion.
