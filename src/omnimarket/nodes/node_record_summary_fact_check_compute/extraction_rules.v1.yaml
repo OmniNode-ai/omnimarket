@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Extraction rules for the record-summary fact check. The sha256 of this document's canonical form is the rules hash.
+rules_version: '1'
+author_id: rules-author-fact-check-lane
+author_model_family: rules-author-family-a
+mandatory_checks:
+  - claims_grounded
+  - numbers_grounded
+allow_derived_sums: true
+status_words: [healthy, ok, passing, operational]
+slot_words: [blocker, cause]
+absence_terms: [deploy, roll, restart]
+negators: ['no', 'not', 'never', 'without', "isn't", "aren't", "hasn't", 'nor']
+# Fields are applied in order; text matched by one field is masked from later fields.
+fields:
+  - name: timestamp
+    critical: true
+    attribute: time
+    entity: event
+    pattern: '(?P<date>\d{4}-\d{2}-\d{2})[T ](?P<time>\d{2}:\d{2})(?::\d{2})?Z?'
+  - name: date
+    critical: false
+    attribute: date
+    entity: event
+    pattern: '(?<![\d-])(?P<value>\d{4}-\d{2}-\d{2})(?![\d-])'
+  - name: clock
+    critical: false
+    attribute: clock
+    entity: event
+    pattern: '(?<![\d:.-])(?P<value>\d{2}:\d{2})(?![\d:])'
+  - name: pr_state
+    critical: true
+    attribute: state
+    pattern: '(?P<entity>[A-Za-z0-9_.-]*#\d+)[ \t:=-]{0,3}(?:(?:is|was|now)\s+)?(?P<value>merged|open|closed|draft)\b'
+  - name: blocked_by
+    critical: true
+    attribute: blocked_by
+    pattern: '(?P<entity>OMN-\d+)\s+(?:is\s+|was\s+)?blocked\s+by\s+(?P<value>OMN-\d+)'
+  - name: outcome
+    critical: true
+    attribute: outcome
+    entity: record
+    pattern: '\boutcome(?:\s*[:=]|\s+(?:was|is)\b)?\s*(?P<value>[a-z_]+)'
+  - name: count
+    critical: true
+    entity: record
+    pattern: '\b(?P<attribute>blocked|landed|failed|passed|skipped)\s*[:=]?\s*(?P<value>\d+)\b'
+  - name: zero_count
+    critical: false
+    entity: record
+    fixed_value: '0'
+    attribute_map: {blocker: blocked, blockers: blocked, failure: failed, failures: failed}
+    pattern: '\b(?:no|zero)\s+(?P<attribute>blockers?|failures?)\b'

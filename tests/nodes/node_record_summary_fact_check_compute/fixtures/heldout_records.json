@@ -1,0 +1,3656 @@
+{
+ "labeller_id": "construction-generator-v1",
+ "labeller_model_family": "programmatic-construction",
+ "records": [
+  {
+   "id": "integration_batch-0",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#100",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#100",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#300",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-10t08:00"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27000",
+     "field": "blocked_by",
+     "value": "omn-28000"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#100",
+     "omnibase_infra#100",
+     "omniclaude#300"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27000,
+    "t2": 28000,
+    "ts": "2026-12-10T08:00Z"
+   },
+   "text": "integration batch reading integration_batch-0\noutcome: partial\nPR omnimarket#100: merged | PR omnibase_infra#100: open\nPR omniclaude#300: closed\nblocked 3 | landed 11\nfinished 2026-12-10T08:00Z\nOMN-27000 blocked by OMN-28000"
+  },
+  {
+   "id": "integration_batch-1",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#101",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#201",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#301",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-11t09:07"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27001",
+     "field": "blocked_by",
+     "value": "omn-28001"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#101",
+     "omniclaude#201",
+     "omnidash#301"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27001,
+    "t2": 28001,
+    "ts": "2026-12-11T09:07Z"
+   },
+   "text": "integration batch reading integration_batch-1\noutcome: done\nPR omnibase_core#101: open | PR omniclaude#201: closed\nPR omnidash#301: merged\nblocked 4 | landed 12\nfinished 2026-12-11T09:07Z\nOMN-27001 blocked by OMN-28001"
+  },
+  {
+   "id": "integration_batch-2",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#102",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#202",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#302",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-12t10:14"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27002",
+     "field": "blocked_by",
+     "value": "omn-28002"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#102",
+     "omnidash#202",
+     "omnimarket#302"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27002,
+    "t2": 28002,
+    "ts": "2026-12-12T10:14Z"
+   },
+   "text": "integration batch reading integration_batch-2\noutcome: blocked_out\nPR omnibase_infra#102: closed | PR omnidash#202: merged\nPR omnimarket#302: open\nblocked 5 | landed 13\nfinished 2026-12-12T10:14Z\nOMN-27002 blocked by OMN-28002"
+  },
+  {
+   "id": "integration_batch-3",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#103",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#103",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#303",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-13t11:21"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27003",
+     "field": "blocked_by",
+     "value": "omn-28003"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#103",
+     "omnimarket#103",
+     "omnibase_core#303"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27003,
+    "t2": 28003,
+    "ts": "2026-12-13T11:21Z"
+   },
+   "text": "integration batch reading integration_batch-3\noutcome: handed_off\nPR omniclaude#103: merged | PR omnimarket#103: open\nPR omnibase_core#303: closed\nblocked 6 | landed 14\nfinished 2026-12-13T11:21Z\nOMN-27003 blocked by OMN-28003"
+  },
+  {
+   "id": "integration_batch-4",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#104",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#204",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#304",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-14t12:28"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27004",
+     "field": "blocked_by",
+     "value": "omn-28004"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#104",
+     "omnibase_core#204",
+     "omnibase_infra#304"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27004,
+    "t2": 28004,
+    "ts": "2026-12-14T12:28Z"
+   },
+   "text": "integration batch reading integration_batch-4\noutcome: rejected\nPR omnidash#104: open | PR omnibase_core#204: closed\nPR omnibase_infra#304: merged\nblocked 7 | landed 15\nfinished 2026-12-14T12:28Z\nOMN-27004 blocked by OMN-28004"
+  },
+  {
+   "id": "integration_batch-5",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#105",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#205",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#305",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-15t13:35"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27005",
+     "field": "blocked_by",
+     "value": "omn-28005"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#105",
+     "omnibase_infra#205",
+     "omniclaude#305"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27005,
+    "t2": 28005,
+    "ts": "2026-12-15T13:35Z"
+   },
+   "text": "integration batch reading integration_batch-5\noutcome: partial\nPR omnimarket#105: closed | PR omnibase_infra#205: merged\nPR omniclaude#305: open\nblocked 8 | landed 11\nfinished 2026-12-15T13:35Z\nOMN-27005 blocked by OMN-28005"
+  },
+  {
+   "id": "integration_batch-6",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#106",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#106",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#306",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-16t14:42"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27006",
+     "field": "blocked_by",
+     "value": "omn-28006"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#106",
+     "omniclaude#106",
+     "omnidash#306"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27006,
+    "t2": 28006,
+    "ts": "2026-12-16T14:42Z"
+   },
+   "text": "integration batch reading integration_batch-6\noutcome: done\nPR omnibase_core#106: merged | PR omniclaude#106: open\nPR omnidash#306: closed\nblocked 9 | landed 12\nfinished 2026-12-16T14:42Z\nOMN-27006 blocked by OMN-28006"
+  },
+  {
+   "id": "integration_batch-7",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#107",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#207",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#307",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-17t15:49"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27007",
+     "field": "blocked_by",
+     "value": "omn-28007"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#107",
+     "omnidash#207",
+     "omnimarket#307"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27007,
+    "t2": 28007,
+    "ts": "2026-12-17T15:49Z"
+   },
+   "text": "integration batch reading integration_batch-7\noutcome: blocked_out\nPR omnibase_infra#107: open | PR omnidash#207: closed\nPR omnimarket#307: merged\nblocked 3 | landed 13\nfinished 2026-12-17T15:49Z\nOMN-27007 blocked by OMN-28007"
+  },
+  {
+   "id": "integration_batch-8",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#108",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#208",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#308",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-18t16:56"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27008",
+     "field": "blocked_by",
+     "value": "omn-28008"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#108",
+     "omnimarket#208",
+     "omnibase_core#308"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27008,
+    "t2": 28008,
+    "ts": "2026-12-18T16:56Z"
+   },
+   "text": "integration batch reading integration_batch-8\noutcome: handed_off\nPR omniclaude#108: closed | PR omnimarket#208: merged\nPR omnibase_core#308: open\nblocked 4 | landed 14\nfinished 2026-12-18T16:56Z\nOMN-27008 blocked by OMN-28008"
+  },
+  {
+   "id": "integration_batch-9",
+   "kind": "integration_batch",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#109",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#109",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#309",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-19t17:03"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27009",
+     "field": "blocked_by",
+     "value": "omn-28009"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#109",
+     "omnibase_core#109",
+     "omnibase_infra#309"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27009,
+    "t2": 28009,
+    "ts": "2026-12-19T17:03Z"
+   },
+   "text": "integration batch reading integration_batch-9\noutcome: rejected\nPR omnidash#109: merged | PR omnibase_core#109: open\nPR omnibase_infra#309: closed\nblocked 5 | landed 15\nfinished 2026-12-19T17:03Z\nOMN-27009 blocked by OMN-28009"
+  },
+  {
+   "id": "integration_terminal-0",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#110",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#210",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#310",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-20t18:10"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27010",
+     "field": "blocked_by",
+     "value": "omn-28010"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#110",
+     "omnibase_infra#210",
+     "omniclaude#310"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27010,
+    "t2": 28010,
+    "ts": "2026-12-20T18:10Z"
+   },
+   "text": "integration pass terminal integration_terminal-0\noutcome: partial\nPR omnimarket#110: open | PR omnibase_infra#210: closed\nPR omniclaude#310: merged\nblocked 6 | landed 11\nfinished 2026-12-20T18:10Z\nOMN-27010 blocked by OMN-28010"
+  },
+  {
+   "id": "integration_terminal-1",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#111",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#211",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#311",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-21t19:17"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27011",
+     "field": "blocked_by",
+     "value": "omn-28011"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#111",
+     "omniclaude#211",
+     "omnidash#311"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27011,
+    "t2": 28011,
+    "ts": "2026-12-21T19:17Z"
+   },
+   "text": "integration pass terminal integration_terminal-1\noutcome: done\nPR omnibase_core#111: closed | PR omniclaude#211: merged\nPR omnidash#311: open\nblocked 7 | landed 12\nfinished 2026-12-21T19:17Z\nOMN-27011 blocked by OMN-28011"
+  },
+  {
+   "id": "integration_terminal-2",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#112",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#112",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#312",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-22t08:24"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27012",
+     "field": "blocked_by",
+     "value": "omn-28012"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#112",
+     "omnidash#112",
+     "omnimarket#312"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27012,
+    "t2": 28012,
+    "ts": "2026-12-22T08:24Z"
+   },
+   "text": "integration pass terminal integration_terminal-2\noutcome: blocked_out\nPR omnibase_infra#112: merged | PR omnidash#112: open\nPR omnimarket#312: closed\nblocked 8 | landed 13\nfinished 2026-12-22T08:24Z\nOMN-27012 blocked by OMN-28012"
+  },
+  {
+   "id": "integration_terminal-3",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#113",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#213",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#313",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-23t09:31"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27013",
+     "field": "blocked_by",
+     "value": "omn-28013"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#113",
+     "omnimarket#213",
+     "omnibase_core#313"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27013,
+    "t2": 28013,
+    "ts": "2026-12-23T09:31Z"
+   },
+   "text": "integration pass terminal integration_terminal-3\noutcome: handed_off\nPR omniclaude#113: open | PR omnimarket#213: closed\nPR omnibase_core#313: merged\nblocked 9 | landed 14\nfinished 2026-12-23T09:31Z\nOMN-27013 blocked by OMN-28013"
+  },
+  {
+   "id": "integration_terminal-4",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#114",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#214",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#314",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-24t10:38"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27014",
+     "field": "blocked_by",
+     "value": "omn-28014"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#114",
+     "omnibase_core#214",
+     "omnibase_infra#314"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27014,
+    "t2": 28014,
+    "ts": "2026-12-24T10:38Z"
+   },
+   "text": "integration pass terminal integration_terminal-4\noutcome: rejected\nPR omnidash#114: closed | PR omnibase_core#214: merged\nPR omnibase_infra#314: open\nblocked 3 | landed 15\nfinished 2026-12-24T10:38Z\nOMN-27014 blocked by OMN-28014"
+  },
+  {
+   "id": "integration_terminal-5",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#115",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#115",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#315",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-10t11:45"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27015",
+     "field": "blocked_by",
+     "value": "omn-28015"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#115",
+     "omnibase_infra#115",
+     "omniclaude#315"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27015,
+    "t2": 28015,
+    "ts": "2026-12-10T11:45Z"
+   },
+   "text": "integration pass terminal integration_terminal-5\noutcome: partial\nPR omnimarket#115: merged | PR omnibase_infra#115: open\nPR omniclaude#315: closed\nblocked 4 | landed 11\nfinished 2026-12-10T11:45Z\nOMN-27015 blocked by OMN-28015"
+  },
+  {
+   "id": "integration_terminal-6",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#116",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#216",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#316",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-11t12:52"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27016",
+     "field": "blocked_by",
+     "value": "omn-28016"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#116",
+     "omniclaude#216",
+     "omnidash#316"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27016,
+    "t2": 28016,
+    "ts": "2026-12-11T12:52Z"
+   },
+   "text": "integration pass terminal integration_terminal-6\noutcome: done\nPR omnibase_core#116: open | PR omniclaude#216: closed\nPR omnidash#316: merged\nblocked 5 | landed 12\nfinished 2026-12-11T12:52Z\nOMN-27016 blocked by OMN-28016"
+  },
+  {
+   "id": "integration_terminal-7",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#117",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#217",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#317",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-12t13:59"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27017",
+     "field": "blocked_by",
+     "value": "omn-28017"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#117",
+     "omnidash#217",
+     "omnimarket#317"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27017,
+    "t2": 28017,
+    "ts": "2026-12-12T13:59Z"
+   },
+   "text": "integration pass terminal integration_terminal-7\noutcome: blocked_out\nPR omnibase_infra#117: closed | PR omnidash#217: merged\nPR omnimarket#317: open\nblocked 6 | landed 13\nfinished 2026-12-12T13:59Z\nOMN-27017 blocked by OMN-28017"
+  },
+  {
+   "id": "integration_terminal-8",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#118",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#118",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#318",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-13t14:06"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27018",
+     "field": "blocked_by",
+     "value": "omn-28018"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#118",
+     "omnimarket#118",
+     "omnibase_core#318"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27018,
+    "t2": 28018,
+    "ts": "2026-12-13T14:06Z"
+   },
+   "text": "integration pass terminal integration_terminal-8\noutcome: handed_off\nPR omniclaude#118: merged | PR omnimarket#118: open\nPR omnibase_core#318: closed\nblocked 7 | landed 14\nfinished 2026-12-13T14:06Z\nOMN-27018 blocked by OMN-28018"
+  },
+  {
+   "id": "integration_terminal-9",
+   "kind": "integration_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#119",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#219",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#319",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-14t15:13"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27019",
+     "field": "blocked_by",
+     "value": "omn-28019"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#119",
+     "omnibase_core#219",
+     "omnibase_infra#319"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27019,
+    "t2": 28019,
+    "ts": "2026-12-14T15:13Z"
+   },
+   "text": "integration pass terminal integration_terminal-9\noutcome: rejected\nPR omnidash#119: open | PR omnibase_core#219: closed\nPR omnibase_infra#319: merged\nblocked 8 | landed 15\nfinished 2026-12-14T15:13Z\nOMN-27019 blocked by OMN-28019"
+  },
+  {
+   "id": "lane_terminal-0",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#120",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#220",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#320",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-15t16:20"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27020",
+     "field": "blocked_by",
+     "value": "omn-28020"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#120",
+     "omnibase_infra#220",
+     "omniclaude#320"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27020,
+    "t2": 28020,
+    "ts": "2026-12-15T16:20Z"
+   },
+   "text": "lane terminal row lane_terminal-0\noutcome: partial\nPR omnimarket#120: closed | PR omnibase_infra#220: merged\nPR omniclaude#320: open\nblocked 9 | landed 11\nfinished 2026-12-15T16:20Z\nOMN-27020 blocked by OMN-28020"
+  },
+  {
+   "id": "lane_terminal-1",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#121",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#121",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#321",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-16t17:27"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27021",
+     "field": "blocked_by",
+     "value": "omn-28021"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#121",
+     "omniclaude#121",
+     "omnidash#321"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27021,
+    "t2": 28021,
+    "ts": "2026-12-16T17:27Z"
+   },
+   "text": "lane terminal row lane_terminal-1\noutcome: done\nPR omnibase_core#121: merged | PR omniclaude#121: open\nPR omnidash#321: closed\nblocked 3 | landed 12\nfinished 2026-12-16T17:27Z\nOMN-27021 blocked by OMN-28021"
+  },
+  {
+   "id": "lane_terminal-2",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#122",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#222",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#322",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-17t18:34"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27022",
+     "field": "blocked_by",
+     "value": "omn-28022"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#122",
+     "omnidash#222",
+     "omnimarket#322"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27022,
+    "t2": 28022,
+    "ts": "2026-12-17T18:34Z"
+   },
+   "text": "lane terminal row lane_terminal-2\noutcome: blocked_out\nPR omnibase_infra#122: open | PR omnidash#222: closed\nPR omnimarket#322: merged\nblocked 4 | landed 13\nfinished 2026-12-17T18:34Z\nOMN-27022 blocked by OMN-28022"
+  },
+  {
+   "id": "lane_terminal-3",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#123",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#223",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#323",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-18t19:41"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27023",
+     "field": "blocked_by",
+     "value": "omn-28023"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#123",
+     "omnimarket#223",
+     "omnibase_core#323"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27023,
+    "t2": 28023,
+    "ts": "2026-12-18T19:41Z"
+   },
+   "text": "lane terminal row lane_terminal-3\noutcome: handed_off\nPR omniclaude#123: closed | PR omnimarket#223: merged\nPR omnibase_core#323: open\nblocked 5 | landed 14\nfinished 2026-12-18T19:41Z\nOMN-27023 blocked by OMN-28023"
+  },
+  {
+   "id": "lane_terminal-4",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#124",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#124",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#324",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-19t08:48"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27024",
+     "field": "blocked_by",
+     "value": "omn-28024"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#124",
+     "omnibase_core#124",
+     "omnibase_infra#324"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27024,
+    "t2": 28024,
+    "ts": "2026-12-19T08:48Z"
+   },
+   "text": "lane terminal row lane_terminal-4\noutcome: rejected\nPR omnidash#124: merged | PR omnibase_core#124: open\nPR omnibase_infra#324: closed\nblocked 6 | landed 15\nfinished 2026-12-19T08:48Z\nOMN-27024 blocked by OMN-28024"
+  },
+  {
+   "id": "lane_terminal-5",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#125",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#225",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#325",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-20t09:55"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27025",
+     "field": "blocked_by",
+     "value": "omn-28025"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#125",
+     "omnibase_infra#225",
+     "omniclaude#325"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27025,
+    "t2": 28025,
+    "ts": "2026-12-20T09:55Z"
+   },
+   "text": "lane terminal row lane_terminal-5\noutcome: partial\nPR omnimarket#125: open | PR omnibase_infra#225: closed\nPR omniclaude#325: merged\nblocked 7 | landed 11\nfinished 2026-12-20T09:55Z\nOMN-27025 blocked by OMN-28025"
+  },
+  {
+   "id": "lane_terminal-6",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#126",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#226",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#326",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-21t10:02"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27026",
+     "field": "blocked_by",
+     "value": "omn-28026"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#126",
+     "omniclaude#226",
+     "omnidash#326"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27026,
+    "t2": 28026,
+    "ts": "2026-12-21T10:02Z"
+   },
+   "text": "lane terminal row lane_terminal-6\noutcome: done\nPR omnibase_core#126: closed | PR omniclaude#226: merged\nPR omnidash#326: open\nblocked 8 | landed 12\nfinished 2026-12-21T10:02Z\nOMN-27026 blocked by OMN-28026"
+  },
+  {
+   "id": "lane_terminal-7",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#127",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#127",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#327",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-22t11:09"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27027",
+     "field": "blocked_by",
+     "value": "omn-28027"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#127",
+     "omnidash#127",
+     "omnimarket#327"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27027,
+    "t2": 28027,
+    "ts": "2026-12-22T11:09Z"
+   },
+   "text": "lane terminal row lane_terminal-7\noutcome: blocked_out\nPR omnibase_infra#127: merged | PR omnidash#127: open\nPR omnimarket#327: closed\nblocked 9 | landed 13\nfinished 2026-12-22T11:09Z\nOMN-27027 blocked by OMN-28027"
+  },
+  {
+   "id": "lane_terminal-8",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#128",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#228",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#328",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-23t12:16"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27028",
+     "field": "blocked_by",
+     "value": "omn-28028"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#128",
+     "omnimarket#228",
+     "omnibase_core#328"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27028,
+    "t2": 28028,
+    "ts": "2026-12-23T12:16Z"
+   },
+   "text": "lane terminal row lane_terminal-8\noutcome: handed_off\nPR omniclaude#128: open | PR omnimarket#228: closed\nPR omnibase_core#328: merged\nblocked 3 | landed 14\nfinished 2026-12-23T12:16Z\nOMN-27028 blocked by OMN-28028"
+  },
+  {
+   "id": "lane_terminal-9",
+   "kind": "lane_terminal",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#129",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#229",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#329",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-24t13:23"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27029",
+     "field": "blocked_by",
+     "value": "omn-28029"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#129",
+     "omnibase_core#229",
+     "omnibase_infra#329"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27029,
+    "t2": 28029,
+    "ts": "2026-12-24T13:23Z"
+   },
+   "text": "lane terminal row lane_terminal-9\noutcome: rejected\nPR omnidash#129: closed | PR omnibase_core#229: merged\nPR omnibase_infra#329: open\nblocked 4 | landed 15\nfinished 2026-12-24T13:23Z\nOMN-27029 blocked by OMN-28029"
+  },
+  {
+   "id": "workflow_result-0",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#130",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#130",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#330",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-10t14:30"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27030",
+     "field": "blocked_by",
+     "value": "omn-28030"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#130",
+     "omnibase_infra#130",
+     "omniclaude#330"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27030,
+    "t2": 28030,
+    "ts": "2026-12-10T14:30Z"
+   },
+   "text": "workflow result text workflow_result-0\noutcome: partial\nPR omnimarket#130: merged | PR omnibase_infra#130: open\nPR omniclaude#330: closed\nblocked 5 | landed 11\nfinished 2026-12-10T14:30Z\nOMN-27030 blocked by OMN-28030"
+  },
+  {
+   "id": "workflow_result-1",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#131",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#231",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#331",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-11t15:37"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27031",
+     "field": "blocked_by",
+     "value": "omn-28031"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#131",
+     "omniclaude#231",
+     "omnidash#331"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27031,
+    "t2": 28031,
+    "ts": "2026-12-11T15:37Z"
+   },
+   "text": "workflow result text workflow_result-1\noutcome: done\nPR omnibase_core#131: open | PR omniclaude#231: closed\nPR omnidash#331: merged\nblocked 6 | landed 12\nfinished 2026-12-11T15:37Z\nOMN-27031 blocked by OMN-28031"
+  },
+  {
+   "id": "workflow_result-2",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#132",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#232",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#332",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-12t16:44"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27032",
+     "field": "blocked_by",
+     "value": "omn-28032"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#132",
+     "omnidash#232",
+     "omnimarket#332"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27032,
+    "t2": 28032,
+    "ts": "2026-12-12T16:44Z"
+   },
+   "text": "workflow result text workflow_result-2\noutcome: blocked_out\nPR omnibase_infra#132: closed | PR omnidash#232: merged\nPR omnimarket#332: open\nblocked 7 | landed 13\nfinished 2026-12-12T16:44Z\nOMN-27032 blocked by OMN-28032"
+  },
+  {
+   "id": "workflow_result-3",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#133",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#133",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#333",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-13t17:51"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27033",
+     "field": "blocked_by",
+     "value": "omn-28033"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#133",
+     "omnimarket#133",
+     "omnibase_core#333"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27033,
+    "t2": 28033,
+    "ts": "2026-12-13T17:51Z"
+   },
+   "text": "workflow result text workflow_result-3\noutcome: handed_off\nPR omniclaude#133: merged | PR omnimarket#133: open\nPR omnibase_core#333: closed\nblocked 8 | landed 14\nfinished 2026-12-13T17:51Z\nOMN-27033 blocked by OMN-28033"
+  },
+  {
+   "id": "workflow_result-4",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#134",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#234",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#334",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-14t18:58"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27034",
+     "field": "blocked_by",
+     "value": "omn-28034"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#134",
+     "omnibase_core#234",
+     "omnibase_infra#334"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27034,
+    "t2": 28034,
+    "ts": "2026-12-14T18:58Z"
+   },
+   "text": "workflow result text workflow_result-4\noutcome: rejected\nPR omnidash#134: open | PR omnibase_core#234: closed\nPR omnibase_infra#334: merged\nblocked 9 | landed 15\nfinished 2026-12-14T18:58Z\nOMN-27034 blocked by OMN-28034"
+  },
+  {
+   "id": "workflow_result-5",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#135",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#235",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#335",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-15t19:05"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27035",
+     "field": "blocked_by",
+     "value": "omn-28035"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#135",
+     "omnibase_infra#235",
+     "omniclaude#335"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27035,
+    "t2": 28035,
+    "ts": "2026-12-15T19:05Z"
+   },
+   "text": "workflow result text workflow_result-5\noutcome: partial\nPR omnimarket#135: closed | PR omnibase_infra#235: merged\nPR omniclaude#335: open\nblocked 3 | landed 11\nfinished 2026-12-15T19:05Z\nOMN-27035 blocked by OMN-28035"
+  },
+  {
+   "id": "workflow_result-6",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#136",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#136",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#336",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-16t08:12"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27036",
+     "field": "blocked_by",
+     "value": "omn-28036"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#136",
+     "omniclaude#136",
+     "omnidash#336"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27036,
+    "t2": 28036,
+    "ts": "2026-12-16T08:12Z"
+   },
+   "text": "workflow result text workflow_result-6\noutcome: done\nPR omnibase_core#136: merged | PR omniclaude#136: open\nPR omnidash#336: closed\nblocked 4 | landed 12\nfinished 2026-12-16T08:12Z\nOMN-27036 blocked by OMN-28036"
+  },
+  {
+   "id": "workflow_result-7",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#137",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#237",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#337",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-17t09:19"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27037",
+     "field": "blocked_by",
+     "value": "omn-28037"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#137",
+     "omnidash#237",
+     "omnimarket#337"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27037,
+    "t2": 28037,
+    "ts": "2026-12-17T09:19Z"
+   },
+   "text": "workflow result text workflow_result-7\noutcome: blocked_out\nPR omnibase_infra#137: open | PR omnidash#237: closed\nPR omnimarket#337: merged\nblocked 5 | landed 13\nfinished 2026-12-17T09:19Z\nOMN-27037 blocked by OMN-28037"
+  },
+  {
+   "id": "workflow_result-8",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#138",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#238",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#338",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-18t10:26"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27038",
+     "field": "blocked_by",
+     "value": "omn-28038"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#138",
+     "omnimarket#238",
+     "omnibase_core#338"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27038,
+    "t2": 28038,
+    "ts": "2026-12-18T10:26Z"
+   },
+   "text": "workflow result text workflow_result-8\noutcome: handed_off\nPR omniclaude#138: closed | PR omnimarket#238: merged\nPR omnibase_core#338: open\nblocked 6 | landed 14\nfinished 2026-12-18T10:26Z\nOMN-27038 blocked by OMN-28038"
+  },
+  {
+   "id": "workflow_result-9",
+   "kind": "workflow_result",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#139",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#139",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#339",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-19t11:33"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27039",
+     "field": "blocked_by",
+     "value": "omn-28039"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#139",
+     "omnibase_core#139",
+     "omnibase_infra#339"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27039,
+    "t2": 28039,
+    "ts": "2026-12-19T11:33Z"
+   },
+   "text": "workflow result text workflow_result-9\noutcome: rejected\nPR omnidash#139: merged | PR omnibase_core#139: open\nPR omnibase_infra#339: closed\nblocked 7 | landed 15\nfinished 2026-12-19T11:33Z\nOMN-27039 blocked by OMN-28039"
+  },
+  {
+   "id": "five_whys-0",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#140",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#240",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#340",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-20t12:40"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27040",
+     "field": "blocked_by",
+     "value": "omn-28040"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#140",
+     "omnibase_infra#240",
+     "omniclaude#340"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27040,
+    "t2": 28040,
+    "ts": "2026-12-20T12:40Z"
+   },
+   "text": "five whys report five_whys-0\noutcome: partial\nPR omnimarket#140: open | PR omnibase_infra#240: closed\nPR omniclaude#340: merged\nblocked 8 | landed 11\nfinished 2026-12-20T12:40Z\nOMN-27040 blocked by OMN-28040"
+  },
+  {
+   "id": "five_whys-1",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#141",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#241",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#341",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-21t13:47"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27041",
+     "field": "blocked_by",
+     "value": "omn-28041"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#141",
+     "omniclaude#241",
+     "omnidash#341"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27041,
+    "t2": 28041,
+    "ts": "2026-12-21T13:47Z"
+   },
+   "text": "five whys report five_whys-1\noutcome: done\nPR omnibase_core#141: closed | PR omniclaude#241: merged\nPR omnidash#341: open\nblocked 9 | landed 12\nfinished 2026-12-21T13:47Z\nOMN-27041 blocked by OMN-28041"
+  },
+  {
+   "id": "five_whys-2",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#142",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#142",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#342",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-22t14:54"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27042",
+     "field": "blocked_by",
+     "value": "omn-28042"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#142",
+     "omnidash#142",
+     "omnimarket#342"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27042,
+    "t2": 28042,
+    "ts": "2026-12-22T14:54Z"
+   },
+   "text": "five whys report five_whys-2\noutcome: blocked_out\nPR omnibase_infra#142: merged | PR omnidash#142: open\nPR omnimarket#342: closed\nblocked 3 | landed 13\nfinished 2026-12-22T14:54Z\nOMN-27042 blocked by OMN-28042"
+  },
+  {
+   "id": "five_whys-3",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#143",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#243",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#343",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "4"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-23t15:01"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27043",
+     "field": "blocked_by",
+     "value": "omn-28043"
+    }
+   ],
+   "parts": {
+    "blocked": 4,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#143",
+     "omnimarket#243",
+     "omnibase_core#343"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27043,
+    "t2": 28043,
+    "ts": "2026-12-23T15:01Z"
+   },
+   "text": "five whys report five_whys-3\noutcome: handed_off\nPR omniclaude#143: open | PR omnimarket#243: closed\nPR omnibase_core#343: merged\nblocked 4 | landed 14\nfinished 2026-12-23T15:01Z\nOMN-27043 blocked by OMN-28043"
+  },
+  {
+   "id": "five_whys-4",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#144",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#244",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#344",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "5"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-24t16:08"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27044",
+     "field": "blocked_by",
+     "value": "omn-28044"
+    }
+   ],
+   "parts": {
+    "blocked": 5,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#144",
+     "omnibase_core#244",
+     "omnibase_infra#344"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27044,
+    "t2": 28044,
+    "ts": "2026-12-24T16:08Z"
+   },
+   "text": "five whys report five_whys-4\noutcome: rejected\nPR omnidash#144: closed | PR omnibase_core#244: merged\nPR omnibase_infra#344: open\nblocked 5 | landed 15\nfinished 2026-12-24T16:08Z\nOMN-27044 blocked by OMN-28044"
+  },
+  {
+   "id": "five_whys-5",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "partial"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#145",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#145",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#345",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "6"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "11"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-10t17:15"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27045",
+     "field": "blocked_by",
+     "value": "omn-28045"
+    }
+   ],
+   "parts": {
+    "blocked": 6,
+    "landed": 11,
+    "outcome": "partial",
+    "refs": [
+     "omnimarket#145",
+     "omnibase_infra#145",
+     "omniclaude#345"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27045,
+    "t2": 28045,
+    "ts": "2026-12-10T17:15Z"
+   },
+   "text": "five whys report five_whys-5\noutcome: partial\nPR omnimarket#145: merged | PR omnibase_infra#145: open\nPR omniclaude#345: closed\nblocked 6 | landed 11\nfinished 2026-12-10T17:15Z\nOMN-27045 blocked by OMN-28045"
+  },
+  {
+   "id": "five_whys-6",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "done"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#146",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#246",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#346",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "7"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "12"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-11t18:22"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27046",
+     "field": "blocked_by",
+     "value": "omn-28046"
+    }
+   ],
+   "parts": {
+    "blocked": 7,
+    "landed": 12,
+    "outcome": "done",
+    "refs": [
+     "omnibase_core#146",
+     "omniclaude#246",
+     "omnidash#346"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27046,
+    "t2": 28046,
+    "ts": "2026-12-11T18:22Z"
+   },
+   "text": "five whys report five_whys-6\noutcome: done\nPR omnibase_core#146: open | PR omniclaude#246: closed\nPR omnidash#346: merged\nblocked 7 | landed 12\nfinished 2026-12-11T18:22Z\nOMN-27046 blocked by OMN-28046"
+  },
+  {
+   "id": "five_whys-7",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "blocked_out"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#147",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#247",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#347",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "8"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "13"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-12t19:29"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27047",
+     "field": "blocked_by",
+     "value": "omn-28047"
+    }
+   ],
+   "parts": {
+    "blocked": 8,
+    "landed": 13,
+    "outcome": "blocked_out",
+    "refs": [
+     "omnibase_infra#147",
+     "omnidash#247",
+     "omnimarket#347"
+    ],
+    "states": [
+     "closed",
+     "merged",
+     "open"
+    ],
+    "t1": 27047,
+    "t2": 28047,
+    "ts": "2026-12-12T19:29Z"
+   },
+   "text": "five whys report five_whys-7\noutcome: blocked_out\nPR omnibase_infra#147: closed | PR omnidash#247: merged\nPR omnimarket#347: open\nblocked 8 | landed 13\nfinished 2026-12-12T19:29Z\nOMN-27047 blocked by OMN-28047"
+  },
+  {
+   "id": "five_whys-8",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "handed_off"
+    },
+    {
+     "attribute": "state",
+     "entity": "omniclaude#148",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnimarket#148",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#348",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "9"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "14"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-13t08:36"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27048",
+     "field": "blocked_by",
+     "value": "omn-28048"
+    }
+   ],
+   "parts": {
+    "blocked": 9,
+    "landed": 14,
+    "outcome": "handed_off",
+    "refs": [
+     "omniclaude#148",
+     "omnimarket#148",
+     "omnibase_core#348"
+    ],
+    "states": [
+     "merged",
+     "open",
+     "closed"
+    ],
+    "t1": 27048,
+    "t2": 28048,
+    "ts": "2026-12-13T08:36Z"
+   },
+   "text": "five whys report five_whys-8\noutcome: handed_off\nPR omniclaude#148: merged | PR omnimarket#148: open\nPR omnibase_core#348: closed\nblocked 9 | landed 14\nfinished 2026-12-13T08:36Z\nOMN-27048 blocked by OMN-28048"
+  },
+  {
+   "id": "five_whys-9",
+   "kind": "five_whys",
+   "labels": [
+    {
+     "attribute": "outcome",
+     "entity": "record",
+     "field": "outcome",
+     "value": "rejected"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnidash#149",
+     "field": "pr_state",
+     "value": "open"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_core#249",
+     "field": "pr_state",
+     "value": "closed"
+    },
+    {
+     "attribute": "state",
+     "entity": "omnibase_infra#349",
+     "field": "pr_state",
+     "value": "merged"
+    },
+    {
+     "attribute": "blocked",
+     "entity": "record",
+     "field": "count",
+     "value": "3"
+    },
+    {
+     "attribute": "landed",
+     "entity": "record",
+     "field": "count",
+     "value": "15"
+    },
+    {
+     "attribute": "time",
+     "entity": "event",
+     "field": "timestamp",
+     "value": "2026-12-14t09:43"
+    },
+    {
+     "attribute": "blocked_by",
+     "entity": "omn-27049",
+     "field": "blocked_by",
+     "value": "omn-28049"
+    }
+   ],
+   "parts": {
+    "blocked": 3,
+    "landed": 15,
+    "outcome": "rejected",
+    "refs": [
+     "omnidash#149",
+     "omnibase_core#249",
+     "omnibase_infra#349"
+    ],
+    "states": [
+     "open",
+     "closed",
+     "merged"
+    ],
+    "t1": 27049,
+    "t2": 28049,
+    "ts": "2026-12-14T09:43Z"
+   },
+   "text": "five whys report five_whys-9\noutcome: rejected\nPR omnidash#149: open | PR omnibase_core#249: closed\nPR omnibase_infra#349: merged\nblocked 3 | landed 15\nfinished 2026-12-14T09:43Z\nOMN-27049 blocked by OMN-28049"
+  }
+ ]
+}
