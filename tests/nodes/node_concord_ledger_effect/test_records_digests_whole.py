@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Commits and digests are recorded whole; secrets stay withheld."""
+"""A commit or digest is recorded whole only behind one of its own names; any other value is withheld."""
 
 from __future__ import annotations
 
@@ -33,16 +33,9 @@ def _made_up(alphabet: str, length: int, seed: int) -> str:
 @pytest.mark.parametrize(
     "text",
     [
-        "REVISE " + _made_up(_HEX, 40, 101),
-        "that " + _made_up(_HEX, 40, 108) + " ok",
-        "first line\n" + _made_up(_HEX, 40, 102),
-        _made_up(_HEX, 40, 103),
-        "[" + _made_up(_HEX, 40, 104) + "]",
-        "checks.sha256 is " + _made_up(_HEX, 64, 105),
-        "checks.sha256 is "
-        + _made_up(_HEX, 64, 106)
-        + " and "
-        + _made_up(_HEX, 64, 107),
+        "head " + _made_up(_HEX, 40, 101),
+        "the commit " + _made_up(_HEX, 40, 102) + " ok",
+        "sha256=" + _made_up(_HEX, 64, 103) + " and digest " + _made_up(_HEX, 64, 104),
         "write_authorization.py:52-154, next",
     ],
 )
@@ -59,6 +52,10 @@ def test_records_digests_whole_unchanged(text: str) -> None:
         "password: " + _made_up(_HEX, 64, 204),
         "Authorization: Bearer " + _made_up(_HEX, 64, 205),
         "value is " + _made_up(_HEX, 32, 206),
+        "REVISE " + _made_up(_HEX, 40, 209),
+        "first line\n" + _made_up(_HEX, 40, 210),
+        _made_up(_HEX, 40, 211),
+        "[" + _made_up(_HEX, 64, 212) + "]",
         "REVISE " + _made_up(_HEX, 48, 207),
         "password: " + _made_up(_ALNUM, 12, 208),
     ],
@@ -67,11 +64,6 @@ def test_records_digests_whole_withheld(text: str) -> None:
     result, count = withhold_logins(text)
     assert count == 1
     assert result != text
-
-
-def test_records_digests_whole_secret_on_previous_line_does_not_count() -> None:
-    text = "token\nfrozen " + _made_up(_HEX, 40, 301)
-    assert withhold_logins(text) == (text, 0)
 
 
 _WITHHELD = r"\[withheld login or key: chars=\d+ sha256=[0-9a-f]{64}\]"
@@ -190,11 +182,12 @@ def test_records_digests_whole_secret_named_in_the_sentence_is_withheld(
 
 
 #: The grid: an owner, how it is joined, the noun, its ending, what stands before the value, the value.
-#: The version before digests were recorded whole withholds each of these values.
+#: The rule knows no word that names a secret, so the nouns are any: secrets, plain words and one that nobody uses.
 _OWNERS = ("", "my", "db", "root", "stripe", "encrypt", "priv", "x")
 _NOUNS = (
     "key keys pass pw pwd password passwd passphrase secret token credential creds auth "
-    "authorization bearer jwt hmac"
+    "authorization bearer jwt hmac otp totp psk salt seed login pin nonce cookie session code "
+    "license serial value number door mother signature at is frozen manifest blorptang"
 )
 _TAILS = ("", "2", "value", "hash", "_id")
 #: Owners that end in a digit, in a letter and in a hyphen: a number before a noun is a count only for tokens.
@@ -218,8 +211,15 @@ _BEFORE = (
 _SHAPES = (_made_up(_HEX, 40, 403), _made_up(_HEX, 64, 404), "A1" * 20, "b2C3" * 16)
 
 
+#: Names a reader found to free their value while a list of secret words decided.
+_REFUSED_BEFORE = (
+    *("h201salt", "db1psk", "v2login", "server2otp"),
+    *("wifiPsk", "userSalt", "adminLogin", "WIFIPSK"),
+)
+
+
 def _secret_names() -> list[str]:
-    names = [*CREDENTIAL_FIELD_NAME_FRAGMENTS]
+    names = [*CREDENTIAL_FIELD_NAME_FRAGMENTS, *_REFUSED_BEFORE]
     for noun in _NOUNS.split():
         for owner in _OWNERS:
             for tail in _TAILS:
@@ -237,8 +237,7 @@ def _recorded(withhold: Callable[[str], tuple[str, int]]) -> list[str]:
     return [
         f"{name}{before}"
         for name, before, value in itertools.product(_secret_names(), _BEFORE, _SHAPES)
-        if not name.lower().startswith("a 1,234 token")
-        and value in withhold(f"the {name}{before}{value}")[0]
+        if value in withhold(f"the {name}{before}{value}")[0]
     ]
 
 
@@ -257,43 +256,103 @@ def test_records_digests_whole_the_grid_finds_one_name_that_gets_through() -> No
     }
 
 
+_HARMLESS = (
+    *[
+        "head",
+        "commit",
+        "sha",
+        "sha1",
+        "sha-1",
+        "sha256",
+        "sha-256",
+        "digest",
+        "revision",
+        "rev",
+        "base",
+        "tree",
+        "blob",
+        "merge",
+    ],
+    *("merged", "request_id", "request-id", "request id"),
+)
+
+
+@pytest.mark.parametrize("length", [40, 64])
+@pytest.mark.parametrize("name", _HARMLESS)
+def test_records_digests_whole_a_value_behind_its_own_name_stays(
+    name: str, length: int
+) -> None:
+    value = _made_up(_HEX, length, 501)
+    texts = [
+        f"{start}{word}{between}{value}{end}"
+        for word in (name, name.upper(), name.capitalize())
+        for start in (
+            "",
+            "the ",
+            "token rule, ",
+            "the secret is gone\n",
+            "(",
+            "`",
+            '{"',
+        )
+        for between in (" ", "=", ": ", ":\n", " `", '": "', "` `", "** ")
+        for end in ("", ".", " ok")
+        # ``HEAD=<hex>`` is one run with small and large letters, which another rule withholds.
+        if word.islower() or between != "="
+    ]
+    assert [text for text in texts if withhold_logins(text) != (text, 0)] == []
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        "auth at head " + _made_up(_HEX, 40, 501),
-        "token rule, commit " + _made_up(_HEX, 40, 502),
-        "https://example.org/key/blob/" + _made_up(_HEX, 40, 503),
-        "keys.json sha256=" + _made_up(_HEX, 64, 504),
-        "2,195 tokens in, 3,531 out, frozen " + _made_up(_HEX, 64, 505),
-        "The commit is gone. Look at " + _made_up(_HEX, 40, 506),
-        "monkey, donkey and upward " + _made_up(_HEX, 40, 507),
-        "hotkey, turkey and keyword " + _made_up(_HEX, 40, 509),
-        "2,195 inputtokens, frozen " + _made_up(_HEX, 64, 510),
-        "keyboard, bypass, passed and author " + _made_up(_HEX, 40, 511),
-        "the secretkey rule, commit " + _made_up(_HEX, 40, 512),
-        "the credit for a compass and a mickey " + _made_up(_HEX, 40, 513),
+        "base_sha=" + _made_up(_HEX, 40, 502),
+        "head-sha: " + _made_up(_HEX, 40, 503),
+        "merge_commit " + _made_up(_HEX, 40, 504),
+        "https://example.org/key/blob/" + _made_up(_HEX, 40, 505),
+        "keys.json sha256=" + _made_up(_HEX, 64, 506),
     ],
 )
-def test_records_digests_whole_named_commit_or_digest_stays(text: str) -> None:
+def test_records_digests_whole_a_pair_of_names_stays(text: str) -> None:
     assert withhold_logins(text) == (text, 0)
+
+
+def test_records_digests_whole_a_word_glued_to_a_harmless_name_is_withheld() -> None:
+    glued = [
+        f"{word}{join}{name}"
+        for name in _HARMLESS
+        for word in (*_NOUNS.split(), "x", "7", "\u00e9", "e\u0301", "w" * 200)
+        for join in ("", "_", "-", ".")
+    ]
+    glued += [
+        f"{name}{join}{word}"
+        for name in _HARMLESS
+        for word in _NOUNS.split()
+        for join in ("", "_", "-", " ")
+    ]
+    names = [form for word in glued for form in (word, word.upper(), word.title())]
+    free = [
+        f"{name}{before}"
+        for name, before in itertools.product(names, (" ", "=", ": "))
+        for value in _SHAPES[:2]
+        if value in withhold_logins(f"the {name}{before}{value}")[0]
+    ]
+    assert free == []
 
 
 @pytest.mark.parametrize(
     "before",
     [
-        "the 2,195 tokens key ",
-        "the key of 2,195 tokens ",
-        "2195 tokens, frozen ",
-        "h2,195 tokens ",
-        "2,195 authtokens ",
-        "2,19 tokens ",
+        "the head of the office has the code ",
+        "commit to it: ",
+        "sha256 is ",
+        "the digest of it, ",
+        "merge it at ",
+        "heads ",
     ],
 )
-def test_records_digests_whole_only_a_count_of_tokens_is_a_count(before: str) -> None:
-    value = _made_up(_HEX, 64, 514)
+def test_records_digests_whole_a_harmless_name_further_away_frees_nothing(
+    before: str,
+) -> None:
+    value = _made_up(_HEX, 64, 507)
     assert value not in withhold_logins(before + value)[0]
-
-
-def test_records_digests_whole_a_commit_word_does_not_free_a_64_digit_key() -> None:
-    _, count = withhold_logins("the token at head " + _made_up(_HEX, 64, 508))
-    assert count == 1

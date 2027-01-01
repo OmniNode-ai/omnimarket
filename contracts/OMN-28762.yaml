@@ -94,7 +94,7 @@ dod_evidence:
         cwd: .
   - id: dod-omn28762-ac3-secret-word-on-the-line
     description: >-
-      A 40 or 64 character value is withheld when a word before it on its line names a secret.
+      A 40 or 64 digit hex value is recorded only right behind a name of a commit or digest.
     source: manual
     execution_scope: hosted_and_local
     binds_ac:

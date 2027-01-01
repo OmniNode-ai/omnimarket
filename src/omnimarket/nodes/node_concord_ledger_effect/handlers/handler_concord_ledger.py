@@ -190,43 +190,21 @@ _HASH_NAMED = re.compile(
     re.IGNORECASE,
 )
 _HASH_NAME_CHARS = 16
-#: A commit (40) or a digest (64) by its length. It is recorded whole when the word right before it
-#: names it as one, and withheld when its line names a secret instead.
-_HASH_NAMES = {
-    40: re.compile(
-        r"(?<![A-Za-z0-9_])(?:head|commit|sha|sha-?1|digest|revision|rev|base|tree|blob|merge|merged)"
-        r"[\s=:(/`*]{0,3}\Z",
-        re.IGNORECASE,
-    ),
-    64: re.compile(
-        r"(?<![A-Za-z0-9_])(?:sha|sha-?256|digest|blob)[\s=:(/`*]{0,3}\Z", re.IGNORECASE
-    ),
-}
-#: A hex run is judged by everything before it on its line. A full stop ends nothing: no list of short
-#: forms (``e.g. ``) is ever whole. A line that closes with a colon or an equals sign goes on in the next.
-_LINE_END = re.compile(r"(?<![:=])\n")
-#: What may stand between the last word and the value, a new line too: a value may stand under its name.
-_BEFORE_VALUE = " \t\r\n.,;:=!?\"'`([{<*-0123456789"
-#: A count, by its thousands comma (``2,195 tokens``). Any other number may end a name: ``server 2 key``.
-_TOKEN_COUNT = re.compile(
-    r"(?<![\w.,-])\d{1,3}(?:,\d{3})+ (?:input|output)?tokens(?![A-Za-z0-9])",
+#: A bare value of 40 or 64 hex digits may be a commit or a digest, or a key. It is recorded only when the
+#: word right before it is one of these names, alone or as a pair (``base_sha``). In every other place it is
+#: withheld: no list of words that name a secret is ever whole.
+_HARMLESS = (
+    r"(?:head|commit|sha|sha-?1|sha-?256|digest|revision|rev|base|tree|blob|merge|merged"
+    r"|request[ _-]?id)"
+)
+#: The name starts a word of its own: text start, white space or an opening mark stands before it.
+_HARMLESS_NAMED = re.compile(
+    rf"(?:\A|[\s\"'`(\[{{<*/,;|])(?:{_HARMLESS}[_-])?{_HARMLESS}[\"'`*]{{0,3}}[\s=:(\[/]{{0,3}}[\"'`*]{{0,3}}\Z",
     re.IGNORECASE,
 )
-#: A word that names a secret: it holds one of these nouns anywhere (``dbpass``, ``clientSecret``,
-#: ``tokenvalue``, ``AUTH_ID``). No list of such names is ever whole, so only ordinary words are listed,
-#: and a count of tokens names none.
-_SECRET_WORD = re.compile(
-    r"(?<![A-Za-z0-9])"
-    r"(?!(?:(?:mon|don|tur|hot|whis|hoc|joc|lac|mic)keys?|monkeypatch[a-z]*"
-    r"|key(?:words?|boards?|notes?|stones?|strokes?|pads?|holes?|ed|ing)"
-    r"|(?:by|com|encom|over|under|sur|tres)pass[a-z]*|pass(?:ed|es|ing|ages?|ive|ively|engers?)"
-    r"|author(?:s|ed|ing|ity|ities|ship)?|authentic(?:ated)?|upwards?|shipwreck"
-    r"|[a-z]*(?:credit|credib|sacred|accred)[a-z]*)"
-    r"(?![A-Za-z0-9]))"
-    r"(?:[A-Za-z0-9]*(?:pass|pw|secret|token|cred|key|auth|bearer|jwt|hmac)[A-Za-z0-9]*"
-    r"|(?:t?otp|psk|salt|seed|login)s?\d*)(?![A-Za-z0-9])",
-    re.IGNORECASE,
-)
+_NAMED_LENGTHS = (40, 64)
+#: Longer than the longest match above, so a name is never read without what stands before it.
+_HARMLESS_CHARS = 64
 #: A code file with its line numbers (``authorization.py:52-154``) is no named field. The numbers stand
 #: right behind the colon; anything else after a file name is read as its value.
 _LINE_NUMBERS = re.compile(r"\d{1,5}(?:[-\u2013,:]\d{1,5})*[-\u2013.,:;)\]\"'`*]*")
@@ -317,17 +295,11 @@ def _command_value_bounds(text: str) -> Iterator[tuple[int, int]]:
 
 def _is_hash(text: str, start: int, length: int) -> bool:
     """Whether the hex run at ``start`` is a commit or a digest and no key."""
+    if length in _NAMED_LENGTHS:
+        before = text[max(0, start - _HARMLESS_CHARS) : start]
+        return _HARMLESS_NAMED.search(before) is not None
     before = text[max(0, start - _HASH_NAME_CHARS) : start]
-    named = _HASH_NAMES.get(length)
-    if named is None:
-        return _HASH_NAMED.search(before) is not None
-    if named.search(before):
-        return True
-    line = _LINE_END.split(text[:start].rstrip(_BEFORE_VALUE))[-1]
-    return not (
-        _SECRET_WORD.search(_TOKEN_COUNT.sub(" ", line))
-        or any(is_credential_field_name(word) for word in line.split())
-    )
+    return _HASH_NAMED.search(before) is not None
 
 
 def _is_file_line(field: re.Match[str], value: str) -> bool:
