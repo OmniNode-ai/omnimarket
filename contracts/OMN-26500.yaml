@@ -23,6 +23,8 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers:
+- AC3
 dod_evidence:
 - id: dod-omn26500-ac1
   description: 'AC1, omnimarket half: the cut adds CHANGELOG.md (the 0.4.324 facts) and the bump script removes it, leaves one the cut did not add, and a rerun is a noop. At the merge base the decision carries no remove_changelog key and the first of these tests fails with a KeyError. The train half, whose staged set carries CHANGELOG.md for the cut, is the omnibase_infra pull request of the same ticket.'
@@ -69,13 +71,25 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py -q -p no:randomly --no-cov -k "ahead"
     cwd: .
+- id: dod-omn26500-ac3-lint-check-readable
+  description: 'AC3: the recorded live read of the lint check run on the rebuilt release head is completed with success and started after the train change merged, and the Done-gate command, run as written against that read, exits zero only for that repository, head commit id and check name and only on success. This hosted item checks the recorded read; the local Done gate item reads the check run again.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_release_cut_changelog_omn26500.py -q -p no:randomly --no-cov -k done_gate_lint_check
+    cwd: .
 - id: dod-omn26500-ac3-lint-success
-  description: 'AC3, read after both pull requests of the ticket merged and the omnimarket train rebuilt the release pull request: the lint check-run of the rebuilt head reads success. It carries no hosted binding because that head does not exist when this contract is written.'
+  description: 'AC3, read after both pull requests of the ticket merged and the omnimarket train rebuilt the release pull request: the lint check-run of the rebuilt head reads success. The rebuilt head is that of release pull request omnimarket#6616, named by its full commit id because its branch was deleted after the merge. It runs only at the local Done gate, which can read the live check run.'
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex scm commit-check-runs OmniNode-ai/omnimarket --head-sha "$(git rev-parse origin/automation/release-0.4.325-omn-18595)" --check-name lint
+    check_value: >-
+      onex scm commit-check-runs OmniNode-ai/omnimarket
+      --head-sha 7001fae88defd4c6273fda37f7b4e2a6e8b72dda --check-name lint
+      | jq -e '.result.check_runs | length > 0 and all(.status == "completed" and .conclusion == "success")'
     cwd: .
 - id: dod-omn26500-integration-proof
   description: 'Run the focused test files of this change on a lab host at the pushed revision. This local completion proof carries no hosted AC bindings.'

@@ -42,6 +42,10 @@ _EXIT_CODES = {
     EnumHandoverVerdict.NOT_READY: 1,
     EnumHandoverVerdict.CANNOT_CHECK: 2,
 }
+# The settings the request takes over under their own names.
+_REQUEST_SETTINGS = set(ModelRsdHandoverCheckPolicy.model_fields) & set(
+    ModelRsdHandoverCheckRequest.model_fields
+) - {"job_record"}
 # Room for the runtime's own start and publish around the handler's time limit.
 _RUNTIME_MARGIN_S = 120
 
@@ -70,17 +74,9 @@ def build_request(
         ticket=ticket,
         worktree=str(root),
         base=base,
-        time_limit_s=settings.time_limit_s,
-        output_tail_lines=settings.output_tail_lines,
-        workers=settings.workers,
-        direct_test_seconds=settings.direct_test_seconds,
-        heavy_test_seconds=settings.heavy_test_seconds,
-        ticket_bus_lane=settings.ticket_bus_lane,
-        ticket_read_timeout_s=settings.ticket_read_timeout_s,
+        **settings.model_dump(include=_REQUEST_SETTINGS),
         checks=settings.repositories.get(repository_of(root)),
         arm=arm,
-        clause_fault_time_limit_s=settings.clause_fault_time_limit_s,
-        clause_faults_per_criterion_max=settings.clause_faults_per_criterion_max,
         job_record=ModelRsdJobRecord(
             lane=declared_setting(names.lane_env),
             host=declared_setting(names.host_env),
@@ -145,10 +141,21 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="This change's own pull request, [owner/]repo#n; it wins over the CLAIM's pr= cell.",
     )
+    parser.add_argument(
+        "--boundary-examples",
+        default="",
+        help="The file that holds the boundary examples: a JSON list of criterion, real "
+        "caller, input and observed answer.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base, arm=args.arm)
-        request = request.model_copy(update={"own_pull_request": args.pr})
+        request = request.model_copy(
+            update={
+                "own_pull_request": args.pr,
+                "boundary_examples_file": args.boundary_examples,
+            }
+        )
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

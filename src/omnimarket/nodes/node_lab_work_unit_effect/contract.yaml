@@ -65,6 +65,12 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "carry_lab_lane_bus"
+      handler:
+        name: "HandlerLabLaneBusEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_lane_bus_effect"
+      input_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusRequest"
+      output_model: "omnimarket.models.model_lab_lane_bus.ModelLabLaneBusResult"
     - operation: "wait_for_lab_place"
       handler:
         name: "HandlerLabUnitWaitEffect"

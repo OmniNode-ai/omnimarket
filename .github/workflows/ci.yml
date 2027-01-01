@@ -857,6 +857,9 @@ jobs:
       # SYNC with pre-commit hook 'review-gateway-privacy'.
       - name: Review gateway refuses only the listed repository (OMN-20780)
         run: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_claude_review_gateway.py -k privacy tests/ci/test_review_gateway_privacy_wiring_omn20780.py -q -p no:randomly --no-cov
+      # OMN-28842: paired with the served-workflow-blank-settings hook.
+      - name: Served workflow settings are declared by their units (OMN-28842)
+        run: uv run pytest tests/nodes/node_host_installer_registry_units/test_served_workflow_blank_settings.py -q -n 0 -p no:randomly --no-cov
       # OMN-21002: paired with the imperative-contract-guard-caller hook.
       - name: Imperative guard caller regression (OMN-21002)
         run: uv run pytest tests/ci/test_imperative_contract_guard_caller_omn21002.py -q -n 0

@@ -584,7 +584,7 @@ class HandlerLabRolloutScheduled:
                 request, overlay, "registry", type(exc).__name__, now
             )
         if ports.follows is not None:
-            followed = self._admissible(ports.follows, tags)
+            followed = self._admissible(ports.follows, tags, now)
             if isinstance(followed, str):
                 return self._event(
                     request, "failed", f"no roll; {followed}; nothing was changed"
@@ -919,12 +919,15 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _admissible(
-        follows: ProtocolProvenBuild, tags: tuple[str, ...]
+        follows: ProtocolProvenBuild, tags: tuple[str, ...], now: datetime
     ) -> tuple[str, ...] | str:
         """The tags up to the followed namespace's proven build, or why there is no candidate."""
         proven = follows.read()
         if proven is None:
             return "no proven build is recorded for the namespace this one follows"
+        for hold in proven.holds:
+            if hold.until <= now:
+                return f"the proven build {proven.tag} names a hold that ended: {hold.workload}"
         limit = build_time(proven.tag)
         if limit is None or proven.tag not in tags:
             return f"the registry does not list the proven build {proven.tag}"

@@ -3,7 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC53
+- AC60
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,11 @@ context:
       accepted_by: lane=q-fwread9244-2230
       accepted_at: '2026-12-27T00:10:22Z'
 requirements:
+- id: req-omn24239-restarts-from-pods
+  statement: The container-restarts condition can read pods with no docker daemon and no kubectl.
+  acceptance:
+  - id: AC60
+    statement: 'AC60: isolated: the lab alarm container-restarts condition reads the pods of the declared lab namespaces over the cluster API with no docker read declared, and a list that fails is never read as healthy -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts_pods_omn24239.py -q fails at the merge base and passes on the change'
 - id: req-omn24239-owner-dispatch
   statement: An open drift item past its owner bound with no live lane covering its cause is answered with exactly one lane start, and a second pass starts no second lane for it.
   acceptance:
@@ -417,3 +422,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-share --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_ledger_query_caller_share_omn24239.py -q --no-cov -n 0
+- id: dod-omn24239-restarts-from-pods
+  description: 'The container-restarts condition reads pods alone over the cluster API, with no docker read declared; at the merge base the test file fails to import the reader.'
+  source: manual
+  binds_ac:
+  - AC60
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts_pods_omn24239.py -q -n 0 --no-cov
+    cwd: .

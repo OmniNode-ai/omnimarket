@@ -58,7 +58,7 @@ _CLOUD = json.dumps(
 _SIGN_IN_FIRST = "Cloud needs you to sign in to DEV first: type /login"
 _NOT_SET_UP = "DEV needs a cloud key: choose Set up cloud in /settings and paste one."
 _OTHER_ENV = "Your cloud key is for another environment, not DEV"
-_OFF_SIGNED_OUT = "You are not signed in to DEV, so tasks run on this computer:"
+_OFF_SIGNED_OUT = "Cloud is off: not signed in to DEV. Type /login."
 _KEY_REJECTED = "DEV did not accept your cloud key:"
 
 
@@ -335,7 +335,7 @@ async def test_e15_a_rejected_key_says_so_in_plain_words_and_goes_local(
     _ready(tmp_path)
     err = (
         "Error: DEV did not accept your cloud key: run onex --dev cloud login "
-        "--api-key-stdin and paste a new one from your OmniNode dashboard.\n"
+        "--api-key-stdin and paste a new one from https://dev.app.omninode.ai/app/api-keys.\n"
     )
     runner = _Runner([], code=1, captured="", errors=err)
     app = _app(runner)
