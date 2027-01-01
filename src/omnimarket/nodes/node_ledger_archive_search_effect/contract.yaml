@@ -13,8 +13,9 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Searches the listed files of archived ledger days by topic, day, envelope id,
-  correlation id or text, without loading them into a database. A file whose
-  bytes differ from its manifest is named as unreadable.
+  correlation id or text, without loading them into a database. It runs only
+  where the private key is, and refuses with a plain reason elsewhere. A file
+  whose bytes or opened rows differ from its manifest is named as unreadable.
 
 handler:
   module: omnimarket.nodes.node_ledger_archive_search_effect.handlers.handler_ledger_archive_search
@@ -54,7 +55,7 @@ lab_proof_surface:
 
 # No runtime profile runs it; the request names the copies and the key.
 dependency_ownership:
-  cipher: The handler builds the age cipher from the existing key the request names.
+  cipher: The handler builds the age cipher from the private key file the request names.
 
 descriptor:
   node_archetype: effect

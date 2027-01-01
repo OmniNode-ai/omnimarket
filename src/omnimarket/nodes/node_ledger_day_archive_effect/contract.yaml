@@ -13,10 +13,11 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Copies one UTC day and topic of event_ledger, read on a read-only session,
-  into a Parquet file (zstd) with each row's ledger place, encrypted before it
-  reaches any copy. Each copy is read back, decrypted and compared with the
-  source rows by count and sha256, and the source is read again; only then is
-  the file listed, by a manifest beside it. A day younger than the settings
+  into a Parquet file (zstd) with each row's ledger place. The file is compared
+  with the source rows by count and sha256, then encrypted to the public key
+  before it reaches any copy; the node takes no private key. Each copy is read
+  back and compared with the sealed bytes, and the source is read again; only
+  then is the file listed, by a manifest beside it. A day younger than the settings
   record's keep_days, an absent record or a plaintext cipher writes nothing.
   The node holds no statement that removes or changes a row.
 
@@ -62,9 +63,9 @@ lab_proof_surface:
     how: "The test of the node at the change's exact head on a lab host, including the reader's SQL on a throwaway database."
     host_classes: [lab]
 
-# No runtime profile runs it; the request names the copies and the key.
+# No runtime profile runs it; the request names the copies and the public key.
 dependency_ownership:
-  cipher: The handler builds the age cipher from the existing key the request names.
+  cipher: The handler builds a seal-only age cipher from the public key the request names.
 
 descriptor:
   node_archetype: effect

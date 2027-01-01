@@ -31,19 +31,12 @@ class HandlerLedgerDayArchive:
     def _bind(
         self, request: ModelLedgerArchiveRequest
     ) -> ContainerLedgerDayArchive | None:
-        """The effects the request itself names: its copies and an existing key."""
-        if (
-            not request.copy_dirs
-            or not request.age_recipient
-            or request.age_identity_file is None
-        ):
+        """The effects the request itself names: its copies and the public key."""
+        if not request.copy_dirs or not request.age_recipient:
             return None
         return ContainerLedgerDayArchive(
             sinks=[LocalDirArchiveSink(path.resolve()) for path in request.copy_dirs],
-            cipher=AgeArchiveCipher(
-                recipient=request.age_recipient,
-                identity=request.age_identity_file.read_text(encoding="utf-8").strip(),
-            ),
+            cipher=AgeArchiveCipher(recipient=request.age_recipient),
             limit_record=self._stored_limit_record,
             clock=lambda: dt.datetime.now(dt.UTC),
         )
@@ -187,7 +180,18 @@ class HandlerLedgerDayArchive:
             return ModelLedgerArchiveResult(
                 verdict=EnumLedgerArchiveVerdict.MISMATCH, reason=type(exc).__name__
             )
+        # The file is checked against the source rows before it is sealed: this
+        # host cannot open it afterwards.
         try:
+            back = bound.parquet.parse(written.data)
+            if (
+                len(back) != len(rows)
+                or bound.parquet.handle(ModelLedgerDayRows(rows=back)).content_sha256
+                != digest
+            ):
+                return ModelLedgerArchiveResult(
+                    verdict=EnumLedgerArchiveVerdict.MISMATCH, reason="parquet_rows"
+                )
             encrypted = bound.cipher.encrypt(written.data)
             object_sha = hashlib.sha256(encrypted).hexdigest()
             for sink in sinks:
@@ -197,17 +201,6 @@ class HandlerLedgerDayArchive:
                 if hashlib.sha256(stored).hexdigest() != object_sha:
                     return ModelLedgerArchiveResult(
                         verdict=EnumLedgerArchiveVerdict.MISMATCH, reason="sha256"
-                    )
-                back = bound.parquet.parse(bound.cipher.decrypt(stored))
-                if (
-                    len(back) != len(rows)
-                    or bound.parquet.handle(
-                        ModelLedgerDayRows(rows=back)
-                    ).content_sha256
-                    != digest
-                ):
-                    return ModelLedgerArchiveResult(
-                        verdict=EnumLedgerArchiveVerdict.MISMATCH, reason="readback"
                     )
         except Exception as exc:
             return ModelLedgerArchiveResult(

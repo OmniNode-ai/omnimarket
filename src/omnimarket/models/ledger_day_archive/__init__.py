@@ -51,11 +51,11 @@ class ModelLedgerArchiveRequest(BaseModel):
 
     topic: str
     day: dt.date
-    # Where the copies go and the existing age key that seals them. Empty only
-    # when the caller registers the effects in the container instead.
+    # Where the copies go and the age public key that seals them. Empty only
+    # when the caller registers the effects in the container instead. There is
+    # no private key field: the archiving host seals and cannot open.
     copy_dirs: list[Path] = Field(default_factory=list)
     age_recipient: str = ""
-    age_identity_file: Path | None = None
     # Empty reads the database the libpq variables name.
     dsn: str = ""
 

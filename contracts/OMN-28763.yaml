@@ -4,8 +4,9 @@ schema_version: "1.0.0"
 ticket_id: OMN-28763
 title: "Ledger days are written to checked, encrypted Parquet files and searched there"
 summary: >-
-  Two nodes: one copies a day and topic of the event ledger to encrypted Parquet files and lists a
-  file only after every copy reads back equal; one searches the listed files. No stored row is
+  Two nodes: one copies a day and topic of the event ledger to Parquet files sealed to a public key
+  and lists a file only after every copy reads back equal; one searches the listed files where the
+  private key is, and refuses elsewhere. No stored row is
   removed and nothing is uploaded; no delete step is built. This change delivers AC10; every other
   criterion stays open.
 delivers: [AC10]
@@ -28,7 +29,9 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28763-day-archive
-    description: Listed only after every copy reads back equal; rows found in the files; no source row removed.
+    description: >-
+      Archived with the public key alone; listed only after every copy reads back equal; rows found in the
+      files with the private key and refused without it; no source row removed.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC10]

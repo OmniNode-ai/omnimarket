@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from omnimarket.handlers.handler_ledger_day_parquet import HandlerLedgerDayParquet
 from omnimarket.models.ledger_day_archive import (
     ModelLedgerArchiveRequest,
     ModelLedgerArchiveResult,
@@ -54,6 +55,7 @@ def archive_container(
     cipher: Any,
     limit_record: Callable[[str], object],
     clock: Callable[[], dt.datetime],
+    parquet: Any = None,
 ) -> Archive:
     return Archive(
         ContainerLedgerDayArchive(
@@ -62,6 +64,7 @@ def archive_container(
             limit_record=limit_record,
             clock=clock,
             source=source,
+            parquet=parquet or HandlerLedgerDayParquet(),
         )
     )
 
