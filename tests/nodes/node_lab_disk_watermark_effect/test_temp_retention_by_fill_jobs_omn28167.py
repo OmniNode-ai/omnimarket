@@ -8,6 +8,7 @@ Real folders and real git repositories under ``tmp_path``; the ledger and the pr
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -1188,3 +1189,56 @@ def test_job_reading_total_bound_an_unreached_folder_is_never_a_candidate() -> N
     )
     taken = [t.package for c in decision.commands for t in c.targets]
     assert taken == ["reached"]
+
+
+# OMN-28825: a folder passed over unread may borrow objects from a git store elsewhere.
+
+
+def _read_borrowed(tmp_path: Path, *, passed_over: bool) -> Any:
+    """``lender`` is a clone with every ref pushed and one commit no ref reaches; ``held`` may borrow it."""
+    overlay = _overlay(tmp_path)
+    repo = _pushed_repo(tmp_path / "runs" / "lender" / "repo", tmp_path / "remotes")
+    (repo / "kept-only-here").write_text("only here", encoding="utf-8")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _git(repo, "add", "kept-only-here")
+    _git(repo, "commit", "-q", "-m", "local only")
+    _git(repo, "checkout", "-q", "-")
+    _git(repo, "branch", "-q", "-D", "side")
+    _pushed_repo(tmp_path / "runs" / "clean" / "repo", tmp_path / "remotes-2")
+    # Only the folders this test is about, so nothing else is passed over.
+    for name in ("dirty", "rlane-done-0a1b2c", "rlane-open-0a1b2c"):
+        shutil.rmtree(tmp_path / "runs" / name)
+    held = tmp_path / "runs" / "held"
+    held.mkdir()
+    live = ProcessReferences(directories=[held] if passed_over else [])
+    handler = HandlerLabDiskWatermark(
+        usage=lambda _: Usage(10**12, 9 * 10**11, 10**11),
+        now=lambda: NOW,
+        classes=HostDiskClassReader(process_references=lambda: live),
+        cleanup_units=lambda: (),
+        ledger_rows_from=lambda _: _Rows(),
+    )
+    read = handler.handle(
+        ModelLabDiskWatermarkRequest(
+            host_name="host-a", overlay_file=str(overlay), dry_run=True
+        )
+    ).host_disk
+    return next(c for c in read.classes if c.class_name == "lab_run")
+
+
+def test_a_store_with_an_unpushed_object_is_kept_when_a_folder_was_passed_over(
+    tmp_path: Path,
+) -> None:
+    lab_run = _read_borrowed(tmp_path, passed_over=True)
+    verdicts = {g.package: g.own_work for g in lab_run.groups}
+    assert verdicts["lender"] is True
+    assert verdicts["clean"] is False
+    assert lab_run.kept_object_stores == 1
+
+
+def test_a_store_with_an_unpushed_object_is_judged_by_its_refs_when_all_was_read(
+    tmp_path: Path,
+) -> None:
+    lab_run = _read_borrowed(tmp_path, passed_over=False)
+    assert {g.package: g.own_work for g in lab_run.groups}["lender"] is False
+    assert lab_run.kept_object_stores == 0

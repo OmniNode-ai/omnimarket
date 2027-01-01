@@ -799,6 +799,19 @@ class HandlerLabDiskWatermark:
             if not group.held_copies
         )
         verdicts: dict[tuple[str, str, str], dict[str, bool | None]] = {}
+        stores: dict[tuple[str, str, str], list[Path]] = {}
+        # A folder nobody read may borrow its objects from a store that was read (git alternates), so one such folder
+        # changes what every other store is judged by (OMN-28825).
+        passed: list[bool] = [
+            True
+            for reading in classes
+            if reading.class_name in settings.classes
+            and (
+                reading.status != "read"
+                or reading.groups_omitted
+                or any(group.held_copies for group in reading.groups)
+            )
+        ]
         for _, class_name, package, revision in order:
             own: bool | None = None
             cut: list[bool] = []
@@ -808,13 +821,35 @@ class HandlerLabDiskWatermark:
                     settings,
                     total_deadline=deadline,
                     on_cut=partial(cut.append, True),
+                    on_unread=partial(passed.append, True),
+                    stores=stores.setdefault((class_name, package, revision), []),
                 )
             else:
                 cut.append(True)
+                passed.append(True)
             verdicts[(class_name, package, revision)] = {
                 "own_work": own,
                 "scan_unreached": bool(cut),
             }
+        kept: dict[str, int] = {}
+        if passed:
+            for key, verdict in verdicts.items():
+                if verdict["own_work"] is not False:
+                    continue
+                owning, folder_name, _ = key
+                local = tuple(
+                    self.holds_local_objects(
+                        store,
+                        roots[owning] / folder_name,
+                        settings.git_timeout_seconds,
+                        time_left=lambda: deadline - self.monotonic(),
+                    )
+                    for store in stores[key]
+                )
+                found_local = sum(1 for answer in local if answer is not False)
+                if found_local:
+                    kept[owning] = kept.get(owning, 0) + found_local
+                    verdict["own_work"] = True if True in local else None
         checked = []
         for reading in classes:
             if reading in checked_classes:
@@ -830,6 +865,7 @@ class HandlerLabDiskWatermark:
                     update={
                         "groups": groups,
                         "unread_folders": sum(g.scan_unreached for g in groups),
+                        "kept_object_stores": kept.get(reading.class_name, 0),
                     }
                 )
             checked.append(reading)
@@ -1012,6 +1048,39 @@ class HandlerLabDiskWatermark:
         return True, changed, untracked, unpushed
 
     @staticmethod
+    def holds_local_objects(
+        repository: Path,
+        folder: Path,
+        timeout: float,
+        *,
+        time_left: Callable[[], float] = lambda: math.inf,
+    ) -> bool | None:
+        """Whether a store that goes away with ``folder`` holds an object no remote ref reaches; None when unread.
+
+        Every object in the store counts, one no ref names included: another folder may borrow it (OMN-28825).
+        """
+
+        def ask(*args: str) -> str:
+            left = time_left()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(("git", *args), 0.0)
+            return HandlerLabDiskWatermark._git(repository, min(timeout, left), *args)
+
+        try:
+            common = Path(
+                ask("rev-parse", "--path-format=absolute", "--git-common-dir")
+            ).resolve()
+            if not common.is_relative_to(folder.resolve()):
+                return False
+            held = ask(
+                "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"
+            ).split()
+            reached = ask("rev-list", "--objects", "--no-object-names", "--remotes")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        return not set(held) <= set(reached.split())
+
+    @staticmethod
     def has_tree_elsewhere(common: Path, folder: Path) -> bool:
         """Whether the git directory ``common`` registers a linked work tree that is not inside ``folder``.
 
@@ -1073,6 +1142,8 @@ class HandlerLabDiskWatermark:
         *,
         total_deadline: float = math.inf,
         on_cut: Callable[[], None] = lambda: None,
+        on_unread: Callable[[], None] = lambda: None,
+        stores: list[Path] | None = None,
     ) -> bool | None:
         """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed.
 
@@ -1095,6 +1166,8 @@ class HandlerLabDiskWatermark:
                 loose_files = True
             bare = "HEAD" in files and {"objects", "refs"} <= set(names)
             if ".git" in names or ".git" in files or bare:
+                if stores is not None:
+                    stores.append(Path(current))
                 repos.append(
                     self.read_repo_work(
                         Path(current),
@@ -1111,6 +1184,8 @@ class HandlerLabDiskWatermark:
         verdict = self.own_work_verdict(
             complete and not unreadable, tuple(repos), loose_files
         )
+        if not complete or unreadable or not all(repo[0] for repo in repos):
+            on_unread()
         if verdict is None and self.monotonic() >= total_deadline:
             on_cut()
         return verdict

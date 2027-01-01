@@ -85,6 +85,9 @@ class ModelDiskClassReading(_Frozen):
     groups_omitted: int = Field(ge=0, default=0)
     #: Folders the job reading did not reach inside its total time (OMN-28934).
     unread_folders: int = Field(ge=0, default=0, exclude_if=lambda v: not v)
+    #: Git stores kept because a folder was passed over unread and they hold an object no remote ref reaches, or
+    #: could not be checked for one (OMN-28825).
+    kept_object_stores: int = Field(ge=0, default=0, exclude_if=lambda v: not v)
     #: Same-user processes that refused a read: an entry one of them holds may not be marked held.
     unreadable_process_count: int = Field(ge=0, default=0)
     #: The declared volume the class's root lies on; "" when not stated or on no declared volume.
