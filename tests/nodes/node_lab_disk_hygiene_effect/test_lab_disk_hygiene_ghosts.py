@@ -12,6 +12,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
 )
@@ -57,6 +60,7 @@ def _handle(tmp: Path, docker: FakeDocker) -> ModelLabDiskHygieneResult:
     census = tmp / "census.yaml"
     census.write_text("lanes: {}\n")
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         run=docker.run,
         disk_free=lambda _: 100,
         which=lambda _: "docker",
@@ -115,6 +119,7 @@ def test_only_ghost_candidates_when_the_engine_names_each_as_unknown(
     census = tmp_path / "census.yaml"
     census.write_text("lanes: {}\n")
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         run=run,
         disk_free=lambda _: 100,
         which=lambda _: "docker",
@@ -128,7 +133,7 @@ def test_only_ghost_candidates_when_the_engine_names_each_as_unknown(
 
 def test_line_reports_ghost_count(tmp_path: Path) -> None:
     result = _handle(tmp_path, FakeDocker(OLD_ROW))
-    assert "ghost_containers=1" in result.line()
+    assert "ghost_containers=1" in result.line
 
 
 def test_unparseable_finished_at_keeps_existing_removal_behavior(

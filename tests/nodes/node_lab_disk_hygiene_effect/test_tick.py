@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
 )
@@ -61,6 +64,7 @@ def _overlay(tmp: Path, census: Path) -> Path:
 
 def _handler(docker: FakeDocker) -> HandlerLabDiskHygiene:
     return HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         run=docker.run,
         disk_free=lambda _: 100,
         which=lambda _: "docker",

@@ -6,6 +6,7 @@ Sweep stale temporary entries owned by this user only when no process holds them
 Preserve session entries, declared lane containers, running containers and compose
 projects with running containers. Prune unused images and cap the build cache;
 prune anonymous volumes only on engines that support anonymous-only pruning.
+Remove a dedicated builder whose record is gone once nothing uses it; keep its state volume.
 An unreadable census preserves every container while the prunes still run.
 """
 
@@ -18,15 +19,24 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from omnimarket.models.docker_engine import (
+    EnumDockerEngineOperation,
+    ModelDockerEngineRequest,
+)
+from omnimarket.protocols.protocol_docker_engine import ProtocolDockerEngine
+
 from ..models.model_lab_disk_hygiene_deployment import ModelLabDiskHygieneDeployment
 from ..models.model_lab_disk_hygiene_request import ModelLabDiskHygieneRequest
 from ..models.model_lab_disk_hygiene_result import (
+    ModelLabDiskHygieneKeptVolume,
     ModelLabDiskHygieneResult,
     ModelLabDiskHygieneStep,
 )
@@ -259,6 +269,64 @@ def _tree_bytes(entry: Path) -> int:
     return total
 
 
+def _freed(detail: str) -> str:
+    """The space a prune's last line says it gave back; empty when it names none."""
+    for label in ("Total reclaimed space:", "Total:"):
+        if detail.startswith(label):
+            return detail.removeprefix(label).strip()
+    return ""
+
+
+def _builder_facts(text: str) -> tuple[datetime | None, bool, str] | None:
+    """(created, a client is connected, state volume) from ``BUILDER_FACTS_FORMAT``; None when the text is not that."""
+    fields = text.rstrip("\n").split("\t")
+    # The engine node strips its output, which drops the tab before an empty volume name.
+    if len(fields) == 2:
+        fields.append("")
+    if len(fields) != 3:
+        return None
+    try:
+        sessions = json.loads(fields[1])
+    except ValueError:
+        return None
+    if sessions is not None and not isinstance(sessions, list):
+        return None
+    return _finished_at(fields[0]), bool(sessions), fields[2]
+
+
+def _leftover_limits() -> dict[str, Any]:
+    """The contract's ``builder_leftover`` section."""
+    contract = resources.files("omnimarket.nodes.node_lab_disk_hygiene_effect")
+    text = (contract / "contract.yaml").read_text(encoding="utf-8")
+    section: dict[str, Any] = yaml.safe_load(text)["builder_leftover"]
+    return section
+
+
+def _with_line(result: ModelLabDiskHygieneResult) -> ModelLabDiskHygieneResult:
+    """The result with the one line its unit records."""
+    parts = [
+        f"docker={result.docker}",
+        f"docker_freed={result.freed_bytes / 1e9:.1f}GB",
+        f"containers_removed={len(result.removed_containers)}",
+        f"tmp_removed={len(result.removed_tmp)}",
+    ]
+    if result.ghost_containers:
+        parts.append(f"ghost_containers={len(result.ghost_containers)}")
+    if result.removed_builders:
+        parts.append(f"builders_removed={len(result.removed_builders)}")
+    if result.kept_builders:
+        parts.append(f"builders_kept={len(result.kept_builders)}")
+    if result.kept_volumes:
+        listed = ",".join(f"{v.volume}:{v.size}" for v in result.kept_volumes)
+        parts.append(f"volumes_kept={listed}")
+    freed = ",".join(f"{s.step}:{s.freed}" for s in result.steps if s.freed)
+    if freed:
+        parts.append(f"freed={freed}")
+    if result.errors:
+        parts.append(f"docker_errors={len(result.errors)}")
+    return replace(result, line=" ".join(parts))
+
+
 def _image_store_gb(text: str) -> float | None:
     """The size of the cluster's image store in GB from ``crictl imagefsinfo``; None when the text names none."""
     try:
@@ -279,6 +347,7 @@ class HandlerLabDiskHygiene:
 
     def __init__(
         self,
+        engine: ProtocolDockerEngine,
         run: Runner | None = None,
         disk_free: Callable[[Path], int] | None = None,
         which: Callable[[str], str | None] | None = None,
@@ -292,8 +361,12 @@ class HandlerLabDiskHygiene:
         self._which = which or shutil.which
         self._now = now or (lambda: datetime.now(UTC))
         self._held_paths = held_paths or _held_paths
+        self._engine = engine
 
     def handle(self, request: ModelLabDiskHygieneRequest) -> ModelLabDiskHygieneResult:
+        return _with_line(self._pass(request))
+
+    def _pass(self, request: ModelLabDiskHygieneRequest) -> ModelLabDiskHygieneResult:
         census = request.census
         builder_cap = request.dedicated_builder_cache_max_gb
         store_cap = request.cluster_image_store_max_gb
@@ -346,9 +419,22 @@ class HandlerLabDiskHygiene:
         removed, kept, running, ghosts = self._containers(
             request, census_ok, declared, names, steps, errors
         )
+        removed_builders: list[str] = []
+        kept_builders: list[str] = []
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume] = []
         if not request.dry_run:
             self._prunes(request, _major(version.stdout), steps, errors)
-            self._dedicated_builders(builder_cap, steps, errors)
+
+            def declared_builder(container: str) -> bool:
+                return not census_ok or _lane_named(container, declared, names)
+
+            removed_builders, kept_builders = self._dedicated_builders(
+                builder_cap,
+                declared_builder,
+                steps,
+                errors,
+                kept_volumes,
+            )
             self._cluster_image_store(store_cap, steps, errors)
         return ModelLabDiskHygieneResult(
             docker="dry-run" if request.dry_run else "ran",
@@ -360,6 +446,9 @@ class HandlerLabDiskHygiene:
             ghost_containers=tuple(ghosts),
             removed_tmp=tuple(tmp_removed),
             removed_tmp_bytes=tmp_bytes,
+            removed_builders=tuple(removed_builders),
+            kept_builders=tuple(kept_builders),
+            kept_volumes=tuple(kept_volumes),
             steps=tuple(steps),
             errors=tuple(errors),
         )
@@ -410,17 +499,30 @@ class HandlerLabDiskHygiene:
         errors: list[str],
     ) -> subprocess.CompletedProcess[str]:
         proc = self._run(argv)
+        self._record(name, argv, proc, steps, errors)
+        return proc
+
+    def _record(
+        self,
+        name: str,
+        argv: list[str],
+        proc: subprocess.CompletedProcess[str],
+        steps: list[ModelLabDiskHygieneStep],
+        errors: list[str],
+        freed: str | None = None,
+    ) -> None:
+        detail = _tail(proc.stdout or proc.stderr)
         steps.append(
             ModelLabDiskHygieneStep(
                 step=name,
                 argv=tuple(argv),
                 exit_code=proc.returncode,
-                detail=_tail(proc.stdout or proc.stderr),
+                detail=detail,
+                freed=_freed(detail) if freed is None else freed,
             )
         )
         if proc.returncode != 0:
             errors.append(f"{name} exit {proc.returncode}: {_tail(proc.stderr)}")
-        return proc
 
     def _containers(
         self,
@@ -495,10 +597,14 @@ class HandlerLabDiskHygiene:
     def _dedicated_builders(
         self,
         cap_gb: float,
+        protected: Callable[[str], bool],
         steps: list[ModelLabDiskHygieneStep],
         errors: list[str],
-    ) -> None:
-        """Hold each running dedicated image builder to the cap.
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume],
+    ) -> tuple[list[str], list[str]]:
+        """Hold each running dedicated image builder to the cap, and remove one without a record that nothing uses.
+
+        Returns the builders without a record as (removed, kept).
 
         `docker builder prune` reaches the daemon's own builder only, and a dedicated one keeps the ceiling it was created
         with, so a lowered ceiling never reached it: 105 GB sat in an idle one on 2026-12-22 (OMN-28172).
@@ -513,9 +619,11 @@ class HandlerLabDiskHygiene:
                 "{{.Names}}",
             ]
         )
+        removed: list[str] = []
+        kept: list[str] = []
         if listed.returncode != 0:
             errors.append(f"builders unread: {_tail(listed.stderr)}")
-            return
+            return removed, kept
         nodes = [
             line.strip().removeprefix(BUILDER_CONTAINER_PREFIX)
             for line in listed.stdout.splitlines()
@@ -523,21 +631,110 @@ class HandlerLabDiskHygiene:
         ]
         # The last digit is the node number; a builder of ten nodes does not exist here.
         for builder in sorted({n[:-1] for n in nodes if n[-1:].isdigit()} - {""}):
-            self._step(
-                f"builder_cache:{builder}",
-                [
-                    "docker",
-                    "buildx",
-                    "prune",
-                    "--builder",
-                    builder,
-                    "-af",
-                    "--max-used-space",
-                    f"{cap_gb:g}gb",
-                ],
-                steps,
-                errors,
+            argv = [
+                "docker",
+                "buildx",
+                "prune",
+                "--builder",
+                builder,
+                "-af",
+                "--max-used-space",
+                f"{cap_gb:g}gb",
+            ]
+            proc = self._run(argv)
+            if proc.returncode != 0 and f'no builder "{builder}" found' in proc.stderr:
+                containers = [
+                    BUILDER_CONTAINER_PREFIX + n
+                    for n in sorted(nodes)
+                    if n[:-1] == builder and n[-1:].isdigit()
+                ]
+                gone = not any(map(protected, containers)) and self._leftover_builder(
+                    builder, containers, steps, errors, kept_volumes
+                )
+                (removed if gone else kept).append(builder)
+                continue
+            self._record(f"builder_cache:{builder}", argv, proc, steps, errors)
+        return removed, kept
+
+    def _call_engine(
+        self, engine: ProtocolDockerEngine, request: ModelDockerEngineRequest
+    ) -> tuple[list[str], subprocess.CompletedProcess[str]]:
+        """One call of the Docker engine node: (argv, what it said)."""
+        result = engine.handle(request)
+        argv = list(result.argv)
+        return argv, subprocess.CompletedProcess(
+            argv, result.code, result.output, result.detail
+        )
+
+    def _leftover_builder(
+        self,
+        builder: str,
+        containers: list[str],
+        steps: list[ModelLabDiskHygieneStep],
+        errors: list[str],
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume],
+    ) -> bool:
+        """Remove a builder without a record, or keep it. True when every node of it is gone.
+
+        A node's state volume is never removed: it is listed in ``kept_volumes`` once its container is gone.
+
+        A job keeps the record of its builder in its own home, so a missing record alone does not show that the job
+        ended: a connected client or a container younger than the bar keeps every node.
+        """
+        name = f"builder_leftover:{builder}"
+        engine = self._engine
+        limits = _leftover_limits()
+        volumes: dict[str, str] = {}
+        for container in containers:
+            _, read = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.BUILDER_FACTS,
+                    reference=container,
+                    state_dir=limits["state_dir"],
+                    timeout_s=DOCKER_TIMEOUT_S,
+                ),
             )
+            facts = _builder_facts(read.stdout) if read.returncode == 0 else None
+            if facts is None:
+                errors.append(f"{name}: {container} unread, kept: {_tail(read.stderr)}")
+                return False
+            created, in_use, volumes[container] = facts
+            if (
+                in_use
+                or created is None
+                or (self._now() - created).total_seconds()
+                < limits["idle_age_hours"] * 3600
+            ):
+                return False
+        for container, volume in volumes.items():
+            # BuildKit's own record of its cache; walking the state directory did not end in 120 s on a lab host.
+            _, used = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.BUILDER_CACHE_SIZE,
+                    reference=container,
+                    timeout_s=limits["size_read_timeout_seconds"],
+                ),
+            )
+            size = _freed(_tail(used.stdout)) if used.returncode == 0 else ""
+            argv, proc = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.REMOVE_CONTAINER,
+                    reference=container,
+                    timeout_s=DOCKER_TIMEOUT_S,
+                ),
+            )
+            size = size or "size-unread"
+            # With a state volume the cache stays on disk, so the removal gives none of it back.
+            freed = size if proc.returncode == 0 and not volume else ""
+            self._record(name, argv, proc, steps, errors, freed=freed)
+            if proc.returncode != 0:
+                return False
+            if volume:
+                kept_volumes.append(ModelLabDiskHygieneKeptVolume(volume, size))
+        return True
 
     def _cluster_image_store(
         self,
@@ -594,18 +791,13 @@ class HandlerLabDiskHygiene:
         if proc.returncode != 0 and "unknown flag" in proc.stderr:
             self._step("build_cache", [*builder, "--keep-storage", cap], steps, errors)
         else:
-            steps.append(
-                ModelLabDiskHygieneStep(
-                    step="build_cache",
-                    argv=(*builder, "--max-used-space", cap),
-                    exit_code=proc.returncode,
-                    detail=_tail(proc.stdout or proc.stderr),
-                )
+            self._record(
+                "build_cache",
+                [*builder, "--max-used-space", cap],
+                proc,
+                steps,
+                errors,
             )
-            if proc.returncode != 0:
-                errors.append(
-                    f"build_cache exit {proc.returncode}: {_tail(proc.stderr)}"
-                )
         if (
             request.prune_anonymous_volumes
             and major >= ANONYMOUS_ONLY_VOLUME_PRUNE_MAJOR

@@ -617,12 +617,17 @@ class HandlerSilentFailureAlarm:
                     "hosts": sorted(hosts or ()),
                     "escalated": None,
                 }
+                if name == failed_units:
+                    current["units"] = dict.fromkeys(units or (), 0)
                 opened[name] = current
             escalating = False
             if current is not None:
                 current["healthy_ticks"] = 0
             covered = _covered_hosts(current, newest_row_hosts.get(name))
-            if current is not None and not (hosts or set()) - covered:
+            new_units: set[str] = set()
+            if name == failed_units and current is not None:
+                new_units = self._unposted_failed_units(current, units or ())
+            if current is not None and not ((hosts or set()) - covered or new_units):
                 # Still the same condition: it is open, and only a first two-hour hold raises again.
                 held = _open_minutes(now, current)
                 if hosts is not None:
@@ -653,6 +658,9 @@ class HandlerSilentFailureAlarm:
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
             }[name]
+            if new_units:
+                added = f"; newly failed: {', '.join(sorted(new_units))}"
+                cells, alert = cells + added, alert + added
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
             rows.append(row)
@@ -683,6 +691,12 @@ class HandlerSilentFailureAlarm:
                     if escalating
                     else (current or {}).get("escalated"),
                 }
+                if name == failed_units:
+                    posted = (current or {}).get("units")
+                    opened[name]["units"] = {
+                        **(posted if isinstance(posted, dict) else {}),
+                        **dict.fromkeys(units or (), 0),
+                    }
                 if delivered:
                     pending.pop(name, None)
                     delivered_log[name] = {"at": _stamp(now), "message_ref": ref}
@@ -1168,10 +1182,7 @@ class HandlerSilentFailureAlarm:
         delivered_log: dict[str, dict[str, object]],
         warnings: list[str],
     ) -> None:
-        """One message when a condition that was posted ends (OMN-26619).
-
-        An episode whose alert never reached the channel, or one another host posted, sends nothing.
-        """
+        """One message when a posted condition ends; an alert never delivered here sends nothing (OMN-26619)."""
         sent = delivered_log.get(name)
         if sent is None or str(sent.get("at") or "") < str(entry.get("started") or ""):
             return
@@ -1498,10 +1509,7 @@ class HandlerSilentFailureAlarm:
     def _watch_drainer(
         self, now: datetime, apply: bool, warnings: list[str]
     ) -> tuple[str, str, ModelDrainerResult]:
-        """Read the hook-emit drainer, reinstall it when that is safe, and decide the alarm.
-
-        A tick that applies nothing reads and decides only; the reinstall is the one mutation.
-        """
+        """Read the hook-emit drainer, reinstall it when safe (the one mutation, only when applying), and decide."""
         options = self._options.drainer
         if self._watch is None or options is None:
             return (
@@ -1673,6 +1681,21 @@ class HandlerSilentFailureAlarm:
             newest[1][:300] if newest else "",
             ", ".join(f"{gate} x{n}" for gate, n in mix),
         )
+
+    def _unposted_failed_units(
+        self, entry: dict[str, object], units: tuple[str, ...]
+    ) -> set[str]:
+        """The failed units the open alarm has not posted yet, each posted on its own; updates the entry (OMN-28167).
+        A posted one is forgotten only after HEALTHY_TICKS_TO_RESOLVE ticks in a row not failed, so a rerun is not reposted."""
+        raw = entry.get("units")
+        posted: dict[str, int] = {}
+        for name, away in (raw if isinstance(raw, dict) else {}).items():
+            missed = away if isinstance(away, int) else 0
+            ticks = 0 if name in units else missed + 1
+            if ticks < HEALTHY_TICKS_TO_RESOLVE:
+                posted[str(name)] = ticks
+        entry["units"] = posted
+        return set(units) - set(posted)
 
     def _gate_decision(
         self, text: str

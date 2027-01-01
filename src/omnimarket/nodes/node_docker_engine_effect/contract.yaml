@@ -8,7 +8,7 @@
 name: node_docker_engine_effect
 contract_name: node_docker_engine_effect
 node_name: node_docker_engine_effect
-contract_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 0, minor: 2, patch: 0}
 node_version: {major: 0, minor: 1, patch: 0}
 node_type: effect
 lifecycle: experimental
@@ -17,7 +17,8 @@ runtime_profiles: []
 description: >
   Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
   whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
-  image, and runs one removed-after-exit container for the install canary. It returns the exit code and the
+  image, and runs one removed-after-exit container for the install canary. For the lab disk hygiene pass it reads
+  a leftover image builder and its cache size and removes that container, never a volume. It returns the exit code and the
   program's own text, which onex writes to its log and never shows.
 
 handler:

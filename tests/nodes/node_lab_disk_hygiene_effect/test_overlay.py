@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     OVERLAY_ENV,
     HandlerLabDiskHygiene,
@@ -167,6 +170,7 @@ def test_injected_deployment_types_are_validated(value: object) -> None:
 def test_no_census_preserves_containers_and_runs_prunes(tmp_path: Path) -> None:
     docker = FakeDocker(CONTAINERS)
     result = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         run=docker.run,
         disk_free=docker.disk_free,
         which=lambda name: name if name == "docker" else None,
@@ -189,6 +193,7 @@ def test_census_path_resolves_against_request_workspace(
     deployment = ModelLabDiskHygieneDeployment(str(census) if absolute else census.name)
     docker = FakeDocker(CONTAINERS)
     result = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=deployment,
         run=docker.run,
         disk_free=docker.disk_free,
@@ -202,6 +207,7 @@ def test_census_path_resolves_against_request_workspace(
 def test_request_census_wins_over_injected_overlay(tmp_path: Path) -> None:
     docker = FakeDocker(CONTAINERS)
     result = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=_first(),
         run=docker.run,
         disk_free=docker.disk_free,
@@ -217,6 +223,7 @@ def test_overlay_is_resolved_at_handle_time(
 ) -> None:
     docker = FakeDocker(CONTAINERS)
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         run=docker.run,
         disk_free=docker.disk_free,
         which=lambda _: "docker",

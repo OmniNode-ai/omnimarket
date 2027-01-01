@@ -58,8 +58,38 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return done.returncode, done.stderr.strip(), done.stdout.strip()
 
 
+# The calls on one named container; the name follows these words.
+_TARGET_COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
+    EnumDockerEngineOperation.BUILDER_CACHE_SIZE: ("docker", "exec"),
+    EnumDockerEngineOperation.REMOVE_CONTAINER: ("docker", "rm", "-f"),
+}
+# Creation time, open exec sessions (every buildx client is one) and the volume mounted at the state directory.
+_BUILDER_FACTS_FORMAT = (
+    "{{.Created}}\t{{json .ExecIDs}}\t"
+    '{{range .Mounts}}{{if eq .Destination "%s"}}{{.Name}}{{end}}{{end}}'
+)
+
+
+def _target(request: ModelDockerEngineRequest) -> str:
+    """The container named, never one docker would read as an option."""
+    if not request.reference or request.reference.startswith("-"):
+        raise ValueError(f"{request.operation} needs a reference that is not an option")
+    return request.reference
+
+
 def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
-    """The argv of one request; build_image, push_image and run_container carry their operands on the request."""
+    """The argv of one request; the calls that act on something carry their operands on the request."""
+    if request.operation is EnumDockerEngineOperation.BUILDER_FACTS:
+        if not request.state_dir:
+            raise ValueError("builder_facts needs state_dir")
+        facts = _BUILDER_FACTS_FORMAT % request.state_dir
+        return ("docker", "inspect", "--format", facts, _target(request))
+    if request.operation in _TARGET_COMMANDS:
+        argv = (*_TARGET_COMMANDS[request.operation], _target(request))
+        if request.operation is EnumDockerEngineOperation.BUILDER_CACHE_SIZE:
+            # BuildKit's own record of its cache.
+            return (*argv, "buildctl", "du")
+        return argv
     if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
         if not (request.reference and request.dockerfile and request.context):
             raise ValueError("build_image needs reference, dockerfile and context")
@@ -99,11 +129,14 @@ class HandlerDockerEngine:
     """Make one Docker engine call and return what it said."""
 
     def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
-        code, detail, output = _run(
-            list(command_for(request)), timeout=request.timeout_s
-        )
+        argv = command_for(request)
+        code, detail, output = _run(list(argv), timeout=request.timeout_s)
         return ModelDockerEngineResult(
-            operation=request.operation, code=code, detail=detail, output=output
+            operation=request.operation,
+            argv=argv,
+            code=code,
+            detail=detail,
+            output=output,
         )
 
 

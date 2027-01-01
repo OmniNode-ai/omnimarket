@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC132: the settings command writes unit_slots of a lab host row, and the serve installer applies
-  the written value only to a serve that holds no test unit.
-delivers: ["AC132"]
+  This change delivers AC150 and AC151: the disk hygiene pass removes a dedicated image builder that has no record once
+  nothing uses it and says what it gave back, and a unit that fails while the host's failed-units alarm is open is posted.
+delivers: ["AC150", "AC151"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -210,6 +210,16 @@ requirements:
     acceptance:
       - id: "AC132"
         statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
+  - id: "req-omn28167-builder-without-record"
+    statement: "A dedicated builder without a record is removed once nothing uses it; its state volume is kept and listed."
+    acceptance:
+      - id: "AC150"
+        statement: "AC150: isolated: a dedicated image builder that has no record is removed only when the lane census allows it, no client is connected to it and its container is older than the declared age; its state volume is never removed, and the disk hygiene line lists that volume with the size of its build cache; a builder something may use is kept and is no failure, and the line names what each prune gave back -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov fails at the merge base and passes on the change"
+  - id: "req-omn28167-each-failed-unit-posted"
+    statement: "A unit that fails while the host's failed-units alarm is open is posted and named."
+    acceptance:
+      - id: "AC151"
+        statement: "AC151: isolated: a unit that fails while the failed-units alarm of its host is already open is posted once and named as newly failed -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_new_failed_unit_omn28167.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -604,4 +614,36 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-builder-without-record"
+    description: >-
+      A modelled engine behind the handler: an old builder with no record and no client has its container removed, its
+      state volume kept and listed with its size, and no volume removal is called; a connected client, a young
+      container, unreadable facts, a declared lane name or an unreadable census keeps the builder. The removal tests
+      fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC150"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_docker_engine_effect/test_builder_leftover_calls_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-each-failed-unit-posted"
+    description: >-
+      The alarm handler over a recorded alert channel: a second failed unit posts once and is named as new, a unit read
+      while it runs again does not post twice. The first fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC151"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_new_failed_unit_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-builder-leftover"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's disk hygiene handler carries the leftover removal."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_hygiene_effect/handlers/handler_lab_disk_hygiene.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def _leftover_builder(' > /dev/null"
         cwd: "."
