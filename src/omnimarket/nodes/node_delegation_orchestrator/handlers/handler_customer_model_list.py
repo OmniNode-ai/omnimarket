@@ -30,6 +30,9 @@ from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
     failure_class_for_status,
 )
+from omnimarket.models.model_cloud_quality_rule_evaluation import (
+    ModelCloudQualityRuleEvaluation,
+)
 
 #: Asking the same model again can help only after one of these.
 _TEMPORARY: frozenset[EnumChosenModelFailure] = frozenset(
@@ -169,6 +172,14 @@ class HandlerCustomerModelList:
         """Add each chosen model's own reason when more than one was asked."""
         if len(failures) < 2:
             return reason
+        return self.name_every_model_asked(reason, failures)
+
+    def name_every_model_asked(
+        self, reason: str, failures: Mapping[str, EnumChosenModelFailure]
+    ) -> str:
+        """The same for a reason that names no model itself, so one model is named too."""
+        if not failures:
+            return reason
         return f"{reason} Models tried: {_each_with_its_reason(failures)}."
 
     def without_answer(
@@ -187,6 +198,22 @@ class HandlerCustomerModelList:
             enforcement="scored",
             passed=False,
             detail=_each_with_its_reason(others),
+        )
+
+    def in_plain_words(
+        self, record: ModelCloudQualityRuleEvaluation, answered_by: str | None
+    ) -> tuple[str, ...]:
+        """That record as a person reads it: a fact about a good answer, not a FAIL.
+
+        Which model answered, and why each one asked before it did not. Nothing for the
+        record of any other rule.
+        """
+        if record.rule != CHOSEN_MODELS_WITHOUT_ANSWER_RULE or not record.detail:
+            return ()
+        return (
+            f"{answered_by or 'Another model'} answered. "
+            "Asked before it, without an answer:",
+            *(f"  {each}" for each in record.detail.split("; ")),
         )
 
 

@@ -28,6 +28,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
     apply_credential_revoked,
 )
 from omnimarket.projection.postgres_sync_database import PostgresSyncProjectionAdapter
+from tests.helpers.isolated_schema_sql import for_isolated_schema
 
 pytestmark = pytest.mark.integration
 
@@ -73,7 +74,9 @@ async def _schema() -> AsyncIterator[tuple[asyncpg.Connection, str]]:
         await conn.execute(f"CREATE SCHEMA {schema}")
         await conn.execute(f"SET search_path TO {schema}, public")
         for migration in _MIGRATIONS:
-            await conn.execute(migration.read_text(encoding="utf-8"))
+            await conn.execute(
+                for_isolated_schema(migration.read_text(encoding="utf-8"))
+            )
         yield conn, schema
     finally:
         with contextlib.suppress(Exception):

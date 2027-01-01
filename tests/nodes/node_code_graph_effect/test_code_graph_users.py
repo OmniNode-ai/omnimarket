@@ -18,7 +18,6 @@ from pydantic import ValidationError
 from omnimarket.models.model_code_graph import ModelRepoSnapshot
 from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
-    EnumLookupFallbackReason,
     EnumLookupServedFrom,
     EnumReferenceForm,
     EnumRemovalKind,
@@ -48,6 +47,7 @@ from tests.nodes.node_code_graph_effect.lookup_support import (
     rules,
     version,
 )
+from tests.nodes.node_code_graph_effect.memgraph_support import FakeBoltDriver
 
 pytestmark = pytest.mark.unit
 
@@ -327,26 +327,22 @@ def test_a_users_question_needs_its_kind_and_identity() -> None:
         _command(removal_kind=SYMBOL)
 
 
-def test_users_is_answered_from_the_file_store_never_from_memgraph() -> None:
-    """Memgraph holds no written imports, so its answer would be a clean negative."""
+def test_users_is_answered_from_memgraph_when_it_is_reachable() -> None:
+    """AC3: the file store is only for an unreachable Memgraph, so users is answered by Cypher."""
     case = CASES["dangling-from-import"]
-    store = InMemoryVersionStore(retention_versions=2)
-    store.put(version("c1", case.files))
+    driver = FakeBoltDriver()
+    MemgraphVersionStore(driver).put(version("c1", case.files))
 
     def fallback(command: ModelCodeGraphLookupCommand) -> ModelCodeGraphLookupResult:
-        return CodeGraphLookup(store, InMemoryCommitClock({})).handle(command)
-
-    def refuse() -> MemgraphVersionStore:
-        raise AssertionError("the users question must not open Memgraph")
+        raise AssertionError("a reachable Memgraph must not fall back")
 
     result = MemgraphFirstLookup(
-        open_store=refuse,
-        fallback=fallback,
+        open_store=lambda: MemgraphVersionStore(driver), fallback=fallback
     ).handle(_command(removal_kind=SYMBOL, identity="a.mod.f"))
     assert result.status == "found"
     assert [m.path for m in result.matches] == [B]
-    assert result.served_from is EnumLookupServedFrom.FILE_STORE
-    assert result.fallback_reason is EnumLookupFallbackReason.QUESTION_NOT_IN_MEMGRAPH
+    assert result.served_from is EnumLookupServedFrom.MEMGRAPH
+    assert result.fallback_reason is None
 
 
 #: Every spelling the graph resolves, with one import that resolves to nothing.

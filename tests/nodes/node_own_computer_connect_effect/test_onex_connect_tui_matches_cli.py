@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """AC3, the CLI half: one state, kept in one place and never believed when it is stale (OMN-28703).
 
-The TUI half is open: the TUI does not call these functions yet.
+The TUI half is in tests/unit/nodes/node_onex_setup_effect/test_onex_connect_tui_matches_cli_omn28703.py.
 """
 
 from __future__ import annotations

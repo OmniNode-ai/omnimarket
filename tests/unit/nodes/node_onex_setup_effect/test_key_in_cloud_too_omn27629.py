@@ -531,6 +531,55 @@ async def test_k26_a_503_says_that_the_key_may_be_in_the_cloud(
     assert KEY not in caplog.text + seen + page
 
 
+async def test_k26_a_message_is_read_whole_however_early_the_page_measures_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy computer runs the page's "after the next refresh" before the message is laid out."""
+    after = ProvidersScreen.call_after_refresh
+
+    def early(self: ProvidersScreen, call: Callable[..., Any], *given: Any) -> bool:
+        if getattr(call, "__name__", "") != "_size_list":
+            return after(self, call, *given)
+        call()
+        return True
+
+    monkeypatch.setattr(ProvidersScreen, "call_after_refresh", early)
+    long = " ".join(
+        f"Word {n} of a message that needs several lines." for n in range(8)
+    )
+    app = sup.app(_backend())
+    async with app.run_test(size=(80, 24)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "config")
+        await _until(
+            pilot,
+            lambda: isinstance(app.screen, ProvidersScreen) and app.screen.is_mounted,
+        )
+        await sup.settle(pilot)
+        page = app.screen
+        assert isinstance(page, ProvidersScreen)
+        rows = []
+        for words in ("Saved.", long, "Saved."):
+            page._note(words)
+            await sup.settle(pilot)
+            panel = sup.text_in(app, sup.one(app, "#details-panel"))
+            shown = " ".join(panel.replace("│", " ").split())
+            assert words in shown, shown
+            rows.append(sup.one(app, "#providers-panel").size.height)
+        assert rows[0] == rows[2] > rows[1], rows  # the list has its rows back
+        # Under a window "after the next refresh" is the window's, not the page's.
+        await pilot.press("question_mark")
+        await sup.settle(pilot)
+        assert app.screen is not page
+        page._note(long)
+        await sup.settle(pilot)
+        await pilot.press("escape")
+        await sup.settle(pilot)
+        assert app.screen is page
+        panel = sup.text_in(app, sup.one(app, "#details-panel"))
+        assert long in " ".join(panel.replace("│", " ").split()), panel
+
+
 async def test_k27_only_the_hosted_one_of_three_is_offered_and_sent(
     gateway: _Gateway, tmp_path: Path
 ) -> None:

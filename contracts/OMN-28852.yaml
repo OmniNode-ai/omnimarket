@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28852
+title: "The hand-over check asks the two late gates, one boundary example per criterion and the size of the test environment"
+summary: >-
+  The hand-over check runs the deployment-fact gate against the merge base and the check for handlers
+  that nothing imports, names each delivered criterion that has no boundary example, and judges the
+  environment's own bytes. Examples are required, and the ceiling applies, only when the settings
+  record of the node says so.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28852-handover-gates
+    statement: The hand-over check names what a reader has so far found an hour later.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the hand-over check runs the deployment fact gate against the merge base and the check for handlers that nothing imports, a red of either is NOT-READY with its own name, and one that could not run is CANNOT-CHECK with its name"
+      - id: AC2
+        statement: "AC2: a delivered criterion without a boundary example (criterion, real caller, input, observed answer) is named as missing in the answer, and refuses the hand-over when the settings record of the node says that examples are required"
+      - id: AC3
+        statement: "AC3: a test environment whose own bytes, files with a single link, are above the ceiling in the settings record is named and refuses the hand-over, and an unset ceiling is reported as not judged"
+      - id: AC4
+        statement: "AC4: integrated: on the lab host the check says NOT-READY by the name of the gate for the recorded refused heads of omnimarket 9832 and 9844, and names no such red for the merge base of each"
+evidence_requirements:
+  - kind: tests
+    description: Run the hand-over check's late-gate tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_late_gates.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28852-two-gates
+    description: Both late gates run against the merge base; a red is named, one that could not run is CANNOT-CHECK.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -k handover_asks_the_two_gates
+        cwd: .
+  - id: dod-omn28852-boundary-examples
+    description: A delivered criterion without an example is named, and refused only where the record requires examples.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -k boundary_example_per_criterion
+        cwd: .
+  - id: dod-omn28852-own-bytes
+    description: A copied environment above the ceiling is refused; an unset ceiling is not judged.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -k environment_own_bytes
+        cwd: .
+  - id: dod-omn28852-unimported-replay
+    description: >-
+      The repository's own check script refuses a change that adds a handler nothing imports, by its name, and
+      not the repaired change. The read-back on the two recorded heads is a lab run written in the pull request;
+      this command does not repeat it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -k handover_integrated_unimported_head
+        cwd: .
+  - id: dod-omn28852-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
+      the two late gates in the handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/handlers/handler_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _late_gates(' > /dev/null"
+        cwd: .
+  - id: dod-omn28852-integration-proof
+    description: Run the hand-over check's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28852 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov'
+        cwd: .

@@ -7,6 +7,7 @@ from __future__ import annotations
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -380,6 +381,92 @@ def test_work_drive_places_once_an_unresolved_last_try_backend_is_a_named_refusa
     assert result.requests == ()
     assert [e.reason for e in result.exceptions] == [reason]
     assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+def last_try_due(backend: Any) -> tuple[HandlerFloorFillWorkQueue, Passed]:
+    """The third pass of one job, its first two tries sent and ended."""
+    clock = [NOW]
+    held = queue(clock)
+    for hour in (0, 2):
+        clock[0] = hours(hour)
+        place(held, steps(step()), at=clock[0])
+    clock[0] = hours(4)
+    return held, place(held, steps(step()), at=clock[0], backend=backend)
+
+
+def test_work_drive_places_once_an_unread_backend_record_is_a_named_refusal() -> None:
+    def unread(_backend_id: str) -> tuple[str, ...]:
+        raise ValueError("record_unread")
+
+    held, result = last_try_due(unread)
+    assert (result.requests, result.sent) == ((), ())
+    assert [e.reason for e in result.exceptions] == ["route_unread"]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+def test_work_drive_places_once_a_backend_of_another_class_is_refused() -> None:
+    def writes_code_only(_backend_id: str) -> tuple[str, ...]:
+        return ("code_generation",)
+
+    held, result = last_try_due(writes_code_only)
+    assert (result.requests, result.sent) == ((), ())
+    assert [e.reason for e in result.exceptions] == ["route_pin_unresolved"]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "pinned", "reasons"),
+    [
+        ("example-declared-backend", ["example-declared-backend"], []),
+        ("example-unknown-backend", [], ["route_pin_unresolved"]),
+    ],
+)
+def test_work_drive_places_once_the_default_reader_knows_declared_backends_only(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    pinned: list[str],
+    reasons: list[str],
+) -> None:
+    served = SimpleNamespace(capabilities=("code_review",))
+    record = SimpleNamespace(backend_by_id=lambda: {"example-declared-backend": served})
+    monkeypatch.setattr(
+        handler_work_drive_queue.routing_tiers_path,
+        "load_delegation_routing_overlay",
+        lambda: record,
+    )
+    clock = [NOW]
+    held = queue(clock)
+
+    def one_pass(hour: int) -> Passed:
+        clock[0] = hours(hour)
+        request = steps(step()).model_copy(update={"last_try_backend_id": name})
+        handler = HandlerWorkDriveQueue(
+            open_queue=lambda: held,
+            umbrella_tickets=lambda: (),
+            open_criteria=delivers(),
+            read_route=routed,
+            clock=lambda: clock[0],
+        )
+        return Passed(handler.handle(request))
+
+    one_pass(0)
+    one_pass(2)
+    result = one_pass(4)
+    assert [r.backend_id for r in result.requests] == pinned
+    assert [e.reason for e in result.exceptions] == reasons
+
+
+def test_work_drive_places_once_a_try_left_leased_is_taken_again() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    lane = "reading2-alpha-7-a1b2c3d4-v"
+    # The pass that took the lease ended before it completed it, so nothing was sent.
+    assert held.lease(lane, "node_work_drive_queue_effect")
+    clock[0] = hours(2)
+    result = place(held, steps(step()), at=clock[0])
+    assert [(job.lane, job.attempt) for job in result.sent] == [(lane, 1)]
+    assert [r.metadata["attempt"] for r in result.requests] == ["1"]
+    assert held.row(f"{lane}#2") is None
 
 
 def test_work_drive_unread_is_named_unread_queue_sends_nothing() -> None:

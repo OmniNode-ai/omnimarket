@@ -172,10 +172,12 @@ def node(
     ledger: InMemoryLedger,
     seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
     workers: tuple[ModelHostRuns, ...] = (ModelHostRuns(host="h1"),),
+    declaration: ModelWorkDriveScheduleOverlay | None = None,
 ) -> HandlerWorkDriveScheduled:
     return HandlerWorkDriveScheduled(
         gate=ScheduleGate(
-            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+            "node_work_drive_scheduled_effect",
+            declaration=declaration or overlay_declaration(),
         ),
         row_source=lambda _route, _environ: ledger,
         page_source=lambda _client: Source(seen),
@@ -1377,3 +1379,16 @@ def test_work_drive_next_step_id_is_of_the_first_generation() -> None:
     facts = ["example-org/alpha", 7, HEAD, "reader", 0]
     expected = sha256(dumps(facts, separators=(",", ":")).encode()).hexdigest()
     assert steps.changes[0].obligation_id == expected
+
+
+def test_work_drive_places_once_the_record_s_last_try_backend_reaches_the_steps() -> (
+    None
+):
+    named = overlay_declaration().model_copy(
+        update={"last_try_backend_id": "example-pin-only-backend"}
+    )
+    handler = node(
+        InMemoryLedger([end("alpha#7")]), page(change_row(7)), declaration=named
+    )
+    _, steps = run(handler)
+    assert steps.last_try_backend_id == "example-pin-only-backend"
