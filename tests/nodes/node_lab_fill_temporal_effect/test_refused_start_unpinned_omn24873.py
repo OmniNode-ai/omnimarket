@@ -126,3 +126,6 @@ def test_a_refusal_of_the_line_s_own_brief_keeps_its_pin() -> None:
     lab = _Lab()
     lab.pass_("run-1", (3, "REFUSED SITE-UNDECLARED the line"))
     assert lab.stored_host() == "box-a"
+    lab.now = T0 + timedelta(seconds=600)
+    lab.pass_("run-2", (0, "PLACED"))
+    assert lab.stored_host() == "box-a"
