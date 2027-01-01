@@ -201,10 +201,10 @@ requirements:
       - id: "AC172"
         statement: "AC172: isolated: one cleaner acts by how full the drive is: the owner of a folder is known by its job name or run id, an ended job loses its folders wherever they lie, nothing in use, nothing with uncommitted or unpushed own work and nothing on a keep list is touched, over 70 percent it takes the oldest first until under, and a pass over 75 percent that frees nothing is a failed pass with an alarm -- falsifier: uv run pytest tests -q -k temp_retention_by_fill fails when a full drive pass that frees nothing ends as success"
   - id: "req-omn28167-builder-without-record"
-    statement: "A dedicated builder without a record is removed once nothing uses it, and the pass says what it freed."
+    statement: "A dedicated builder without a record is removed once nothing uses it; its state volume is kept and listed."
     acceptance:
       - id: "AC150"
-        statement: "AC150: isolated: a dedicated image builder that has no record is removed with its state volume only when the lane census allows it, no client is connected to it and its container is older than the declared age; a builder something may use is kept and is no failure, and the disk hygiene line names what each prune and removal gave back -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov fails at the merge base and passes on the change"
+        statement: "AC150: isolated: a dedicated image builder that has no record is removed only when the lane census allows it, no client is connected to it and its container is older than the declared age; its state volume is never removed, and the disk hygiene line lists that volume with the size of its build cache; a builder something may use is kept and is no failure, and the line names what each prune gave back -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov fails at the merge base and passes on the change"
   - id: "req-omn28167-each-failed-unit-posted"
     statement: "A unit that fails while the host's failed-units alarm is open is posted and named."
     acceptance:
@@ -578,9 +578,10 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28167-builder-without-record"
     description: >-
-      A modelled engine behind the handler: an old builder with no record and no client is removed with its volume; a
-      connected client, a young container, unreadable facts, a declared lane name or an unreadable census keeps it. The
-      removal tests fail at the merge base.
+      A modelled engine behind the handler: an old builder with no record and no client has its container removed, its
+      state volume kept and listed with its size, and no volume removal is called; a connected client, a young
+      container, unreadable facts, a declared lane name or an unreadable census keeps the builder. The removal tests
+      fail at the merge base.
     source: "manual"
     binds_ac: ["AC150"]
     checks:

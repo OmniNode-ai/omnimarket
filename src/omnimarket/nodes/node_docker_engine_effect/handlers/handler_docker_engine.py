@@ -58,11 +58,10 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return done.returncode, done.stderr.strip(), done.stdout.strip()
 
 
-# The calls on one named container or volume; the name follows these words.
+# The calls on one named container; the name follows these words.
 _TARGET_COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
     EnumDockerEngineOperation.BUILDER_CACHE_SIZE: ("docker", "exec"),
     EnumDockerEngineOperation.REMOVE_CONTAINER: ("docker", "rm", "-f"),
-    EnumDockerEngineOperation.REMOVE_VOLUME: ("docker", "volume", "rm"),
 }
 # Creation time, open exec sessions (every buildx client is one) and the volume mounted at the state directory.
 _BUILDER_FACTS_FORMAT = (
@@ -72,7 +71,7 @@ _BUILDER_FACTS_FORMAT = (
 
 
 def _target(request: ModelDockerEngineRequest) -> str:
-    """The container or volume named, never one docker would read as an option."""
+    """The container named, never one docker would read as an option."""
     if not request.reference or request.reference.startswith("-"):
         raise ValueError(f"{request.operation} needs a reference that is not an option")
     return request.reference

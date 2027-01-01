@@ -150,10 +150,8 @@ def test_an_old_builder_without_a_record_and_no_client_is_removed(
 
     result = _handle(tmp_path, engine)
 
-    assert engine.removals() == [
-        ["rm", "-f", NODE],
-        ["volume", "rm", f"{NODE}_state"],
-    ]
+    assert engine.removals() == [["rm", "-f", NODE]]
+    assert not any(call[1] == "volume" and "rm" in call for call in engine.calls)
     assert result.errors == ()
     assert result.removed_builders == (BUILDER,)
     assert result.kept_builders == ()
@@ -163,7 +161,8 @@ def test_the_line_says_what_each_step_gave_back(tmp_path: Path) -> None:
     line = _handle(tmp_path, Engine()).line
 
     assert "builders_removed=1" in line
-    assert f"builder_leftover:{BUILDER}:12.3GB" in line
+    assert f"volumes_kept={NODE}_state:12.3GB" in line
+    assert f"builder_leftover:{BUILDER}:" not in line
     assert "images:1.2GB" in line
     assert "build_cache:0B" in line
     assert "builder_cache:onex-shared:2.5GB" in line
@@ -177,7 +176,7 @@ def test_a_size_that_cannot_be_read_is_said_and_the_builder_still_goes(
     result = _handle(tmp_path, engine)
 
     assert result.removed_builders == (BUILDER,)
-    assert f"builder_leftover:{BUILDER}:size-unread" in result.line
+    assert f"volumes_kept={NODE}_state:size-unread" in result.line
 
 
 @pytest.mark.parametrize(
@@ -270,18 +269,23 @@ def test_a_failed_removal_is_an_error_and_keeps_the_volume(tmp_path: Path) -> No
     assert [c[0] for c in engine.removals()] == ["rm"]
     assert result.removed_builders == ()
     assert any("cannot remove" in error for error in result.errors)
-    assert f"builder_leftover:{BUILDER}:" not in result.line
+    assert "volumes_kept=" not in result.line
 
 
-def test_a_failed_volume_removal_is_an_error_and_claims_nothing_freed(
+def test_every_node_of_a_removed_builder_keeps_and_lists_its_volume(
     tmp_path: Path,
 ) -> None:
-    engine = Engine(fail={"volume rm": "volume is in use"})
+    second = "buildx_buildkit_builder-0a1b2c3d1"
+    engine = Engine(nodes=(NODE, second))
 
     result = _handle(tmp_path, engine)
 
-    assert any("volume is in use" in error for error in result.errors)
-    assert f"builder_leftover:{BUILDER}:12.3GB" not in result.line
+    assert engine.removals() == [["rm", "-f", NODE], ["rm", "-f", second]]
+    assert [(v.volume, v.size) for v in result.kept_volumes] == [
+        (f"{NODE}_state", "12.3GB"),
+        (f"{second}_state", "12.3GB"),
+    ]
+    assert f"volumes_kept={NODE}_state:12.3GB,{second}_state:12.3GB" in result.line
 
 
 def test_any_other_prune_failure_stays_an_error_and_removes_nothing(
@@ -392,7 +396,7 @@ def test_the_tick_line_says_which_builder_went(tmp_path: Path) -> None:
     code, line = run_once(registry_root=tmp_path, dry_run=False, handler=handler)
 
     assert code == 0
-    assert f"builder_leftover:{BUILDER}:12.3GB" in str(line["line"])
+    assert f"volumes_kept={NODE}_state:12.3GB" in str(line["line"])
 
 
 def test_the_tick_entry_point_wires_the_docker_engine_node(

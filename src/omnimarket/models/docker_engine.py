@@ -28,7 +28,6 @@ class EnumDockerEngineOperation(StrEnum):
     BUILDER_FACTS = "builder_facts"
     BUILDER_CACHE_SIZE = "builder_cache_size"
     REMOVE_CONTAINER = "remove_container"
-    REMOVE_VOLUME = "remove_volume"
 
 
 class ModelDockerEngineRequest(BaseModel):
@@ -42,7 +41,7 @@ class ModelDockerEngineRequest(BaseModel):
         default=None,
         description=(
             "The image reference to tag (build_image), push (push_image) or run (run_container); the container "
-            "(builder_facts, builder_cache_size, remove_container) or volume (remove_volume) acted on."
+            "(builder_facts, builder_cache_size, remove_container) acted on."
         ),
     )
     state_dir: str | None = Field(

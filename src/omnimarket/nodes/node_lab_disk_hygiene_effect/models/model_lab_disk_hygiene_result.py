@@ -19,6 +19,14 @@ class ModelLabDiskHygieneStep:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelLabDiskHygieneKeptVolume:
+    """The state volume left by a removed builder, and the size of the build cache BuildKit reported in it."""
+
+    volume: str
+    size: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModelLabDiskHygieneResult:
     """What the pass did. docker is absent, unreachable, dry-run or ran."""
 
@@ -34,6 +42,8 @@ class ModelLabDiskHygieneResult:
     # Dedicated builders whose record was gone: removed, or kept because something may still use them.
     removed_builders: tuple[str, ...] = ()
     kept_builders: tuple[str, ...] = ()
+    # State volumes of the removed builders. The pass never removes one.
+    kept_volumes: tuple[ModelLabDiskHygieneKeptVolume, ...] = ()
     steps: tuple[ModelLabDiskHygieneStep, ...] = ()
     errors: tuple[str, ...] = field(default_factory=tuple)
     # The one line the unit records, composed by the handler.

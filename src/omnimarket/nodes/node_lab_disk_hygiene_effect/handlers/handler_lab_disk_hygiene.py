@@ -6,7 +6,7 @@ Sweep stale temporary entries owned by this user only when no process holds them
 Preserve session entries, declared lane containers, running containers and compose
 projects with running containers. Prune unused images and cap the build cache;
 prune anonymous volumes only on engines that support anonymous-only pruning.
-Remove a dedicated builder whose record is gone once nothing uses it.
+Remove a dedicated builder whose record is gone once nothing uses it; keep its state volume.
 An unreadable census preserves every container while the prunes still run.
 """
 
@@ -36,6 +36,7 @@ from omnimarket.protocols.protocol_docker_engine import ProtocolDockerEngine
 from ..models.model_lab_disk_hygiene_deployment import ModelLabDiskHygieneDeployment
 from ..models.model_lab_disk_hygiene_request import ModelLabDiskHygieneRequest
 from ..models.model_lab_disk_hygiene_result import (
+    ModelLabDiskHygieneKeptVolume,
     ModelLabDiskHygieneResult,
     ModelLabDiskHygieneStep,
 )
@@ -315,6 +316,9 @@ def _with_line(result: ModelLabDiskHygieneResult) -> ModelLabDiskHygieneResult:
         parts.append(f"builders_removed={len(result.removed_builders)}")
     if result.kept_builders:
         parts.append(f"builders_kept={len(result.kept_builders)}")
+    if result.kept_volumes:
+        listed = ",".join(f"{v.volume}:{v.size}" for v in result.kept_volumes)
+        parts.append(f"volumes_kept={listed}")
     freed = ",".join(f"{s.step}:{s.freed}" for s in result.steps if s.freed)
     if freed:
         parts.append(f"freed={freed}")
@@ -417,6 +421,7 @@ class HandlerLabDiskHygiene:
         )
         removed_builders: list[str] = []
         kept_builders: list[str] = []
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume] = []
         if not request.dry_run:
             self._prunes(request, _major(version.stdout), steps, errors)
 
@@ -428,6 +433,7 @@ class HandlerLabDiskHygiene:
                 declared_builder,
                 steps,
                 errors,
+                kept_volumes,
             )
             self._cluster_image_store(store_cap, steps, errors)
         return ModelLabDiskHygieneResult(
@@ -442,6 +448,7 @@ class HandlerLabDiskHygiene:
             removed_tmp_bytes=tmp_bytes,
             removed_builders=tuple(removed_builders),
             kept_builders=tuple(kept_builders),
+            kept_volumes=tuple(kept_volumes),
             steps=tuple(steps),
             errors=tuple(errors),
         )
@@ -593,6 +600,7 @@ class HandlerLabDiskHygiene:
         protected: Callable[[str], bool],
         steps: list[ModelLabDiskHygieneStep],
         errors: list[str],
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume],
     ) -> tuple[list[str], list[str]]:
         """Hold each running dedicated image builder to the cap, and remove one without a record that nothing uses.
 
@@ -641,7 +649,7 @@ class HandlerLabDiskHygiene:
                     if n[:-1] == builder and n[-1:].isdigit()
                 ]
                 gone = not any(map(protected, containers)) and self._leftover_builder(
-                    builder, containers, steps, errors
+                    builder, containers, steps, errors, kept_volumes
                 )
                 (removed if gone else kept).append(builder)
                 continue
@@ -664,8 +672,11 @@ class HandlerLabDiskHygiene:
         containers: list[str],
         steps: list[ModelLabDiskHygieneStep],
         errors: list[str],
+        kept_volumes: list[ModelLabDiskHygieneKeptVolume],
     ) -> bool:
-        """Remove a builder without a record and its state, or keep it. True when every node of it is gone.
+        """Remove a builder without a record, or keep it. True when every node of it is gone.
+
+        A node's state volume is never removed: it is listed in ``kept_volumes`` once its container is gone.
 
         A job keeps the record of its builder in its own home, so a missing record alone does not show that the job
         ended: a connected client or a container younger than the bar keeps every node.
@@ -707,30 +718,22 @@ class HandlerLabDiskHygiene:
                 ),
             )
             size = _freed(_tail(used.stdout)) if used.returncode == 0 else ""
-            removals = [(EnumDockerEngineOperation.REMOVE_CONTAINER, container)]
+            argv, proc = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.REMOVE_CONTAINER,
+                    reference=container,
+                    timeout_s=DOCKER_TIMEOUT_S,
+                ),
+            )
+            size = size or "size-unread"
+            # With a state volume the cache stays on disk, so the removal gives none of it back.
+            freed = size if proc.returncode == 0 and not volume else ""
+            self._record(name, argv, proc, steps, errors, freed=freed)
+            if proc.returncode != 0:
+                return False
             if volume:
-                removals.append((EnumDockerEngineOperation.REMOVE_VOLUME, volume))
-            for operation, target in removals:
-                argv, proc = self._call_engine(
-                    engine,
-                    ModelDockerEngineRequest(
-                        operation=operation,
-                        reference=target,
-                        timeout_s=DOCKER_TIMEOUT_S,
-                    ),
-                )
-                # The space is free once the last command of the node has run.
-                done = target == removals[-1][1] and proc.returncode == 0
-                self._record(
-                    name,
-                    argv,
-                    proc,
-                    steps,
-                    errors,
-                    freed=(size or "size-unread") if done else "",
-                )
-                if proc.returncode != 0:
-                    return False
+                kept_volumes.append(ModelLabDiskHygieneKeptVolume(volume, size))
         return True
 
     def _cluster_image_store(

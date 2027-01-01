@@ -26,7 +26,6 @@ pytestmark = pytest.mark.unit
     [
         ("BUILDER_CACHE_SIZE", ("docker", "exec", "node0", "buildctl", "du")),
         ("REMOVE_CONTAINER", ("docker", "rm", "-f", "node0")),
-        ("REMOVE_VOLUME", ("docker", "volume", "rm", "node0")),
     ],
 )
 def test_each_leftover_call_has_its_command(name: str, argv: tuple[str, ...]) -> None:
@@ -34,6 +33,10 @@ def test_each_leftover_call_has_its_command(name: str, argv: tuple[str, ...]) ->
         operation=EnumDockerEngineOperation[name], reference="node0"
     )
     assert command_for(request) == argv
+
+
+def test_the_node_has_no_call_that_removes_a_volume() -> None:
+    assert "REMOVE_VOLUME" not in EnumDockerEngineOperation.__members__
 
 
 def test_builder_facts_reads_the_volume_at_the_given_state_directory() -> None:

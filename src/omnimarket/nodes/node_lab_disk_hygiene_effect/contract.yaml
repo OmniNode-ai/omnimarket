@@ -14,8 +14,8 @@ description: >
   Docker hygiene on a lab host, census-aware: removes exited containers
   that belong to no declared lane and to no compose project with a running container,
   prunes unused images past an age bar, caps the build cache, prunes anonymous
-  volumes, and removes a dedicated builder whose record is gone once no client is
-  connected to it and its container is past an age bar. Called in process by a host scheduler; the census path comes from the
+  volumes, and removes the container of a dedicated builder whose record is gone once no client is
+  connected to it and it is past an age bar; the builder's state volume is kept and listed with its size. Called in process by a host scheduler; the census path comes from the
   request or the deployment overlay.
 handler_routing:
   routing_strategy: operation_match
@@ -44,8 +44,8 @@ descriptor:
   - docker image prune of unused images older than the configured bar
   - docker builder prune down to the configured build cache cap
   - docker buildx prune of each running dedicated builder down to its declared size
-  - docker rm -f and docker volume rm of a dedicated builder that has no record, no
-    connected client and a container past the age bar
+  - docker rm -f of the container of a dedicated builder that has no record, no
+    connected client and a container past the age bar; its state volume is kept
   - docker volume prune of anonymous volumes (Docker 23 and later only)
   - crictl rmi --prune of the lab cluster's unused images once its store is over the cap
 metadata:
