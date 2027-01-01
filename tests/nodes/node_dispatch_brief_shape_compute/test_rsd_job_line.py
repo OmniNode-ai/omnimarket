@@ -181,6 +181,34 @@ def run(text: str, **kwargs: str | None) -> ModelRsdJobLineResult:
             "none",
             "rsd-job-none-but-code",
         ),
+        (
+            "rsd-job: none why=docs only\nfix-site: omni@dev:src/x.py:12-20",
+            {"repo": "omni"},
+            True,
+            "none",
+            "rsd-job-none-but-code",
+        ),
+        (
+            "rsd-job: kind=reading ticket=OMN-1 why=second reader\nfix-site: omni@dev:src/x.py",
+            {"repo": "omni"},
+            True,
+            "reading",
+            "",
+        ),
+        (
+            "rsd-job: kind=reading ticket=OMN-1\nfix-site: omni@dev:src/x.py",
+            {"repo": "omni"},
+            True,
+            "reading",
+            "rsd-job-reading-without-reason",
+        ),
+        (
+            "rsd-job: kind=reading ticket=OMN-2 why=second reader",
+            {"repo": "omni", "ticket": "OMN-1"},
+            True,
+            "reading",
+            "rsd-job-ticket-differs",
+        ),
         ("rsd-job: none why=docs only\n- fix-site: docs/x.yaml", {}, True, "none", ""),
         ("rsd-job: none why=docs only\nfix-site: docs/x.yaml", {}, True, "none", ""),
         ("rsd-job: none why=docs only", {"repo": "omni"}, True, "none", ""),
@@ -247,6 +275,17 @@ def test_rsd_job_line_live_fault_flag():
     result = run("rsd-job: kind=live-fault ticket=OMN-1 why=crash", repo="omni")
     assert result.live_fault is True
     assert result.reason == ""
+
+
+def test_rsd_job_line_a_reading_is_no_live_fault():
+    assert (
+        run("rsd-job: kind=reading ticket=OMN-1 why=x", repo="omni").live_fault is False
+    )
+
+
+def test_rsd_job_line_a_refused_none_names_the_form_of_a_reading():
+    detail = run("rsd-job: none why=x\nfix-site: src/x.py").detail
+    assert "kind=reading ticket=OMN-<n> why=<words>" in detail
 
 
 def test_rsd_job_line_no_repo_detail():

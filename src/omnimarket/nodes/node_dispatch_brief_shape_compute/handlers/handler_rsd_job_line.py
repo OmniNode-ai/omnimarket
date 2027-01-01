@@ -7,6 +7,9 @@ A code job names a repository or a `fix-site:` or `creates:` line, alone or as a
     rsd-job: kind=<kind> ticket=OMN-<n> contract=<value> decision=<value> checks=<value>
     rsd-job: none why=<words>
     rsd-job: kind=live-fault ticket=OMN-<n> why=<words>
+    rsd-job: kind=reading ticket=OMN-<n> why=<words>
+
+A `reading` changes no code: a reader's or an analysis order. It may name the code file it judges; `none` may not.
 """
 
 from __future__ import annotations
@@ -23,8 +26,11 @@ KINDS: tuple[str, ...] = (
     "repair",
     "test",
     "live-fault",
+    "reading",
 )
 CODE_EXTENSIONS: tuple[str, ...] = (".py", ".ts", ".tsx", ".js", ".sh")
+#: The place inside a file that may follow its name, as in `x.py:12` or `x.py:12-20`.
+PLACE_RE = re.compile(r"(?::[0-9]+(?:-[0-9]+)?)+$")
 TICKET_RE = re.compile(r"^OMN-[0-9]+$")
 #: A site line as the order check reads it: alone on its line or as a list item.
 SITE_RE = re.compile(r"[ \t]*(?:[-*][ \t]+)?(?:fix-site|creates):", re.IGNORECASE)
@@ -112,7 +118,7 @@ class HandlerRsdJobLine:
             if SITE_RE.match(line):
                 for token in line.split():
                     cleaned = token.strip(".,;:'\"()[]`")
-                    if cleaned.lower().endswith(CODE_EXTENSIONS):
+                    if PLACE_RE.sub("", cleaned).lower().endswith(CODE_EXTENSIONS):
                         return True
         return False
 
@@ -165,7 +171,7 @@ class HandlerRsdJobLine:
                     kind="none",
                     reason="rsd-job-none-but-code",
                     detail=HandlerRsdJobLine._detail(
-                        "rsd-job: none cannot name a code file"
+                        "rsd-job: none cannot name a code file; an order that only reads it says kind=reading ticket=OMN-<n> why=<words>"
                     ),
                 )
             return ModelRsdJobLineResult(
@@ -213,20 +219,22 @@ class HandlerRsdJobLine:
                     "the rsd-job: ticket differs from the request ticket"
                 ),
             )
-        if kind.lower() == "live-fault":
+        if kind.lower() in ("live-fault", "reading"):
             if HandlerRsdJobLine._is_blank_or_placeholder(cells.get("why")):
                 return ModelRsdJobLineResult(
                     applies=True,
                     kind=kind,
-                    reason="rsd-job-live-fault-without-reason",
-                    detail=HandlerRsdJobLine._detail("live-fault needs a why= reason"),
+                    reason=f"rsd-job-{kind.lower()}-without-reason",
+                    detail=HandlerRsdJobLine._detail(
+                        f"{kind.lower()} needs a why= reason"
+                    ),
                 )
             return ModelRsdJobLineResult(
                 applies=True,
                 kind=kind,
                 reason="",
-                detail=HandlerRsdJobLine._detail("live-fault accepted"),
-                live_fault=True,
+                detail=HandlerRsdJobLine._detail(f"{kind.lower()} accepted"),
+                live_fault=kind.lower() == "live-fault",
             )
         missing: list[str] = []
         for name in ("contract", "decision", "checks"):
