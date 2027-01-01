@@ -27,11 +27,12 @@ from omnimarket.nodes.node_broker_load_reading_effect.adapters.consumer_start im
     InMemoryConsumerStart,
     KafkaConsumerStart,
 )
-from omnimarket.nodes.node_broker_load_reading_effect.adapters.metrics_source import (
-    SshBrokerMetrics,
-)
 from omnimarket.nodes.node_broker_load_reading_effect.handlers.handler_broker_load import (
     HandlerBrokerLoad,
+)
+from omnimarket.nodes.node_broker_load_reading_effect.handlers.handler_broker_metrics_read import (
+    HandlerBrokerMetricsRead,
+    broker_metrics_container,
 )
 from omnimarket.nodes.node_broker_load_reading_effect.handlers.schedule import (
     BrokerLoadScheduler,
@@ -81,12 +82,13 @@ def build_handler(
     overlay: ModelBrokerLoadOverlay, environ: Mapping[str, str], write: bool
 ) -> tuple[HandlerBrokerLoad, str]:
     host = _required(overlay.ledger_append.host_env, environ)
-    _required(overlay.metrics_source.ssh_host_env, environ)
     consumer = CONSUMER_BACKENDS[overlay.consumer.backend](overlay.consumer)
     handler = HandlerBrokerLoad(
         overlay=overlay,
         host=host,
-        metrics=SshBrokerMetrics(overlay.metrics_source, environ),
+        metrics=HandlerBrokerMetricsRead(
+            broker_metrics_container(overlay.metrics_source, environ)
+        ),
         consumer=consumer,
         appender=build_appender(overlay.ledger_append, overlay.publish.lane, environ)
         if write

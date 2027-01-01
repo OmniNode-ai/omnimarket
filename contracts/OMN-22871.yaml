@@ -1,11 +1,12 @@
 schema_version: "1.0.0"
 ticket_id: OMN-22871
-title: "The broker load overlay loads: node_broker_load_reading_effect accepts its overlay's schedule_hosts field and installs its hourly timer"
+title: "The broker load reading asks the live broker over HTTP, and its record can be set through the settings command"
 summary: >-
-  The overlay of node_broker_load_reading_effect (overlays repository, already merged) carries a schedule_hosts
-  field that the node on dev refuses (extra_forbidden), so the overlay drift reading rejects it. This pull request
-  adds the node's hourly schedule verb (install, uninstall, status, run-now), the schedule contract block and the
-  schedule_hosts overlay model, so the overlay is accepted and the drift reading no longer fails on it.
+  The overlay field metrics_source takes an HTTP form beside the ssh form, and the form loads with both consumer
+  backends, in-memory and the Redpanda one. A page that cannot be read gives UNKNOWN with a typed reason, and no
+  bar is changed. The node's whole record is declared settable, and the floor shows the new reading only after
+  the record is written and the unit is installed again.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +33,24 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_broker_load_reading_effect -q --no-cov
+        cwd: .
+  - id: dod-omn22871-http-metrics-source
+    description: The HTTP metrics source reads the broker's public metrics page over a plain HTTP GET.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_broker_load_reading_effect/test_broker_load_http_source.py -q --no-cov
+        cwd: .
+  - id: dod-omn22871-record-settable
+    description: The node's whole record can be set through the settings command.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_broker_load_setting_omn22871.py -q --no-cov
         cwd: .
   - id: dod-omn22871-broker-load-overlay-integration-proof
     description: The pushed head ran the node tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the overlay validation readback is in the pull request's Lab line.

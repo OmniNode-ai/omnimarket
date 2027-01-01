@@ -135,9 +135,6 @@ records:
   - record: node_broker_auth_refusal_reading_effect
     read_by: nodes/node_broker_auth_refusal_reading_effect/overlay.py
     decides: no-row-yet
-  - record: node_broker_load_reading_effect
-    read_by: nodes/node_broker_load_reading_effect/overlay.py
-    decides: no-row-yet
   - record: node_broker_topic_delete_effect
     read_by: nodes/node_broker_topic_delete_effect/overlay.py
     decides: no-row-yet

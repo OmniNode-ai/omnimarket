@@ -35,6 +35,17 @@ class ModelBrokerMetricsSource(BaseModel):
     read_timeout_seconds: int = Field(ge=1)
 
 
+class ModelBrokerHttpMetricsSource(BaseModel):
+    """The broker's public metrics page, read with a plain HTTP GET from the host that runs the reading."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    metrics_url: str = Field(
+        pattern=r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9_./-]+$"
+    )
+    read_timeout_seconds: int = Field(ge=1)
+
+
 class ModelConsumerProbe(BaseModel):
     """The probe consumer whose start time is the reading's symptom side."""
 
@@ -86,7 +97,7 @@ class ModelBrokerLoadHost(BaseModel):
 class ModelBrokerLoadOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    metrics_source: ModelBrokerMetricsSource
+    metrics_source: ModelBrokerMetricsSource | ModelBrokerHttpMetricsSource
     consumer: ModelConsumerProbe
     bars: ModelBrokerBars
     ledger_append: ModelLedgerAppendRoute
@@ -125,6 +136,7 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelBrokerLoadOve
 __all__ = [
     "NODE_NAME",
     "ModelBrokerBars",
+    "ModelBrokerHttpMetricsSource",
     "ModelBrokerLoadHost",
     "ModelBrokerLoadOverlay",
     "ModelBrokerLoadPublish",
