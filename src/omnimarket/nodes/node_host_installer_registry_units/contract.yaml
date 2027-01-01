@@ -256,6 +256,22 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
+    # OMN-26662: on a Linux lab host the same unit is a systemd user service and timer, so the page is published without the
+    # launching Mac. It is installed on one lab host at a time, by name, with a second named host to take it over; the unit
+    # lists no `hosts`, so the host reconcile never installs a second publisher beside the first.
+    systemd:
+      label: onex-factory-floor-publish
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 300
+        run_timeout_s: 900
+        run_at_load: true
+        description: every 300 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_factory_floor_publish_effect
     entry_file: src/omnimarket/nodes/node_factory_floor_publish_effect/__main__.py
     project_path_override:

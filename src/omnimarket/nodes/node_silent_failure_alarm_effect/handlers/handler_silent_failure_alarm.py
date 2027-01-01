@@ -158,6 +158,12 @@ QUIET = "quiet-host"
 RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+# The factory's front page is written by a timer. A served page older than this says the publisher or the page stopped,
+# and this tick is on its own timer, so it still runs when the publisher's does not (OMN-26662).
+FRONT_PAGE = "front-page-stale"
+FRONT_PAGE_MAX_AGE = HOUR / 4
+# The publisher's own copy of what it served, under the registry home of the host that publishes.
+_PAGE_COPY = ".claude_scratch/factory-floor/published/floor-simple.json"
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
 LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
@@ -189,6 +195,33 @@ def _skip_none() -> tuple[frozenset[str], str]:
 
 def _stamp(value: datetime) -> str:
     return value.strftime(STAMP_FORMAT)
+
+
+def read_front_page(registry_root: Path) -> dict[str, datetime | None] | None:
+    """When the page this host publishes was written (``None``: its copy cannot be read), or ``None`` on a host that
+    publishes no page."""
+    copy = registry_root / _PAGE_COPY
+    if not copy.parent.is_dir():
+        return None
+    try:
+        text = json.loads(copy.read_text(encoding="utf-8"))["generated_at"]
+        return {"front page": datetime.fromisoformat(text.replace("Z", "+00:00"))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"front page": None}
+
+
+def front_page_findings(
+    now: datetime, stamps: dict[str, datetime | None]
+) -> tuple[str, ...]:
+    """One line for each page that is older than the bound or cannot be read."""
+    return tuple(
+        f"{page} has no readable published copy"
+        if written is None
+        else f"{page} was last written {_stamp(written)}, "
+        f"{int((now - written).total_seconds() // 60)} minutes ago"
+        for page, written in stamps.items()
+        if written is None or now - written > FRONT_PAGE_MAX_AGE
+    )
 
 
 def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
@@ -451,6 +484,18 @@ class HandlerSilentFailureAlarm:
             else None
         )
         pin_alarm = read_decision_pin(options, warnings)
+        page_stamps = read_front_page(options.registry_root)
+        page_late = front_page_findings(now, page_stamps or {})
+        page_state = (
+            "UNCONFIGURED" if page_stamps is None else "STALE" if page_late else "FRESH"
+        )
+        page_alert = f"FRONT PAGE STALE {'; '.join(page_late)}; fix: read the publisher's timer and log"
+        page_cells = (
+            f"FRICTION | lane={LANE} | "
+            f"{ticket_cell(options.alarm_class_tickets.get(FRONT_PAGE, 'OMN-26662'))} | "
+            f"actor=launchd:{LANE} | class={FRONT_PAGE} | "
+            f"cost=est ~30 minutes of readers acting on an old page | {page_alert}"
+        )
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -469,6 +514,7 @@ class HandlerSilentFailureAlarm:
             if backup_alarm is None
             else backup_alarm.state,
             DECISION_PIN: pin_alarm.state,
+            FRONT_PAGE: page_state,
         }
         raising = (
             (
@@ -536,6 +582,7 @@ class HandlerSilentFailureAlarm:
                 "daily_backup",
             ),
             pin_row(pin_alarm),
+            (FRONT_PAGE, bool(page_late), page_cells, page_alert, "front_page_stale"),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -552,6 +599,7 @@ class HandlerSilentFailureAlarm:
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
             DECISION_PIN: pin_alarm.state == "CURRENT",
+            FRONT_PAGE: page_state == "FRESH",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -652,6 +700,7 @@ class HandlerSilentFailureAlarm:
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
+                FRONT_PAGE: page_state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -976,6 +1025,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + ("" if page_stamps is None else f" front_page={verdicts[FRONT_PAGE]}")
             + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
@@ -1456,6 +1506,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                         DECISION_PIN,
+                        FRONT_PAGE,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT

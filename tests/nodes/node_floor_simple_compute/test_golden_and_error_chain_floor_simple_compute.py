@@ -148,8 +148,9 @@ def floor_input(
 
 def test_golden_one_sentence_three_numbers_and_the_rebuild_strip() -> None:
     doc = HandlerFloorSimple().handle(floor_input())
-    assert len(doc.numbers) == 3
-    assert [n.value for n in doc.numbers] == ["4", "10", "5 of 20"]
+    assert len(doc.numbers) == 6
+    assert [n.value for n in doc.numbers[:3]] == ["4", "10", "5 of 20"]
+    assert [n.value for n in doc.numbers[3:]] == ["unread"] * 3
     assert "down 2" in doc.numbers[1].label
     assert doc.rebuild.headline == "Piece 1, code graph: not started."
     assert doc.rebuild.next_text == "Waiting on your go. Next is hosts and capacity."
