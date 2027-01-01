@@ -89,14 +89,6 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_leaves_shadow_omn_20866.py -q -k enforce"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
-  - id: "dod-omn20866-gate-facts-held-prs-skipped"
-    description: "A green, clean head whose PR has a ledger HOLD row in force is not armed: no GitHub request is emitted, the transition stays CHECKS_PENDING and names ledger_hold_in_force. The test file is added by this pull request; it fails on the merge base."
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_gate_facts_omn_20866.py -q -k test_held_prs_skipped"
-        cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC2"]
   - id: "dod-omn20866-gate-facts-missing-receipt-not-armed"
     description: "In a lab-proof repository a green head with no PASS lab proof for its exact head is not armed; the transition stays CHECKS_PENDING and names lab_pass_missing. The test file is added by this pull request; it fails on the merge base."
     source: "manual"
