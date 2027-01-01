@@ -238,6 +238,35 @@ def test_terminal_head_status_row_with_pr_passes() -> None:
     assert decide(argv=["row", "STATUS", "--kv", "pr=omnimarket#9275"]).action == "run"
 
 
+def test_terminal_head_missing_beside_a_prs_cell_is_refused() -> None:
+    """A row that names its changes in prs= owes their heads like one with pr=."""
+    result = decide(
+        argv=kv_row(GOOD_DELEGATION, "prs=omnimarket#9275", actor="claude:opus")
+    )
+    assert_head_refused(result, "TERMINAL names omnimarket#9275 without its head")
+
+
+@pytest.mark.parametrize("kind", ["STATUS", "CLAIM"])
+@pytest.mark.parametrize("form", ["append-rows", "--append"])
+def test_terminal_head_is_asked_of_closing_rows_only(form: str, kind: str) -> None:
+    """The file form and the one-row form admit other rows that name a change."""
+    row = f"2026-10-09T10:00:00Z | {kind} | lane=x | actor=claude:opus | pr=omnimarket#9275"
+    if form == "append-rows":
+        result = decide(argv=["append-rows", "rows.txt"], append_rows_text=row)
+    else:
+        result = decide(argv=["onex-ledger", "--append", row])
+    assert result.action == "run"
+
+
+def test_terminal_head_reason_for_no_change_passes() -> None:
+    """A pr= cell that says why there is no change may name another one in its reason."""
+    assert terminal_head_refusal(["pr=na:carried-by-omnimarket#9275"]) is None
+
+
+def test_terminal_head_hex_followed_by_more_letters_is_refused() -> None:
+    assert terminal_head_refusal(["pr=omnimarket#9275", "head=d8e1dfdx"]) is not None
+
+
 def test_terminal_head_two_rows_one_good_one_bad_gives_one_line() -> None:
     good = "2026-10-09T10:00:00Z | TERMINAL | lane=x | actor=claude:opus | delegated=1 runs=abc | pr=omnimarket#9275 | head=d8e1dfd"
     bad = "2026-10-09T10:00:01Z | TERMINAL | lane=x | actor=claude:opus | delegated=1 runs=abc | pr=omnimarket#9275"
