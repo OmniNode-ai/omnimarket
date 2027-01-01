@@ -62,6 +62,10 @@ handler_routing:
       handler:
         name: HandlerRefusedStarts
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_refused_starts
+    - operation: open_changes_of_ours
+      handler:
+        name: HandlerOpenChangesOfOurs
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_open_changes_of_ours
     - operation: queue_ticket_refusals
       handler:
         name: HandlerQueueTicketRefusals

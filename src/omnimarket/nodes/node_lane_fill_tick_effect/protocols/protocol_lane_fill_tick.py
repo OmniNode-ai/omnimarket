@@ -145,6 +145,8 @@ class ProtocolFloorDecision(Protocol):
 class ProtocolOpenChangeDecision(Protocol):
     """Chooses the open pull requests that need a line, in the order of work."""
 
+    def kept_off_tickets(self) -> tuple[str, ...]: ...
+
     def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan: ...
 
 

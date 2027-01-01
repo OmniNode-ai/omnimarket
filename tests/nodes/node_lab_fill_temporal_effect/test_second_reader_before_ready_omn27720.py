@@ -21,6 +21,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderRow,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers import handler_floor_backfill
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorKeptOff,
+)
 from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import _issue, _Lab
 
 pytestmark = pytest.mark.unit
@@ -59,8 +63,13 @@ def _text(brief: str, ticket: str = "OMN-9001") -> str:
 
 
 def test_a_sprint_line_s_launch_text_leaves_the_ready_mark_to_the_orchestrator(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        handler_floor_backfill,
+        "load_store_setting",
+        lambda *_args, **_kwargs: ModelFloorKeptOff(),
+    )
     lab = _Lab(tmp_path, [_issue(9001)])
     assert lab.run(deliver=False) == 0
     line = lane_queue.parse_line(lab.queue.document("q-sprint-omn-9001") or "")

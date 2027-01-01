@@ -189,6 +189,9 @@ class ModelLaneQueuePlan(BaseModel):
     status_rows: tuple[str, ...] = ()
     #: The umbrella ticket set the plan step read, which the launch step of the same pass uses (OMN-28116).
     umbrella_tickets: tuple[str, ...] | None = None
+    #: The merged changes whose open criteria wait for an open change of their ticket, as ``<change> behind <open>``, or why
+    #: this pass read none (OMN-28116). Named in every pass until ``owed_criteria.lookback_seconds``; after that nobody asks.
+    owed_criteria_deferred: tuple[str, ...] = ()
     #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
     owed_readings_unread: tuple[str, ...] = ()
     #: What this pass did with the changes that asked for a second reader; None when no plan pass read them.

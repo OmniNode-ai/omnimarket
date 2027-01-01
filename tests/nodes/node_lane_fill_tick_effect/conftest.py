@@ -13,6 +13,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers import (
+    handler_floor_backfill as _floor_handler_module,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers import (
+    handler_open_change_backfill as _open_change_module,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -35,3 +41,19 @@ def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
         return real(overlay_id, environ, store=store)
 
     monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", read)
+
+
+@pytest.fixture(autouse=True)
+def _kept_off_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patch load_store_setting so no present test asks a store for kept-off tickets."""
+    # Imported here, so that these tests can still be collected on a tree without the record.
+    from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+        ModelFloorKeptOff,
+    )
+
+    for reader in (_floor_handler_module, _open_change_module):
+        monkeypatch.setattr(
+            reader,
+            "load_store_setting",
+            lambda *_args, **_kwargs: ModelFloorKeptOff(),
+        )

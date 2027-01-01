@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -35,13 +35,15 @@ from omnimarket.models.unworked_repair import (
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_open_changes_of_ours import (
+    watcher_open_changes_reader,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
     build_producer_row,
-    watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
@@ -289,16 +291,23 @@ def open_change_step(
             open_changes = watcher_open_changes_reader(env)
             stamp = now().astimezone(UTC).strftime(_STAMP)
 
-            def queued() -> tuple[dict[str, Any], list[str], list[list[str]]]:
+            # An unread record ends the step before any line: nobody can say which tickets are held back.
+            kept_off = decision.kept_off_tickets()
+
+            def queued() -> tuple[
+                dict[str, Any], Collection[str], tuple[str, ...], tuple[str, ...]
+            ]:
                 rows = queue.rows()
-                pending = list(queue.pending(rows))
+                pending = queue.pending(rows)
+                cells = [(queue.document(name) or "").split("\t") for name in pending]
                 return (
                     rows,
                     pending,
-                    [(queue.document(name) or "").split("\t") for name in pending],
+                    tuple(c[4] for c in cells if len(c) > 4),
+                    tuple(c[1] for c in cells if len(c) > 1),
                 )
 
-            rows, _, waiting = queued()
+            rows, _, waiting_changes, _ = queued()
             repair_plan = repair_decision.handle(
                 ModelUnworkedRepairPlanRequest(
                     notices=notices,
@@ -308,8 +317,9 @@ def open_change_step(
                     issues=snapshot.issues,
                     settings=repair_settings,
                     claimed_tickets=claimed_tickets,
+                    kept_off_tickets=kept_off,
                     queued_lanes=tuple(rows),
-                    waiting_changes=tuple(c[4] for c in waiting if len(c) > 4),
+                    waiting_changes=waiting_changes,
                 )
             )
             skipped.update({f"unworked-{k}": v for k, v in repair_plan.skipped.items()})
@@ -326,7 +336,7 @@ def open_change_step(
                 )
 
             # Read again: the lines just stored count as waiting lines of this source.
-            rows, pending, waiting = queued()
+            rows, pending, waiting_changes, waiting_tickets = queued()
             room = floor - sum(1 for name in pending if name.startswith(LANE_PREFIX))
             plan = decision.handle(
                 ModelOpenChangePlanRequest(
@@ -336,9 +346,10 @@ def open_change_step(
                     issues=snapshot.issues,
                     order_terms=settings.order_terms,
                     claimed_tickets=claimed_tickets,
+                    kept_off_tickets=kept_off,
                     queued_lanes=tuple(rows),
-                    waiting_changes=tuple(c[4] for c in waiting if len(c) > 4),
-                    waiting_tickets=tuple(c[1] for c in waiting if len(c) > 1),
+                    waiting_changes=waiting_changes,
+                    waiting_tickets=waiting_tickets,
                 )
             )
             skipped.update(plan.skipped)
