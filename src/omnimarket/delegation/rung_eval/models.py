@@ -30,24 +30,16 @@ class ModelRungSpec(BaseModel):
 
     rung_id: str
     kind: str
-    base_url_env: str | None = None
-    model_env: str | None = None
-    api_key_env: str | None = None
-    # A rung reached through ``onex delegate`` pinned to a backend, running as a
-    # tenant that holds the provider key by reference (OMN-20974). It declares
-    # no endpoint, model or key of its own.
+    # A rung reached through ``onex delegate`` pinned to a backend. A cloud rung
+    # runs as a tenant that holds the provider key by reference (OMN-20974).
+    # Unset: the backend id is read from the delegation routing record.
     backend_id_env: str | None = None
     tenant_env: str | None = None
 
     @model_validator(mode="after")
-    def _one_way_to_reach_the_rung(self) -> ModelRungSpec:
-        if self.backend_id_env is not None:
-            if self.tenant_env is None:
-                raise ValueError(f"{self.rung_id}: a pinned rung names its tenant")
-            if self.api_key_env is not None:
-                raise ValueError(f"{self.rung_id}: a pinned rung holds no key")
-        elif self.base_url_env is None or self.model_env is None:
-            raise ValueError(f"{self.rung_id}: names no endpoint and no backend pin")
+    def _cloud_rung_names_its_tenant(self) -> ModelRungSpec:
+        if self.kind == "cloud" and self.tenant_env is None:
+            raise ValueError(f"{self.rung_id}: a cloud rung names its tenant")
         return self
 
 
