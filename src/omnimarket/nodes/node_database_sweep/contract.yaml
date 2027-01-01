@@ -1,6 +1,6 @@
 ---
 name: database_sweep
-contract_version: {major: 1, minor: 2, patch: 0}
+contract_version: {major: 1, minor: 3, patch: 0}
 node_type: compute
 runtime_profiles: [main]
 node_version: {major: 1, minor: 0, patch: 0}
@@ -15,7 +15,8 @@ description: >
   never recorded in schema_migrations — the silent application-gap failure mode.
   Supports per-table staleness thresholds with fallback to a global default.
   Also answers table, index and overflow table sizes of each declared database,
-  on demand and on the runtime tick (OMN-28618). It also answers, for one
+  on demand and on the runtime tick (OMN-28618), and judges the ledger
+  database's size against its settings record (OMN-28763). It also answers, for one
   correlation id, the claim rows and ledger records of that run, and, on demand,
   whether the declared record keys of the ledgers are present and valid and how
   many rows have an empty second key.
@@ -106,7 +107,10 @@ inputs:
 outputs:
   table_size_results:
     type: list[ModelDatabaseSizes]
-    description: "Per declared database, each table's table, index and overflow table bytes; an unbound database names its alarm"
+    description: "Per declared database, each table's table, index and overflow table bytes; an unbound database names its alarm; size_limit_results holds the whole size, settings record and size alarm of each database with a size limit"
+  size_limit_results:
+    type: list[ModelDatabaseSizeJudgement]
+    description: "Per database that names a size limit record, the bytes of its tables, indexes and overflow, the record and the alarm"
   record_key_results:
     type: ModelRecordKeysRead
     description: "Per declared key, present, valid and the count of rows with an empty second key; no row value"
@@ -165,6 +169,12 @@ table_size_read:
       database_url_secret_ref: env:OMNIDASH_ANALYTICS_DB_URL
     - name: internal
       database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
+    # The ledger database (OMN-28763). Its size limit, alert mark and days kept
+    # are the settings store's record of this overlay id: limit_bytes,
+    # alert_bytes, keep_days. No number is written here.
+    - name: ledger
+      database_url_secret_ref: env:OMNIBASE_INFRA_DB_URL
+      size_limit_overlay_id: ledger_database_size
 
 # Declared read-only check of the two record keys of the ledgers. It answers
 # booleans and counts only, on a read-only session, and reads no row value.

@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28763
+title: "The ledger database joins the hourly size reading, judged by a settings record"
+summary: >-
+  The database sweep node sums the ledger database's table, index and overflow bytes and
+  judges it against a settings store record that holds the limit, the alert mark and the days
+  kept. This change delivers AC9; every other criterion of the ticket stays open.
+delivers: [AC9]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28763-ledger-size-limit
+    statement: The ledger database is covered by the hourly size reading and judged by a settings record.
+    acceptance:
+      - id: AC9
+        statement: "AC9: isolated: the hourly size reading covers the ledger database and raises a named alarm when its size reaches the alert mark or the limit held in a settings record, and when that record is absent or invalid, with no limit number in the code or the contract"
+evidence_requirements:
+  - kind: tests
+    description: Run the size limit tests.
+    command: uv run --frozen pytest tests/nodes/node_database_sweep/test_ledger_size_limit_omn28763.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28763-ledger-size-limit
+    description: The settings record judges the summed table, index and overflow bytes of the ledger database, and a missing or invalid record is its own alarm.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_database_sweep/test_ledger_size_limit_omn28763.py -q --no-cov
+        cwd: .
+  - id: dod-omn28763-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's
+      sweep contract declares the ledger database's size limit record.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_database_sweep/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'size_limit_overlay_id: ledger_database_size' > /dev/null"
+        cwd: .
+  - id: dod-omn28763-integration-proof
+    description: Run the size limit tests at the pushed revision on a lab worker.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28763 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_database_sweep/test_ledger_size_limit_omn28763.py -q --no-cov'
+        cwd: .
