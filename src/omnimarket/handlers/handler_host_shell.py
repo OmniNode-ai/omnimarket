@@ -26,6 +26,8 @@ from omnimarket.models.model_host_profile import (
 
 UNIT_LIMITS = ("MemoryHigh", "MemoryMax", "MemorySwapMax", "CPUWeight")
 """The limits read back for a declared limit unit."""
+UNIT_INVENTORY_UNAVAILABLE = "unit inventory unavailable"
+"""Suffix of the error reported when a systemd unit inventory scope cannot be read."""
 _SIZES = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 ShellRunner = Callable[[ModelHostProfile, str], str]
