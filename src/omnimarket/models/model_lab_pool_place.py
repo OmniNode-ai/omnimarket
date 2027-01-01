@@ -31,13 +31,16 @@ class EnumRefusalReason(StrEnum):
     GH_LOGIN_DEFECT = "gh_login_defect"
     #: Every fresh host is refused for disk, run root or clone (OMN-27764): named, not the host-table cause.
     DISK_WATERMARK = "disk_watermark"
+    #: A drive of the host holds less free space than the host's floor in the settings store (OMN-28970).
+    DISK_FLOOR = "disk_floor"
     RUN_ROOT = "run_root"
     CLONE = "clone"
     #: The unit needs a current test environment for a repository and the host reads out of date, or has no
     #: reading of it (OMN-28225).
     TEST_ENVIRONMENT_STALE = "test_environment_stale"
     TEST_ENVIRONMENT_UNKNOWN = "test_environment_unknown"
-    #: A shared admission limit could not be read from the settings store; the detail names each key (OMN-28225).
+    #: A shared admission limit or the disk floor record could not be read from the settings store; the detail names it
+    #: (OMN-28225, OMN-28970).
     ADMISSION_LIMITS_UNREAD = "admission_limits_unread"
 
     @property

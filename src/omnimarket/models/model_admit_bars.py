@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ModelAdmitBars(BaseModel):
-    """The limits in force. Every one is required; the stored document may also carry other readers' bars.
+    """The limits in force. Each is required but the disk floors; the stored document may also carry other readers' bars.
 
     ``max_load_per_core`` judges a reading that lacks a CPU or an I/O pressure; a reading with both is judged by
     ``max_cpu_psi`` and ``max_io_psi``. A host keeps one lane's memory cap plus ``headroom_gb`` free.
@@ -25,6 +25,10 @@ class ModelAdmitBars(BaseModel):
     max_io_psi: float = Field(gt=0, le=100)
     max_swap_out_kb_s: float = Field(gt=0)
     headroom_gb: float = Field(gt=0)
+    #: Free space every drive of a host keeps before it is given a unit (OMN-28970): ``disk_floor_hosts`` per host,
+    #: ``disk_floor_free_gb`` for a host it does not name. A record that declares neither gives no host a floor.
+    disk_floor_free_gb: float | None = Field(default=None, gt=0)
+    disk_floor_hosts: dict[str, float] = Field(default_factory=dict)
 
 
 class ModelAdmitBarsOverlay(BaseModel):

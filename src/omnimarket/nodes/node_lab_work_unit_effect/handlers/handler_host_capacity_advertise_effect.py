@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -50,6 +51,9 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
+)
+from omnimarket.models.model_host_capacity_advertisement import (
+    DISK_FREE_TOOL_PREFIX,
 )
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
@@ -166,6 +170,9 @@ def _spare_tool(
 class HandlerHostCapacityAdvertiseEffect:
     """EFFECT handler: read this host and return its advertisement."""
 
+    #: Where the drives are read from; a host with no such file reads ``/`` alone.
+    mounts_file = Path("/proc/mounts")
+
     def __init__(
         self,
         reader: ProtocolHostReader | None = None,
@@ -202,6 +209,7 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
+        tools.update(self._disk_free_tools())
         mark = self._watermark(request.host_name)
         tools.update(mark)
         if mark and (root := self._work_root()) is not None:
@@ -237,6 +245,45 @@ class HandlerHostCapacityAdvertiseEffect:
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
+
+    def _disk_free_tools(self) -> list[str]:
+        """One ``disk-free:`` pseudo-tool per drive (OMN-28970); a drive that cannot be read gives none, never zero.
+
+        A drive is a writable block device, once, at its shortest mount; ``/`` is always one. Image filesystems,
+        read-only mounts and boot partitions take no unit's files and are left out.
+        """
+        try:
+            text = self.mounts_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            text = ""
+        by_device: dict[str, str] = {}
+        for line in text.splitlines():
+            fields = line.split()
+            if len(fields) < 4 or not fields[0].startswith("/dev/"):
+                continue
+            # A space in a mounted path is written as a three-digit octal escape.
+            mount = re.sub(
+                r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[1]
+            )
+            if (
+                fields[2] in ("squashfs", "iso9660", "udf")
+                or "ro" in fields[3].split(",")
+                or mount == "/boot"
+                or mount.startswith("/boot/")
+            ):
+                continue
+            if fields[0] not in by_device or len(mount) < len(by_device[fields[0]]):
+                by_device[fields[0]] = mount
+        tools: list[str] = []
+        for mount in sorted({"/", *by_device.values()}):
+            try:
+                stat = os.statvfs(mount)
+            except OSError:
+                continue
+            tools.append(
+                f"{DISK_FREE_TOOL_PREFIX}{stat.f_bavail * stat.f_frsize}:{mount}"
+            )
+        return tools
 
     def _slot_cap(
         self, request: ModelHostCapacityProbeRequest, reading: HostReading
