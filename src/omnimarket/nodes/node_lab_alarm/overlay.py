@@ -202,6 +202,7 @@ SCHEDULABLE_VERBS = (
     "db-standby",
     "k3s-datastore",
     "node-unreachable",
+    "rollout-no-room",
     "deployment-not-ready",
     "host-down",
     "handoff-refusal-unanswered",
@@ -242,6 +243,17 @@ class ModelPodRestartNamespace(BaseModel):
     container_bounds: dict[str, int] = Field(default_factory=dict)
 
 
+class ModelPodClusterApiSettings(BaseModel):
+    """The cluster API pods are listed from, with a mounted service account credential file (OMN-24239)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url: str = Field(min_length=1)
+    token_path: str = Field(min_length=1)
+    #: The CA bundle that signs the API's certificate; absent, the system store is used.
+    ca_path: str | None = None
+
+
 class ModelPodRestartSettings(BaseModel):
     """The Kubernetes half of the container-restarts condition: which namespaces, reached how (OMN-23934)."""
 
@@ -249,9 +261,17 @@ class ModelPodRestartSettings(BaseModel):
 
     namespaces: tuple[ModelPodRestartNamespace, ...] = Field(min_length=1)
     #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` and ``list`` on ``pods``.
-    kubectl_command: tuple[str, ...] = Field(min_length=1)
-    #: The bound on one ``kubectl get pods``.
+    kubectl_command: tuple[str, ...] = Field(default=(), min_length=1)
+    #: The cluster API read instead of kubectl; exactly one of the two is declared.
+    cluster_api: ModelPodClusterApiSettings | None = None
+    #: The bound on one ``kubectl get pods`` or cluster API read.
     timeout_seconds: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _exactly_one_pod_source(self) -> ModelPodRestartSettings:
+        if bool(self.kubectl_command) == (self.cluster_api is not None):
+            raise ValueError("declare exactly one of kubectl_command or cluster_api")
+        return self
 
 
 class ModelContainerRestartsSettings(BaseModel):
@@ -259,16 +279,33 @@ class ModelContainerRestartsSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The lane manifest holding each container's ``restart_bound``; may name ``${ONEX_WORKSPACE_CONFIG_ROOT}``.
-    lane_manifest: str = Field(min_length=1)
+    #: The lane manifest holding each container's ``restart_bound``; may name ``${ONEX_WORKSPACE_CONFIG_ROOT}``. Declared together with ``docker_command`` and ``timeout_seconds``, or none of the three.
+    lane_manifest: str = Field(default="", min_length=1)
     #: The manifest lane whose services are read.
     census_lane: str = Field(min_length=1)
-    #: The argv prefix that reaches docker on the lane's host.
-    docker_command: tuple[str, ...] = Field(min_length=1)
-    #: The bound on one ``docker inspect``, held here as data.
-    timeout_seconds: float = Field(gt=0)
-    #: Absent, no cluster is read and the condition reads docker alone.
+    #: The argv prefix that reaches docker on the lane's host. Declared together with ``lane_manifest`` and ``timeout_seconds``, or none of the three.
+    docker_command: tuple[str, ...] = Field(default=(), min_length=1)
+    #: The bound on one ``docker inspect``, held here as data. Declared together with ``lane_manifest`` and ``docker_command``, or none of the three.
+    timeout_seconds: float = Field(default=0.0, gt=0)
+    #: Absent, no cluster is read; when the docker read is absent, kubernetes must be set.
     kubernetes: ModelPodRestartSettings | None = None
+
+    @model_validator(mode="after")
+    def _docker_together_or_none(self) -> ModelContainerRestartsSettings:
+        declared = (
+            bool(self.lane_manifest),
+            bool(self.docker_command),
+            bool(self.timeout_seconds),
+        )
+        if any(declared) and not all(declared):
+            raise ValueError(
+                "declare lane_manifest, docker_command and timeout_seconds together, or none of them"
+            )
+        if not any(declared) and self.kubernetes is None:
+            raise ValueError(
+                "kubernetes must be set when the docker read is not declared"
+            )
+        return self
 
 
 class ModelRequiredSuccess(BaseModel):
@@ -390,6 +427,22 @@ class ModelNodeUnreachableSettings(BaseModel):
 
     #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
     kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelRolloutNoRoomSettings(BaseModel):
+    """The rollout-no-room condition (OMN-28116): how the cluster is read and how long a pod may wait for room.
+
+    No value has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A rollout's pod unschedulable for longer than this alarms.
+    unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
     timeout_seconds: float = Field(gt=0)
 
@@ -848,6 +901,8 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the rollout-no-room verbs alone; absent, the other verbs run and these refuse it themselves.
+    rollout_no_room: ModelRolloutNoRoomSettings | None = None
     #: Read by the deployment-not-ready verbs alone; absent, the other verbs run and these refuse it themselves.
     deployment_not_ready: ModelDeploymentNotReadySettings | None = None
     #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -979,9 +1034,11 @@ __all__ = [
     "ModelManifestSettings",
     "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
+    "ModelPodClusterApiSettings",
     "ModelPodRestartNamespace",
     "ModelPodRestartSettings",
     "ModelRequiredSuccess",
+    "ModelRolloutNoRoomSettings",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",

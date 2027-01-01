@@ -21,7 +21,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import uuid4
 
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
@@ -41,6 +41,9 @@ from omnimarket.handlers.tick_unit_arguments import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     GoalReadError,
     LiveGoalAdmissionSource,
@@ -48,6 +51,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admissi
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
     build_watcher_facts_ports,
+    utc_now,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
     resolve_path,
@@ -77,7 +81,7 @@ def _linear_read(query: str, variables: Mapping[str, object]) -> Mapping[str, ob
 def run_once(
     overlay: ModelWatcherFactsOverlay,
     *,
-    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    now: Callable[[], datetime] = utc_now,
 ) -> tuple[int, dict[str, object]]:
     """One pass: the exit code and the line it prints."""
     source, sink, publisher = build_watcher_facts_ports(overlay)
@@ -100,6 +104,7 @@ def run_once(
         sink=sink,
         publisher=publisher,
         now=now,
+        lab_rule=load_head_lab_line_rule(),
         goal_admission=LiveGoalAdmissionSource(
             admission=HandlerGoalScopeAdmission().handle,
             post=_linear_read,

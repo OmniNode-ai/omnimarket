@@ -11,7 +11,11 @@ receipt the caller read said ``returned_to_caller`` (the hand-back rule in
 AC1: a ladder where no rung passes stores ``returned_to_caller``.
 AC2: a refusal that is not a hand-back still stores ``quality_gate_refused``.
 
-Real port, real SQLite, row read back with ``sqlite3``; no mock stands in.
+The ``port_run`` tests send a run through the port's public ``dispatch`` with the
+real gate; only the model answers and the choice of rungs are fixed. The other
+tests hand the port a finished ladder, because ``dispatch`` stops at the first
+rung that passes, so it cannot make a failed run that holds a passed rung.
+Every row is written to a real SQLite file and read back with ``sqlite3``.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillAttemptRecord,
     ladder_is_handed_back,
@@ -34,6 +39,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
 )
+from tests.test_omn18889_call_site_end_to_end import _Effect, _install_ladder, _run
 
 pytestmark = pytest.mark.unit
 
@@ -102,6 +108,38 @@ def _store_row(tmp_path: Path, attempts: list[dict[str, object]]) -> dict[str, A
         connection.close()
     assert found is not None, "the evidence write produced no row"
     return dict(found)
+
+
+def test_ac1_port_run_no_rung_passes_is_stored_returned_to_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate refuses both answers and the climb budget is spent."""
+    _install_ladder(monkeypatch, max_escalations=1)
+    effect = _Effect()
+    response, row, ladder = _run(tmp_path, effect)
+
+    assert effect.calls == ["local", "cheap_cloud"], "the run did not climb"
+    assert response["status"] == "failed"
+    assert [rung["quality_gate_passed"] for rung in ladder] == [False, False]
+    assert row["terminal_ok"] == 0
+    assert row["terminal_failure_cause"] == "returned_to_caller"
+
+
+def test_ac2_port_run_control_a_timeout_is_not_a_hand_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No rung passed here either, but the run timed out, so it keeps that cause."""
+    _install_ladder(monkeypatch, max_escalations=0)
+    effect = _Effect(
+        fail_tiers=frozenset({"local"}),
+        failure_class=EnumDelegationFailureClass.TIMEOUT,
+    )
+    response, row, ladder = _run(tmp_path, effect)
+
+    assert response["status"] == "failed"
+    assert [rung["quality_gate_passed"] for rung in ladder] == [False]
+    assert row["terminal_ok"] == 0
+    assert row["terminal_failure_cause"] == "timeout"
 
 
 def test_ac1_a_ladder_no_rung_passes_is_stored_returned_to_caller(

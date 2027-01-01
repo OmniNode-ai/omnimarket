@@ -13,6 +13,7 @@ from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
     EnumLookupFallbackReason,
     EnumLookupServedFrom,
+    EnumRemovalKind,
     ModelCodeGraphLookupCommand,
     ModelCodeGraphLookupResult,
 )
@@ -73,12 +74,13 @@ def test_a_version_written_to_memgraph_reads_back_equal() -> None:
     store = _store(driver)
     stored = version("c1", BASE, committed_at=at(1))
     assert store.put(stored) == (True, ())
-    # Memgraph does not hold the imports as written yet; the users question is answered from the
-    # file store (see test_code_graph_users), so a read-back carries none.
+    # The written imports are read only for the users question.
     held = stored.model_copy(update={"references": ()})
     assert stored.references
     assert store.newest(REPO) == held
     assert store.get(REPO, "c1") == held
+    store.read_for(EnumCodeGraphQuestion.USERS)
+    assert store.newest(REPO) == stored
 
 
 def test_the_write_is_one_revision_label_with_nodes_and_edges() -> None:
@@ -115,6 +117,49 @@ def test_a_revision_whose_write_died_is_not_read_and_is_rewritten() -> None:
     assert store.newest(REPO) is None
     assert store.put(version("c1", BASE)) == (True, ())
     assert store.newest(REPO) is not None
+
+
+def _users_command() -> ModelCodeGraphLookupCommand:
+    return ModelCodeGraphLookupCommand(
+        correlation_id="users-1",
+        question=EnumCodeGraphQuestion.USERS,
+        repo=REPO,
+        removal_kind=EnumRemovalKind.PYTHON_MODULE,
+        identity="example_core.models",
+    )
+
+
+def test_a_revision_without_written_imports_is_not_a_clean_negative() -> None:
+    """A revision built before the written imports were stored is not read for users, and is rewritten."""
+    driver = FakeBoltDriver()
+    store = _store(driver)
+    store.put(version("c1", BASE))
+    del driver.nodes["CgRevision"][revision_key(REPO, "c1")]["schema"]
+    lookup = MemgraphFirstLookup(open_store=_opener(driver), fallback=_file_fallback)
+    held_back = lookup.handle(_users_command())
+    assert held_back.served_from is EnumLookupServedFrom.FILE_STORE
+    assert (
+        held_back.fallback_reason is EnumLookupFallbackReason.QUESTION_NOT_IN_MEMGRAPH
+    )
+    assert revision_key(REPO, "c1") in (held_back.fallback_detail or "")
+    importers = lookup.handle(ask(EnumCodeGraphQuestion.IMPORTERS, path=MODELS))
+    assert importers.served_from is EnumLookupServedFrom.MEMGRAPH
+
+    assert store.put(version("c1", BASE)) == (True, ())
+    rebuilt = lookup.handle(_users_command())
+    assert rebuilt.served_from is EnumLookupServedFrom.MEMGRAPH
+    assert rebuilt.fallback_reason is None
+
+
+def test_a_lookup_reads_only_the_rows_its_question_needs() -> None:
+    driver = FakeBoltDriver()
+    _store(driver).put(version("c1", BASE))
+    lookup = MemgraphFirstLookup(open_store=_opener(driver), fallback=_file_fallback)
+    before = len(driver.statements)
+    lookup.handle(ask(EnumCodeGraphQuestion.IMPORTERS, path=MODELS))
+    read = " ".join(driver.statements[before:])
+    assert "CgReferences" not in read
+    assert "CgHandlerRow" not in read
 
 
 def test_the_retention_prunes_the_oldest_revision_and_its_nodes() -> None:

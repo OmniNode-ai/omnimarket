@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_versions_row_delivery_compute",
+  "receipts": [
+    {
+      "case_name": "golden_accepted_answer_counts_as_delivered",
+      "case_hash": "417413c2feb11b71400281c8283e2e2c48223ca854a2d2179a881aee7b0d331d",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_accepted_answer_counts_as_delivered",
+      "case_hash": "417413c2feb11b71400281c8283e2e2c48223ca854a2d2179a881aee7b0d331d",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_failed_report_is_not_attempted",
+      "case_hash": "0ecd34b0f6a8d5bdead9c523d11f33debdf7f9ddb1bf023f30255bd011021323",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_failed_report_is_not_attempted",
+      "case_hash": "0ecd34b0f6a8d5bdead9c523d11f33debdf7f9ddb1bf023f30255bd011021323",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

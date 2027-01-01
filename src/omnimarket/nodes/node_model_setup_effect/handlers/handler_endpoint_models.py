@@ -3,17 +3,29 @@
 """List the supplied server's models through the canonical provider transport."""
 
 from collections.abc import Callable
+from typing import Any
 
 import httpx
 
-from omnimarket.handlers.routing.byok_model_discovery import (
-    get_models_json,
-    models_request_headers,
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_model_listing import (
+    cannot_chat,
+    from_opencode,
+    opencode_usable,
 )
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
     ModelEndpointModelsResult,
 )
+
+
+def get_models_json(**kwargs: Any) -> object:
+    """The canonical transport, looked up on each read and never bound at import.
+
+    A first import made while the transport was swapped would otherwise keep the
+    swapped one for the rest of the process.
+    """
+    return byok_model_discovery.get_models_json(**kwargs)
 
 
 class HandlerEndpointModels:
@@ -26,7 +38,7 @@ class HandlerEndpointModels:
         secret = request.key.get_secret_value() if request.key else None
         backend = request.backend
         headers = (
-            models_request_headers(backend, secret or "")
+            byok_model_discovery.models_request_headers(backend, secret or "")
             if backend
             else ({"Authorization": f"Bearer {secret}"} if secret else {})
         )
@@ -69,6 +81,7 @@ class HandlerEndpointModels:
         ):
             rows = body.get("models")
         models: list[str] = []
+        hidden = ""
         if isinstance(rows, list):
             for row in rows:
                 model = row.get("id") if isinstance(row, dict) else None
@@ -83,9 +96,27 @@ class HandlerEndpointModels:
                     or (secret is not None and secret in model)
                 ):
                     break
+                # OMN-26688: a provider's row can name listed models that cannot chat,
+                # and OpenCode's list says it of each model itself.
+                if backend is not None:
+                    if from_opencode(row) and not opencode_usable(row):
+                        hidden = "This key lists no model that onex can use."
+                        continue
+                    if cannot_chat(backend, model):
+                        hidden = hidden or (
+                            "This key lists only models that cannot chat. "
+                            "Use a key that can use a chat model."
+                        )
+                        continue
                 if model not in models:
                     models.append(model)
             else:
+                if hidden and not models:
+                    return ModelEndpointModelsResult(
+                        url=request.url,
+                        status="unavailable",
+                        message=hidden,
+                    )
                 return ModelEndpointModelsResult(
                     url=request.url, status="ready", models=tuple(models)
                 )

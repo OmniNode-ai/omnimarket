@@ -29,6 +29,12 @@ from omnimarket.cli.cli_cloud import cloud_group
 pytestmark = pytest.mark.unit
 
 _KEY = "onxk_SYNTHETICKEY0123456789"
+#: The page where each environment's cloud keys are made, by the name a line gives it.
+_KEY_PAGES = {
+    "DEV": "https://dev.app.omninode.ai/app/api-keys",
+    "STAGING": "https://staging.app.omninode.ai/app/api-keys",
+    "OmniNode": "https://app.omninode.ai/app/api-keys",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -139,7 +145,7 @@ def test_the_no_key_line_is_one_plain_sentence(
     )
     assert said == (
         f"{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        f"and paste one from {_KEY_PAGES[where]}."
     )
     assert _sentences(said) == 1
     assert "ONEX_CORE" not in said
@@ -153,7 +159,7 @@ def test_the_delegate_no_key_line_is_the_same_sentence(
         cli_cloud._resolve_credential(onex_home=None, base_url=None, api_key_file=None)
     assert refused.value.format_message() == (
         "DEV needs a cloud key: run onex --dev cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        f"and paste one from {_KEY_PAGES['DEV']}."
     )
 
 
@@ -187,7 +193,7 @@ def test_a_saved_dev_key_is_never_sent_to_another_environments_gateway(
     flag = "" if name == "OmniNode" else f" --{name.lower()}"
     assert said == (
         f"Your saved cloud key is for DEV, not {name}: run onex{flag} cloud login "
-        f"--api-key-stdin and paste a key for {name}."
+        f"--api-key-stdin and paste a key for {name} from {_KEY_PAGES[name]}."
     )
     assert _sentences(said) == 1
 
@@ -226,7 +232,7 @@ def test_a_saved_dev_key_is_never_sent_through_the_base_url_flag_either(
     assert result.exit_code != 0
     assert result.output.strip().removeprefix("Error: ") == (
         "Your saved cloud key is for DEV, not OmniNode: run onex cloud login "
-        "--api-key-stdin and paste a key for OmniNode."
+        f"--api-key-stdin and paste a key for OmniNode from {_KEY_PAGES['OmniNode']}."
     )
 
 
@@ -265,7 +271,7 @@ def test_a_key_the_gateway_refuses_at_login_is_one_plain_sentence(
     said = result.output.strip().removeprefix("Error: ")
     assert said == (
         f"{where} did not accept your cloud key: run onex{flag} cloud login "
-        "--api-key-stdin and paste a new one from your OmniNode dashboard."
+        f"--api-key-stdin and paste a new one from {_KEY_PAGES[where]}."
     )
     for raw in ("ONEX_CORE", "127.0.0.1", "unverified", "SYNTHETIC", _KEY, "reference"):
         assert raw not in said
@@ -282,7 +288,7 @@ def test_no_saved_key_and_one_of_our_gateways_by_base_url_is_the_same_plain_sent
     said = refused.value.format_message()
     assert said == (
         "OmniNode needs a cloud key: run onex cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        f"and paste one from {_KEY_PAGES['OmniNode']}."
     )
     assert "ONEX_CORE" not in said
 
@@ -342,7 +348,7 @@ def test_a_saved_dev_key_is_never_sent_to_another_gateway_however_it_is_spelled(
     flag = "" if name == "OmniNode" else f" --{name.lower()}"
     assert said == (
         f"Your saved cloud key is for DEV, not {name}: run onex{flag} cloud login "
-        f"--api-key-stdin and paste a key for {name}."
+        f"--api-key-stdin and paste a key for {name} from {_KEY_PAGES[name]}."
     )
 
 
@@ -415,7 +421,7 @@ def test_a_receipt_the_gateway_refuses_is_one_plain_sentence(
     said = result.output.strip().removeprefix("Error: ")
     assert said == (
         f"{where} did not accept your cloud key: run onex{flag} cloud login "
-        "--api-key-stdin and paste a new one from your OmniNode dashboard."
+        f"--api-key-stdin and paste a new one from {_KEY_PAGES[where]}."
     )
-    for raw in ("ONEX_CORE", "omninode.ai", "unverified", "401", _KEY):
+    for raw in ("ONEX_CORE", "api.omninode.ai", "unverified", "401", _KEY):
         assert raw not in said

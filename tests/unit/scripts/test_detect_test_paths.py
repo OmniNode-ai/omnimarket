@@ -768,7 +768,7 @@ def test_protected_surface_escalates(path: str, tracked_paths: list[str]) -> Non
     assert sel.is_full_suite is True
     assert sel.full_suite_reason == EnumFullSuiteReason.PROTECTED_SURFACE
     assert sel.selected_paths == ["tests/"]
-    assert sel.split_count == 12
+    assert sel.split_count == 18
 
 
 def test_non_delegation_node_still_narrows(tracked_paths: list[str]) -> None:
@@ -946,8 +946,8 @@ def test_empty_selection_fallback_uses_full_suite_shard_matrix() -> None:
     assert sel.selected_paths == ["tests/"]
     assert sel.is_full_suite is True
     assert sel.full_suite_reason == EnumFullSuiteReason.NO_NARROWABLE_SELECTION
-    assert sel.split_count == 12
-    assert sel.matrix == list(range(1, 13))
+    assert sel.split_count == 18
+    assert sel.matrix == list(range(1, 19))
 
 
 def test_workflow_only_diff_cli_emits_the_full_matrix(tmp_path: Path) -> None:
@@ -976,8 +976,8 @@ def test_workflow_only_diff_cli_emits_the_full_matrix(tmp_path: Path) -> None:
     data = json.loads(out.read_text())
     assert rc == 0
     assert data["is_full_suite"] is True
-    assert data["split_count"] == 12
-    assert len(data["matrix"]) == 12
+    assert data["split_count"] == 18
+    assert len(data["matrix"]) == 18
 
 
 _HEAVY_CHANGE = [
@@ -1002,7 +1002,7 @@ def test_narrowed_selection_with_the_unit_tree_takes_the_full_suite_matrix(
     assert (
         selection.full_suite_reason == EnumFullSuiteReason.NARROWED_SELECTION_TOO_HEAVY
     )
-    assert selection.split_count == 12
+    assert selection.split_count == 18
     assert selection.selected_paths == ["tests/"]
 
 
@@ -1116,7 +1116,7 @@ def test_split_count_by_duration_no_narrowed_shard_past_target() -> None:
             changed, ADJACENCY_PATH, ref_name="omn-23296-x", event_name="pull_request"
         )
         if selection.is_full_suite:
-            assert selection.split_count == 12
+            assert selection.split_count == 18
             continue
         narrowed += 1
         assert _shard_seconds(selection) <= target, (changed, selection)
@@ -1140,8 +1140,8 @@ def test_shards_fit_target_heavy_selection_is_the_planned_matrix(
         event_name="pull_request",
     )
     assert selection.is_full_suite is True
-    assert selection.split_count == 12
-    assert selection.matrix == list(range(1, 13))
+    assert selection.split_count == 18
+    assert selection.matrix == list(range(1, 19))
 
 
 def test_split_count_by_duration_mid_weight_gets_more_shards_than_paths() -> None:

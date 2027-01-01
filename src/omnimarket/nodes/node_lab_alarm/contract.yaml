@@ -104,10 +104,12 @@ description: >
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
   When the overlay's container_restarts block declares kubernetes, every container of each listed lab namespace is read too
-  (kubectl get pods through the overlay's argv prefix, read only). It is ALARM for each container killed for its memory limit,
+  (pods are read only, by exactly one of
+  kubectl_command or cluster_api: url, token_path, ca_path). The docker read is optional: lane_manifest, docker_command and
+  timeout_seconds are declared together or not at all, and without them the namespaces alone are read. It is ALARM for each container killed for its memory limit,
   named at once, and for each restarted more often than its declared bound, subject <namespace>/<pod>/<container>; a namespace
   that cannot be read or holds no container is INDETERMINATE, never healthy. Alarms read from any source are delivered even
-  when another source is unreadable, and an ALARM clears no episode. The identity behind the prefix needs get and list on pods.
+  when another source is unreadable, and an ALARM clears no episode. The identity that reads needs get and list on pods.
 
   The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
   read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
@@ -132,17 +134,29 @@ description: >
   compaction that moved the compact revision is older than the overlay's max_compaction_age_seconds, or the file is larger
   than max_database_bytes; OK when both are read and hold; INDETERMINATE when neither is breached and one was not read.
 
+  The dlq-depth condition (HandlerDlqDepth, verb dlq-depth, OMN-24939) runs the infrastructure package's dead-letter monitor
+  over the lane's broker, read without a group. It is ALARM, one subject per topic, when a dead-letter topic took more records
+  than dlq_depth_bounds allows inside its window; OK when every one was read and held; INDETERMINATE, never OK, when the broker
+  cannot be read in time, a topic cannot be read, or no dead-letter topic exists.
+
   The node-unreachable condition (HandlerNodeUnreachable, verb node-unreachable, OMN-27589) reads the kubelet health path of
   every Ready node through the API server's node proxy (kubectl get --raw through the overlay's argv prefix). It is ALARM for
   each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
 
+  The rollout-no-room condition (HandlerRolloutNoRoom, verb rollout-no-room, OMN-28116) lists the pods of every namespace
+  (kubectl through the overlay's argv prefix). It is ALARM for each Deployment with a pod the scheduler has reported
+  Unschedulable for longer than the overlay's bound, subject <namespace>/<deployment>, naming the resource reported short;
+  the episode ends when a later read finds the pod placed. A pod list that cannot be read is INDETERMINATE, never OK.
+
   The deployment-not-ready condition (HandlerDeploymentNotReady, verb deployment-not-ready, OMN-28596) lists the Deployments
   of every namespace the overlay names. It is ALARM, one subject per <namespace>/<deployment>, when a Deployment has had fewer
   ready copies than it wants for longer than max_not_ready_seconds of the settings store's record
   node_lab_alarm_deployment_not_ready, timed from the run that first saw it short; INDETERMINATE, never OK, when that bound is
-  unset or a namespace was not read. The identity behind kubectl_command needs list on deployments (apps) in each listed
+  unset or a namespace was not read. With delivery enabled, each scheduled runtime check reads node_lab_alarm_deliver_effect
+  from the live settings store for the owner routes and repeat interval. A delivery read failure fails the run and keeps
+  the first-seen time. A probe never delivers. The identity behind kubectl_command needs list on deployments (apps) in each listed
   namespace and no other right for it; declared as a draft, applied by no script.
 
   The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
@@ -251,10 +265,18 @@ cli_handlers:
     handler:
       name: HandlerK3sDatastore
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_k3s_datastore
+  - operation: dlq_depth
+    handler:
+      name: HandlerDlqDepth
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_dlq_depth
   - operation: node_unreachable
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: rollout_no_room
+    handler:
+      name: HandlerRolloutNoRoom
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room
   - operation: deployment_not_ready
     handler:
       name: HandlerDeploymentNotReady
@@ -400,10 +422,18 @@ topics:
   k3s_datastore_run_started: onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   k3s_datastore_run_completed: onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   k3s_datastore_run_failed: onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  dlq_depth_requested: onex.cmd.omnimarket.lab-alarm-dlq-depth-requested.v1
+  dlq_depth_run_started: onex.evt.omnimarket.lab-alarm-dlq-depth-started.v1
+  dlq_depth_run_completed: onex.evt.omnimarket.lab-alarm-dlq-depth-completed.v1
+  dlq_depth_run_failed: onex.evt.omnimarket.lab-alarm-dlq-depth-failed.v1
   node_unreachable_requested: onex.cmd.omnimarket.lab-alarm-node-unreachable-requested.v1
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  rollout_no_room_requested: onex.cmd.omnimarket.lab-alarm-rollout-no-room-requested.v1
+  rollout_no_room_run_started: onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  rollout_no_room_run_completed: onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  rollout_no_room_run_failed: onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   deployment_not_ready_requested: onex.cmd.omnimarket.lab-alarm-deployment-not-ready-requested.v1
   deployment_not_ready_run_started: onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   deployment_not_ready_run_completed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
@@ -458,9 +488,15 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-started.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-completed.v1
   - onex.evt.omnimarket.lab-alarm-k3s-datastore-failed.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-started.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-completed.v1
+  - onex.evt.omnimarket.lab-alarm-dlq-depth-failed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
@@ -604,10 +640,15 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
+  - {condition: dlq_depth, severity: fix-cause, review_name: "none (records arrived in a dead-letter topic)", basis: default, posts_via: router, operation: dlq_depth,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_dlq_depth.py:53,
+     cause: "messages the runtime could not handle are arriving in a dead-letter topic"}
   - {condition: k3s_datastore, severity: page, review_name: "none (the lab cluster database stopped compacting or passed its size)", basis: default, posts_via: router, operation: k3s_datastore,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: rollout_no_room, severity: page, review_name: "none (a rollout that finds no room on any node)", basis: default, posts_via: router, operation: rollout_no_room,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_rollout_no_room.py:1}
   - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
@@ -631,6 +672,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:200}
   - {condition: delegation_check_flap, severity: page, review_name: "a delegation check flapped twice in 24 hours (red then green inside one interval)", basis: named, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_delegation_check_transition_effect/handlers/handler_delegation_check_regression.py:306}
+  - {condition: consumer_no_progress, severity: page, review_name: "none (a consumer group stands still with records waiting)", basis: default, posts_via: deliver-effect,
+     raised_at: omnimarket/src/omnimarket/nodes/node_consumer_group_guard_effect/handlers/handler_consumer_group_guard.py:59}
   # --- post to the channel by their own path, not through this node: declared, not routed by this table ---
   - {condition: capture_source_stale, severity: page, review_name: hook capture feed dead (CAPTURE SOURCE STALE), basis: named, posts_via: direct,
      raised_at: omnimarket/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/build_slack_command.py:37}
@@ -702,6 +745,15 @@ lab_proof_surface:
 k3s_datastore_bounds:
   detail_limit: 300
 
+# The dlq-depth condition (OMN-24939): any arrival in a dead-letter topic inside the window alarms. The window is the
+# CronJob's interval, so consecutive runs tile the time. Standing records are reported and never alarm by themselves.
+# Which topics are dead-letter topics is the infrastructure monitor's own prefix, not a bound of this node.
+dlq_depth_bounds:
+  window_seconds: 1800
+  max_arrivals_per_window: 0
+  request_timeout_ms: 60000
+  timeout_seconds: 120
+
 # The image names (registry, path, tag and digest dropped) that make a workload a database for backup coverage (OMN-28167).
 backup_coverage_bounds:
   database_images: [postgres, postgresql, pgvector, timescaledb, mysql, mariadb, mongo, valkey, redis, clickhouse-server, qdrant, memgraph, neo4j, falkordb, etcd]
@@ -718,6 +770,10 @@ delegation_consumer_live:
 
 # How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
 node_unreachable_bounds:
+  detail_limit: 300
+
+# How many characters of the scheduler's message one rollout-no-room alarm keeps (OMN-28116).
+rollout_no_room_bounds:
   detail_limit: 300
 
 # How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each

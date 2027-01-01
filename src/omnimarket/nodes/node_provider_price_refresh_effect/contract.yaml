@@ -1,0 +1,238 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_provider_price_refresh_effect
+contract_name: node_provider_price_refresh_effect
+node_name: node_provider_price_refresh_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Every six hours, read the public model lists of the providers that state prices, without
+  a key, and keep each model's price, sizes and the time of the read in
+  omninode_internal.provider_price_lists. A price that a list does not state stays empty.
+  A list that cannot be read or stored leaves its earlier rows as they are and is tried
+  again after half an hour; the other lists are kept. A model that left its list keeps its
+  row and its old time.
+
+handler:
+  module: omnimarket.nodes.node_provider_price_refresh_effect.handlers.handler_provider_price_refresh
+  class: HandlerProviderPriceRefresh
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+# Typed models: the runtime keeps one object of each handler, the first of which remembers the
+# time of the next read, and leaves the database to them. No topic carries the event type of the
+# second entry: only the first handler calls it, through its protocol.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: provider_price_refresh.scheduled_run
+      handler:
+        name: HandlerProviderPriceRefresh
+        module: omnimarket.nodes.node_provider_price_refresh_effect.handlers.handler_provider_price_refresh
+      handler_module: omnimarket.nodes.node_provider_price_refresh_effect.handlers.handler_provider_price_refresh
+      event_model:
+        name: ModelRuntimeTick
+        module: omnibase_infra.runtime.models.model_runtime_tick
+      event_type: platform.runtime-tick
+      message_category: INTENT
+      description: >
+        Return nothing for a tick that finds no list due; otherwise read what is due and
+        return the run event.
+    - operation: provider_price_refresh.store
+      handler:
+        name: HandlerProviderPriceStore
+        module: omnimarket.nodes.node_provider_price_refresh_effect.handlers.handler_provider_price_store
+      handler_module: omnimarket.nodes.node_provider_price_refresh_effect.handlers.handler_provider_price_store
+      event_model:
+        name: ModelProviderPriceStoreRequest
+        module: omnimarket.nodes.node_provider_price_refresh_effect.models.model_provider_price_store
+      event_type: provider_price_refresh.store
+      description: Write the lists of a read, or say when each list was last read.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: One read of the lists that were due, and which of them failed.
+
+config:
+  provider_price_refresh:
+    job_id: provider_price_refresh
+    run_interval_seconds: 21600
+    # After a refusal of a provider or of the database.
+    retry_seconds: 1800
+    database_timeout_seconds: 20
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 300000
+
+input_subscriptions:
+  - topic: onex.intent.platform.runtime-tick.v1
+    operation: provider_price_refresh.scheduled_run
+
+event_bus:
+  subscribe_topics:
+    - onex.intent.platform.runtime-tick.v1
+  publish_topics:
+    - onex.evt.omnimarket.schedule-run.v1
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: One read of the lists that were due, completed or failed.
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+reads_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+
+writes_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+  schema: omninode_internal
+
+db_io:
+  db_tables:
+    - name: provider_price_lists
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_provider_price_lists.sql"
+      access: read_write
+      role: provider_price_lists
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+dod_evidence:
+  - test: src/omnimarket/nodes/node_provider_price_refresh_effect/tests/test_chain_scenarios.py
+  - test: tests/test_golden_chain_provider_price_refresh_effect.py
+  - test: tests/integration/node_provider_price_refresh_effect/test_price_lists_real_postgres.py
+
+metadata:
+  ticket: OMN-26688
+  transport_type: database
+
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.schedule-run.v1
+  failures:
+    - name: not_all_renewed
+      topic: onex.evt.omnimarket.schedule-run.v1
+      discriminators:
+        outcome: failed
+  bindings:
+    - name: table
+      target: ATTRIBUTE
+      attribute: store
+      in_memory_factory: omnimarket.nodes.node_provider_price_refresh_effect.tests.conftest:EmptyTable
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_provider_price_refresh_effect.tests.conftest:RefusingTable
+    - name: providers
+      target: ATTRIBUTE
+      attribute: read_list
+      in_memory_factory: omnimarket.nodes.node_provider_price_refresh_effect.tests.conftest:ListingProviders
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_provider_price_refresh_effect.tests.conftest:UnreachableProviders
+  cases:
+    - case_name: golden_first_tick_renews_every_list
+      kind: GOLDEN
+      input:
+        topic: onex.intent.platform.runtime-tick.v1
+        correlation_field: correlation_id
+        payload:
+          now: "2026-12-31T06:00:00Z"
+          tick_id: 5b0a4f0e-8f0e-4a55-9a53-0f6f3f1c2d10
+          sequence_number: 1
+          scheduled_at: "2026-12-31T06:00:00Z"
+          scheduler_id: chain-scenario
+          tick_interval_ms: 1000
+      expected_events:
+        - topic: onex.evt.omnimarket.schedule-run.v1
+          fields:
+            job_id: provider_price_refresh
+            outcome: completed
+            detail: ""
+      oracle:
+        basis: CONTRACT_RULE
+        statement: With an empty table every list is due at the first tick, and lists that were read and stored are one completed run.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_refusing_database_is_a_failed_run
+      kind: ERROR
+      input:
+        topic: onex.intent.platform.runtime-tick.v1
+        correlation_field: correlation_id
+        payload:
+          now: "2026-12-31T06:00:00Z"
+          tick_id: 5b0a4f0e-8f0e-4a55-9a53-0f6f3f1c2d10
+          sequence_number: 1
+          scheduled_at: "2026-12-31T06:00:00Z"
+          scheduler_id: chain-scenario
+          tick_interval_ms: 1000
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: table
+      expected_events:
+        - topic: onex.evt.omnimarket.schedule-run.v1
+          fields:
+            job_id: provider_price_refresh
+            outcome: failed
+            detail: "database: OperationalError"
+      failure: not_all_renewed
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: provider_price_refresh
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A database that refuses the first question is told as a failed run, and it is asked once, because the next try is half an hour later.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_unreachable_providers_are_a_failed_run
+      kind: ERROR
+      input:
+        topic: onex.intent.platform.runtime-tick.v1
+        correlation_field: correlation_id
+        payload:
+          now: "2026-12-31T06:00:00Z"
+          tick_id: 5b0a4f0e-8f0e-4a55-9a53-0f6f3f1c2d10
+          sequence_number: 1
+          scheduled_at: "2026-12-31T06:00:00Z"
+          scheduler_id: chain-scenario
+          tick_interval_ms: 1000
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: providers
+        max_dependency_calls: 3
+      expected_events:
+        - topic: onex.evt.omnimarket.schedule-run.v1
+          fields:
+            job_id: provider_price_refresh
+            outcome: failed
+            detail: "openrouter: no usable answer; opencode: no usable answer; opencode-go: no usable answer"
+      failure: not_all_renewed
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: provider_price_refresh
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: Each of the three providers is asked once, and each that cannot be reached is named in the failed run.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

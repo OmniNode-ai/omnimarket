@@ -46,6 +46,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -495,14 +496,18 @@ def relay_agent_hub_command(
     done = 0
     try:
         room = AgentHubRoomHttp(hub_url, hub_token_file)
-        handler = HandlerAgentHubRelay(room, _runtime(ctx))
+        handler = HandlerAgentHubRelay(
+            room,
+            _runtime(ctx),
+            checkpoint=partial(_save_relay_state, state_file),
+        )
         wait = 0.0
         while True:
             try:
                 report = handler.relay_once(config, _load_relay_state(state_file))
             except OSError as unreachable:
                 # A hub that refuses connections is waited out inside this process (OMN-27631); the
-                # cursor file is only written after a pass completes, so the retry resumes from it.
+                # cursors move forward only when a pass completes, so the retry resumes from the file.
                 if interval <= 0 or not hub_unreachable(unreachable):
                     raise
                 wait = next_backoff(wait, interval)
@@ -513,7 +518,6 @@ def relay_agent_hub_command(
                 time.sleep(wait)
                 continue
             wait = 0.0
-            _save_relay_state(state_file, report.state)
             click.echo(report.model_dump_json(exclude={"state"}))
             done += 1
             if interval <= 0 or (passes and done >= passes):

@@ -40,9 +40,10 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
@@ -622,16 +623,7 @@ class HandlerOccReplay:
             target = home / sibling
             if target.exists():
                 raise RuntimeError(f"sibling destination already exists: {target}")
-            rc, _ = _git(
-                home,
-                "clone",
-                "--quiet",
-                "--shared",
-                "--no-checkout",
-                str(clone),
-                str(target),
-            )
-            if rc or _git(target, "checkout", "--quiet", "--detach", sha)[0]:
+            if not cls.materialise(_git, clone, target, "--detach", sha):
                 raise RuntimeError(f"cannot materialise sibling {sibling} at {sha}")
             for root, directories, files in os.walk(target):
                 directories[:] = [name for name in directories if name != ".git"]
@@ -641,6 +633,30 @@ class HandlerOccReplay:
                         path.chmod(stat.S_IMODE(path.stat().st_mode) & ~0o222)
                 Path(root).chmod(stat.S_IMODE(Path(root).stat().st_mode) & ~0o222)
             logger.info("sibling checkout %s at %s (read-only)", sibling, sha)
+
+    @staticmethod
+    def materialise(
+        run_git: Callable[..., tuple[Any, ...]],
+        source: Path,
+        target: Path,
+        *checkout: str,
+    ) -> bool:
+        """A scratch clone at ``target`` sharing ``source``'s objects, checked out.
+
+        ``run_git(repo_dir, *args)`` answers a tuple whose first item is the exit code.
+        """
+        cloned = run_git(
+            source,
+            "clone",
+            "--quiet",
+            "--shared",
+            "--no-checkout",
+            str(source),
+            str(target),
+        )
+        return bool(
+            cloned[0] == 0 and run_git(target, "checkout", "--quiet", *checkout)[0] == 0
+        )
 
     @staticmethod
     def _restore_sibling_permissions(home: Path, own_repository: str) -> None:

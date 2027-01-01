@@ -99,6 +99,8 @@ class TestContractShape:
         assert runner.subscribe_topics == [
             TOPIC_REGISTERED,
             TOPIC_REVOKED,
+            # OMN-28770: a models-only change of a saved key.
+            "onex.evt.omnimarket.credential-models-changed.v1",
             "onex.evt.omnimarket.tenant-credential-state.v1",
             "onex.evt.omnimarket.tenant-routing-overlay-state.v1",
             # OMN-19996: the delegation terminals, for each key's last use.
@@ -107,6 +109,8 @@ class TestContractShape:
             # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
             "onex.evt.omnibase-infra.delegation-completed.v1",
             "onex.evt.omnibase-infra.delegation-failed.v1",
+            # OMN-28737: the provider list of a signed-in computer.
+            "onex.evt.omnimarket.computer-providers-reported.v1",
         ]
 
     def test_known_table_guard_rejects_unlisted_table(self) -> None:
@@ -123,6 +127,7 @@ class TestContractShape:
                     "tenant_inference_credentials",
                     "delegation_routing_tenant_overlay",
                     "tenant_registry_mirror",
+                    "tenant_computer_providers",
                 }
             )
             == mod.KNOWN_PROJECTION_TABLES

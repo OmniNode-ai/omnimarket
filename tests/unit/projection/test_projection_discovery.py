@@ -946,7 +946,7 @@ class TestOmn15800ExposureParity:
     and live_events.v1 vanished with only a logger.error line as evidence.
     """
 
-    def test_live_topic_count_is_67(
+    def test_live_topic_count_is_pinned(
         self, real_topic_map: dict[str, ProjectionTableConfig]
     ) -> None:
         # 62 as of OMN-18768: +1 for node_projection_runner_fleet's
@@ -1048,7 +1048,10 @@ class TestOmn15800ExposureParity:
         # message board, bus-backed with its writer in the same change.
         # 92 after OMN-28328: onex.snapshot.projection.criterion-readings.v1, the
         # stored lab readings.
-        assert len(topic_map) == 92
+        # 93 after OMN-28279: onex.snapshot.projection.delegation.code-jobs.v1,
+        # the ended code jobs list, bus-backed with its writer in the same change.
+        assert len(topic_map) == 93
+        assert "onex.snapshot.projection.delegation.code-jobs.v1" in topic_map
         assert "onex.snapshot.projection.criterion-readings.v1" in topic_map
         assert "onex.snapshot.projection.done-items.v1" in topic_map
         assert "onex.snapshot.projection.floor-integration-rows.v1" in topic_map

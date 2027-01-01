@@ -42,17 +42,22 @@ from uuid import UUID, uuid5
 
 from omnibase_infra.handlers.done_write_receipt_guard import (
     VERDICT_FILE_DIRNAME,
+    DoneWriteReceiptGuard,
     DoneWriteRefusedError,
     is_done_state,
     process_state_dir,
+    run_dod_verify_command,
 )
 from omnibase_infra.utils.util_dlq_credential_redaction import (
     CREDENTIAL_VALUE_PATTERNS,
 )
 
 from omnimarket.handlers.handler_lane_intake import LaneIntakeRefusedError
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
 from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
+from omnimarket.models.model_guarded_done import EnumGuardedAnswer
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -311,8 +316,31 @@ async def _read_first_texts(
     )
 
 
+def _done_write_guard() -> DoneWriteReceiptGuard:
+    """The Done-write gate whose verifier checks run under this node's declared limit."""
+    limit = load_node_timeouts("node_linear_ticket_write_effect").get(
+        "done_write_check_timeout_seconds"
+    )
+
+    async def run(
+        ticket_id: str, cwd: str, timeout: float
+    ) -> tuple[dict[str, object] | None, int, str]:
+        return await run_dod_verify_command(
+            ticket_id,
+            cwd,
+            timeout,
+            env={**process_environment(), "DOD_VERIFY_CHECK_TIMEOUT_S": str(limit)},
+        )
+
+    return DoneWriteReceiptGuard(run_dod_verify=run)
+
+
 def _handler(lane: str) -> HandlerCreateTicket:
-    return HandlerCreateTicket(lane_id=lane, require_description_stamp=True)
+    return HandlerCreateTicket(
+        lane_id=lane,
+        require_description_stamp=True,
+        done_write_guard=_done_write_guard(),
+    )
 
 
 def publish_written_event(
@@ -388,6 +416,29 @@ def _refusal_cause(reason: str, tail: str) -> str:
     return f"{reason[:_CAUSE_LIMIT]}\n{tail}"
 
 
+def _graphql_codes(exc: BaseException) -> list[str]:
+    """The Linear GraphQL codes carried on ``exc`` or its chain, if any.
+
+    Only the codes are read, never the error text, so they are safe to log and
+    to name on a terminal. A refused draft create sits behind the gateway's own
+    refusal and the lookup after it, hence the walk over cause and context.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        codes = getattr(current, "graphql_codes", None)
+        if codes:
+            return list(codes)
+        current = current.__cause__ or current.__context__
+    return []
+
+
+def _log_linear_codes(codes: list[str]) -> None:
+    """Log the codes alone; exception text can carry adapter headers."""
+    _LOG.warning("linear ticket write: linear graphql codes %s", ",".join(codes))
+
+
 def _replay_key(request: ModelTicketWriteRequest) -> tuple[str, str, str, str]:
     return (
         request.team,
@@ -459,10 +510,10 @@ class HandlerLinearTicketWriteEffect:
         )
         asked = ""
         if done:
+            # A request with expected joins only one equal in its whole identity.
+            compared = request if request.expected else request.ticket_request()
             asked = json.dumps(
-                request.ticket_request().model_dump(
-                    mode="json", exclude={"correlation_id"}
-                ),
+                compared.model_dump(mode="json", exclude={"correlation_id"}),
                 sort_keys=True,
             )
             running = self._joinable.get(ticket)
@@ -529,13 +580,17 @@ class HandlerLinearTicketWriteEffect:
         }
 
         def failed(
-            reason: str, codes: list[str] | None = None, cause: str | None = None
+            reason: str,
+            codes: list[str] | None = None,
+            cause: str | None = None,
+            guarded: EnumGuardedAnswer = EnumGuardedAnswer.NOT_WRITTEN,
         ) -> ModelTicketWriteFailed:
             return ModelTicketWriteFailed(
                 **identity,
                 reason=reason,
                 terminal_failure_cause=cause if cause is not None else reason,
                 finding_codes=codes or [],
+                guarded_answer=guarded if request.expected else None,
             )
 
         # Correlation ids change on retry; the operation and lane/run identity do not.
@@ -559,6 +614,9 @@ class HandlerLinearTicketWriteEffect:
                 previous, cached = self._done[key]
                 if previous != fingerprint:
                     return failed("idempotency_conflict")
+            # A guarded Done delivered again after it completed is judged again, never
+            # answered from the record: the ticket may have been reopened since.
+            if cacheable and key in self._done and request.expected is None:
                 return cached.model_copy(
                     update={"correlation_id": request.correlation_id, "replayed": True}
                 )
@@ -579,6 +637,10 @@ class HandlerLinearTicketWriteEffect:
                     "rate_limited", ["exception:InfraRateLimitedError"]
                 ).model_copy(update={"retry_at": exc.retry_at})
             except TicketDraftError as exc:
+                codes = _graphql_codes(exc)
+                if codes:
+                    _log_linear_codes(codes)
+                    return failed(exc.reason, [f"linear:{code}" for code in codes])
                 return failed(exc.reason)
             except TicketGuardRefusedError as exc:
                 return failed("guard_refused", exc.finding_codes)
@@ -603,6 +665,9 @@ class HandlerLinearTicketWriteEffect:
                     ),
                 )
             except Exception as exc:
+                codes = _graphql_codes(exc)
+                if codes:
+                    _log_linear_codes(codes)
                 # Exception text may contain HTTP headers or adapter credentials,
                 # so the log and the terminal carry the type name alone.
                 _LOG.warning(
@@ -610,10 +675,18 @@ class HandlerLinearTicketWriteEffect:
                 )
                 return failed(
                     "linear_error" if request.draft is not None else "operation_failed",
-                    [f"exception:{type(exc).__name__}"],
+                    [
+                        f"exception:{type(exc).__name__}",
+                        *[f"linear:{code}" for code in codes],
+                    ],
+                    guarded=EnumGuardedAnswer.UNRESOLVED,
                 )
             if result.status == "refused":
-                return failed(result.refusal or "refused", result.finding_codes)
+                return failed(
+                    result.refusal or "refused",
+                    result.finding_codes,
+                    guarded=result.guarded_answer or EnumGuardedAnswer.NOT_WRITTEN,
+                )
             if result.status == "error":
                 return failed("invalid_request", result.finding_codes)
             completed = ModelTicketWriteCompleted(**identity, result=result)

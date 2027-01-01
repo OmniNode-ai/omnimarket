@@ -28,6 +28,7 @@ from omnimarket.handlers.model_catalog import (
     EMPTY_INDEX,
     FetchBytes,
     ModelsDevIndex,
+    _models_dev_cost,
 )
 
 __all__ = ["historical_models_dev_index", "models_dev_declares_free"]
@@ -54,15 +55,13 @@ def models_dev_declares_free(
 
     ``provider`` is the ONEX provider id, mapped to models.dev's through the
     catalogue's ``provider_ids``. A model models.dev does not list, or whose
-    entry states no input or output price, is not free.
+    entry states no input or output price, is not free, nor is one whose zero
+    means "not known" at this provider (OMN-26688 AC17).
     """
     md_provider = model_catalog.models_dev_provider_id(provider)
     if not md_provider:
         return False
-    metadata = index.models.get((str(md_provider), model_id))
-    cost = metadata.get("cost") if metadata else None
-    if not isinstance(cost, Mapping):
-        return False
+    cost = _models_dev_cost(provider, index.models.get((str(md_provider), model_id)))
     return _zero(cost.get("input")) and _zero(cost.get("output"))
 
 

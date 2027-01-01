@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-26231
+title: "The Done-write callers accept the recorded dod_verify receipts"
+summary: >-
+  The gate fix merged in omnibase_core#2351. This change adds the omnimarket regression test: the ticket node's Done write
+  and the triage probe read the recorded receipts of OMN-17690, OMN-18892 and OMN-18960 through the pinned core gate.
+  It changes no runtime code. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26231-recorded-receipts
+    statement: The Done-write callers accept a fully verified recorded receipt and refuse one with a failed or skipped check.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the gate resolves the receipt result model through the contract's declared type (a registry or the model's own schema id), never a typed module path, so the OMN-17690 receipt is accepted -- falsifier: pytest on the OMN-17690 real receipt fixture fails on the old gate and passes on the fix"
+      - id: AC2
+        statement: "AC2: the gate reads the receipt that dod_verify just wrote, selected by run id, and its counts equal that receipt's counts, so the OMN-18892 and OMN-18960 receipts are accepted -- falsifier: pytest on the OMN-18892 and OMN-18960 real receipt fixtures fails on the old gate and passes on the fix"
+      - id: AC3
+        statement: "AC3: a regression test built from the three tickets' recorded receipts (fixture path in the test) fails on the broken code and passes on the fix, and a receipt with a real failed check is still refused -- falsifier: pytest tests for the gate in the plugin and omnimarket repositories"
+evidence_requirements:
+  - kind: tests
+    description: Run the recorded-receipt tests.
+    command: uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_done_write_recorded_receipts_omn26231.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26231-ticket-node-accepts
+    description: The ticket node's Done write accepts each of the three fully verified recorded receipts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_done_write_recorded_receipts_omn26231.py -q --no-cov -n 0 -p no:randomly -k success_arm
+        cwd: .
+  - id: dod-omn26231-run-receipt-counts
+    description: The verdict is the one the launched run printed, with that receipt's counts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_done_write_recorded_receipts_omn26231.py -q --no-cov -n 0 -p no:randomly -k "current_run or triage_caller"
+        cwd: .
+  - id: dod-omn26231-failed-check-refused
+    description: The whole file, including the refusal of each receipt once one check is marked failed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_done_write_recorded_receipts_omn26231.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

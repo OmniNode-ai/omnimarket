@@ -187,6 +187,7 @@ work_ledger_projection_stale:
 # Each service of census_lane that declares a restart_bound in lane_manifest is read, and a restart count above its own bound
 # is an ALARM. docker_command reaches docker where the lane runs (ssh to the lab host).
 container_restarts:
+  # The docker read is optional: declare lane_manifest, docker_command and timeout_seconds together, or none of the three.
   lane_manifest: ${ONEX_WORKSPACE_CONFIG_ROOT}/config/lab/lane-census/lane-manifest.yaml
   census_lane: dev
   docker_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, docker]
@@ -195,6 +196,7 @@ container_restarts:
   # memory limit is named at once, one restarted more often than restart_bound (or its own entry of container_bounds) is
   # named, and a namespace that cannot be read or holds no container is INDETERMINATE. The identity behind kubectl_command
   # needs get and list on pods in each listed namespace. Nothing is written to the cluster.
+  # In a pod, declare cluster_api {url, token_path, ca_path} in place of kubectl_command (exactly one of the two).
   kubernetes:
     namespaces:
       - {namespace: example-lab-namespace, restart_bound: 5, container_bounds: {}}
@@ -243,6 +245,13 @@ k3s_datastore:
 # identity behind kubectl_command needs get on nodes and nodes/proxy; without it the read is INDETERMINATE.
 node_unreachable:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  timeout_seconds: 30
+# The rollout-no-room condition (OMN-28116). Needed by the rollout-no-room verbs only. Every pod of the cluster is listed; a
+# pod of a Deployment unschedulable for longer than unschedulable_bound_seconds is an ALARM naming the Deployment and the
+# resource the scheduler reports short. The episode ends when the pod is placed.
+rollout_no_room:
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  unschedulable_bound_seconds: 600
   timeout_seconds: 30
 # The deployment-not-ready condition (OMN-28596). Needed by the deployment-not-ready verbs only. Every Deployment of
 # each listed namespace is read; list every lab namespace to watch, a customer's included. The bound is not here: it is
@@ -506,6 +515,22 @@ condition_schedules:
   node-unreachable:
     unit_name: example-lab-alarm-node-unreachable
     launchd_label: example.lab-alarm-node-unreachable
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  rollout-no-room:
+    unit_name: example-lab-alarm-rollout-no-room
+    launchd_label: example.lab-alarm-rollout-no-room
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120
