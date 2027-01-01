@@ -126,6 +126,32 @@ async def test_cases_queued_behind_other_work_are_read_from_their_receipts(
     assert reading.state is EnumLabTestHarnessReadingState.WORKING, reading.reason
 
 
+async def test_the_run_waits_the_whole_queue_age_limit_for_each_receipt(
+    tmp_path: Path,
+) -> None:
+    """A short queue would pass with a shorter wait, so the limit itself is read."""
+    overlay = make_overlay("a" * 40, tmp_path / "r.json", receipt_slack_seconds=7)
+    waited: list[int] = []
+
+    @contextlib.asynccontextmanager
+    async def opener(opened: Any) -> AsyncIterator[Any]:
+        waited.append(opened.receipt_slack_seconds)
+        raise LookupError("the wait is read, no case is sent")
+        yield
+
+    handler = HandlerLabTestHarnessEffect(
+        overlay=overlay, store=InMemoryLabTestHarnessStore(), runner_opener=opener
+    )
+    with pytest.raises(LookupError):
+        await handler.handle(
+            ModelLabTestHarnessRequested(
+                run_id="run-limit", requested_at=T0, trigger="lab-test-harness"
+            )
+        )
+
+    assert waited == [7 + DEFAULT_MAX_COMMAND_AGE_SECONDS]
+
+
 def test_the_timer_unit_outlives_a_run_whose_every_case_waits_the_full_queue() -> None:
     """The shipped overlay's two cases each allow 120 s to run and 120 s of receipt slack."""
     contract = yaml.safe_load((NODE / "contract.yaml").read_text())

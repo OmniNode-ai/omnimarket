@@ -95,7 +95,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_escalation_at_start_omn23588.py tests/nodes/node_reading_writer_effect/test_unowned_reading_escalation_omn23588.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23588-queued-unit-wait-tests
-  description: A harness run whose cases wait behind other work on a pool host reads their receipts, and the timer unit limit outlasts a run whose two shipped cases each wait the full queue age; both tests fail at the base.
+  description: A harness run whose cases wait behind other work on a pool host reads their receipts, the run waits the whole queue age limit for each, and the timer unit limit outlasts a run whose two shipped cases each wait it; the tests fail at the base.
   source: manual
   binds_ac:
   - AC5
