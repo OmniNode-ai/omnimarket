@@ -11,16 +11,27 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
+from omnimarket.handlers.floor_projection import projection_payload
+from omnimarket.handlers.floor_projection.snapshot_source import (
+    BusPositionSnapshotSource,
+    ProtocolSnapshotSource,
+    ProtocolTopicEndReader,
+)
 from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
     SETTINGS_UNLOADABLE_ERRORS,
+    NodeOverlayError,
 )
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.floor_17a import ModelFloorSimpleInput, ModelFloorSimpleOverlay
@@ -28,20 +39,37 @@ from omnimarket.models.floor_17a.model_floor_document_event import (
     ModelFloorScheduleOverlay,
     ModelFloorSimpleDocumentEvent,
 )
+from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
+from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
+    FloorProjectionReadPass,
+)
 from omnimarket.nodes.node_floor_simple_compute.handlers.handler_floor_simple import (
     HandlerFloorSimple,
+)
+from omnimarket.nodes.node_floor_simple_effect.handlers.integration_source import (
+    read_integration,
+)
+from omnimarket.nodes.node_floor_simple_effect.handlers.sources import (
+    read_delegation_tickets,
+    work_state_from_payload,
+    work_state_lanes,
+    work_state_unticketed_prs,
 )
 
 SCHEDULE_OVERLAY_ID = "node_floor_simple_scheduled_effect"
 SCHEDULE_OVERLAY_FILE_ENV = "ONEX_FLOOR_SCHEDULE_OVERLAY"
 FLOOR_OVERLAY_FILE_ENV = "ONEX_FLOOR_SIMPLE_OVERLAY"
+PROJECTION_OVERLAY_ID = "node_floor_projection_read_effect"
+PROJECTION_OVERLAY_FILE_ENV = "ONEX_FLOOR_PROJECTION_OVERLAY"
+WORK_STATE_PROJECTION = "work_state"
+INTEGRATION_PROJECTION = "integration"
 
 
 @runtime_checkable
 class ProtocolFloorReadingSource(Protocol):
     """One read of the floor's inputs for one cycle."""
 
-    def read(
+    async def read(
         self, now: datetime, overlay: ModelFloorSimpleOverlay
     ) -> ModelFloorSimpleInput: ...
 
@@ -49,7 +77,7 @@ class ProtocolFloorReadingSource(Protocol):
 class UnreadFloorReadings:
     """The in-memory default profile: nothing was read, so the compute draws every source as unread."""
 
-    def read(
+    async def read(
         self, now: datetime, overlay: ModelFloorSimpleOverlay
     ) -> ModelFloorSimpleInput:
         return ModelFloorSimpleInput(
@@ -78,10 +106,14 @@ class HandlerFloorSimpleScheduled:
         floor_overlay: ModelFloorSimpleOverlay | None = None,
         source: ProtocolFloorReadingSource | None = None,
         environ: Mapping[str, str] | None = None,
+        # No default: the handler resolver injects the runtime's bus only into a required parameter.
+        event_bus: object | None,
     ) -> None:
         self._schedule = schedule
         self._floor_overlay = floor_overlay
-        self._source: ProtocolFloorReadingSource = source or UnreadFloorReadings()
+        self._source: ProtocolFloorReadingSource | None = source
+        self._event_bus = event_bus
+        self._projection_overlay: ModelFloorProjectionReadOverlay | None = None
         self._environ = environ
         self._last_run: datetime | None = None
         self._refusals = ScheduledOverlayRefusalLatch(SCHEDULE_OVERLAY_ID)
@@ -109,7 +141,110 @@ class HandlerFloorSimpleScheduled:
             )
         return self._floor_overlay
 
-    def handle(self, request: ModelRuntimeTick) -> ModelFloorSimpleDocumentEvent | None:
+    async def _read(
+        self,
+        schedule: ModelFloorScheduleOverlay,
+        now: datetime,
+        floor_overlay: ModelFloorSimpleOverlay,
+    ) -> ModelFloorSimpleInput:
+        """The inputs from the source the schedule overlay's ``reading_source`` names; an injected one wins."""
+        if self._source is not None:
+            return await self._source.read(now, floor_overlay)
+        if schedule.reading_source == "unread":
+            return await UnreadFloorReadings().read(now, floor_overlay)
+        if schedule.reading_source != "projection":
+            raise NodeOverlayError(
+                f"reading_source {schedule.reading_source} is not a known profile"
+            )
+        overlay = self._reader_overlay()
+        return await self._read_projections(
+            now, floor_overlay, overlay, self._bus_snapshots(overlay)
+        )
+
+    def _bus_snapshots(
+        self, overlay: ModelFloorProjectionReadOverlay
+    ) -> ProtocolSnapshotSource:
+        """By position on the runtime's own bus, which is used here and never closed: the reader overlay's bus fields are
+        not used, no broker or credential is named and no consumer group is made."""
+        bus = self._event_bus
+        if bus is None:
+            raise NodeOverlayError(
+                "reading_source projection needs the runtime's event bus"
+            )
+        return BusPositionSnapshotSource(
+            open_bus=lambda: nullcontext(bus),
+            reader_of=lambda held: cast(
+                "ProtocolTopicEndReader", bind_bus_record_reader(held)
+            ),
+            timeout_s=overlay.read_window_s,
+        )
+
+    def _reader_overlay(self) -> ModelFloorProjectionReadOverlay:
+        if self._projection_overlay is None:
+            self._projection_overlay = load_structured_overlay(
+                PROJECTION_OVERLAY_ID,
+                ModelFloorProjectionReadOverlay,
+                self._env(),
+                file_env=PROJECTION_OVERLAY_FILE_ENV,
+            )
+        return self._projection_overlay
+
+    async def _read_projections(
+        self,
+        now: datetime,
+        floor_overlay: ModelFloorSimpleOverlay,
+        overlay: ModelFloorProjectionReadOverlay,
+        source: ProtocolSnapshotSource,
+    ) -> ModelFloorSimpleInput:
+        """The lane list and the integration list off the bus; every other input stays unread and no file is opened.
+
+        Each topic is judged against its own bound from the reader overlay and read unknown when it is older, absent or
+        not the shape.
+        """
+        wanted = {
+            projection_id: spec
+            for projection_id, spec in overlay.projections.items()
+            if projection_id in (WORK_STATE_PROJECTION, INTEGRATION_PROJECTION)
+        }
+        bundle = await FloorProjectionReadPass(
+            source=source,
+            overlay=overlay.model_copy(update={"projections": wanted}),
+            clock=lambda: now,
+        ).handle()
+        work_state = work_state_from_payload(
+            projection_payload(bundle, WORK_STATE_PROJECTION, now).payload
+        )
+        integration = read_integration(bundle, INTEGRATION_PROJECTION, now)
+        delegation_spec = floor_overlay.causes.delegation_idle
+        delegation_tickets = (
+            read_delegation_tickets(work_state, delegation_spec)
+            if delegation_spec is not None
+            else None
+        )
+        unread = await UnreadFloorReadings().read(now, floor_overlay)
+        return unread.model_copy(
+            update={
+                "lanes": work_state_lanes(work_state) if work_state else (),
+                "unticketed_prs": work_state_unticketed_prs(work_state)
+                if work_state
+                else (),
+                "delegation_tickets": delegation_tickets,
+                "integration": integration,
+                "sources_read": {
+                    "work_state_projection": work_state is not None,
+                    "integration_projection": integration.status == "read",
+                    **(
+                        {"delegation_tickets": delegation_tickets is not None}
+                        if delegation_spec is not None
+                        else {}
+                    ),
+                },
+            }
+        )
+
+    async def handle(
+        self, request: ModelRuntimeTick
+    ) -> ModelFloorSimpleDocumentEvent | None:
         try:
             schedule = self._schedule_overlay()
         except SETTINGS_UNLOADABLE_ERRORS as exc:
@@ -123,10 +258,11 @@ class HandlerFloorSimpleScheduled:
             return None
         try:
             floor_overlay = self._floor(schedule)
-        except SETTINGS_UNLOADABLE_ERRORS as exc:
+            readings = await self._read(schedule, now, floor_overlay)
+        except NodeOverlayError as exc:
             self._refusals.refuse(exc)
             return None
-        document = HandlerFloorSimple().handle(self._source.read(now, floor_overlay))
+        document = HandlerFloorSimple().handle(readings)
         self._last_run = now
         self._refusals.recovered()
         return ModelFloorSimpleDocumentEvent(

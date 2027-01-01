@@ -10,8 +10,11 @@ a changed cause, and the recovery.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -58,6 +61,12 @@ def lines(caplog: pytest.LogCaptureFixture, prefix: str, node: str) -> list[str]
     ]
 
 
+def handled(handler: Any, at: object) -> object:
+    """The floor's handle is a coroutine; the work-state one is not."""
+    result = handler.handle(at)
+    return asyncio.run(result) if inspect.iscoroutine(result) else result
+
+
 def floor_files(tmp_path: Path) -> dict[str, str]:
     floor = tmp_path / "floor_overlay.yaml"
     floor.write_text(
@@ -73,8 +82,8 @@ def test_golden_a_due_tick_with_the_overlays_present_emits_and_logs_no_refusal(
     caplog: pytest.LogCaptureFixture, tmp_path: Path
 ) -> None:
     caplog.set_level(logging.INFO)
-    floor = HandlerFloorSimpleScheduled(environ=floor_files(tmp_path))
-    assert floor.handle(tick(T0)) is not None
+    floor = HandlerFloorSimpleScheduled(environ=floor_files(tmp_path), event_bus=None)
+    assert handled(floor, tick(T0)) is not None
     work = HandlerWorkStateProjectionScheduled(
         environ={WORK_STATE_SCHEDULE_FILE_ENV: str(WORK_STATE_FIXTURE)}
     )
@@ -88,7 +97,7 @@ def test_golden_a_due_tick_with_the_overlays_present_emits_and_logs_no_refusal(
     ("handler", "node", "setting"),
     [
         (
-            lambda: HandlerFloorSimpleScheduled(environ={}),
+            lambda: HandlerFloorSimpleScheduled(environ={}, event_bus=None),
             FLOOR_NODE,
             "ONEX_FLOOR_SCHEDULE_OVERLAY",
         ),
@@ -106,13 +115,13 @@ def test_error_one_failed_tick_replayed_five_times_logs_one_error_line(
     h = handler()
     failed = tick(T0)
     for _ in range(1 + REPLAYS):
-        assert h.handle(failed) is None
+        assert handled(h, failed) is None
     errors = lines(caplog, REFUSED, node)
     assert len(errors) == 1
     assert setting in errors[0]
     assert "error_type=NodeOverlayNotFoundError" in errors[0]
     # a later tick with the same cause is still one line
-    assert h.handle(tick(T0)) is None
+    assert handled(h, tick(T0)) is None
     assert len(lines(caplog, REFUSED, node)) == 1
 
 
@@ -122,21 +131,21 @@ def test_error_a_changed_cause_logs_again_and_recovery_logs_the_first_success_on
     caplog.set_level(logging.INFO)
     files = floor_files(tmp_path)
     environ: dict[str, str] = {}
-    h = HandlerFloorSimpleScheduled(environ=environ)
-    assert h.handle(tick(T0)) is None  # cause 1: no schedule overlay
-    assert h.handle(tick(T0)) is None
+    h = HandlerFloorSimpleScheduled(environ=environ, event_bus=None)
+    assert handled(h, tick(T0)) is None  # cause 1: no schedule overlay
+    assert handled(h, tick(T0)) is None
     environ[SCHEDULE_OVERLAY_FILE_ENV] = files[SCHEDULE_OVERLAY_FILE_ENV]
-    assert h.handle(tick(T0)) is None  # cause 2: the floor overlay is missing
-    assert h.handle(tick(T0)) is None
+    assert handled(h, tick(T0)) is None  # cause 2: the floor overlay is missing
+    assert handled(h, tick(T0)) is None
     errors = lines(caplog, REFUSED, FLOOR_NODE)
     assert len(errors) == 2
     assert SCHEDULE_OVERLAY_FILE_ENV in errors[0]
     assert FLOOR_OVERLAY_FILE_ENV in errors[1]
     assert lines(caplog, RECOVERED, FLOOR_NODE) == []
     environ[FLOOR_OVERLAY_FILE_ENV] = files[FLOOR_OVERLAY_FILE_ENV]
-    assert h.handle(tick(T0)) is not None  # the overlay appeared: the first success
+    assert handled(h, tick(T0)) is not None  # the overlay appeared: the first success
     assert len(lines(caplog, RECOVERED, FLOOR_NODE)) == 1
-    assert h.handle(tick(T0)) is None  # inside the interval
+    assert handled(h, tick(T0)) is None  # inside the interval
     assert len(lines(caplog, RECOVERED, FLOOR_NODE)) == 1
     assert len(lines(caplog, REFUSED, FLOOR_NODE)) == 2
 
@@ -148,9 +157,9 @@ def test_error_the_work_state_overlay_appearing_later_is_picked_up_on_the_next_t
     environ: dict[str, str] = {}
     h = HandlerWorkStateProjectionScheduled(environ=environ)
     for _ in range(3):
-        assert h.handle(tick(T0)) is None
+        assert handled(h, tick(T0)) is None
     environ[WORK_STATE_SCHEDULE_FILE_ENV] = str(WORK_STATE_FIXTURE)
-    assert h.handle(tick(T0)) is not None
+    assert handled(h, tick(T0)) is not None
     assert len(lines(caplog, REFUSED, WORK_STATE_NODE)) == 1
     assert len(lines(caplog, RECOVERED, WORK_STATE_NODE)) == 1
 
