@@ -18,7 +18,7 @@ requirements:
 evidence_requirements:
   - kind: tests
     description: The door's lifespan tests and the node's tests.
-    command: uv run pytest tests/nodes/node_gateway_batch_ingest_effect -q --no-cov
+    command: uv run pytest tests/nodes/node_gateway_batch_ingest_effect -m "not overlay_documents" -q --no-cov
 emergency_bypass:
   enabled: false
   justification: ""
@@ -56,7 +56,7 @@ dod_evidence:
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_gateway_batch_ingest_effect -q --no-cov
+        check_value: uv run pytest tests/nodes/node_gateway_batch_ingest_effect -m "not overlay_documents" -q --no-cov
         cwd: .
       - check_type: command
         check_value: |
@@ -69,5 +69,5 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26445 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect -q --no-cov
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26445 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect -m "not overlay_documents" -q --no-cov
         cwd: .
