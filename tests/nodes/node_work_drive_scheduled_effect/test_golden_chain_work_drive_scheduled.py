@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from json import dumps
 from pathlib import Path
 from uuid import UUID
 
@@ -1371,3 +1373,35 @@ def test_work_drive_next_step_accepted_head_of_the_record_counts_as_decided(
     assert (step.reason, step.owner, step.due) == expected
     # A head that moved past the accepted one is listed with both.
     assert (step.head, step.accepted_head) == (HEAD, named)
+
+
+def test_work_drive_state_from_rows_pr_cell_with_a_space_names_both_changes() -> None:
+    seen = page(change_row(7), change_row(3, "example-org/beta"))
+    steps = run(node(InMemoryLedger([end("alpha#7, beta#3")]), seen))[1]
+    assert sorted((s.repository, s.number, s.reason) for s in steps.changes) == [
+        ("example-org/alpha", 7, "reader_due"),
+        ("example-org/beta", 3, "reader_due"),
+    ]
+
+
+def test_work_drive_unread_is_named_ledger_route_not_bound() -> None:
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        environ={},
+        clock=lambda: NOW,
+    )
+    result = handler.handle(tick())
+    assert isinstance(result, ModelScheduleRunEvent)
+    assert (result.outcome, result.detail) == (
+        "failed",
+        "unread: the ledger route is not bound",
+    )
+
+
+def test_work_drive_next_step_id_is_of_the_first_generation() -> None:
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7))))[1]
+    facts = ["example-org/alpha", 7, HEAD, "reader", 0]
+    expected = sha256(dumps(facts, separators=(",", ":")).encode()).hexdigest()
+    assert steps.changes[0].obligation_id == expected

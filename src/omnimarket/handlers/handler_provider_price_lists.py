@@ -72,6 +72,11 @@ def _get_without_key(
     return byok_model_discovery.get_models_json(url=url, extra_headers=headers, **call)
 
 
+def read_public_list(provider: str) -> ModelByokModelListing:
+    """``provider``'s own model list, read now and without a key."""
+    return list_byok_models(provider, _NO_KEY, get=_get_without_key)
+
+
 class HandlerProviderPriceLists:
     """Keeps the providers' own model lists, renews them, and prices a model from them."""
 
@@ -106,7 +111,7 @@ class HandlerProviderPriceLists:
         )
 
     def _renewed(self, provider: str) -> ModelRenewedPriceList:
-        listing = list_byok_models(provider, _NO_KEY, get=_get_without_key)
+        listing = read_public_list(provider)
         refused = listing.outcome if listing.outcome != "listed" else "empty"
         error = (
             None

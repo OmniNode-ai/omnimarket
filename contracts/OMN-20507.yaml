@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-20507
+title: "acceptance judge rubric names its per-class routing labels so the task-class authority oracle reads no unaudited candidates"
+summary: >-
+  Evidence for the rename already on dev (#3358): the judge rubric, its class model and
+  the classify handler use routing_labels. This contract binds AC1 and AC2. AC3, a check run from the consuming repository, stays open and is not listed here.
+  The must-fail control for both runs with the merged rename reverted.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn20507-routing-labels
+    statement: The judge rubric names its per-class routing labels without a key that reads as a task-class list, and class resolution is unchanged.
+    acceptance:
+      - id: AC1
+        statement: |-
+          AC1: the rubric yaml, the class rubric model and the classify handler use `routing_labels` and no key in the rubric matches the oracle's task-taxonomy name test -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute -k rubric -q written red first with a test that no mapping key in the rubric normalizes to contain tasktype or taskclass
+      - id: AC2
+        statement: |-
+          AC2: class resolution behaves as before for every routing label, including reasoning and complex_reasoning, and an unlisted label resolves to no class -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute -q
+evidence_requirements:
+  - kind: tests
+    description: The acceptance judge node's tests, with the rubric key test and the routing label cases.
+    command: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn20507-rubric-keys
+    description: >-
+      The rubric tests, including the walk over every mapping key of the rubric that refuses a name
+      containing tasktype or taskclass. That test fails on the three files as they were before #3358.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute -k rubric -q --no-cov
+        cwd: .
+  - id: dod-omn20507-class-resolution
+    description: >-
+      Every routing label, reasoning and complex_reasoning included, resolves to its class and an
+      unlisted label to none, with the rest of the node's tests.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute -q --no-cov
+        cwd: .

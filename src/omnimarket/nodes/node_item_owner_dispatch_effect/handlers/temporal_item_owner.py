@@ -5,8 +5,9 @@
 Every step is this node's own command run as a plain process (the prove-running step runner): ``plan`` folds the items
 and names the due owners, ``place`` places one owner lane and writes the owner onto the item, ``read`` is the unowned
 reading. The tick workflow starts one child workflow per due owner whose workflow id is the owner's reservation key
-(item, revision, generation), with the reuse policy that allows a new start only after a failed one: a rerun of the same
-tick, a second tick or a second worker asking for the same key gets ``WorkflowAlreadyStartedError`` and places nothing.
+(item, revision, unowned since, generation), with the reuse policy that allows a new start only after a failed one:
+a rerun of the same tick, a second tick or a second worker asking for the same key gets ``WorkflowAlreadyStartedError``
+and places nothing.
 That is the engine's workflow-id uniqueness; no lease or store of ours is added.
 """
 
