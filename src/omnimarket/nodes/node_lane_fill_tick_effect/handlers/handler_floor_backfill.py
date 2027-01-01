@@ -44,6 +44,8 @@ _CRITERION = re.compile(
     r"^[ \t]*[-*][ \t]*\[(?P<mark>[ xX])\][ \t]*(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
     re.MULTILINE,
 )
+#: The intake judges the command behind the lower-case marker only, so the marker is read in any case here.
+_FALSIFIER = re.compile(r"falsifier:", re.IGNORECASE)
 _CLOSED_TYPES = frozenset({"completed", "canceled", "duplicate"})
 #: Started work before the sprint's unstarted tickets, both before the backlog.
 _TYPE_RANK = {"started": 2, "unstarted": 1}
@@ -166,7 +168,9 @@ class HandlerFloorBackfill:
                     continue
                 criteria.append(f"{m['label']}: {m['text'].strip()}")
                 # An "integrated" criterion is proved after the merge; the intake's rule covers the rest.
-                if text.lower().startswith("integrated") or outruns_lane(text):
+                if text.lower().startswith("integrated") or outruns_lane(
+                    _FALSIFIER.sub("falsifier:", text)
+                ):
                     unprovable.append(m["label"])
             if len(unprovable) == len(criteria):
                 skipped["needs-criteria"] += 1

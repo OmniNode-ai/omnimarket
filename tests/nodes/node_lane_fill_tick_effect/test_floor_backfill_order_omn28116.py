@@ -18,6 +18,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
     ModelSiteCommit,
     ModelSiteRepo,
 )
+from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
+    HandlerQueueBackfill,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -189,3 +192,24 @@ def test_fact_merged_change_matches_commits() -> None:
         "OMN-1": False,
         "OMN-2": True,
     }
+
+
+@pytest.mark.parametrize("marker", ["falsifier:", "Falsifier:", "FALSIFIER:"])
+def test_a_marker_in_any_case_is_judged_by_its_command(marker: str) -> None:
+    command = "uv run pytest tests/unit/test_Ready.py"
+    issue = _issue(1, updated="2026-12-22T01:00:00Z")
+    issue["description"] = (
+        f"{SITE}\n\n- [ ] AC1: isolated: it is live -- {marker} observe the system"
+        f"\n- [ ] AC2: isolated: it is ready -- {marker} {command}"
+    )
+
+    plan = _plan([issue])
+
+    assert plan.facts is not None
+    (fact,) = plan.facts.sprint_tickets
+    assert fact.unprovable == ["AC1"]
+    (line,) = HandlerQueueBackfill().handle(plan.facts).lines
+    assert "proves: AC2" in line.brief
+    (first,) = [each for each in line.brief if each.startswith("First:")]
+    assert first.startswith("First: AC2.")
+    assert first.endswith(command)
