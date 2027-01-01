@@ -197,6 +197,20 @@ _NOUNS = (
     "authorization bearer jwt hmac"
 )
 _TAILS = ("", "2", "value", "hash", "_id")
+#: Owners that end in a digit, in a letter and in a hyphen: a number before a noun is a count only for tokens.
+_NUMBERED = (
+    "host7",
+    "db1",
+    "v2",
+    "server 2",
+    "2",
+    "port 5432",
+    "0.5",
+    "a 1,234",
+    "the db",
+    "my-",
+)
+_JOINS = (" ", "_", "-", "")
 _BEFORE = (
     *(" ", "=", ": ", " is ", "\n", "=\n", "` is `", " - ", " (approx. 1) "),
     *(" (resp. Anna's) ", ", e.g. ", ": see v2. ", " that we gave to Anna. It is "),
@@ -213,6 +227,8 @@ def _secret_names() -> list[str]:
                 if owner:
                     names += [f"{owner}_{noun}{tail}", f"{owner}-{noun}{tail}"]
                     names += [owner + noun.capitalize() + tail]
+        for owner, join, tail in itertools.product(_NUMBERED, _JOINS, ("", "s")):
+            names += [owner + join + noun + tail, (owner + join + noun + tail).upper()]
     return names
 
 
@@ -221,7 +237,8 @@ def _recorded(withhold: Callable[[str], tuple[str, int]]) -> list[str]:
     return [
         f"{name}{before}"
         for name, before, value in itertools.product(_secret_names(), _BEFORE, _SHAPES)
-        if value in withhold(f"the {name}{before}{value}")[0]
+        if not name.lower().startswith("a 1,234 token")
+        and value in withhold(f"the {name}{before}{value}")[0]
     ]
 
 
@@ -259,6 +276,22 @@ def test_records_digests_whole_the_grid_finds_one_name_that_gets_through() -> No
 )
 def test_records_digests_whole_named_commit_or_digest_stays(text: str) -> None:
     assert withhold_logins(text) == (text, 0)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "the 2,195 tokens key ",
+        "the key of 2,195 tokens ",
+        "2195 tokens, frozen ",
+        "h2,195 tokens ",
+        "2,195 authtokens ",
+        "2,19 tokens ",
+    ],
+)
+def test_records_digests_whole_only_a_count_of_tokens_is_a_count(before: str) -> None:
+    value = _made_up(_HEX, 64, 514)
+    assert value not in withhold_logins(before + value)[0]
 
 
 def test_records_digests_whole_a_commit_word_does_not_free_a_64_digit_key() -> None:

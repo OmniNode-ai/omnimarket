@@ -207,11 +207,16 @@ _HASH_NAMES = {
 _LINE_END = re.compile(r"(?<![:=])\n")
 #: What may stand between the last word and the value, a new line too: a value may stand under its name.
 _BEFORE_VALUE = " \t\r\n.,;:=!?\"'`([{<*-0123456789"
+#: A count, by its thousands comma (``2,195 tokens``). Any other number may end a name: ``server 2 key``.
+_TOKEN_COUNT = re.compile(
+    r"(?<![\w.,-])\d{1,3}(?:,\d{3})+ (?:input|output)?tokens(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 #: A word that names a secret: it holds one of these nouns anywhere (``dbpass``, ``clientSecret``,
 #: ``tokenvalue``, ``AUTH_ID``). No list of such names is ever whole, so only ordinary words are listed,
-#: and a count (``2,195 tokens``) names none.
+#: and a count of tokens names none.
 _SECRET_WORD = re.compile(
-    r"(?<![A-Za-z0-9])(?<!\d )"
+    r"(?<![A-Za-z0-9])"
     r"(?!(?:(?:mon|don|tur|hot|whis|hoc|joc|lac|mic)keys?|monkeypatch[a-z]*"
     r"|key(?:words?|boards?|notes?|stones?|strokes?|pads?|holes?|ed|ing)"
     r"|(?:by|com|encom|over|under|sur|tres)pass[a-z]*|pass(?:ed|es|ing|ages?|ive|ively|engers?)"
@@ -320,7 +325,7 @@ def _is_hash(text: str, start: int, length: int) -> bool:
         return True
     line = _LINE_END.split(text[:start].rstrip(_BEFORE_VALUE))[-1]
     return not (
-        _SECRET_WORD.search(line)
+        _SECRET_WORD.search(_TOKEN_COUNT.sub(" ", line))
         or any(is_credential_field_name(word) for word in line.split())
     )
 
