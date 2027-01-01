@@ -5,7 +5,7 @@ summary: >-
   B0 of the base-first plan adds node_reading_compute (a reading as a pure function of ledger rows in a window
   closed at a fixed time plus ten minutes) and node_reading_writer_effect (the only writer of reading rows, with
   the hourly probes and their own systemd user timer, installed and rolled back by the node).
-delivers: [AC17]
+delivers: [AC20]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -73,6 +73,11 @@ requirements:
     acceptance:
       - id: AC17
         statement: 'AC17: a declared smoke_request becomes the command a reading lane publishes, and a node with no cell or a payload off its declared shape is refused with the reason -- falsifier: uv run --frozen pytest tests/nodes/node_integration_projection_compute/test_smoke_trigger_step_omn22478.py -q --no-cov'
+  - id: req-omn22478-reader-caller-bound
+    statement: The work-record reader ends just before the bound of its caller and names the stage it was in.
+    acceptance:
+      - id: AC20
+        statement: 'AC20: isolated: the work-record reader takes the bound of its caller, records the time of each stage and ends just before the bound with a typed unreadable answer that names the stage -- falsifier: uv run pytest tests/nodes/node_work_ledger_reader_effect/test_caller_bound_omn22478.py -q fails at the merge base, where the caller kills the reader with no answer, and passes on the change'
 evidence_requirements:
   - kind: "tests"
     description: "The focused test files."
@@ -350,4 +355,21 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_integration_projection_compute/test_smoke_exercise_omn22478.py -q --no-cov
+        cwd: .
+  - id: dod-omn22478-reader-caller-bound
+    description: A caller with a bound gets a typed unreadable answer naming the stage before it kills the reader. Fails at the merge base, where the caller kills the reader with no answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_work_ledger_reader_effect/test_caller_bound_omn22478.py -q --no-cov
+        cwd: .
+  - id: dod-omn22478-caller-bound-integration-proof
+    description: The pushed head ran the reader's caller-bound tests on a lab host through the lab-work surface and exited 0.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22478-caller-bound --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_ledger_reader_effect -q --no-cov
         cwd: .

@@ -54,8 +54,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_blocker,
     cloud_failure_line,
     cloud_failure_turns_off,
-    cloud_reason_turns_off,
-    cloud_refusal_line,
+    cloud_run_failure,
     cloud_runs_dir,
     next_task_type,
     run_environment,
@@ -89,10 +88,25 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     HandlerOnexCommand,
     on_daemon_thread,
     route_commands,
-    stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
+    UNREADABLE,
     HandlerSetupAccountWatch,
+    signs_here,
+    who_and_how,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models import (
+    HandlerSetupAddModels,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
+    HandlerSetupCloudKey,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_own_computer_cli import (
+    HandlerSetupOwnComputer,
+    OwnComputerApp,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
+    HandlerSetupSaveModels,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
     HandlerSetupSettingsPage,
@@ -110,6 +124,11 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_account_look imp
     ModelSetupAccountLook,
     ModelSetupAccountSeen,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
+    ModelSetupAddModels,
+    ModelSetupCloudKey,
+    ModelSetupCloudKeys,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
@@ -122,14 +141,12 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiUsage
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import plain_message
-from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp, ProtocolSignIn
+from omnimarket.nodes.node_onex_setup_effect.tui_app import ProtocolSignIn
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _CATALOG,
     _GATE_SECONDS,
     _LAST_REFUSAL,
     _LOG,
-    _LOGGED_LINES,
-    _LOGIN_ARGV,
     _ROWS,
     _SETTINGS_FILE,
     _SETUP_HANDLER,
@@ -185,6 +202,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _say,
     _shows_as_lines,
     _sign_in_cause,
+    _sign_in_says,
     _slow_job,
     _status_timeout,
     _stopped_by,
@@ -209,6 +227,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     signed_in_account,
     stay_signed_in_offered,
     tips_visible,
+    warning_text,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_dashboard import (
     DashboardScreen,
@@ -267,6 +286,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_settings import (
     ThemeScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
+    KeyInCloudScreen,
     KeyScreen,
     KeysScreen,
     PromptInput,
@@ -529,10 +549,6 @@ def header_renderable(model: str | None, width: int) -> Text:
     return text
 
 
-#: How long onex may take to end by itself once its window has closed (AC186).
-_HUNG_UP_SECONDS = 5
-
-
 class _Conversation(Vertical):
     """The output with the live line under it. The room for both changes with the window,
     with the command menu and when the first task takes the welcome's place."""
@@ -541,7 +557,7 @@ class _Conversation(Vertical):
         cast(OnexTui, self.app).fit_log()
 
 
-class OnexTui(OnexApp):
+class OnexTui(OwnComputerApp):
     """The onex terminal UI."""
 
     SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
@@ -549,6 +565,9 @@ class OnexTui(OnexApp):
     account_watch = HandlerSetupAccountWatch()
     settings_page = HandlerSetupSettingsPage()
     sign_command = HandlerSetupSignCommand()
+    add_models = HandlerSetupAddModels()
+    save_models = HandlerSetupSaveModels()
+    cloud_key = HandlerSetupCloudKey()
 
     def __init__(
         self,
@@ -579,6 +598,7 @@ class OnexTui(OnexApp):
             load_usage=load_usage or _load_usage,
             check_updates=check_updates,
         )
+        self.own_computer = HandlerSetupOwnComputer()
         #: The update that /update began. It goes on while its window is closed.
         self._update: UpdateJob | None = None
         self._update_ticker: Timer | None = None
@@ -638,13 +658,6 @@ class OnexTui(OnexApp):
         watch = getattr(self._driver, "watch_window", None)
         if watch is not None:  # there is none on Windows, or without a terminal
             watch(closed)
-
-    @staticmethod
-    def _end_soon() -> None:
-        from omnimarket.nodes.node_onex_setup_effect.tui_terminal import end_after
-
-        end_after(_HUNG_UP_SECONDS)
-        stop_running()
 
     def _hung_up(self) -> None:
         self._end_soon()
@@ -936,7 +949,7 @@ class OnexTui(OnexApp):
     async def _keep_task(self, task: str) -> None:
         """Keep ``task`` until a model is set up, say so, and go where one is added."""
         said = "task_no_model" if self.kept_task is None else "task_kept_new"
-        self._write(Text(_say(said), style=_style("warning")))
+        self._write(warning_text(_say(said)))
         self.kept_task = task
         if len(self.screen_stack) == 1:
             await self._shortcut("config")
@@ -1250,8 +1263,9 @@ class OnexTui(OnexApp):
         elif any(getattr(screen, "_busy", False) for screen in self._screen_stack):
             self.push_screen(QuitWhileBusyScreen(), self._quit_if_chosen)
         elif job is not None and job.runs:
-            question = QuitWhileBusyScreen("quit_update_question")
-            self.push_screen(question, self._quit_if_chosen)
+            self.push_screen(
+                QuitWhileBusyScreen("quit_update_question"), self._quit_if_chosen
+            )
         else:
             self.exit(0)
 
@@ -1271,10 +1285,15 @@ class OnexTui(OnexApp):
         self._render_status()
 
     def _start_task(
-        self, work: Callable[[], Awaitable[object]], *, verb: str = ""
+        self,
+        work: Callable[[], Awaitable[object]],
+        *,
+        verb: str = "",
+        cloud: str = "",
     ) -> None:
         """Run ``work``. It is the function, not its coroutine: onex may close before the
-        first step, and Python would say it was never awaited (K9)."""
+        first step, and Python would say it was never awaited (K9). ``cloud`` names where
+        a cloud task goes: esc ends only the wait for it."""
         #: What the live line says instead of a delegated task's words.
         self._task_verb = verb
         self._task_started = time.monotonic()
@@ -1291,7 +1310,7 @@ class OnexTui(OnexApp):
         slow = _slow_job(self._main(), "job_working", lambda: None)
         self._task_begun = False
         worker: Worker[None] = self.run_worker(
-            partial(self._guarded, work, slow),
+            partial(self._guarded, work, slow, cloud),
             group="task",
             exclusive=True,
             exit_on_error=False,
@@ -1302,20 +1321,16 @@ class OnexTui(OnexApp):
         self._render_status()
 
     async def _guarded(
-        self, work: Callable[[], Awaitable[object]], slow: SlowJob
+        self, work: Callable[[], Awaitable[object]], slow: SlowJob, cloud: str
     ) -> None:
         self._task_begun = True
         try:
             await work()
         except asyncio.CancelledError:
             seconds = int(time.monotonic() - self._task_started)
-            self._write(
-                Text(
-                    f"{tui_design().glyphs.cancelled} "
-                    + _say("task_cancelled", seconds=seconds),
-                    style=_style("warning"),
-                )
-            )
+            words = "cloud_wait_stopped" if cloud else "task_cancelled"
+            said = _say(words, seconds=seconds, where=cloud)
+            self._write(warning_text(f"{tui_design().glyphs.cancelled} {said}"))
             raise
         finally:
             slow.stop()
@@ -1368,7 +1383,8 @@ class OnexTui(OnexApp):
         """
         if not self.screen_stack:
             return
-        account = signed_in_account()
+        account, kind = _sign_in_says(who_and_how, UNREADABLE)
+        start_screen_next = account is None and sign_in_required() and not self.gated()
         step = self.account_watch.handle(
             ModelSetupAccountLook(
                 environment=run_environment()[0],
@@ -1380,9 +1396,15 @@ class OnexTui(OnexApp):
                 busy=self.busy(),
                 again=again,
                 glance=glance,
+                kind=kind,
+                start_screen_next=start_screen_next,
             )
         )
         self._seen = step.seen
+        if step.notice:
+            self.toast(_say(step.notice), "info")
+        if step.gate_notice:
+            self.gate_notice = _say(step.gate_notice)
         if step.show_account:
             self.show_account(account)
         if step.recheck_cloud:
@@ -1395,12 +1417,15 @@ class OnexTui(OnexApp):
             for screen in self.screen_stack:
                 if isinstance(screen, SettingsScreen):
                     screen.follow(step.tell_settings)
-        if account is None:
-            if step.look_again:
-                self.set_timer(0.5, partial(self.sync_gate, again=True))
-            elif sign_in_required() and not self.gated():
-                self.push_screen(SignInScreen())
-        elif isinstance(self.screen, SignInScreen) and not self.screen.again:
+        if step.look_again:
+            self.set_timer(0.5, partial(self.sync_gate, again=True))
+        elif start_screen_next:
+            self.push_screen(SignInScreen())
+        elif (
+            account is not None
+            and isinstance(self.screen, SignInScreen)
+            and not self.screen.again
+        ):
             self.screen.dismiss()
         self._bring_back()
 
@@ -1566,24 +1591,20 @@ class OnexTui(OnexApp):
             # A task ends the welcome; a /command that opens a screen keeps it.
             self._finish_welcome()
             if self._active_task is not None:
-                self._write(
-                    Text(
-                        _say("task_running"),
-                        style=_style("warning"),
-                    )
-                )
+                self._write(warning_text(_say("task_running")))
                 return
             if self._cloud:  # OMN-27629 C1: the task goes to the cloud
                 blocked = self._cloud_blocked()
                 if blocked is not None:  # E7: nothing is sent; Local comes back
                     self._write(task_echo_renderable(text), kind="user")
-                    self._write(Text(blocked, style=_style("warning")))
+                    self._write(warning_text(blocked))
                     self._cloud = False
                     self._render_status()
                     return
                 self._start_task(
                     partial(self._cloud_delegate, text),
                     verb=tui_design().activity.steps.cloud,
+                    cloud=self._cloud_where(),
                 )
                 return
             if self._status_read and self._status.models == 0:
@@ -1598,13 +1619,12 @@ class OnexTui(OnexApp):
             words = shlex.split(text[1:])
         except ValueError as error:
             self._write(
-                Text(
+                warning_text(
                     plain_message(
                         error,
                         what="read that command",
                         next_step="Type /help for commands.",
-                    ),
-                    style=_style("warning"),
+                    )
                 )
             )
             return
@@ -1641,8 +1661,12 @@ class OnexTui(OnexApp):
     async def _run(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
         is_page = entry.path == ("doctor",) and not entry.needs_terminal
         if not is_page:  # a page is the answer; the command echo is noise
-            echo = _say("command_echo", command=shlex.join(argv))
-            self._write(Text(echo, style=_style("muted")))
+            self._write(
+                Text(
+                    _say("command_echo", command=shlex.join(argv)),
+                    style=_style("muted"),
+                )
+            )
         if is_page:
             json_argv = argv if "--json" in argv else (*argv, "--json")
             collected: list[str] = []
@@ -1892,11 +1916,13 @@ class OnexTui(OnexApp):
         takes keys and Esc or Ctrl+C cancels it.
         """
         if self._active_task is not None:
-            self._write(Text(_say("task_running"), style=_style("warning")))
+            self._write(warning_text(_say("task_running")))
             return
         if command == "login" and not self.signed_out():
-            account = self._status.account or signed_in_account() or ""
-            self.push_screen(SignedInScreen(account), self._sign_in_again)
+            self.push_screen(
+                SignedInScreen(self._status.account or signed_in_account() or ""),
+                self._sign_in_again,
+            )
             return
         if command == "login":
             # OMN-27629: the sign-in screen shows the browser link and the code;
@@ -1918,19 +1944,16 @@ class OnexTui(OnexApp):
         account = signed_in_account()
         if account is None or not stay_signed_in_offered():
             return
-        self.push_screen(StaySignedInScreen(account), self._stay_signed_in)
+        self.push_screen(StaySignedInScreen(account=account), self._stay_signed_in)
 
     def _stay_signed_in(self, yes: bool | None) -> None:
         if yes:
             self.push_screen(SignInScreen(again=True, replaces=False, token=True))
 
     async def _run_sign_in(self, command: str) -> None:
+        self._seen = signs_here(self._seen, command)
         ended = await self.sign_command.handle(
-            ModelSetupSignCommand(
-                command=command,
-                argv=_LOGIN_ARGV if command == "login" else (command,),
-                kept_lines=_LOGGED_LINES,
-            ),
+            ModelSetupSignCommand(command=command),
             self._runner,
             _log_failed_command,
             _sign_in_cause,
@@ -1939,28 +1962,28 @@ class OnexTui(OnexApp):
             self._finish_welcome()
             again = self.sign_command_failed(command)
             words = _say(ended.words_again if again else ended.words)
-            self._write(Text(words, style=_style("warning")))
+            self._write(warning_text(words))
             self.toast(words, "error")
         else:
             self.sign_command_worked(command)
-            if ended.outcome == "unconfirmed":
-                self._say_unconfirmed_logout(ended.words)
+            if ended.outcome == "unconfirmed" or ended.own_computer:
+                self._say_unconfirmed_logout(ended.words, ended.own_computer)
             else:
                 self.toast(_say(ended.words), "success")
         self.refresh_status_soon()
         self.sync_gate()
 
-    def _say_unconfirmed_logout(self, notice: str) -> None:
-        """Say that the server did not confirm a sign-out, where it will be read:
-        the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
-        words = _say(notice)
+    def _say_unconfirmed_logout(self, notice: str, own_computer: str) -> None:
+        """Say what a sign-out left open, at the server or of this computer's connection, where it will
+        be read: the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
+        words = self.own_computer.with_end(_say(notice), own_computer)
         self._finish_welcome()
-        self._write(Text(words, style=_style("warning")))
+        self._write(warning_text(words))
         gate = self._gate()
         if gate:  # the stored sign-in went before the command ended
             gate.say(words)
         else:
-            self.gate_notice = notice
+            self.gate_notice = words
         self.toast(words, "warning")
 
     async def _shortcut(self, action: str) -> None:
@@ -1974,7 +1997,7 @@ class OnexTui(OnexApp):
             return
         if action == "dashboard" and self.must_sign_in():
             # AC10: signed out, the dashboard opens nothing and says what to do.
-            self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
+            self._write(warning_text(_say("dashboard_signed_out")))
             return
         if action in ("login", "logout"):
             await self._sign_in_command(action)
@@ -2044,7 +2067,7 @@ class OnexTui(OnexApp):
             self._write(Text(_say("feedback_opened")))
             return
         by_hand = _say("feedback_by_hand", page=page, used=used)
-        self._write(Text(by_hand, style=_style("warning")))
+        self._write(warning_text(by_hand))
 
     async def _print_metering(self) -> None:
         """Print what `onex metering` counts, so both views agree (AC48, AC206)."""
@@ -2056,8 +2079,9 @@ class OnexTui(OnexApp):
             found = None if code else parse_metering(out or err)
             if found is not None and (found.tasks or found.models):
                 table = MeteringTable(found)
-                output = self._main().query_one("#output", OutputPane)
-                output.write(table, kind="facts", plain=table.plain)
+                self._main().query_one("#output", OutputPane).write(
+                    table, kind="facts", plain=table.plain
+                )
                 return
             if found is not None or (code and metering_never_used(f"{out}\n{err}")):
                 line, role = "metering_empty", "muted"
@@ -2080,93 +2104,34 @@ class OnexTui(OnexApp):
         Nothing is written to the main screen; the outcome is returned for the
         open tab and pops up.
         """
-        glyphs = tui_design().glyphs
         lines: list[Text] = []
         all_ok = True
         refused_any = False
+        #: Hosted providers' keys whose test just passed.
+        passed: list[ModelSetupCloudKey] = []
         for choice in choices or ():
             stored = tuple(
                 e.model_id
                 for e in (self._selection.entries if self._selection else ())
                 if e.provider == choice.provider and not e.server_url
             )
-            argv = choice.models_argv(stored)
-            if argv[:2] == ("models", "add"):
-                argv = (*argv, "--json")
-            stdin = choice.key.get_secret_value() + "\n" if choice.key else None
-            provider = _label(choice.provider)
-            heard: list[str] = []
-            results: list[dict[str, object]] = []
-            total = len(choice.models)
-
-            def hear(
-                raw: str,
-                results: list[dict[str, object]] = results,
-                heard: list[str] = heard,
-                total: int = total,
-            ) -> None:
-                row = _json_rows(raw)
-                if row and row[0].get("model") and row[0].get("status"):
-                    results.append(row[0])
-                    if progress is not None:
-                        progress(
-                            _say(
-                                "model_tested",
-                                done=len(results),
-                                total=total,
-                                model=row[0]["model"],
-                            )
-                        )
-                elif raw.strip():
-                    heard.append(raw.strip())
-
-            if progress is not None:
-                progress(
-                    _say(
-                        "adding_models",
-                        provider=provider,
-                        models=", ".join(choice.models),
-                    )
-                )
-            code = await self._runner.stream(argv, hear, stdin=stdin)
-            refused = _not_saved(argv, results)
-            if refused:
-                all_ok = False
-                refused_any = True
-                lines.append(Text(f"{glyphs.failed} {refused}", style=_style("error")))
-            elif results or not code:
-                lines += [_tested_line(provider, row) for row in results]
-                if not results:  # add-model: no per-model results to read
-                    lines.append(
-                        Text(
-                            f"{glyphs.done} "
-                            + _say(
-                                "setup_ready",
-                                provider=provider,
-                                models=", ".join(choice.models),
-                            ),
-                            style=_style("success"),
-                        )
-                    )
-                all_ok = all_ok and all(r.get("status") == "passed" for r in results)
-            else:
-                all_ok = False
-                refused_any = True
-                lines.append(
-                    Text(
-                        f"{glyphs.failed} "
-                        + _say(
-                            "add_failed",
-                            provider=provider,
-                            models=", ".join(choice.models),
-                            reason=plain_reason(
-                                heard[-1] if heard else "", tui_design().reason_chars
-                            )
-                            or _say("no_answer"),
-                        ),
-                        style=_style("error"),
-                    )
-                )
+            added = await self.add_models.handle(
+                ModelSetupAddModels(
+                    provider=choice.provider,
+                    label=_label(choice.provider),
+                    hosted=_hosted(choice.provider),
+                    argv=choice.models_argv(stored),
+                    models=choice.models,
+                    key=choice.key,
+                ),
+                self._runner,
+                progress,
+            )
+            lines += added.lines
+            all_ok = all_ok and added.ok
+            refused_any = refused_any or not added.saved
+            if added.for_cloud:
+                passed.append(added.for_cloud)
         await self._refresh_status()
         # A stored model is not chosen again on a retry, even if its test
         # failed; a choice the CLI refused stays chosen for the retry.
@@ -2177,7 +2142,24 @@ class OnexTui(OnexApp):
             return None
         outcome = Text("\n").join(lines)
         self._toast(outcome, ok=all_ok, fix="fix_test")
+        if passed:  # first: a small window shows only the top of it all
+            in_cloud = await self.offer_in_cloud(passed, progress)
+            outcome = Text("\n").join((*in_cloud, outcome))
         return outcome
+
+    async def offer_in_cloud(
+        self,
+        keys: Sequence[ModelSetupCloudKey],
+        progress: Callable[[str], None] | None,
+    ) -> tuple[Text, ...]:
+        """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16)."""
+        return await self.cloud_key.handle(
+            ModelSetupCloudKeys(keys=tuple(keys)),
+            self._runner,
+            lambda label: self.push_screen_wait(KeyInCloudScreen(provider=label)),
+            self._toast,
+            progress,
+        )
 
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:
         """One real delegation for ``provider``, as `onex models test` runs it,
@@ -2260,10 +2242,7 @@ class OnexTui(OnexApp):
         await self._refresh_status()
         if not results:
             return self._warn(
-                Text(
-                    _say("model_not_tested_now", provider=label),
-                    style=_style("warning"),
-                )
+                warning_text(_say("model_not_tested_now", provider=label))
             )
         done = _say("model_tested_every", provider=label)
         if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
@@ -2287,10 +2266,7 @@ class OnexTui(OnexApp):
         await self._refresh_status()
         if not results:
             return self._warn(
-                Text(
-                    _say("model_not_tested_now", provider=label),
-                    style=_style("warning"),
-                )
+                warning_text(_say("model_not_tested_now", provider=label))
             )
         done = _say("model_tested_every", provider=label)
         if any(
@@ -2691,7 +2667,7 @@ class OnexTui(OnexApp):
         too_long = refused == _say("cloud_too_long")  # it was not sent
         for noted, words in ((LEFT_OUT, "answer_left_out"), (FEWER, "answers_fewer")):
             if noted in err and not too_long:
-                self._write(Text(_say(words), style=_style("warning")))
+                self._write(warning_text(_say(words)))
         if not document:
             _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
             said = refused or _say("cloud_could_not_start")
@@ -2721,21 +2697,13 @@ class OnexTui(OnexApp):
         response = document.get("response")
         if document.get("status") != "completed" or not response:
             _LOG.warning("cloud task did not finish: %r", document)
-            if cloud_reason_turns_off(document.get("failure_reason")):
+            failure = cloud_run_failure(document, self._cloud_where())
+            if failure.turns_cloud_off:
                 self._cloud = False  # C5: the provider refused the team's key
                 with contextlib.suppress(OSError):
                     save_cloud(False)
                 self._render_status()
-            said = cloud_refusal_line(
-                document.get("failure_code"),
-                self._cloud_where(),
-                document.get("failure_reason"),
-            ) or _say(
-                "cloud_failed",
-                run=_printable(str(document.get("workflow_id") or ""))[:8],
-            )
-            self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
-            self.toast(said, "error")
+            self._say_failed(document, failure.line)
             self._notify_desktop(title, ok=False, started=started)
             return
         answer = _printable(str(response).strip())
@@ -2768,6 +2736,7 @@ class OnexTui(OnexApp):
             kind="facts",
             plain="\n".join(line.plain for line in lines),
         )
+        self._say_away(document)
         dashboard = document.get("dashboard")
         if isinstance(dashboard, str) and dashboard.startswith("https://"):
             self._write(
@@ -2923,3 +2892,4 @@ def tui_command() -> None:
         if os.sep not in program:
             program = shutil.which(program) or program
         os.execv(program, [program])
+    tui.own_computer.leave()

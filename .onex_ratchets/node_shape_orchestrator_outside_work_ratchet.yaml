@@ -570,10 +570,6 @@ entries:
       src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
     rule: direct_adapter
     text: SqliteDatabaseAdapter(...)
-  - path: 
-      src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
-    rule: file_read
-    text: contract.read_text(...)
   - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_routing_answer_judge.py
     rule: direct_adapter
     text: RoutingResolvedJudgeInferenceAdapter(...)
@@ -638,15 +634,6 @@ entries:
   - path: src/omnimarket/nodes/node_delegation_orchestrator/plugin.py
     rule: file_read
     text: _CONTRACT_PATH.read_text(...)
-  - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py
-    rule: env_read
-    text: os.environ[...]
-  - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py
-    rule: import_network
-    text: import of urllib.request
   - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py
     rule: subprocess_execution
     text: import of subprocess
@@ -1446,12 +1433,6 @@ entries:
   - path: src/omnimarket/nodes/node_overnight/container/container_inmemory.py
     rule: direct_bus
     text: EventBusInmemory(...)
-  - path: src/omnimarket/nodes/node_overnight/handlers/handler_overnight.py
-    rule: subprocess_execution
-    text: import of subprocess
-  - path: src/omnimarket/nodes/node_overnight/handlers/handler_overnight.py
-    rule: subprocess_execution
-    text: subprocess.run(...)
   - path: src/omnimarket/nodes/node_overnight/handlers/overseer_tick.py
     rule: env_read
     text: os.environ.get(...)

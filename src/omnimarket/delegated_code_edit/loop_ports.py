@@ -50,9 +50,9 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
     recorded_calls_request,
 )
 from omnimarket.handlers import delegate_retry_cause as retry_causes
+from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
-    DelegatePinViolationError,
     LoopReceiptExistsError,
     ModelCheckResult,
     ModelDeclaredCheck,
@@ -67,6 +67,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_ru
     read_delegate_receipt,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    left_the_pin,
     turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
@@ -476,47 +477,8 @@ class DelegatedCodeEditPorts:
         target.write_text(content, encoding="utf-8")
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
-        """Tracked changes against HEAD, then each untracked file as an addition.
-
-        Read only: the index is never touched.
-        """
-        root = self._root(request)
-        tracked = subprocess.run(
-            ["git", "-C", str(root), "diff", "--no-color", "HEAD"],
-            capture_output=True,
-            env=_git_env(),
-            text=True,
-            check=False,
-        ).stdout
-        untracked = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-o", "--exclude-standard", "-z"],
-            capture_output=True,
-            env=_git_env(),
-            check=False,
-        ).stdout.split(b"\0")
-        parts = [tracked]
-        for raw in sorted(u for u in untracked if u):
-            rel = raw.decode("utf-8", "replace")
-            # --no-index exits 1 when the files differ, which they always do here.
-            added = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "diff",
-                    "--no-color",
-                    "--no-index",
-                    "--",
-                    "/dev/null",
-                    rel,
-                ],
-                capture_output=True,
-                env=_git_env(),
-                text=True,
-                check=False,
-            ).stdout
-            parts.append(added)
-        return "".join(parts)
+        """Tracked changes against HEAD, then each untracked file as an addition."""
+        return read_worktree_diff(self._root(request), _git_env())
 
     # -- checks ---------------------------------------------------------------
 
@@ -634,7 +596,7 @@ class DelegatedCodeEditPorts:
             *IN_PROCESS_DELEGATE_FLAGS,
             *argv[flags_start + len(flags) :],
         ]
-        retry = self._delegate_attempt(retry_argv)[0].after(reply)
+        retry = self._delegate_attempt(retry_argv, reply)[0].after(reply)
         if retry.ok:
             return retry
         return retry.model_copy(
@@ -646,7 +608,9 @@ class DelegatedCodeEditPorts:
             }
         )
 
-    def _delegate_attempt(self, argv: list[str]) -> tuple[ModelTurnReply, str]:
+    def _delegate_attempt(
+        self, argv: list[str], earlier: ModelTurnReply | None = None
+    ) -> tuple[ModelTurnReply, str]:
         try:
             result = self._run_delegate(argv)
         except subprocess.TimeoutExpired:
@@ -675,11 +639,7 @@ class DelegatedCodeEditPorts:
                 run_dir / "receipt.json", self._pin, verified.receipt_text
             )
             if violation:
-                raise DelegatePinViolationError(
-                    f"turn pinned to backend {self._pin.backend_id!r} on host "
-                    f"{self._pin.host} was not served there: {violation} "
-                    f"(delegate run {run_id or '?'})"
-                )
+                raise left_the_pin(self._pin, violation, verified, earlier)
         if problem:
             # The problem leads and the stderr keeps the end of the text, where a
             # long failure puts its cause.

@@ -30,7 +30,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import time
@@ -138,8 +137,10 @@ class LocalShellLabWorkExecutor:
         self._url_base = url_base.rstrip("/")
 
     def _git(self, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        # A fetch's auto maintenance detaches, outlives the cache lock and prunes a
+        # worktree another unit's add has only half written.
         return subprocess.run(
-            ["git", *args],
+            ["git", "-c", "maintenance.auto=false", *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
@@ -231,8 +232,7 @@ class LocalShellLabWorkExecutor:
         before, failure = self._tag_listing(git_dir, env)
         if failure:
             return failure
-        fetch_env = dict(env)
-        fetch_env["GIT_NO_LAZY_FETCH"] = "1"
+        fetch_env = {**env, "GIT_NO_LAZY_FETCH": "1"}
         fetched = self._git(
             "-C",
             str(bare),
@@ -535,23 +535,25 @@ class LocalShellLabWorkExecutor:
                             f"on {host_name}: {fetched.stderr.strip()[:500]}"
                         ),
                     )
-            added = self._git(
-                "-C",
-                str(bare),
-                "worktree",
-                "add",
-                "--detach",
-                "-q",
-                str(tree),
-                request.commit_sha,
-                env=env,
-            )
+            # Git fails an add while another unit writes this cache's worktrees.
+            with self._cache_setup_lock(bare):
+                added = self._git(
+                    "-C",
+                    str(bare),
+                    "worktree",
+                    "add",
+                    "--detach",
+                    "-q",
+                    str(tree),
+                    request.commit_sha,
+                    env=env,
+                )
             if added.returncode != 0:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"worktree add failed: {added.stderr.strip()[:500]}",
                 )
-            unit_env, command = split_env_prefix(request.argv)
+            _, command = split_env_prefix(request.argv)
             if not command:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -563,19 +565,18 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"{command[0]!r} is not on this host's PATH",
                 )
-            env.update(unit_env)
             test_run = load_test_run_config()
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            # pytest reads its own temp root before TMPDIR.
-            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
-            env["PYTEST_ADDOPTS"] = (
-                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
+            refused = HandlerLabWorkUnitEffect.prepare_unit(
+                request,
+                tree,
+                tmp_dir,
+                env,
+                pytest_addopts=test_run.pytest_addopts,
+                uv_python_install_dir=test_run.uv_python_install_dir,
             )
-            env.update(
-                HandlerLabWorkUnitEffect.unit_environment(
-                    request, test_run.uv_python_install_dir
-                )
-            )
+            if refused:
+                return receipt(EnumLabWorkUnitStatus.REFUSED, detail=refused)
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:
                     target = tree / seed.path
@@ -619,8 +620,9 @@ class LocalShellLabWorkExecutor:
                     except subprocess.TimeoutExpired:
                         ended_over_budget = over_budget()
                         if ended_over_budget or time.monotonic() >= deadline:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.wait()
+                            HandlerLabWorkUnitEffect.stop_unit(
+                                process, request.work_unit_id
+                            )
                             if not ended_over_budget:
                                 return receipt(
                                     EnumLabWorkUnitStatus.TIMED_OUT,
@@ -649,11 +651,9 @@ class LocalShellLabWorkExecutor:
             if tmp_dir.exists():
                 self._remove_tree(tmp_dir)
             if tree.exists():
-                self._git(
-                    "-C", str(bare), "worktree", "remove", "--force", str(tree), env=env
-                )
                 shutil.rmtree(tree, ignore_errors=True)
-                self._git("-C", str(bare), "worktree", "prune", env=env)
+                with self._cache_setup_lock(bare):
+                    self._git("-C", str(bare), "worktree", "prune", env=env)
 
 
 __all__ = ["LocalShellLabWorkExecutor", "ProtocolLabWorkRunner"]

@@ -17,8 +17,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_run_receipt import (
     DelegateReceipt,
+    read_delegate_receipt,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
+    DelegateRun,
     delegate_terminal,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.turn_protocol import (
@@ -29,8 +31,12 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     ModelDelegateAnswerVerdict,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegated_code_edit import (
+    ModelDelegatePin,
     ModelTurnReply,
     bound_error,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+    DelegatePinViolationError,
 )
 
 
@@ -115,6 +121,38 @@ def turn_reply(
         "raw_text": verdict.text[:200_000],
     }
     return reply.model_copy(update=update), ""
+
+
+def left_the_pin(
+    pin: ModelDelegatePin,
+    violation: str,
+    run: DelegateRun,
+    earlier: ModelTurnReply | None,
+) -> DelegatePinViolationError:
+    """The hard failure of a call the pin did not serve, holding that call and the one it repeated (OMN-28875).
+
+    A run whose identity is not verified gives no run id, no model and no tokens, as in every other reply.
+    """
+    error = DelegatePinViolationError(
+        f"turn pinned to backend {pin.backend_id!r} on host {pin.host} was not served there: {violation} "
+        f"(delegate run {run.run_id or '?'})"
+    )
+    receipt = (
+        DelegateReceipt() if run.problem else read_delegate_receipt(run.receipt_text)
+    )
+    error.reply = ModelTurnReply(
+        run_id="" if run.problem else run.run_id,
+        ok=False,
+        invalid_reason=bound_error(str(error)),
+        tokens_in=receipt.tokens_in,
+        tokens_out=receipt.tokens_out,
+        model=receipt.model,
+        model_revision=receipt.model_revision,
+        backend_id=receipt.backend_id,
+        cut_off=receipt.retry_cause == retry_causes.TIMED_OUT_CAUSE,
+        retried=earlier,
+    )
+    return error
 
 
 def judge_delegate_answer(

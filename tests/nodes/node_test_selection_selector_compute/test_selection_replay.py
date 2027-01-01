@@ -464,6 +464,79 @@ def test_baseline_receipt_counts_rederive_from_its_own_changed_file_lists(
     assert derived.reason_counts == MEASURED_REASONS
 
 
+# The plan's own figures (its section 2), written here by hand: never derived from the receipt under test.
+# The input carries no data-file texts (they decide nothing) and writes two changed file names scrubbed, so
+# this public tree holds no model id or private repository name.
+PLAN_RECEIPT_PATH = REPO_ROOT / "config" / "test_selection_plan_receipt.json"
+PLAN_INPUT_PATH = REPO_ROOT / "config" / "test_selection_plan_input.json"
+PLAN_HEAD_PREFIX = "42a3a4de51"
+PLAN_REASONS = {
+    "changed_test_unnarrowable": 4,
+    "narrowed_selection_too_heavy": 6,
+    "no_narrowable_selection": 5,
+    "protected_surface": 3,
+    "shared_module": 8,
+    "test_infrastructure": 22,
+    "unmapped_module": 4,
+}
+
+
+def _plan_input() -> ModelReplayRequest:
+    return ModelReplayRequest.model_validate_json(PLAN_INPUT_PATH.read_bytes())
+
+
+def _plan_receipt() -> ModelReplayResult:
+    return ModelReplayResult.model_validate_json(PLAN_RECEIPT_PATH.read_bytes())
+
+
+def test_baseline_receipt_holds_the_plan_counts_rederived_from_its_changed_file_lists() -> (
+    None
+):
+    receipt = _plan_receipt()
+    rows = receipt.decisions
+    request = _plan_input().model_copy(
+        update={
+            "merges": tuple(
+                ModelReplayMerge(sha=r.sha, changed_files=r.changed_files) for r in rows
+            )
+        }
+    )
+    derived = _replay(request).totals
+
+    assert rows[0].sha.startswith(PLAN_HEAD_PREFIX)
+    assert len({r.sha for r in rows}) == len(rows) == derived.merges == 60
+    assert derived.narrowed == receipt.totals.narrowed == 8
+    assert derived.full_suite == receipt.totals.full_suite == 52
+    assert derived.reason_counts == receipt.totals.reason_counts == PLAN_REASONS
+
+
+def test_baseline_receipt_of_the_plan_is_the_replay_of_its_input() -> None:
+    replayed = _replay(_plan_input())
+
+    assert canonical(replayed.model_dump(mode="json")) == PLAN_RECEIPT_PATH.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_baseline_receipt_plan_counts_need_the_earlier_root_test_rule() -> None:
+    """With the current rule for a root-level test file the plan's counts do not come out."""
+    totals = _replay(
+        _plan_input().model_copy(update={"root_test_rule": "select_importers"})
+    ).totals
+
+    assert (totals.narrowed, totals.full_suite) == (9, 51)
+    assert "changed_test_unnarrowable" not in totals.reason_counts
+
+
+def test_baseline_receipt_earlier_root_test_rule_is_stage_zero_only() -> None:
+    document = _plan_input().model_dump(mode="json")
+    document["stage"] = 3
+    document["closure"] = {"file_level_closure_stage": 3, "root_conftest_edge": "cut"}
+
+    with pytest.raises(ValidationError, match="stage 0"):
+        ModelReplayRequest.model_validate(document)
+
+
 def test_baseline_receipt_states_the_plan_figures_it_replaces(
     receipt: ModelBaselineReceipt,
 ) -> None:

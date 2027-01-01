@@ -15,13 +15,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
 
 def delivery_alarm_owners() -> AlarmOwners:
     declared = load_responder_owners()
-    responder = HandlerAlarmOwnerResponder()
-    return AlarmOwners(
-        responder=responder,
-        conditions=frozenset(declared.conditions),
-        owner_required_after_hours=declared.owner_required_after_hours,
-        redispatch_after_hours=declared.redispatch_after_hours,
-    )
+    return AlarmOwners(responder=HandlerAlarmOwnerResponder(), **vars(declared))
 
 
 __all__ = ["delivery_alarm_owners"]

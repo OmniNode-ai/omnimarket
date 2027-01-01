@@ -33,6 +33,9 @@ class LoopReceiptExistsError(RuntimeError):
 class DelegatePinViolationError(RuntimeError):
     """A turn was answered by a backend or host other than the pinned one (OMN-20514)."""
 
+    #: The call that left the pin, with the one it repeated, so the job's trace keeps both (OMN-28875).
+    reply: ModelTurnReply | None = None
+
 
 class ResumeRefusedError(RuntimeError):
     """A prior loop cannot safely resume from its receipt."""
@@ -40,6 +43,14 @@ class ResumeRefusedError(RuntimeError):
 
 class WorkspacePathError(ValueError):
     """A path resolves outside the worktree, or names nothing readable."""
+
+
+class DiffReadError(RuntimeError):
+    """A git read behind ``diff`` failed; ``partial`` is what the other reads gave."""
+
+    def __init__(self, detail: str, partial: str) -> None:
+        super().__init__(detail)
+        self.partial = partial
 
 
 class ProtocolCodeJobEventPublisher(Protocol):

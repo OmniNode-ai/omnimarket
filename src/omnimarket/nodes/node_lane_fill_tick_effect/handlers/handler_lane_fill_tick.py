@@ -8,6 +8,8 @@ store, the running count is the ledger's bus read, and the plan and launch steps
 (``plan_tick`` and ``launch_tick``), so a line is leased once, placed once and settled the way the scheduled fill settles it.
 Nothing is read from a scratch file. An input the pass cannot read ends it before any line is leased.
 A pass that read the count ends with the floor step (``handler_floor_backfill``).
+Each step's ``STAGE`` line says its seconds, and the same is kept with the previous-pass record as the step ends, so the
+next pass prints how far a pass got that was killed before it could.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from omnimarket.models.model_operating_limits import ModelFillPodLimits
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     LaneQueueError,
@@ -30,9 +33,9 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneBoundSource,
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
+    ModelPassReached,
     ModelPreviousPass,
     ModelQueueLow,
 )
@@ -50,6 +53,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 SETTINGS_ABSENT_TEXT = "holds none"
 #: A placer factory that finds this host without the runner starts its text with this.
 RUNNER_ABSENT_PREFIX = "runner:"
+_MIB = 1024 * 1024
 
 
 def _not_a_worker(name: str, prefixes: tuple[str, ...]) -> bool:
@@ -68,7 +72,7 @@ def _ended_since(
     Only a lane that could have been counted as running is one: its CLAIM names a host, and no newer CLAIM of it is open.
     With no previous pass there is nothing to count from.
     """
-    if previous is None:
+    if previous is None or previous.read_at is None:
         return 0
     closed = {
         claim.lane
@@ -88,6 +92,67 @@ def _placed_since(
     return sum(
         claim.at > since and not _not_a_worker(claim.lane, not_workers)
         for claim in lanes.remote_claims
+    )
+
+
+class _PassRecord:
+    """One pass's timed ``STAGE`` lines, and the copy of them kept with the previous-pass record.
+
+    With no ``mark`` (a dry run, or a record the store did not answer) nothing is kept until the pass places.
+    """
+
+    def __init__(
+        self,
+        *,
+        mark: ModelPreviousPass | None,
+        clock: Callable[[], datetime],
+        stage: Callable[[str], None],
+        keep: Callable[[ModelPreviousPass], None],
+    ) -> None:
+        self._clock = clock
+        self._stage = stage
+        self._keep = keep
+        self._mark = mark
+        self._since = clock()
+        self._reached = ModelPassReached(started_at=self._since)
+        self._write()
+
+    def done(self, step: str, text: str = "") -> None:
+        """One step ended: its ``STAGE`` line (``text``, else its name) with the seconds since the step before it."""
+        now = self._clock()
+        seconds = round((now - self._since).total_seconds(), 1)
+        self._since = now
+        self._stage(f"{text or step} seconds={seconds:.1f}")
+        self._reached = self._reached.model_copy(
+            update={
+                "stage": step,
+                "seconds": {**self._reached.seconds, step: seconds},
+            }
+        )
+        self._write()
+
+    def placed(self, mark: ModelPreviousPass) -> None:
+        """This pass placed: the next one counts ended lanes from ``mark``."""
+        self._mark = mark.model_copy(update={"reached": self._reached})
+        self._keep(self._mark)
+
+    def end(self) -> None:
+        """The pass returned, so its own log says what happened."""
+        self._reached = self._reached.model_copy(update={"ended": True})
+        self._write()
+
+    def _write(self) -> None:
+        if self._mark is not None:
+            self._mark = self._mark.model_copy(update={"reached": self._reached})
+            self._keep(self._mark)
+
+
+def _cut_text(reached: ModelPassReached) -> str:
+    """The ``STAGE`` line of a pass that never returned."""
+    parts = "".join(f" {name}={took:.1f}" for name, took in reached.seconds.items())
+    return (
+        f"previous-pass-cut started={reached.started_at:%Y-%m-%dT%H:%M:%SZ} "
+        f"reached={reached.stage}{parts}"
     )
 
 
@@ -152,6 +217,41 @@ class HandlerLaneFillTick:
         self._read_stored = read_stored
         self._not_workers = not_workers
 
+    @staticmethod
+    def runner_capacity(
+        limits: ModelFillPodLimits,
+        *,
+        limit_bytes: int | None,
+        used_bytes: int | None,
+    ) -> int:
+        """Each placement leaves a runner in this pod, including across queue waves."""
+        if limit_bytes is None or used_bytes is None:
+            return limits.max_runners
+        left = limit_bytes - used_bytes - limits.reserve_mib * _MIB
+        return min(limits.max_runners, max(0, left // (limits.runner_mib * _MIB)))
+
+    @staticmethod
+    def memory_fields(
+        stage: str,
+        limits: ModelFillPodLimits,
+        *,
+        used_bytes: int | None,
+        peak_bytes: int | None,
+        limit_bytes: int | None,
+    ) -> str:
+        """Report the budget once and the current working set at each stage."""
+        fields = "" if used_bytes is None else f" mem_mib={used_bytes // _MIB}"
+        if peak_bytes is not None:
+            fields += f" peak_mib={peak_bytes // _MIB}"
+        if stage.startswith("settings-read "):
+            fields += (
+                f" runner_mib={limits.runner_mib} reserve_mib={limits.reserve_mib}"
+                f" max_runners={limits.max_runners}"
+            )
+            if limit_bytes is not None:
+                fields += f" memory_limit_bytes={limit_bytes}"
+        return fields
+
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
         left = (self._last_start - self._clock()).total_seconds()
@@ -173,6 +273,30 @@ class HandlerLaneFillTick:
         return ModelQueueLow(stored=stored, placements=placements, seconds=seconds)
 
     def handle(self, request: ModelLaneFillTickRequest) -> ModelLaneFillTickResult:
+        previous = self._read_previous()
+        if previous and previous.reached and not previous.reached.ended:
+            self._stage(_cut_text(previous.reached))
+        record = _PassRecord(
+            mark=None if request.dry_run else previous,
+            clock=self._clock,
+            stage=self._stage,
+            keep=self._keep_previous,
+        )
+        try:
+            result = self._pass(request, previous, record)
+        except Exception:
+            # A pass that raised prints its refusal; only a killed one, which raises none of these, is left open.
+            record.end()
+            raise
+        record.end()
+        return result
+
+    def _pass(
+        self,
+        request: ModelLaneFillTickRequest,
+        previous: ModelPreviousPass | None,
+        record: _PassRecord,
+    ) -> ModelLaneFillTickResult:
         # The settings store's floor and ceiling win; the command line holds only for a bound the store holds none of.
         min_lanes, floor_source = request.min_lanes, EnumLaneBoundSource.COMMAND_LINE
         if self._stored_min_lanes is not None:
@@ -188,20 +312,18 @@ class HandlerLaneFillTick:
             kind: EnumLaneFillRefusal,
             detail: str,
             *,
-            ceiling: int = 0,
+            ceiling: int | None = None,
             running: int = 0,
         ) -> ModelLaneFillTickResult:
-            return ModelLaneFillTickResult(
+            return ModelLaneFillTickResult.refused_pass(
+                kind,
+                detail,
+                dry_run=request.dry_run,
                 min_lanes=min_lanes,
                 floor_source=floor_source,
                 ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
-                room=0,
-                leased=0,
-                placed=0,
-                pending=0,
-                refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
                 # A refused pass places nothing, so every waiting P0 line is left with the pass's own refusal.
                 p0_unplaced=tuple(
                     _left(lane, f"{kind.value}: {detail}") for lane in self._read_p0()
@@ -217,6 +339,7 @@ class HandlerLaneFillTick:
                 else EnumLaneFillRefusal.STORE_UNAVAILABLE
             )
             return refused(kind, str(exc))
+        record.done("settings-read")
         ceiling = min(max_lanes, settings.max_running_lanes)
         if settings.max_running_lanes < max_lanes:
             ceiling_source = EnumLaneBoundSource.STORE
@@ -227,8 +350,10 @@ class HandlerLaneFillTick:
             lanes = self._read_lanes(
                 until - timedelta(seconds=self._lookback_seconds), until
             )
+            record.done("lane-rows-read")
             # The hosts' processes are the count: a CLAIM says a lane was sent, never that it still runs (OMN-26673).
             settled = self._settle_lanes(lanes)
+            record.done("host-settle")
         except LaneQueueInputError as exc:
             return refused(
                 EnumLaneFillRefusal.LANES_UNREADABLE, str(exc), ceiling=ceiling
@@ -244,7 +369,7 @@ class HandlerLaneFillTick:
         self._stage(f"lanes-read running={running}")
         floor_bound = min(min_lanes, ceiling)
         endings = tuple(e.lane for e in settled.endings)
-        ended = _ended_since(self._read_previous(), lanes, endings, self._not_workers)
+        ended = _ended_since(previous, lanes, endings, self._not_workers)
         # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
         # A count at the floor with lanes ending is under it before the next pass, so it replaces them too (OMN-19998).
         free = max(0, ceiling - running - others)
@@ -261,6 +386,7 @@ class HandlerLaneFillTick:
             return self._floor_of_refusal(
                 refused(kind, str(exc), ceiling=ceiling, running=running), request
             )
+        record.done("placer-ready")
 
         if request.dry_run:
             return ModelLaneFillTickResult(
@@ -302,6 +428,7 @@ class HandlerLaneFillTick:
         try:
             # The plan's ticket fence reads the running lanes the hosts report, as the count does.
             plan = self._plan(lease, lanes._replace(running=frozenset(settled.running)))
+            record.done("plan-done")
             # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
             # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
             launched = self._launch(plan, placer, room, width)
@@ -336,11 +463,12 @@ class HandlerLaneFillTick:
             shortfall=late or launched.shortfall,
             **reading,
         )
-        self._stage(
+        record.done(
+            "placement-done",
             f"placement-done leased={plan.leased} placed={launched.placed} "
-            f"pending={plan.pending - launched.placed}"
+            f"pending={plan.pending - launched.placed}",
         )
-        self._keep_previous(ModelPreviousPass(read_at=self._now, settled=endings))
+        record.placed(ModelPreviousPass(read_at=self._now, settled=endings))
         self._stage("backfill-start")
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
@@ -355,7 +483,7 @@ class HandlerLaneFillTick:
                 ),
             )
         )
-        self._stage(f"backfill-done stored={len(floor.stored)}")
+        record.done("backfill-done", f"backfill-done stored={len(floor.stored)}")
         return result.model_copy(
             update={
                 "floor": floor,
@@ -369,7 +497,7 @@ class HandlerLaneFillTick:
         self, result: ModelLaneFillTickResult, request: ModelLaneFillTickRequest
     ) -> ModelLaneFillTickResult:
         """A pass refused after it read the count still counts toward the floor alarm; it derives nothing."""
-        if result.refusal is None or request.dry_run:
+        if result.refusal is None or result.ceiling is None or request.dry_run:
             return result
         floor = self._keep_floor(
             ModelFloorBackfillRequest(

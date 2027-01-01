@@ -32,6 +32,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 )
 from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
+    ModelGenerationEarlierRunFound,
     ModelGenerationRunRequest,
     ModelGenerationStateReduced,
     ModelGenerationTaskRequested,
@@ -73,7 +74,12 @@ def load_limits(
 
 # --- the handler ---
 
-_Reply = ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted
+_Reply = (
+    ModelGenerationAnswered
+    | ModelGenerationUnanswered
+    | ModelTestRunCompleted
+    | ModelGenerationEarlierRunFound
+)
 _Request = ModelGenerationRunRequest | ModelGenerationStateReduced | _Reply
 
 
@@ -133,6 +139,8 @@ class HandlerFunctionGenerationOrchestrator:
             return [
                 GenerationReplyArrived(arrived_at=self._clock(), unanswered=request)
             ]
+        if isinstance(request, ModelGenerationEarlierRunFound):
+            return [GenerationReplyArrived(arrived_at=self._clock(), earlier=request)]
         if isinstance(request, ModelTestRunCompleted):
             return [GenerationReplyArrived(arrived_at=self._clock(), tested=request)]
         # The receipts go first, so a reply cannot reach the reducer ahead of its own.

@@ -21,7 +21,6 @@ src/omnimarket/nodes/node_content_ingestion_effect/handlers/handler_content_inge
 src/omnimarket/nodes/node_contract_reducer/handlers/handler_contract_reducer.py:HandlerContractReducer # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_create_followup_tickets_effect/handlers/handler_create_followup_tickets_effect.py:HandlerCreateFollowupTicketsEffect # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_decision_store_orchestrator/handlers/handler_decision_store_orchestrator.py:HandlerDecisionStoreOrchestrator # Legacy dormant handler; no external Python import yet.
-src/omnimarket/nodes/node_delegation_ab_runner/handlers/handler_delegation_ab_runner.py:HandlerDelegationAbRunner # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_design_to_plan/handlers/handler_design_to_plan_phase3_launch.py:HandlerDesignToPlanPhase3Launch # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_dispatch_outcome_bridge_effect/handlers/handler_bridge.py:HandlerDispatchOutcomeBridge # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_dod_sweep_orchestrator/handlers/handler_dod_sweep_orchestrator.py:HandlerDodSweepOrchestrator # Legacy dormant handler; no external Python import yet.
@@ -30,7 +29,6 @@ src/omnimarket/nodes/node_evidence_dashboard_effect/handlers/handler_evidence_da
 src/omnimarket/nodes/node_evidence_dashboard_reducer/handlers/handler_evidence_dashboard_reducer.py:HandlerEvidenceDashboardReducer # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_friction_triage_orchestrator/handlers/handler_friction_triage_orchestrator.py:HandlerFrictionTriageOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_generation_consumer/handlers/handler_generation_consumer.py:HandlerGenerationConsumer # Legacy dormant handler; no external Python import yet.
-src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_inference_intent.py:HandlerInferenceIntent # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_integration_sweep_orchestrator/handlers/handler_integration_sweep_orchestrator.py:HandlerIntegrationSweepOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_kafka_topic_emit_probe/handlers/handler_kafka_probe.py:HandlerKafkaProbe # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_knowledge_query_federation_orchestrator/handlers/handler_knowledge_query_federation.py:HandlerKnowledgeQueryFederation # Legacy dormant handler; no external Python import yet.
@@ -39,7 +37,6 @@ src/omnimarket/nodes/node_ledger_hash_compute/handlers/handler_ledger_hash.py:Ha
 src/omnimarket/nodes/node_ledger_orchestrator/handlers/handler_ledger_orchestrator.py:HandlerLedgerOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_ledger_state_reducer/handlers/handler_ledger_state.py:HandlerLedgerStateReducer # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_ledger_stats_compute/handlers/handler_ledger_stats.py:HandlerLedgerStats # Legacy dormant handler; no external Python import yet.
-src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py:HandlerLocalSupervisor # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_merge_effect/handlers/handler_merge.py:HandlerMergeEffect # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_model_comparison_runner/handlers/handler_model_comparison.py:HandlerModelComparisonRunner # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_observability_sink_effect/handlers/handler_observability_sink_effect.py:HandlerObservabilitySinkEffect # Legacy dormant handler; no external Python import yet.

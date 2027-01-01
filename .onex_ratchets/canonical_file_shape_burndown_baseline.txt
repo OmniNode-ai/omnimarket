@@ -86,7 +86,6 @@ src/omnimarket/nodes/node_dispatch_queue_drainer/__main__.py
 src/omnimarket/nodes/node_dispatch_watchdog_orchestrator/handlers/handler_watchdog_state_store.py
 src/omnimarket/nodes/node_dispatch_worker/__main__.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
 src/omnimarket/nodes/node_duplication_sweep/__main__.py
 src/omnimarket/nodes/node_emit_daemon/__main__.py
@@ -149,7 +148,6 @@ src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_access_mo
 src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_operator_hooks_installer.py
 src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_refusal_row.py
 src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_digest.py
-src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_process.py
 src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_serve.py
 src/omnimarket/nodes/node_overnight/__main__.py
 src/omnimarket/nodes/node_overseer_verifier/__main__.py

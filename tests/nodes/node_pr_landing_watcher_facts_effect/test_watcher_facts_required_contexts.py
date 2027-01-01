@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
     decide_landing,
 )
@@ -88,7 +91,10 @@ def test_the_mapper_carries_the_required_contexts_of_the_base_and_the_passed_che
     None
 ):
     facts = map_watcher_state(
-        _state(), _overlay(), {"omnimarket:dev": ["CI Summary", "lint"]}
+        _state(),
+        _overlay(),
+        {"omnimarket:dev": ["CI Summary", "lint"]},
+        lab_rule=load_head_lab_line_rule(),
     )
     pr = facts.prs[0]
     assert pr.required_contexts == ("CI Summary", "lint")
@@ -97,14 +103,27 @@ def test_the_mapper_carries_the_required_contexts_of_the_base_and_the_passed_che
 
 
 def test_a_base_the_reader_did_not_read_leaves_the_contexts_unread() -> None:
-    assert map_watcher_state(_state(), _overlay()).prs[0].required_contexts is None
-    other = map_watcher_state(_state(), _overlay(), {"omnimarket:main": ["lint"]})
+    assert (
+        map_watcher_state(_state(), _overlay(), lab_rule=load_head_lab_line_rule())
+        .prs[0]
+        .required_contexts
+        is None
+    )
+    other = map_watcher_state(
+        _state(),
+        _overlay(),
+        {"omnimarket:main": ["lint"]},
+        lab_rule=load_head_lab_line_rule(),
+    )
     assert other.prs[0].required_contexts is None
 
 
 def test_watcher_state_to_decision_merges_on_the_required_contexts_only() -> None:
     facts = map_watcher_state(
-        _state(), _overlay(), {"omnimarket:dev": ["CI Summary", "lint"]}
+        _state(),
+        _overlay(),
+        {"omnimarket:dev": ["CI Summary", "lint"]},
+        lab_rule=load_head_lab_line_rule(),
     )
     decision = decide_landing(facts)
     assert [(a.kind.value, a.subject) for a in decision.actions] == [
@@ -117,13 +136,18 @@ def test_watcher_state_to_decision_holds_when_a_required_context_is_still_runnin
     None
 ):
     facts = map_watcher_state(
-        _state(), _overlay(), {"omnimarket:dev": ["CI Summary", "lint", "typecheck"]}
+        _state(),
+        _overlay(),
+        {"omnimarket:dev": ["CI Summary", "lint", "typecheck"]},
+        lab_rule=load_head_lab_line_rule(),
     )
     decision = decide_landing(facts)
     assert [a.kind.value for a in decision.actions] == []
 
 
 def test_watcher_state_to_decision_holds_and_says_why_when_unread() -> None:
-    decision = decide_landing(map_watcher_state(_state(), _overlay()))
+    decision = decide_landing(
+        map_watcher_state(_state(), _overlay(), lab_rule=load_head_lab_line_rule())
+    )
     assert "merge" not in [a.kind.value for a in decision.actions]
     assert decision.required_contexts_unread[0].pr == "OmniNode-ai/omnimarket#9"

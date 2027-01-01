@@ -9,6 +9,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from omnimarket.models.landing_decision import ModelLandingFacts, ModelLandingPrFacts
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
     HandlerPrLandingDecision,
 )
@@ -49,7 +52,9 @@ def _row(branches: dict[str, object]) -> tuple[ModelLandingFacts, ModelLandingPr
             }
         },
     }
-    facts = map_watcher_state(state, default_overlay())
+    facts = map_watcher_state(
+        state, default_overlay(), lab_rule=load_head_lab_line_rule()
+    )
     (pr,) = facts.prs
     return facts, pr
 

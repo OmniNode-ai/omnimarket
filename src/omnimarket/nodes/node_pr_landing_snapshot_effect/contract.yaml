@@ -85,6 +85,10 @@ handler_routing:
       handler:
         name: "HandlerPrLandingSnapshot"
         module: "omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot"
+    - operation: "load_snapshot_overlay"
+      handler:
+        name: "HandlerSnapshotOverlayLoad"
+        module: "omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_snapshot_overlay_load"
 event_bus:
   subscribe_topics:
     - "onex.cmd.omnimarket.pr-landing-snapshot-requested.v1"
@@ -113,6 +117,8 @@ descriptor:
   timeout_ms: 30000
 overlay:
   id: node_pr_landing_snapshot_effect
+  # The settings-store name of a second instance, the one whose file ONEX_LANDING_SNAPSHOT_OVERLAY_FILE pins (OMN-28101).
+  pinned_id: node_pr_landing_snapshot_effect_cutover
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
 replay:
   deterministic: true

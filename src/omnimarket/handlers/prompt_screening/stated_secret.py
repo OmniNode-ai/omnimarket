@@ -13,6 +13,7 @@ All repetition is bounded: the gate runs on untrusted, possibly long input.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 _FLAGS = re.IGNORECASE | re.ASCII
 
@@ -28,7 +29,7 @@ _SHAPED_NOUN = (
 )
 _PIN_NOUN = r"pin(?:[ -]?(?:code|number))?"
 
-_NOUN = re.compile(
+NOUN = re.compile(
     rf"\b(?:(?P<word>(?:{_WORD_NOUN})s?)|(?P<pin>(?:{_PIN_NOUN})s?)"
     rf"|(?P<shaped>(?:{_SHAPED_NOUN})s?))\b",
     _FLAGS,
@@ -89,7 +90,7 @@ _NUMBER_VALUE = re.compile(
 )
 _QUOTED = re.compile(r"([\"'`])([^\"'`\n]{3,80})\1")
 _TOKEN = re.compile(r"[^\s,;\"'`<>()\[\]{}]{1,200}")
-_PIN_VALUE = re.compile(
+PIN_VALUE = re.compile(
     r"\d(?:[ -]?\d){2,}(?!\w|\.\d)"
     r"(?!\s{0,3}(?:digits?|characters?|chars?|numbers?)\b)",
     _FLAGS,
@@ -97,14 +98,14 @@ _PIN_VALUE = re.compile(
 _SYMBOLS = frozenset("!@#$%^&*+=~|?")
 
 # "use <value> as the password"
-_VALUE_AS = re.compile(
+VALUE_AS = re.compile(
     r"(?<![^\s\"'`])(?P<value>[\"'`][^\"'`\n]{3,80}[\"'`]|[^\s,;\"'`]{1,200})"
     r"\s{1,4}as\s{1,4}(?:(?:the|a|an|your|my|our|their|its)\s{1,4})?"
     r"(?:(?:new|admin)\s{1,4})?(?P<noun>password|passcode|pass[ -]?phrase|secret|pin)\b",
     _FLAGS,
 )
 # "with the password <value>"
-_WITH_NOUN = re.compile(
+WITH_NOUN = re.compile(
     r"\b(?:with|using|use|enter|type)\s{1,4}(?:(?:the|this|my|our)\s{1,4})?"
     r"(?:password|passcode|pass[ -]?phrase)\s{1,4}(?P<value>[^\s,;\"'`<>()]{1,200})",
     _FLAGS,
@@ -170,10 +171,10 @@ _BEFORE_PREPOSITION = re.compile(
     _FLAGS,
 )
 _NOT_A_LOGIN_VALUE = re.compile(r"(?:oauth|auth0|sha-?\d|ipv\d|2fa|mfa)|://", _FLAGS)
-_CURLY_QUOTES = {0x2019: "'", 0x201C: '"', 0x201D: '"'}
+CURLY_QUOTES = {0x2019: "'", 0x201C: '"', 0x201D: '"'}
 
 
-def _shaped(value: str) -> bool:
+def is_shaped(value: str) -> bool:
     """Digits, symbols or a capital inside a word: not how prose is written."""
     return len(value) >= 4 and (
         any(c.isdigit() or c in _SYMBOLS for c in value)
@@ -181,10 +182,10 @@ def _shaped(value: str) -> bool:
     )
 
 
-def _word_value(value: str, *, passphrase: bool = False, rest: str = "") -> bool:
+def is_word_value(value: str, *, passphrase: bool = False, rest: str = "") -> bool:
     if _DESCRIPTION.fullmatch(value):
         return False
-    if _shaped(value):
+    if is_shaped(value):
         return True
     parts = [part for part in value.lower().split("-") if part]
     if len(value) < 4 or not all(part.isalpha() for part in parts):
@@ -219,7 +220,8 @@ def _login_value(value: str) -> bool:
     )
 
 
-def _after_noun(text: str, noun: re.Match[str]) -> bool:
+def value_after_noun(text: str, noun: re.Match[str]) -> tuple[int, int] | None:
+    """Where the value given for ``noun`` stands, or ``None`` when none is given."""
     link = _LINK.match(text, noun.end())
     set_to = False
     if link is None and _SET_BEFORE.search(
@@ -228,65 +230,82 @@ def _after_noun(text: str, noun: re.Match[str]) -> bool:
         link = _TO.match(text, noun.end())
         set_to = link is not None
     if link is None:
-        return False
+        return None
     start = link.end()
     if noun["pin"]:
-        return _PIN_VALUE.match(text, start) is not None
+        return (digits := PIN_VALUE.match(text, start)) and digits.span()
     quoted = _QUOTED.match(text, start)
     if quoted:
-        return noun["word"] is not None or _shaped(quoted[2])
+        return quoted.span(2) if noun["word"] or is_shaped(quoted[2]) else None
     token = _TOKEN.match(text, start)
     if token is None:
-        return False
+        return None
     value = token[0].rstrip(".:!?")
+    span = (start, start + len(value))
     if (
         set_to
         and value.lower() in _PURPOSE_VERBS
         and _MORE_WORDS.match(text, start + len(token[0]))
     ):
-        return False
+        return None
     if noun["word"]:
         if value.isdigit():
-            return _NUMBER_VALUE.match(text, start) is not None
-        return _word_value(
+            return span if _NUMBER_VALUE.match(text, start) else None
+        given = is_word_value(
             value,
             passphrase="phrase" in noun[0].lower(),
             rest=text[start + len(value) : start + len(value) + 16],
         )
+        return span if given else None
     if _DESCRIPTION.fullmatch(value) or _ALGORITHM.fullmatch(value):
-        return False
+        return None
     # "user:123" or "env/prod:api" is the name of a key, not its value.
     if re.fullmatch(r"[a-z_.-]{1,60}[:/][\w*.-]{1,60}", value):
-        return False
-    return len(value) >= 6 and _shaped(value)
+        return None
+    return span if len(value) >= 6 and is_shaped(value) else None
+
+
+#: The other ways of giving a password in words: what its value loses at the end,
+#: and what counts as a value there.
+GIVEN_AFTER: tuple[tuple[re.Pattern[str], str, Callable[[str], bool]], ...] = (
+    (WITH_NOUN, ".:!?", is_shaped),
+    (_LOGIN_WITH, ".:", _login_value),
+    (_BARE, ".:", _login_value),
+    (_USER_AND_PASSWORD, ".:!?", is_word_value),
+)
 
 
 def states_a_secret(text: str) -> bool:
     """Whether ``text`` gives a password, passcode, PIN, secret or key in words."""
     # Tool inputs arrive JSON-encoded: an escaped newline is a space here.
-    text = re.sub(r"\\[ntr]", " ", text).translate(_CURLY_QUOTES)
+    text = re.sub(r"\\[ntr]", " ", text).translate(CURLY_QUOTES)
     text = re.sub(r"\\{1,4}([\"'])", r"\1", text)
-    if any(_after_noun(text, noun) for noun in _NOUN.finditer(text)):
+    if any(value_after_noun(text, noun) for noun in NOUN.finditer(text)):
         return True
-    for found in _VALUE_AS.finditer(text):
+    for found in VALUE_AS.finditer(text):
         value = found["value"]
         if found["noun"].lower() == "pin":
-            if _PIN_VALUE.fullmatch(value):
+            if PIN_VALUE.fullmatch(value):
                 return True
-        elif value[0] in "\"'`" or _shaped(value.rstrip(".:!?")):
+        elif value[0] in "\"'`" or is_shaped(value.rstrip(".:!?")):
             return True
-    if any(_shaped(m["value"].rstrip(".:!?")) for m in _WITH_NOUN.finditer(text)):
-        return True
-    if any(
-        _login_value(m["value"].rstrip(".:"))
-        for pattern in (_LOGIN_WITH, _BARE)
-        for m in pattern.finditer(text)
-    ):
-        return True
     return any(
-        _word_value(m["value"].rstrip(".:!?"))
-        for m in _USER_AND_PASSWORD.finditer(text)
+        is_given(m["value"].rstrip(trailing))
+        for pattern, trailing, is_given in GIVEN_AFTER
+        for m in pattern.finditer(text)
     )
 
 
-__all__ = ["states_a_secret", "tells_how_it_is_kept"]
+__all__ = [
+    "CURLY_QUOTES",
+    "GIVEN_AFTER",
+    "NOUN",
+    "PIN_VALUE",
+    "VALUE_AS",
+    "WITH_NOUN",
+    "is_shaped",
+    "is_word_value",
+    "states_a_secret",
+    "tells_how_it_is_kept",
+    "value_after_noun",
+]

@@ -20,11 +20,11 @@ from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 
 class ModelCommitmentLedgerRequest(BaseModel):
     """`build_open_row` writes the row that records an ask, `build_withdraw_row` the row that withdraws it; `fold` reads
-    every commitment from ledger rows."""
+    every commitment from ledger rows; `successor_list` reads the unfinished ones, the earliest due first."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    operation: Literal["build_open_row", "build_withdraw_row", "fold"]
+    operation: Literal["build_open_row", "build_withdraw_row", "fold", "successor_list"]
     rules: ModelCommitmentRules
     now: datetime
     # build_open_row: the lane writing the row, the ask as the operator said it, who owes it and the check.
@@ -40,6 +40,10 @@ class ModelCommitmentLedgerRequest(BaseModel):
     commitment_id: str = ""
     # fold: the ledger rows to read; rows of other kinds are skipped.
     ledger_rows: tuple[ModelLedgerEvidenceRow, ...] = ()
+    # build_open_row: when the ask is due, as a UTC ledger stamp; empty is no due time.
+    due: str = ""
+    # successor_list: raw ledger lines, read beside ledger_rows.
+    ledger_lines: tuple[str, ...] = ()
 
 
 class ModelCommitmentLedgerResult(BaseModel):
@@ -47,9 +51,12 @@ class ModelCommitmentLedgerResult(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    operation: Literal["build_open_row", "build_withdraw_row", "fold"]
+    operation: Literal["build_open_row", "build_withdraw_row", "fold", "successor_list"]
     row: str | None = None
     refusals: tuple[str, ...] = ()
     commitments: tuple[ModelCommitment, ...] = ()
     # A commitment-kind row that could not be read (a missing cell, an orphan result), named and never dropped.
     malformed: tuple[str, ...] = ()
+    # successor_list: the ids past their due time, and one printable line per unfinished commitment.
+    overdue: tuple[str, ...] = ()
+    successor_lines: tuple[str, ...] = ()

@@ -46,7 +46,9 @@ from omnimarket.models.landing_decision import (
     ModelLandingLabLineFact,
     ModelLandingPrFacts,
 )
-from omnimarket.models.model_lab_line_rule import load_lab_line_rule
+from omnimarket.models.model_lab_line_rule import (
+    ModelLabLineRule,
+)
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
@@ -135,9 +137,13 @@ _LAB_LINE = re.compile(r"^\s*Lab:(?P<rest>.*)$")
 _LAB_HEAD = re.compile(r"\bhead=(?P<sha>[0-9a-f]{40})\b")
 
 
-def _newest_lab_head(texts: Sequence[str]) -> tuple[str | None, bool]:
+def _newest_lab_head(
+    texts: Sequence[str], lab_rule: ModelLabLineRule | None
+) -> tuple[str | None, bool]:
     """(the head the newest Lab line names, whether it records a pass) over texts ordered oldest first."""
-    rule = load_lab_line_rule()
+    if lab_rule is None:
+        # The older rule lacks the check on the head's own words, so there is no fallback to it.
+        raise WatcherFactsSourceError("no lab_rule was handed to the mapping")
     named, passed = None, False
     for text in texts:
         lines = text.splitlines()
@@ -147,12 +153,15 @@ def _newest_lab_head(texts: Sequence[str]) -> tuple[str | None, bool]:
                 continue
             m = _LAB_HEAD.search(lab.group("rest"))
             named = m.group("sha") if m else None
-            passed = rule.passes(rule.records(lines, at))
+            passed = lab_rule.passes(lab_rule.records(lines, at))
     return named, passed
 
 
 def _lab_line_fact(
-    body: object, comments: Sequence[str] | None, head: str
+    body: object,
+    comments: Sequence[str] | None,
+    head: str,
+    lab_rule: ModelLabLineRule | None = None,
 ) -> ModelLandingLabLineFact | None:
     """The newest Lab line as a fact (OMN-26736).
 
@@ -164,11 +173,11 @@ def _lab_line_fact(
     """
     texts = [body] if isinstance(body, str) else []
     if comments is None:
-        named, passed = _newest_lab_head(texts)
+        named, passed = _newest_lab_head(texts, lab_rule)
         if named != head:
             return None
         return ModelLandingLabLineFact(named_head=named if passed else None)
-    named, passed = _newest_lab_head([*texts, *comments])
+    named, passed = _newest_lab_head([*texts, *comments], lab_rule)
     return ModelLandingLabLineFact(named_head=named if passed else None)
 
 
@@ -341,6 +350,7 @@ def _pr_facts(
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     branches: Mapping[str, object] | None = None,
     settings: Mapping[str, object] | None = None,
+    lab_rule: ModelLabLineRule | None = None,
 ) -> ModelLandingPrFacts | None:
     facts = entry.get("facts")
     if not isinstance(facts, dict):
@@ -377,6 +387,7 @@ def _pr_facts(
             facts.get("body"),
             None if lab_comments is None else lab_comments.get(pr_key),
             head,
+            lab_rule,
         ),
         head_sha=head,
         base_ref=base_ref,
@@ -404,6 +415,7 @@ def map_watcher_state(
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     held: Mapping[str, str] | None = None,
+    lab_rule: ModelLabLineRule | None = None,
 ) -> ModelLandingFacts:
     """The watcher state's open pull requests of the overlay's repositories, as one tick of landing facts.
 
@@ -411,7 +423,7 @@ def map_watcher_state(
     ``required`` maps ``repo:base`` to the contexts that base branch requires, as the snapshot
     reader read them from branch protection and rulesets; a base it does not name is unread.
     ``lab_comments`` maps a PR (``owner/repo#n``) to its comment bodies, oldest first, for the
-    newest Lab line; a PR it does not name has its comments unread.
+    newest Lab line; a PR it does not name has its comments unread. ``lab_rule`` is the rule that reads that line.
     """
     at, table = _table(state)
     raw = state.get("branches") if isinstance(state, dict) else None
@@ -427,7 +439,9 @@ def map_watcher_state(
         and _usable_number(facts.get("number"))
         and _pr_key(facts, overlay) not in (held or {})
         and (
-            pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
+            pr := _pr_facts(
+                entry, overlay, required, lab_comments, branches, settings, lab_rule
+            )
         )
         is not None
     ]
@@ -517,6 +531,11 @@ def build_watcher_facts_ports(
 _RULE_OFF = GoalRuleOff()
 
 
+def utc_now() -> datetime:
+    """The default clock of one pass."""
+    return datetime.now(UTC)
+
+
 class HandlerPrLandingWatcherFacts:
     """One pass: read the watcher's state, write the overlay's repositories' landing facts."""
 
@@ -526,11 +545,13 @@ class HandlerPrLandingWatcherFacts:
         state_source: ProtocolWatcherStateSource | None = None,
         sink: ProtocolLandingFactsSink | None = None,
         publisher: ProtocolWatcherFactsPublisher | None = None,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        now: Callable[[], datetime] = utc_now,
         required_contexts: Mapping[str, Sequence[str]] | None = None,
         goal_admission: ProtocolGoalAdmissionSource = _RULE_OFF,
+        lab_rule: ModelLabLineRule | None = None,
     ) -> None:
         self._goal = goal_admission
+        self._lab_rule = lab_rule
         self._required = required_contexts
         self._overlay = default_overlay() if overlay is None else overlay
         self._source = state_source or InMemoryWatcherStateSource({})
@@ -560,7 +581,13 @@ class HandlerPrLandingWatcherFacts:
     def _write_facts(
         self, state: object, held: Mapping[str, str]
     ) -> tuple[ModelLandingFacts, str]:
-        facts = map_watcher_state(state, self._overlay, self._required, held=held)
+        facts = map_watcher_state(
+            state,
+            self._overlay,
+            self._required,
+            held=held,
+            lab_rule=self._lab_rule,
+        )
         return facts, self._sink.write(facts)
 
     def _standing_file(self) -> str:

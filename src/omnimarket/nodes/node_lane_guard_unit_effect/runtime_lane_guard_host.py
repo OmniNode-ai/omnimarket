@@ -560,10 +560,33 @@ def reap_unit(
     kill: Any = kill_pids,
     environ: dict[str, str] | None = None,
     tracked: dict[int, float] | None = None,
+    settle_s: float = 0.0,
+    stop_signal: list[int] | None = None,
 ) -> dict[str, Any]:
     """Stop the systemd unit (when there is one) and kill every process that carries the unit's tag, and every
     ``tracked`` descendant (pid -> epoch it started) that is still the same process (macOS hides the
-    environment from ps, so there the guard follows the process tree while the command runs)."""
+    environment from ps, so there the guard follows the process tree while the command runs).
+
+    ``settle_s`` first gives those processes that long to end on their own, unless a stop signal arrives (OMN-28763:
+    an engine's session-end hook returns at once and works in a detached process). One reading can miss a process born
+    while it was read whose parent has since exited, so the unit is empty only after three empty readings in a row."""
+
+    def members() -> list[Any]:
+        born = tracked or {}
+        return [
+            p
+            for p in read_table()
+            if p.pid != os.getpid()
+            and (
+                p.tag == unit
+                or (p.pid in born and same_process(p, born[p.pid], time.time()))
+            )
+        ]
+
+    empty, end = 0, time.monotonic() + settle_s
+    while settle_s and empty < 3 and not stop_signal and time.monotonic() < end:
+        empty = 0 if members() else empty + 1
+        time.sleep(settle_s / 100)
     stopped = False
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
         env = systemd_env(environ)
@@ -588,20 +611,7 @@ def reap_unit(
                 )
             except (OSError, subprocess.TimeoutExpired):
                 pass
-    me = os.getpid()
-    table = read_table()
-    now = time.time()
-    victims = [p for p in table if p.tag == unit and p.pid != me]
-    seen = {p.pid for p in victims}
-    for p in table:
-        born = (tracked or {}).get(p.pid)
-        if (
-            born is not None
-            and p.pid not in seen
-            and p.pid != me
-            and same_process(p, born, now)
-        ):
-            victims.append(p)
+    victims = members()
     outcome = kill([p.pid for p in victims]) if victims else {}
     return {
         "unit": unit,
@@ -898,13 +908,14 @@ def run_guarded(
     facts = gather_facts()
     mode = select_mode(facts)
     env = systemd_env() if mode == MODE_SCOPE else dict(os.environ)
+    scoped = mode == MODE_SCOPE
     env[TAG_ENV] = unit
     env[DEADLINE_ENV] = str(int(deadline))
     report = state_dir() / f"{unit}.refused.json"
     env[FENCE_REPORT_ENV] = str(report)
     fenced = [*json.loads(env.get(FENCE_ENV) or "[]"), *command]
     notice_s = stop_notice_s if limits.kind == "lane" else 0.0
-    if mode == MODE_SCOPE:
+    if scoped:
         argv = scope_argv(unit, limits, fenced, notice_s)
     elif mode == MODE_TIMEOUT:
         argv = timeout_argv(limits, fenced, notice_s)
@@ -912,9 +923,9 @@ def run_guarded(
         argv = fenced
     enforced = {
         "runtime": True,
-        "memory": mode in (MODE_SCOPE, MODE_TIMEOUT),
-        "swap": mode == MODE_SCOPE,
-        "cpu": mode == MODE_SCOPE and "cpu" in facts.get("controllers", []),
+        "memory": mode != MODE_WATCHDOG,
+        "swap": scoped,
+        "cpu": scoped and "cpu" in facts.get("controllers", []),
     }
     start_info: dict[str, object] = {
         "event": "start",
@@ -943,13 +954,15 @@ def run_guarded(
             raise OSError(f"{command[0]}: no such executable")
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as exc:
-        why = f"cannot start: {exc}"
-        _emit("LANE-GUARD", {**start_info, "error": why})
-        _emit("LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": why})
+        failed = f"cannot start {exc}"
+        _emit("LANE-GUARD", {**start_info, "error": failed})
+        _emit(
+            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": failed}
+        )
         return 127
     start_info["pid"] = proc.pid
     _emit("LANE-GUARD", start_info)
-    watch = _CgroupWatch(proc.pid, unit) if mode == MODE_SCOPE else None
+    watch = _CgroupWatch(proc.pid, unit) if scoped else None
     if watch:
         watch.start()
     tracker = None if sys.platform.startswith("linux") else _TreeTracker(proc.pid)
@@ -996,13 +1009,18 @@ def run_guarded(
         tracker.join(timeout=2)
     ended = time.time()
     verdict = (
-        scope_result(unit) if mode == MODE_SCOPE else None
+        scope_result(unit) if scoped else None
     )  # before reap_unit resets the failed scope
-    residue = reap_unit(unit, tracked=tracker.seen if tracker else None)
-    deadline_hit = (
+    residue = reap_unit(
+        unit,
+        tracked=tracker.seen if tracker else None,
+        settle_s=notice_s,
+        stop_signal=stop_signal,
+    )
+    deadline_hit = bool(
         deadline_fired or verdict == "timeout" or (ended >= deadline - 2 and rc != 0)
     )
-    end_info: dict[str, object] = {
+    end_info: dict[str, Any] = {
         "event": "end",
         "unit": unit,
         "mode": mode,
@@ -1010,13 +1028,13 @@ def run_guarded(
         "exit": end_exit_code(rc),
         "signal": -rc if rc < 0 else None,
         "elapsed_s": round(ended - started, 1),
-        "deadline_hit": bool(deadline_hit),
+        "deadline_hit": deadline_hit,
         "stopped_by_signal": stop_signal[0] if stop_signal else None,
         "stop_phase": stop_phase,
         "residue_killed": len(residue["killed"]),
         "residue": residue["killed"],
     }
-    if mode == MODE_SCOPE:
+    if scoped:
         end_info["scope_result"] = verdict
     if watch:
         end_info.update(
@@ -1032,8 +1050,8 @@ def run_guarded(
     cause = classify_end(
         rc,
         verdict,
-        bool(deadline_hit),
-        stop_signal[0] if stop_signal else None,
+        deadline_hit,
+        end_info["stopped_by_signal"],
         watch.oom_kills if watch else 0,
     ) or (CAUSE_WRITE_REFUSED if refused else None)
     end_info.update(named, cause=cause)
@@ -1053,9 +1071,9 @@ def run_guarded(
                 cause=cause,
                 rc=rc,
                 signal=end_info["signal"],
-                mem_peak_bytes=watch.peak if watch else None,
+                mem_peak_bytes=end_info.get("mem_peak_bytes"),
                 mem_limit_bytes=limits.mem_bytes,
-                mem_enforced=bool(enforced["memory"]),
+                mem_enforced=enforced["memory"],
                 runtime_s=end_info["elapsed_s"],
                 runtime_limit_s=limits.runtime_s,
                 ended_at=time.strftime(RECORD_STAMP, time.gmtime(ended)),

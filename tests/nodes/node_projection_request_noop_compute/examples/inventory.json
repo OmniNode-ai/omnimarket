@@ -1,0 +1,293 @@
+{
+  "note": "Line numbers are those at the head this file was written for. Six node files and shared records are wholly from the program, one file is mixed (the handler), and the hand-written ranges of the mixed one are the rows marked hand.",
+  "answers": "model_answers.json",
+  "requests": {
+    "layout_request.json": "node_node_frame_compute, layout",
+    "fallback_frame_request.json": "node_node_frame_compute, frame",
+    "fallback_place_request.json": "node_frame_place_compute"
+  },
+  "adapter": "omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute:PluginProjectionRequestNoop",
+  "not_replaced": {
+    "transcribe_plugin.py": "no program on dev writes a domain plugin; the plugin is a hand-written adapter and plugin_substitution.json stays as data of its comparison test",
+    "move_to_shared.py and write_node_documents.py": "kept in this folder because another node's inventory names them; this node no longer uses them"
+  },
+  "kept_request_elsewhere": "the request kept with the layout program's tests names the adapter at the writer's module; pyproject.toml loads it from the handler's module, and the registration is not moved",
+  "deleted_lines": "lines the repair removed have no present number and are not listed",
+  "lines": [
+    {
+      "file": "src/omnimarket/models/model_projection_request_noop.py",
+      "lines": "1-89",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "the records and closed sets the decision and the writer exchange",
+      "sha256": "54c6c20af593e81edd95cc3ef7e0f7a47c703d1b36cf79fb8aade9dbff607b96"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/__init__.py",
+      "lines": "1-3",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "nothing: package marker",
+      "sha256": "352e3fe335f59eae4d644137ff64435aa2844c98e361938b8b741cb3c664f5d4"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/contract.yaml",
+      "lines": "1-69",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "declared values of the node, taken from the request: an in-process compute with no topic",
+      "sha256": "f9518779a79afae0e4a7605822e8c69be4e549576656ca45ed9342165963b7f9"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/__init__.py",
+      "lines": "1-9",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "the handler's export",
+      "sha256": "85f7f6c4d7150f97bfae1cc60b3efdc13cc257826933840e9921b08eefb42ecf"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/metadata.yaml",
+      "lines": "1-30",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "package metadata, taken from the request",
+      "sha256": "1bd602350d4519c550080cdc9657b0fe8493a80a9f34afb3bea4bec4787a0353"
+    },
+    {
+      "file": "src/omnimarket/protocols/protocol_projection_request_noop.py",
+      "lines": "1-21",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "the one method the writer may call",
+      "sha256": "c60f153a01b6551521e1cfaf93a4c03c405f5e8ed450561f5270a5d1f1cf371b"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "1-5",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "nothing: header",
+      "sha256": "104f447d7c2cc6d4bb6de5713b39a44bc90720545fe35af86e3b14e7e7575859"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "6-8",
+      "written_by": "hand",
+      "decides": "adapter: the logging import; chooses nothing",
+      "sha256": "74b5864cd624c120670bed193d2492fa241a005b572885fd7bda6c2370dc1be4"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "9-16",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "nothing: imports of the records",
+      "sha256": "6d2c27a62e23e52c93924acad95db1016f3c6297af44e9382d16d2146874d13c"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "17-31",
+      "written_by": "hand",
+      "decides": "adapter: the Protocol import, type-only plugin imports, logger, the module constants PLUGIN_ID and _DECISION; _DECISION chooses the registry key",
+      "sha256": "e1bd46b7770fbc855bb9d5cab6d89cdf3763a48bf47edd24864ccb35ebcc1a2b"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "32-64",
+      "written_by": "program node_node_frame_compute (layout) on layout_request.json",
+      "decides": "the handler class that calls the decision once; the decision's signature and written rule",
+      "sha256": "212eac3e66dcaced8e673598b98021bfd9480f40ffb8f51b63e68c85088109ae"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "65-74",
+      "written_by": "model: run e45796fc-36c9-4207-a30c-79d90b177354 (request_noop), placed by the layout program",
+      "decides": "which six facts publish the reason skipped",
+      "sha256": "32a9db58662de53d6efddfaf6e68da5877b55dbd06b2968e15ad461405383376"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "75-178",
+      "written_by": "hand",
+      "decides": "adapter PluginProjectionRequestNoop: registers one handler; chooses failure outcomes: no registry is skipped, a decision that cannot be built raises, a refused registration is failed",
+      "sha256": "0907fb06d531446a711b55aa0ae548c31ef5952a89cbe902e1f05623835d7793"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "171-180",
+      "written_by": "program node_node_frame_compute (frame) on fallback_frame_request.json, placed by node_frame_place_compute",
+      "decides": "the fallback's signature and written rule",
+      "sha256": "1b4b83408dfc141f21746f20cbbe65766c8ab77c417038f42f603f34af3a717f",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "181-184",
+      "written_by": "model: run 7a8a7291-e30c-47e5-b69b-4caaddac292a (unavailable_request_noop), placed by node_frame_place_compute",
+      "decides": "what is published and whether the error class is logged when the decision gave no answer",
+      "sha256": "a8a4932cc275245ad1415c11308c830db2d0bbc95b459bdd64f4bdf42a8caff1",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "6-6",
+      "written_by": "hand",
+      "decides": "nothing: import",
+      "sha256": "e365843cd914732b927eaa6f6c8244065c4fe82b2160356c4000e2bd8ae7c3cd",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "10-11",
+      "written_by": "hand",
+      "decides": "nothing: import",
+      "sha256": "743fa9f5aaaeda6678ded3f49d441422b90471d7c27bcacffba6c9a680d4a24b",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "19-28",
+      "written_by": "hand",
+      "decides": "nothing: imports",
+      "sha256": "30b7937d01c7c3944c361b9f18eeee7aedf99d286c8a5ad931032add3cf73cbf",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "41-43",
+      "written_by": "hand",
+      "decides": "nothing: import",
+      "sha256": "7ebaad83468bbe822d51e6d04fccc26e631e5f866e3ae4e97987ec7f32723e92",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "46-48",
+      "written_by": "hand",
+      "decides": "the logger and the container look-up key; chooses the key the decision is resolved by",
+      "sha256": "dc60c7fa4519105c53878b17c927a6b72028f325f137d31e0f5dcea5c141f9a1",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "53-57",
+      "written_by": "hand",
+      "decides": "the per-delivery slot, empty by default",
+      "sha256": "998bc1519549e82357e6a06b5f40c577153702d92bb3220da5c6641107918dc0",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "80-95",
+      "written_by": "hand",
+      "decides": "tenant spelling: the resolved tenant, or its own spelling when the resolver fails (existing behaviour, moved here); chooses a default",
+      "sha256": "48b995b8c5eb9e5c403a834b672e4fba16d0535743b40383fef0d67872c91f8f",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "103-106",
+      "written_by": "hand",
+      "decides": "carries the capture into the slot",
+      "sha256": "c7fbaa13417e7facc2a945e31ff2bb14da6c5bffb50262c209b10076de6d6c6d",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "117-117",
+      "written_by": "hand",
+      "decides": "calls the moved tenant resolution",
+      "sha256": "c4d22b9e2a9d6c5a73046148cf132cb29e6106dbb605a1332bb203971f931688",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "185-200",
+      "written_by": "hand",
+      "decides": "asks once; HAND CHOICES: every Exception, and nothing outside it, goes to the fallback; the fallback is told the stage read after the failure and the class name, not the message; an error of the fallback is not caught; the success path returns no name, so the caller logs nothing; the name is returned only if the fallback says to log it, else the caller writes no warning at all; what the fallback publishes and whether the class is logged is the model's",
+      "sha256": "9b55bd326ec6ef1f52ce8818a44b9380220fe2542af6105882ae4e364445592c",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "206-261",
+      "written_by": "hand",
+      "decides": "eligibility: only a delivery that left a capture is asked about; identity: projected is taken from the base writer's result; order: look up, call, take out; the duplicate delivery-context check at the start of handle stays because no test shows the slot is reset without it; which reason it is comes from the decision or the fallback; HAND CHOICES about publishing it: a reason of none is left out (no key, not a null), a reason is put into the result under the record's alias over any value there, and the warning for no answer is this writer's own level and text",
+      "sha256": "a5a8fde32a9fb6ad157351a77686d384c8dc9b6b86226c5e08fb1bc7e75b0bd6",
+      "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "16-16",
+      "written_by": "hand",
+      "decides": "nothing: docstring",
+      "sha256": "09a89d7ea1f532687ce3326c0b19f096ed0b3d23e5b70cc6bff7e3bb727ad4e5",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "31-34",
+      "written_by": "hand",
+      "decides": "nothing: imports",
+      "sha256": "152e489858e8c2f66e773f284d9fab26011ac8bbbc4e91678fcef9bf05cb635f",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "84-85",
+      "written_by": "hand",
+      "decides": "put now says whether it kept the prompt",
+      "sha256": "9026aad0293c91574312b0b4966ddcca6707cd17865847ff17800cd62d124a76",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "90-90",
+      "written_by": "hand",
+      "decides": "a prompt over the size limit is not kept (existing limit, now reported)",
+      "sha256": "685adf3cf1eaec3216c19fdbab7ed60f8e39d3980c3494029f40d28fd53cc349",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "103-103",
+      "written_by": "hand",
+      "decides": "reports whether the key is held after the bounds",
+      "sha256": "ac3490f6a9d093121874be180c00bf04799c93c016da399d6c952f4d4b906dec",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "135-138",
+      "written_by": "hand",
+      "decides": "the capture returns a record",
+      "sha256": "a9bf52eb2e084b7c8942c99755aa7b3e69f7ac581a80d291d048e7b1cb63ada0",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "140-140",
+      "written_by": "hand",
+      "decides": "nothing: docstring",
+      "sha256": "c058f6d298d0511db5932781d474befd554e27dd41906addf2c936d1be110b2b",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "143-155",
+      "written_by": "hand",
+      "decides": "the facts of a request: is_request is constant here because only a request is captured; has_tenant, has_run_id, has_prompt and held are read from the delivery",
+      "sha256": "7ca342c6acdce0047f484f48e85a1c31297cfb938bb3633a10c63a41f69887f1",
+      "file_sha256": "f1c26905e6b514476a94e1357280568ce2aa9a812ce2c5a99d6c1213f490ee52"
+    },
+    {
+      "file": "pyproject.toml",
+      "lines": "1506-1506",
+      "written_by": "hand",
+      "decides": "the node's entry point",
+      "sha256": "274712c9e101ce8bec683b61488df5a5116d945b06088c1910d72afee1c2f304",
+      "file_sha256": "efac5ca02eaf8b2ed3af635ce204f17775e13059562817df9da6918a477b5907"
+    },
+    {
+      "file": "pyproject.toml",
+      "lines": "2141-2142",
+      "written_by": "hand",
+      "decides": "the plugin's comment and entry point; chooses which class registers",
+      "sha256": "a6f88d0f90c79df0f825ce0d59fda1a8f75d338b61a0c37282d130ec5c3b580f",
+      "file_sha256": "efac5ca02eaf8b2ed3af635ce204f17775e13059562817df9da6918a477b5907"
+    }
+  ]
+}

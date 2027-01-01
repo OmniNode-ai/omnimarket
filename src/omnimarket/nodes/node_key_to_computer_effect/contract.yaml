@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - send a saved provider key to one computer, once (OMN-28737, AC14 to AC17)
+name: node_key_to_computer_effect
+contract_name: node_key_to_computer_effect
+node_name: node_key_to_computer_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Sends a provider key that a person saved in the cloud to one computer, once. onex starts a request with its cloud key
+  and shows a code; the person who saved the key signs in on the web page, types the code and says yes; onex gets the
+  key once, locked with a public key made for this request. Off unless the environment delivers its switch file.
+
+handler:
+  module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer_api
+  class: HandlerKeyToComputerApi
+  input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerSwitch
+  output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerState
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: start_key_to_computer
+      handler:
+        name: HandlerKeyToComputerApi
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer_api
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerSwitch
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerState
+    - operation: start_request
+      handler:
+        name: HandlerKeyToComputerStart
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelStartCall
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerStarted
+    - operation: answer_request
+      handler:
+        name: HandlerKeyToComputerAnswer
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelAnswerCall
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerAnswered
+    - operation: collect_key
+      handler:
+        name: HandlerKeyToComputerCollect
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelCollectCall
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerCollected
+    - operation: show_request
+      handler:
+        name: HandlerKeyToComputerShow
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_to_computer
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelShowCall
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer.ModelKeyToComputerShown
+    - operation: lock_key
+      handler:
+        name: HandlerKeyLock
+        module: omnimarket.nodes.node_key_to_computer_effect.handlers.handler_key_lock
+      input_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_lock.ModelKeyToLock
+      output_model: omnimarket.nodes.node_key_to_computer_effect.models.model_key_lock.ModelLockedKey
+
+input_model:
+  name: ModelKeyToComputerSwitch
+  module: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer
+  description: Where the switch file is.
+output_model:
+  name: ModelKeyToComputerState
+  module: omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer
+  description: The environment the switch names, and whether the routes are open. Never a key.
+
+# onex-api serves these routes with the router of HandlerKeyToComputerApi.
+endpoints:
+  start_request:
+    path: /v1/tenants/me/key-to-computer
+    method: POST
+    description: "onex asks for a key, with its cloud key only."
+  answer_request:
+    path: /v1/tenants/me/key-to-computer/{request_id}/answer
+    method: POST
+    description: "The person who saved the key says yes, with the code from onex, or no."
+  collect_key:
+    path: /v1/tenants/me/key-to-computer/{request_id}/collect
+    method: POST
+    description: "onex asks for the answer, and gets the locked key once after a yes."
+  show_request:
+    path: /v1/tenants/me/key-to-computer/{request_id}
+    method: GET
+    description: "What the web page shows. Never the code or the key."
+
+# The tables live in the control-plane database. onex-api owns them, runs their migrations and hands in the database.
+identity_io:
+  # saved_by_sub in the operations table comes with 20261231_inference_credential_to_computer.sql.
+  db_tables:
+    - {name: tenant_key_to_computer_requests, database_ref: omninode_cloud, schema: public, migration: "20261231_inference_credential_to_computer.sql", access: read_write, role: tenant_identity}
+    - {name: tenant_inference_credential_winners, database_ref: omninode_cloud, schema: public, migration: "20261213_tenant_inference_credential_writer.sql", access: read, role: tenant_identity}
+    - {name: tenant_inference_credential_operations, database_ref: omninode_cloud, schema: public, migration: "20261213_tenant_inference_credential_writer.sql", access: read, role: tenant_identity}
+
+# No bus topic: onex-api builds the handlers in its own process.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex-api builds HandlerKeyToComputerApi and serves its router (OMN-28737)."
+  # `onex node` cannot run it: the handlers need onex-api's database and key store.
+  on_demand:
+    command: "onex models cloud get"
+    owner: OmniNode Platform Team
+
+dependency_ownership:
+  container: "onex-api hands in its database class, its key store read, its key list and the web client's name (ProtocolKeyToComputerHost), and the limits from its own contract. It registers them and the handlers in one container; the shared runtime does not construct these handlers."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 30000
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  description: Sends a saved provider key to one computer, once, after the person's yes.
+  tags: [effect, providers, credentials]

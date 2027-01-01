@@ -25,7 +25,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import sys
 import webbrowser
 from collections.abc import Callable, Mapping
@@ -57,6 +56,12 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in imp
     open_sign_in_client,
     same_server_session,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_sign_in_failure import (
+    HandlerSignInFailure,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_stored_sign_in import (
+    HandlerStoredSignIn,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
     load_sign_in_environments,
 )
@@ -70,8 +75,14 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import 
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_failure import (
+    ModelSignInFailureRequest,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
     ModelSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_stored_sign_in import (
+    ModelStoredSignIn,
 )
 
 __all__ = [
@@ -89,8 +100,10 @@ __all__ = [
     "signed_in_name",
     "signed_in_session",
     "stay_signed_in_offered",
+    "stored_sign_in",
 ]
 
+_read_stored: Final = HandlerStoredSignIn().handle
 _ONEX_PACKAGE: Final[str] = "omninode-onex"
 #: The one question for the long-lived token: ``onex setup`` asks it, and the onex TUI shows it
 #: (OMN-26044; OMN-27629 AC15 keeps the two word for word).
@@ -153,26 +166,12 @@ def _plain(exc: ModelOnexError) -> str:
     return str(exc.message)
 
 
-#: A23 f8 (AC134): a server error or a cancel says what to do, with no
-#: environment name, address or error code.
-_SERVER_ERROR: Final[str] = (
-    "OmniNode could not sign you in just now. Wait a minute, then run onex login again."
-)
-_CANCELLED: Final[str] = (
-    "The sign-in was cancelled. Nothing was stored. Run onex login to try again."
-)
-_SERVER_DOWN = re.compile(
-    r"answered HTTP (?:5\d\d|408|429)|refused the sign-in \((?:5\d\d|408|429)\)"
-)
-
-
-def _login_words(exc: ModelOnexError) -> str:
-    said = _plain(exc)
-    if _SERVER_DOWN.search(said):
-        return _SERVER_ERROR
-    if "cancelled in the browser" in said:
-        return _CANCELLED
-    return f"sign-in failed: {said}"
+def _login_words(
+    exc: ModelOnexError, key_for: ModelSignInEnvironment | None = None
+) -> str:
+    failure = HandlerSignInFailure()
+    request = ModelSignInFailureRequest(error=exc, key_for=key_for)
+    return failure.handle(request).line
 
 
 def _onex_home() -> Path:
@@ -275,18 +274,18 @@ def sign_in_required() -> bool:
     return version.is_prerelease or version.release >= _FIRST_GATED_RELEASE
 
 
+def stored_sign_in() -> ModelStoredSignIn:
+    """Who is signed in to the chosen environment, and how, read from disk only."""
+    return _read_stored(_store(), _current_environment)
+
+
 def signed_in_account() -> str | None:
     """The signed-in email for the chosen environment, read from disk only.
 
     No network and no refresh: the TUI header and its /dashboard gate read it.
     Returns None when nobody is signed in or the sign-in cannot be read.
     """
-    store = _store()
-    try:
-        session = store.load(_current_environment(store).name)
-    except (click.ClickException, ModelOnexError):
-        return None
-    return session.email if session is not None else None
+    return stored_sign_in().account
 
 
 def stay_signed_in_offered() -> bool:
@@ -295,33 +294,20 @@ def stay_signed_in_offered() -> bool:
     True only for a stored short sign-in while the contract's ``offer_long_lived_token_at_setup`` is on:
     signed out, a long-lived sign-in or an unreadable one gets no offer.
     """
-    store = _store()
-    try:
-        session = store.load(_current_environment(store).name)
-    except (click.ClickException, ModelOnexError):
-        return False
-    if session is None or session.long_lived:
-        return False
-    return read_sign_in_settings().offer_long_lived_token_at_setup
+    return (
+        stored_sign_in().kind == "short"
+        and read_sign_in_settings().offer_long_lived_token_at_setup
+    )
 
 
 def sign_in_ended() -> bool:
     """Whether this environment's short sign-in ended after a break, read from disk only (OMN-27629 AC15)."""
-    store = _store()
-    try:
-        return store.ended(_current_environment(store).name)
-    except (click.ClickException, ModelOnexError):
-        return False
+    return stored_sign_in().ended
 
 
 def signed_in_name() -> str | None:
     """The signed-in person's name, read from disk only; None when unknown."""
-    store = _store()
-    try:
-        session = store.load(_current_environment(store).name)
-    except (click.ClickException, ModelOnexError):
-        return None
-    return session.name if session is not None else None
+    return stored_sign_in().name
 
 
 def signed_in_dashboard() -> tuple[str, str] | None:
@@ -388,11 +374,12 @@ def _refreshed(
             now = store.load(session.environment)
             if now is not None and now.refresh_token != session.refresh_token:
                 return now
-            # Refused, not unreachable: this entry can never work again.
-            store.clear(session.environment)
             if not session.long_lived:
                 # OMN-27629 AC15: a short sign-in ends after a break; the onex TUI says so.
+                # Noted first: a look between the two writes finds no sign-out (AC13).
                 store.note_ended(session.environment)
+            # Refused, not unreachable: this entry can never work again.
+            store.clear(session.environment)
         raise
     if fresh is not session:
         store.save(fresh)
@@ -708,7 +695,7 @@ def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) ->
             api_key=key, base_url=environment.gateway, onex_home=_onex_home()
         )
     except ModelOnexError as exc:
-        raise click.ClickException(_login_words(exc)) from exc
+        raise click.ClickException(_login_words(exc, environment)) from exc
     click.echo(
         f"Signed in to {environment.display_name} with an API key for tenant '{tenant}'."
     )
@@ -799,6 +786,13 @@ def logout_command() -> None:
     """Sign out of OmniNode on this computer and at the sign-in server."""
     store = _store()
     environment = _current_environment(store)
+    # OMN-28703: a connected computer detaches while its access still works. Imported here, as that
+    # node reads the sign-in from this file.
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+        disconnect_before_sign_out,
+    )
+
+    disconnect_before_sign_out(_onex_home(), environment=environment.name)
     try:
         session = store.load(environment.name)
     except ModelOnexError as unreadable:
@@ -894,11 +888,7 @@ def _settings_view(
                 store.clear(environment.name)
         store.choose_environment(new_environment)
         environment = environments[new_environment]
-    try:
-        session = store.load(environment.name)
-    except ModelOnexError as exc:
-        raise click.ClickException(_plain(exc)) from exc
-    return _settings_lines(environment, session)
+    return _settings_lines(environment, store.load(environment.name))
 
 
 @click.command("settings")

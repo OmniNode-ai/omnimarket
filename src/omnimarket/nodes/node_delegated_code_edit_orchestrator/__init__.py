@@ -10,6 +10,9 @@ declared writable paths, runs only declared checks, and ends accepted when
 every check passes.
 """
 
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_code_job_close import (
+    HandlerCodeJobClose,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
     HandlerDelegateAnswer,
 )
@@ -43,6 +46,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     DelegatePinViolationError,
+    DiffReadError,
     LoopReceiptExistsError,
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
@@ -59,8 +63,10 @@ __all__ = [
     "RESPONSE_CONTRACT",
     "TOOL_SCHEMAS",
     "DelegatePinViolationError",
+    "DiffReadError",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
+    "HandlerCodeJobClose",
     "HandlerDelegateAnswer",
     "HandlerDelegatedCodeEditOrchestrator",
     "HistoryAction",

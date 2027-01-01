@@ -27,6 +27,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handov
     HandlerRsdHandoverCheck,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
+    EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
@@ -201,7 +202,10 @@ def _run(
 
 
 def _stops(result: ModelRsdHandoverCheckResult, missing: str) -> None:
-    assert result.line == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing}", result
+    assert (
+        result.line
+        == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing} owed=not-selected"
+    ), result
 
 
 def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
@@ -209,13 +213,18 @@ def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
 
 
 def _ready(result: ModelRsdHandoverCheckResult, note: str = "") -> None:
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [], result.notes
     said = [n for n in result.notes if NOTE in n or "approval" in n or "labels" in n]
     if note:
         assert any(note in n for n in said), result.notes
     else:
         assert said == [], result.notes
+
+
+def _unread(result: ModelRsdHandoverCheckResult, what: str) -> None:
+    assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result.line
+    assert what in result.why, result.why
 
 
 def test_delivers_differs_names_a_missing_label(
@@ -240,7 +249,7 @@ def test_delivers_differs_names_an_added_label_and_does_not_stop(
         contract=_contract(delivers='["AC1", "AC7"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == ["also delivers AC7, not given to this job"], result.notes
 
 
@@ -271,7 +280,7 @@ def test_delivers_differs_the_line_names_the_job_that_holds_an_extra_label(
         contract=_contract(delivers='["AC1", "AC7", "AC8"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [
         "also delivers AC7, AC8, not given to this job; AC7 is on the CLAIM of job-beta"
     ], result.notes
@@ -459,7 +468,7 @@ def test_delivers_differs_takes_a_real_incoming_approval(
     stored = _Stored([_claim("AC1,AC2", stored=True), _approval("AC1")])
     result = _run(tmp_path, monkeypatch, stored)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("approval" in note for note in result.notes), result.notes
 
 
@@ -512,15 +521,18 @@ def test_delivers_differs_does_not_judge_an_approval_it_cannot_tell_from_the_job
     )
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "not verifiable")
+    if login:
+        _ready(result, "not verifiable")
+    else:
+        _unread(result, "broker login")
 
 
-def test_delivers_differs_unread_rows_give_a_note_and_no_stop(
+def test_delivers_differs_unread_rows_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _run(tmp_path, monkeypatch, _Stored([], fail="no answer"))
 
-    _ready(result, "approvals not read")
+    _unread(result, "approvals not read")
 
 
 def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
@@ -532,13 +544,13 @@ def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
     _stops(result, "AC2")
 
 
-def test_delivers_differs_a_cut_off_answer_without_the_claim_is_not_judged(
+def test_delivers_differs_a_cut_off_answer_without_the_claim_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stored = _Stored([_claim("AC2", stored=True, lane="job-beta")], truncated=True)
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "no stored CLAIM")
+    _unread(result, "cut off before this job's CLAIM")
 
 
 @pytest.mark.parametrize(
@@ -716,7 +728,9 @@ def _job(
 
 
 def _passes_naming(result: ModelRsdHandoverCheckResult, *clauses: str) -> None:
-    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)), result
+    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)) + " owed=0", (
+        result
+    )
     assert re.search(r"\bdelivered\b|merged", result.line) is None
 
 
@@ -918,7 +932,11 @@ def test_delivers_differs_delivered_by_a_self_reference_through_the_program(
     )
 
     assert code == 1
-    assert capsys.readouterr().out.rstrip().endswith(f"{ITEM}missing=AC2")
+    assert (
+        capsys.readouterr()
+        .out.rstrip()
+        .endswith(f"{ITEM}missing=AC2 owed=not-selected")
+    )
 
 
 def test_delivers_differs_delivered_by_not_judged_beside_a_missing_label_still_stops(
@@ -1041,3 +1059,121 @@ def test_delivers_differs_a_malformed_list_is_not_judged(
     assert any(n.startswith("delivers not judged: ") for n in result.notes), (
         result.notes
     )
+
+
+# --- a ticket with many rows (OMN-28559) -------------------------------------------------------
+
+
+def _peer_rows(count: int, *, to: str = "job-beta") -> list[str]:
+    """``count`` long MSG rows on the ticket, together well over one answer's byte bound."""
+    text = "word " * 800
+    return [
+        f"{T_LATER} | MSG | from=job-gamma | to={to} | ticket=OMN-1 | req=m-{n} | {text}"
+        for n in range(count)
+    ]
+
+
+def test_handover_uncompleted_read_of_approvals_on_a_ticket_with_many_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored([_claim("AC1", stored=True), *_peer_rows(400)])
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _ready(result)
+    [asked] = stored.asked
+    assert (asked.ticket, asked.term) == ("OMN-1", LANE)
+
+
+def test_handover_uncompleted_read_of_approvals_names_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Rows that name the job itself cannot be left out, so this answer is still too large.
+    stored = _Stored([_claim("AC1", stored=True), *_peer_rows(400, to=LANE)])
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _unread(result, "approvals not read (answer_too_large)")
+
+
+def test_handover_uncompleted_read_of_approvals_keeps_a_spaced_list_of_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored(
+        [
+            _claim("AC2", stored=True),
+            _approval("AC1", to=f"job-beta, {LANE}"),
+            *_peer_rows(400),
+        ]
+    )
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _ready(result, "delivers list taken from the parent lane's last approval")
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_is_said_beside_an_extra_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _NoSecondAnswer(_Stored):
+        def __call__(
+            self, request: ModelWorkLedgerQueryRequest, **kwargs: Any
+        ) -> tuple[ModelWorkLedgerQueryResult, str]:
+            if request.term is None:
+                raise TimeoutError("no answer")
+            return super().__call__(request, **kwargs)
+
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _NoSecondAnswer([_claim("AC1", stored=True)]),
+        contract=_contract(delivers='["AC1", "AC7"]'),
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; the CLAIMs of other jobs were not read"
+    ], result.notes
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_still_names_the_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The ticket's other rows are far over one answer; its CLAIMs alone are not.
+    stored = _Stored(
+        [
+            _claim("AC1", stored=True),
+            _claim("AC7", stored=True, lane="job-beta", req="peer"),
+            *_peer_rows(400),
+        ]
+    )
+
+    result = _run(
+        tmp_path, monkeypatch, stored, contract=_contract(delivers='["AC1", "AC7"]')
+    )
+
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; AC7 is on the CLAIM of job-beta"
+    ], result.notes
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_refused_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = "word " * 800
+    peers = [
+        _claim("AC7", stored=True, lane=f"job-{n}", req=f"peer-{n}") + " " + text
+        for n in range(400)
+    ]
+
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim("AC1", stored=True), *peers]),
+        contract=_contract(delivers='["AC1", "AC7"]'),
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; the CLAIMs of other jobs were not read"
+    ], result.notes

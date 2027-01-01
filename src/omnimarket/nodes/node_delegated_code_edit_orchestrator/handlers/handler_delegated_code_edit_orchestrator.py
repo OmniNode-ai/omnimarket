@@ -136,6 +136,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     DelegatePinViolationError,
+    DiffReadError,
     ProtocolCodeJobEventPublisher,
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
@@ -407,6 +408,8 @@ class _State:
     turns: list[dict[str, object]] = field(default_factory=list)
     refusals: int = 0
     last_checks: tuple[ModelCheckResult, ...] = ()
+    #: The last whole declared suite that still belongs to the code, else None (OMN-28279).
+    kept_suite: tuple[ModelCheckResult, ...] | None = None
     last_failure_key: str = ""
     summary: str = ""
     good_turn: int = 0
@@ -431,11 +434,14 @@ class _TerminalError(Exception):
         detail: str = "",
         *,
         limit_reached: bool = False,
+        final: bool = False,
     ) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.limit_reached = limit_reached
+        #: The status stands even when the last call was cut off.
+        self.final = final
 
 
 def _refused_finish(turn: int, checks: tuple[ModelCheckResult, ...]) -> HistoryTurn:
@@ -516,7 +522,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         state.loop_started = self._clock()
         status = EnumCodeEditStatus.INFRA_ERROR
         detail = ""
-        limit_reached = False
+        limit_reached = final = False
         manifest: tuple[tuple[str, int], ...] = ()
         job: ModelCodeJobRecord | None = None
         announcer: CodeJobAnnouncer | None = None
@@ -538,7 +544,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             )
         except _TerminalError as terminal:
             status, detail = terminal.status, terminal.detail
-            limit_reached = terminal.limit_reached
+            limit_reached, final = terminal.limit_reached, terminal.final
         except WorkspacePathError as exc:
             status, detail = EnumCodeEditStatus.INFRA_ERROR, f"workspace: {exc}"
         except Exception as exc:
@@ -546,7 +552,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             detail = f"unexpected {type(exc).__name__}: {exc}"
 
         try:
-            diff = self._ports.diff(request)
+            diff = self._diff_text(request)
         except Exception as exc:
             diff = ""
             if not detail:
@@ -569,7 +575,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         rubric_outcome = (
             str(outcome.get("outcome", "")) if isinstance(outcome, dict) else ""
         )
-        status = ended_status(status, state.replies)
+        status = status if final else ended_status(status, state.replies)
         resume_block = self._resume_block(request, status, diff, state)
         result = ModelCodeEditResult(
             loop_run_id=loop_run_id,
@@ -596,7 +602,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         if job is not None and not job.parent_checks:
             job.parent_checks = _job_checks(state.last_checks)
         if announcer is not None:
-            announcer.ended(status, state.replies, state.last_checks)
+            announcer.ended(status, state.replies, state.last_checks, state.kept_suite)
         self._ports.write_loop_receipt(
             loop_run_id,
             {
@@ -648,7 +654,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             )
         if receipt.get("request") != request.model_dump(mode="json"):
             raise ResumeRefusedError("the request differs from the prior loop request")
-        diff = self._ports.diff(request)
+        diff = self._diff_text(request)
         digest = hashlib.sha256(diff.encode()).hexdigest() if diff else ""
         if digest != block["diff_sha256"]:
             raise ResumeRefusedError("the worktree diff changed since the prior loop")
@@ -847,7 +853,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             try:
                 finished = self._apply_turn(request, turn, reply, record, state)
                 if finished:
-                    diff = self._ports.diff(request)
+                    diff = self._diff_text(request)
                     if not diff.strip():
                         state.empty_finishes += 1
                         state.history.append(
@@ -872,7 +878,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             finally:
                 state.record_good(turn)
         n = len(state.turn_seconds)
-        if not self._ports.diff(request).strip():
+        if not self._diff_text(request).strip():
             detail = (
                 f"the wall budget ({request.wall_budget_seconds} s) was reached after {n} turns with no file changed"
                 if wall_stopped
@@ -902,31 +908,27 @@ class HandlerDelegatedCodeEditOrchestrator:
     ) -> tuple[ModelTurnReply, dict[str, object]]:
         """One model turn: the delegate run and its record, before anything is applied."""
         turn_started = self._clock()
+        left_pin: DelegatePinViolationError | None = None
         try:
             reply = self._ports.delegate(request, prompt, RESPONSE_CONTRACT, turn)
         except DelegatePinViolationError as exc:
-            # No further turn is sent once one left the pinned backend.
-            raise _TerminalError(
-                EnumCodeEditStatus.DELEGATE_FAILED, bound_error(str(exc))
-            ) from exc
+            left_pin = exc
+            reply = exc.reply or ModelTurnReply(
+                run_id="", ok=False, invalid_reason=bound_error(str(exc))
+            )
         finally:
             state.turn_seconds.append(self._clock() - turn_started)
         if not reply.run_id and (reply.ok or reply.raw_text):
             # Model output the receipt cannot name by its `onex delegate`
             # run is a model call outside the delegation path (AC2 of
             # OMN-20287): it is a failed delegate, never applied.
-            reply = ModelTurnReply(
-                run_id="",
-                ok=False,
-                invalid_reason="the model reply carries no onex delegate run id",
-                tokens_in=reply.tokens_in,
-                tokens_out=reply.tokens_out,
-                model=reply.model,
-                model_revision=reply.model_revision,
-                backend_id=reply.backend_id,
-                cut_off=reply.cut_off,
-                earlier_cut_off=reply.earlier_cut_off,
-                refused_by=reply.refused_by,
+            reply = reply.model_copy(
+                update={
+                    "ok": False,
+                    "actions": (),
+                    "raw_text": "",
+                    "invalid_reason": "the model reply carries no onex delegate run id",
+                }
             )
         state.replies.append(reply)
         record: dict[str, object] = {
@@ -944,6 +946,13 @@ class HandlerDelegatedCodeEditOrchestrator:
             "actions": [],
         }
         state.turns.append(record)
+        if left_pin is not None:
+            # No further turn is sent once one left the pinned backend; its calls stay in the trace.
+            raise _TerminalError(
+                EnumCodeEditStatus.DELEGATE_FAILED,
+                bound_error(str(left_pin)),
+                final=True,
+            ) from left_pin
         return reply, record
 
     def _plan_job(
@@ -1067,7 +1076,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                     EnumCodeEditStatus.INFRA_ERROR,
                     "a joined module could not be written: " + "; ".join(failed),
                 )
-        if not self._ports.diff(request).strip():
+        if not self._diff_text(request).strip():
             return None
         checks = self._run_checks(request, state)
         job.parent_checks = _job_checks(checks)
@@ -1245,7 +1254,14 @@ class HandlerDelegatedCodeEditOrchestrator:
     ) -> tuple[ModelObservation, dict[str, str]]:
         scope = self._write_scope(request, action, state)
         before = {path: self._digest(request, path) for path in scope}
-        observation = self._apply(request, action, state, read_left)
+        try:
+            observation = self._apply(request, action, state, read_left)
+        finally:
+            # Any file that changed, a partial bulk write included, ends the kept suite.
+            if state.kept_suite is not None and any(
+                self._digest(request, path) != before[path] for path in scope
+            ):
+                state.kept_suite = None
         if observation.refused or not scope:
             return observation, {}
         written: dict[str, str] = {}
@@ -1325,7 +1341,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                     output=f"refused: {action.name!r} is not a declared check ({names})",
                     refused=True,
                 )
-            result = self._ports.run_check(request, check)
+            result = self._run_single_check(request, check, state)
             return ModelObservation(
                 ok=result.status == "passed",
                 output=_cap(
@@ -1595,6 +1611,8 @@ class HandlerDelegatedCodeEditOrchestrator:
                 ok=False, output=f"refused: {path!r} reads as a flag", refused=True
             )
         self._ports.read_file(request, path)
+        # A formatter may change any file, whatever it answers.
+        state.kept_suite = None
         outputs: list[str] = []
         for formatter in request.formatter:
             argv = (*formatter, path)
@@ -1644,8 +1662,11 @@ class HandlerDelegatedCodeEditOrchestrator:
     def _run_checks(
         self, request: ModelDelegatedCodeEditRequest, state: _State
     ) -> tuple[ModelCheckResult, ...]:
+        # Forgotten before the suite starts, kept only once every check answered.
+        state.kept_suite = None
         checks = tuple(self._ports.run_check(request, c) for c in request.checks)
         state.last_checks = checks
+        state.kept_suite = checks
         if any(c.status == "infra_error" for c in checks):
             raise _TerminalError(
                 EnumCodeEditStatus.INFRA_ERROR,
@@ -1654,13 +1675,44 @@ class HandlerDelegatedCodeEditOrchestrator:
             )
         return checks
 
+    def _run_single_check(
+        self,
+        request: ModelDelegatedCodeEditRequest,
+        check: ModelDeclaredCheck,
+        state: _State,
+    ) -> ModelCheckResult:
+        """One declared check alone. It never counts as the suite, and a suite is
+        kept past it only when the diff read the same before and after."""
+        if state.kept_suite is None:
+            return self._ports.run_check(request, check)
+        before = self._diff_reading(request)
+        try:
+            return self._ports.run_check(request, check)
+        finally:
+            if before is None or self._diff_reading(request) != before:
+                state.kept_suite = None
+
+    def _diff_reading(self, request: ModelDelegatedCodeEditRequest) -> str | None:
+        """The diff, or None when it could not be read."""
+        try:
+            return self._ports.diff(request)
+        except Exception:
+            return None
+
+    def _diff_text(self, request: ModelDelegatedCodeEditRequest) -> str:
+        """The diff; after a failed git read, the text the other reads gave."""
+        try:
+            return self._ports.diff(request)
+        except DiffReadError as exc:
+            return exc.partial
+
     def _progress_or_stop(
         self,
         request: ModelDelegatedCodeEditRequest,
         checks: tuple[ModelCheckResult, ...],
         state: _State,
     ) -> None:
-        diff = self._ports.diff(request)
+        diff = self._diff_text(request)
         key = hashlib.sha256(
             json.dumps(
                 [

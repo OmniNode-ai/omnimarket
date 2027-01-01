@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -129,7 +130,7 @@ def test_the_mark_is_a_line_of_its_own_anywhere_in_the_brief(document: str) -> N
 @pytest.mark.parametrize(
     "mark",
     [
-        "\\npriority: P1",
+        "\\npriority: P1 extra",
         "\\nthe priority: P0 is named in a sentence",
         "\\n> priority: P0",
         "\\n\\nPrevious end of this lane: blocker: x\\npriority: P0",
@@ -281,3 +282,187 @@ def test_a_refused_pass_names_the_marked_lines_it_left_unplaced(
     out = capsys.readouterr().out
     assert "P0-UNPLACED q-urgent: lanes-unreadable: lane-rows: exit=1 refused" in out
     assert "P0-UNPLACED q-urgent-2: lanes-unreadable" in out
+
+
+def test_numeric_rank_before_age_with_fifo_ties_and_no_rank_last() -> None:
+    queue = _queue(
+        _line("q-old", 1)
+        + _line("q-ten", 2, "\\npriority: P10")
+        + _line("q-two", 3, "\\npriority: P2")
+        + _line("q-first", 4, "\\npriority: P1")
+        + _line("q-next", 5, "\\n  Priority: p1  ")
+        + _line("q-top", 6, P0)
+        + _line("q-new", 7)
+    )
+    order = ("q-top", "q-first", "q-next", "q-two", "q-ten", "q-old", "q-new")
+    assert queue.pending() == order
+    assert not queue.is_p0("q-first")
+    assert queue.lease("q-ten", "run-1")
+    plan = _plan(queue, room=len(order))
+    assert plan.take == order
+    assert plan.start_groups == (
+        ("q-top",),
+        ("q-first", "q-next"),
+        ("q-two",),
+        ("q-ten",),
+        ("q-old", "q-new"),
+    )
+    assert plan.p0_taken == ("q-top",)
+    assert _launch(queue, plan)[1] == list(order)
+
+
+def test_an_unavailable_p0_does_not_block_the_free_line() -> None:
+    queue = _queue(_line("q-free", 1) + _line("q-wait", 2, P0))
+    assert queue.lease("q-wait", "other")
+    assert queue.release("q-wait", "other", "waiting", delay_seconds=600)
+    plan = _plan(queue, room=1)
+    assert plan.take == ("q-free",)
+    assert plan.p0_taken == ()
+    assert _launch(queue, plan)[1] == ["q-free"]
+
+
+@pytest.mark.parametrize(
+    ("urgent_host", "ordinary_host"),
+    [
+        ("lab", "lab"),
+        ("worker-a", "worker-a"),
+        ("lab", "worker-a"),
+        ("worker-a", "lab"),
+    ],
+)
+def test_parallel_launch_cannot_spend_a_p0_place_on_an_unranked_line(
+    urgent_host: str, ordinary_host: str
+) -> None:
+    queue = _queue(
+        _line("q-old", 1).replace("\tlab\t", f"\t{ordinary_host}\t")
+        + _line("q-top", 2, P0).replace("\tlab\t", f"\t{urgent_host}\t")
+    )
+    # The scheduled tick leases past its floor and may start workers up to its ceiling.
+    plan = _plan(queue, room=2)
+    assert plan.take == ("q-top", "q-old")
+    ordinary_started = Event()
+    sent: list[str] = []
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        sent.append(line.lane)
+        if line.lane == "q-top":
+            ordinary_started.wait(timeout=0.25)
+        else:
+            ordinary_started.set()
+        return 0, "PLACED"
+
+    launched = lane_queue.launch_tick(
+        plan,
+        queue,
+        place,
+        BOUNDS.model_copy(update={"max_parallel": 2}),
+        start_by=T0 + timedelta(days=1),
+        now=lambda: T0,
+        fill=1,
+        limit=2,
+    )
+    assert sent == ["q-top"]
+    assert launched.placed == 1
+    assert queue.pending() == ("q-old",)
+    assert (queue.row("q-old") or {})["attempts"] == 0
+
+
+def test_pinned_full_host_leaves_another_host_free_and_p0_first_next_pass() -> None:
+    queue = _queue(
+        _line("q-old", 1).replace("\tlab\t", "\tworker-b\t")
+        + _line("q-top", 2, P0).replace("\tlab\t", "\tworker-a\t")
+    )
+    sent: list[str] = []
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        sent.append(line.host)
+        return (75, "no-host") if line.host == "worker-a" else (0, "PLACED")
+
+    launched = lane_queue.launch_tick(
+        _plan(queue, room=2),
+        queue,
+        place,
+        BOUNDS,
+        start_by=T0 + timedelta(days=1),
+        now=lambda: T0,
+        fill=1,
+    )
+    assert sent == ["worker-a", "worker-b"]
+    assert [p.lane for p in launched.p0_unplaced] == ["q-top"]
+    assert (queue.row("q-top") or {})["attempts"] == 0
+    queue.enqueue_documents(lane_queue.read_lines(_line("q-later", 3, P0)))
+    assert _plan(queue, room=1).take == ("q-top",)
+
+
+def test_a_saved_plan_from_before_rank_groups_still_starts_p0_first() -> None:
+    queue = _queue(_line("q-old", 1) + _line("q-top", 2, P0))
+    saved = _plan(queue, room=2).model_dump(exclude={"start_groups"})
+    saved["take"] = ("q-old", "q-top")
+    plan = lane_queue.ModelLaneQueuePlan.model_validate(saved)
+    assert _launch(queue, plan)[1] == ["q-top", "q-old"]
+
+
+def test_the_final_take_excludes_a_line_held_after_planning() -> None:
+    queue = _queue(_line("q-free", 1) + _line("q-held", 2, P0))
+    plan = _plan(queue, room=2)
+    assert queue.release("q-held", plan.placer, "no test place", counted=False)
+    reduced = plan.model_copy(update={"take": ("q-free",), "leased": 1, "p0_taken": ()})
+    launched, sent = _launch(queue, reduced)
+    assert sent == ["q-free"]
+    assert [p.lane for p in launched.placements] == ["q-free"]
+
+
+def test_bare_keys_and_ended_work_do_not_change_declared_ranks() -> None:
+    queue = _queue(
+        _line("q-cited", 1, "\\n\\nPrevious end of this lane: x\\npriority: P0")
+        + _line("q-closed", 2, P0)
+        + _line("q-one", 3, "\\npriority: P1")
+    )
+    assert queue.enqueue(["bare"]) == 1
+    assert queue.lease("q-closed", "earlier")
+    assert queue.complete("q-closed", "earlier")
+    assert queue.pending() == ("q-one", "q-cited", "bare")
+    assert queue.pending({"bare": {}, "q-one": {}}) == ("q-one", "bare")
+
+
+def test_priority_history_and_repeated_marks_keep_the_highest_declared_rank() -> None:
+    queue = _queue(
+        _line("q-one", 1, "\\npriority: P1")
+        + _line("q-top", 2, "\\npriority: P2\\npriority: P0")
+        + _line("q-quoted", 3, "\\n> priority: P0")
+    )
+    assert queue.pending() == ("q-top", "q-one", "q-quoted")
+    assert queue.is_p0("q-top")
+
+
+def test_only_p0_is_reported_when_retries_are_exhausted() -> None:
+    queue = _queue(_line("q-top", 1, P0) + _line("q-old", 2))
+    _launch(queue, _plan(queue, room=2))
+    plan = lane_queue.plan_tick(
+        queue,
+        placer="run-2",
+        room=2,
+        claimed=set(),
+        now=T0 + timedelta(seconds=BOUNDS.claim_grace_seconds + 1),
+        bounds=BOUNDS.model_copy(update={"max_restarts": 0}),
+        places=HandlerQueuePlaces(),
+    )
+    assert plan.gave_up == ("q-top", "q-old")
+    assert [p.lane for p in plan.p0_unplaced] == ["q-top"]
+
+
+def test_a_claimed_p0_no_longer_counts_as_pending_or_unplaced() -> None:
+    queue = _queue(_line("q-free", 1) + _line("q-taken", 2, P0))
+    plan = lane_queue.plan_tick(
+        queue,
+        placer="run-1",
+        room=1,
+        claimed={"q-taken"},
+        now=T0,
+        bounds=BOUNDS,
+        places=HandlerQueuePlaces(),
+    )
+    assert plan.already_claimed == ("q-taken",)
+    assert plan.take == ("q-free",)
+    assert plan.pending == 1
+    assert plan.p0_unplaced == ()

@@ -364,7 +364,7 @@ repos:
         args: [--rules, file-shape]
         require_serial: true
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: 031148215620031436cba30619bbae67c0bb38ad # pragma: allowlist secret
+    rev: 887e04ec1696928d76876607b0a87ae51033a92a # pragma: allowlist secret
     hooks:
       # Shape-gate independence (OMN-20298): a shape-gate detector job never waits
       # on the change-control preflight and never reads its result. BLOCKING, zero
@@ -422,7 +422,18 @@ repos:
         name: Code-written limit list (OMN-28340)
         language: system
         entry: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
-        files: ^(src/omnimarket/nodes/[^/]*_(closer|landing|lander|placement|placer|fill|reading|readings|rollout)(_[^/]*)?/|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
+        files: ^(src/omnimarket/nodes/[^/]*_(closer|landing|lander|placement|placer|fill|reading|readings|rollout)(_[^/]*)?/|src/omnimarket/handlers/scm/scm_rerun_request\.py$|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
+      # OMN-28842: a default removed from a served workflow's contract is compared with the units that serve it. SYNC
+      # with the CI step "Served workflow settings are declared by their units".
+      - id: served-workflow-blank-settings
+        name: Served workflow settings are declared by their units (OMN-28842)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_served_workflow_blank_settings.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/[^/]+/contract\.yaml|src/omnimarket/nodes/node_host_installer_registry_units/handlers/required_inputs\.py|tests/nodes/node_host_installer_registry_units/test_served_workflow_blank_settings\.py)$
         pass_filenames: false
         require_serial: true
         stages: [pre-commit]

@@ -10,7 +10,7 @@ All network I/O is exercised via injected callables — no real HTTP calls.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -335,141 +335,22 @@ async def test_openai_compatible_malformed_response_returns_error_result() -> No
 
 
 # ---------------------------------------------------------------------------
-# anthropic protocol
+# anthropic protocol (removed: the orchestrator dispatches openai_compatible only)
 # ---------------------------------------------------------------------------
 
 
-def _make_anthropic_response(
-    input_tokens: int = 12,
-    output_tokens: int = 18,
-    content_text: str = "Here is the answer.",
-) -> Any:
-    usage = MagicMock()
-    usage.input_tokens = input_tokens
-    usage.output_tokens = output_tokens
-
-    content_block = MagicMock()
-    content_block.text = content_text
-
-    response = MagicMock()
-    response.usage = usage
-    response.content = [content_block]
-    return response
-
-
 @pytest.mark.asyncio
 @pytest.mark.unit
-async def test_anthropic_happy_path() -> None:
-    """Correct input/output tokens extracted from anthropic SDK response."""
-    fake_response = _make_anthropic_response(
-        input_tokens=12, output_tokens=18, content_text="Done."
+async def test_anthropic_protocol_is_refused_without_a_call() -> None:
+    http_post = AsyncMock()
+    handler = HandlerAbInferenceEffect(
+        http_post_fn=http_post, allowed_endpoint_urls=ALLOWED_ENDPOINTS
     )
 
-    async def _create(**kwargs: Any) -> Any:
-        return fake_response
+    result = await handler.handle(_make_request(protocol="anthropic"))
 
-    client = MagicMock()
-    client.messages.create = AsyncMock(side_effect=_create)
-
-    handler = HandlerAbInferenceEffect(anthropic_client_factory=lambda: client)
-    req = _make_request(protocol="anthropic", model_id="claude-sonnet-4-20250514")
-
-    result = await handler.handle(req)
-
-    assert result.error == ""
-    assert result.prompt_tokens == 12
-    assert result.completion_tokens == 18
-    assert result.total_tokens == 30
-    assert result.raw_output == "Done."
-    assert result.usage_source == EnumUsageSource.MEASURED
-    assert result.correlation_id == CORRELATION_ID
-
-
-@pytest.mark.asyncio
-@pytest.mark.unit
-async def test_anthropic_system_prompt_passed_as_kwarg() -> None:
-    """System prompt is forwarded as the 'system' kwarg to client.messages.create."""
-    fake_response = _make_anthropic_response()
-    captured_kwargs: list[dict[str, Any]] = []
-
-    async def _create(**kwargs: Any) -> Any:
-        captured_kwargs.append(kwargs)
-        return fake_response
-
-    client = MagicMock()
-    client.messages.create = AsyncMock(side_effect=_create)
-
-    handler = HandlerAbInferenceEffect(anthropic_client_factory=lambda: client)
-    req = _make_request(
-        protocol="anthropic", system_prompt="Be concise.", prompt="Explain X."
-    )
-
-    await handler.handle(req)
-
-    assert len(captured_kwargs) == 1
-    assert captured_kwargs[0]["system"] == "Be concise."
-    assert captured_kwargs[0]["messages"] == [{"role": "user", "content": "Explain X."}]
-    assert captured_kwargs[0]["timeout"] == 30.0
-
-
-@pytest.mark.asyncio
-@pytest.mark.unit
-async def test_anthropic_api_error_returns_error_result() -> None:
-    """Any anthropic SDK exception produces an error result — does not raise."""
-
-    async def _failing_create(**kwargs: Any) -> Any:
-        raise RuntimeError("API rate limit exceeded")
-
-    client = MagicMock()
-    client.messages.create = AsyncMock(side_effect=_failing_create)
-
-    handler = HandlerAbInferenceEffect(anthropic_client_factory=lambda: client)
-    req = _make_request(protocol="anthropic")
-
-    result = await handler.handle(req)
-
-    assert result.error != ""
-    assert "RuntimeError" in result.error
-    assert result.prompt_tokens == 0
-    assert result.usage_source == EnumUsageSource.UNKNOWN
-
-
-@pytest.mark.asyncio
-@pytest.mark.unit
-async def test_anthropic_client_factory_error_returns_error_result() -> None:
-    """Anthropic client construction failures stay inside the error-result boundary."""
-
-    def _factory() -> Any:
-        raise RuntimeError("missing api key")
-
-    handler = HandlerAbInferenceEffect(anthropic_client_factory=_factory)
-    req = _make_request(protocol="anthropic")
-
-    result = await handler.handle(req)
-
-    assert result.error != ""
-    assert "RuntimeError" in result.error
-    assert result.usage_source == EnumUsageSource.UNKNOWN
-
-
-@pytest.mark.asyncio
-@pytest.mark.unit
-async def test_anthropic_malformed_response_returns_error_result() -> None:
-    """Malformed successful Anthropic responses stay inside the error-result boundary."""
-    fake_response = _make_anthropic_response()
-    fake_response.usage.input_tokens = object()
-
-    client = MagicMock()
-    client.messages.create = AsyncMock(return_value=fake_response)
-
-    handler = HandlerAbInferenceEffect(anthropic_client_factory=lambda: client)
-    req = _make_request(protocol="anthropic")
-
-    result = await handler.handle(req)
-
-    assert result.error != ""
-    assert result.prompt_tokens == 0
-    assert result.usage_source == EnumUsageSource.UNKNOWN
+    assert result.error == "Unsupported protocol: 'anthropic'"
+    http_post.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -490,3 +371,27 @@ async def test_unsupported_protocol_returns_error_result() -> None:
     assert "grpc" in result.error
     assert result.usage_source == EnumUsageSource.UNKNOWN
     assert result.prompt_tokens == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_default_post_turns_http_error_status_into_error_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+        ModelTransportResponse,
+    )
+
+    def _fake_post(**kwargs: Any) -> ModelTransportResponse:
+        return ModelTransportResponse(
+            status_code=503,
+            json_body={"choices": [{"message": {"content": "error page"}}]},
+            latency_ms=1,
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", _fake_post)
+    handler = HandlerAbInferenceEffect(allowed_endpoint_urls=ALLOWED_ENDPOINTS)
+    result = await handler.handle(_make_request())
+    assert "HTTP 503" in result.error
+    assert result.raw_output == ""

@@ -45,7 +45,12 @@ from omnibase_core.models.delegation.wire import (
 )
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
+from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
@@ -71,6 +76,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     describe_model_name_source,
 )
+from omnimarket.handlers.routing.provider_client_headers import client_headers
 from omnimarket.inference.local_byok_credential_adapter import (
     MODEL_CHOSEN_BY_CATALOGUE,
     resolve_local_byok_model_chooser,
@@ -83,6 +89,7 @@ from omnimarket.inference.provider_finish_reason import (
 )
 from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
+    ModelProviderResponseError,
     describe_provider_refusal,
     failure_class_for_status,
     mark_do_not_retry,
@@ -95,6 +102,9 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key,
 )
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
+)
 from omnimarket.models.model_call_correlation import (
     SELF_HOSTED_CORRELATION_HEADER,
     SELF_HOSTED_CORRELATION_QUERY_PARAM,
@@ -104,13 +114,19 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     with_reserved_slot,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    anthropic_messages,
+    transport,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
     INFERENCE_TIMEOUT_LOG_TOKEN,
 )
@@ -122,6 +138,12 @@ from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings impor
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -273,13 +295,61 @@ class ProviderRefusalError(RuntimeError):
         )
 
 
+class ProviderStatusError(RuntimeError):
+    """The provider answered an error status, and this is what it means (OMN-28736).
+
+    The class comes from the status. A number or a word in the provider's own text
+    never makes an outage a refused key, and a key refused with HTTP 400 is one.
+    """
+
+    def __init__(self, failure_class: EnumDelegationFailureClass, message: str) -> None:
+        self.failure_class = failure_class
+        super().__init__(message)
+
+
+def _class_of_status(
+    status_code: int, refusal: EnumDelegationFailureClass | None
+) -> EnumDelegationFailureClass:
+    """``refusal`` when the status names one, else an outage, or no known class."""
+    if refusal is not None:
+        return refusal
+    if status_code in (408, 504):
+        return EnumDelegationFailureClass.TIMEOUT
+    if status_code >= 500:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    return EnumDelegationFailureClass.UNKNOWN
+
+
+def _class_of_error_in_a_200(
+    error: ModelProviderResponseError,
+) -> EnumDelegationFailureClass:
+    """The class of the same error sent as an HTTP status (OMN-28736)."""
+    found = error.failure_class
+    if (
+        found is EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        and error.code is not None
+        and 400 <= error.code < 600
+    ):
+        return _class_of_status(error.code, None)
+    return found
+
+
 def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
-    """The typed class of a provider refusal, as the inference response carries it.
+    """The typed class of a provider's answer, as the inference response carries it.
 
     OMN-20612. ``None`` for any other failure, and for a class the core enum does
     not declare; the orchestrator then reads the message.
     """
-    if not isinstance(exc, ProviderRefusalError):
+    if (
+        not isinstance(
+            exc,
+            ProviderRefusalError
+            | ProviderStatusError
+            | ProviderThrottledError
+            | InferenceUsageError,
+        )
+        or exc.failure_class is None
+    ):
         return None
     try:
         return CoreDelegationFailureClass(exc.failure_class.value)
@@ -289,6 +359,8 @@ def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
 
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+    failure_class = EnumDelegationFailureClass.RATE_LIMITED
 
 
 class UnexpectedToolFormatError(RuntimeError):
@@ -380,6 +452,8 @@ class InferenceUsageError(RuntimeError):
 
     A transport failure / non-2xx response (raised before any ``response.json()``)
     carries no usage and remains a plain exception with zero-token fallback.
+
+    ``failure_class`` is what an error inside a 200 means, when that is the failure.
     """
 
     def __init__(
@@ -389,8 +463,10 @@ class InferenceUsageError(RuntimeError):
         prompt_tokens: int,
         completion_tokens: int,
         total_tokens: int,
+        failure_class: EnumDelegationFailureClass | None = None,
     ) -> None:
         super().__init__(message)
+        self.failure_class = failure_class
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.total_tokens = total_tokens
@@ -428,7 +504,9 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
     return {} if charge is None else {"provider_reported_cost_usd": charge}
 
 
-def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
+def _finish_reason_fields(
+    reason: EnumProviderFinishReason, word: str | None
+) -> dict[str, Any]:
     """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
 
     OMN-27474 AC39: this boundary reads the provider's ``finish_reason`` (to refuse a
@@ -441,6 +519,14 @@ def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
         return {}
     if reason is EnumProviderFinishReason.ABSENT:
         return {}
+    if reason is EnumProviderFinishReason.UNRECOGNISED:
+        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it,
+        # and one that repeats a key is not kept at all.
+        logger.warning(
+            "unknown end word from a provider: %s",
+            "(it held a key)" if word is None else word,
+        )
+        return {"finish_reason": word or reason.value}
     return {"finish_reason": reason.value}
 
 
@@ -544,6 +630,95 @@ def _build_messages_and_request_options(
     return messages, provider_request_options
 
 
+def _native_request(
+    intent: ModelInferenceIntent,
+) -> ModelLlmDelegationCallRequest | None:
+    """The call for an address that takes Anthropic's own format only (OMN-26688 AC10).
+
+    The catalogue row of the address says which format it takes. ``None`` is a chat
+    address. The builder, the headers and the reader are those of the local call step,
+    so the cloud and the user's computer send the same.
+    """
+    row = resolve_byok_backend_by_endpoint(intent.base_url.strip())
+    if row is None or row.inference_protocol != "anthropic_messages":
+        return None
+    messages, options = _build_messages_and_request_options(intent)
+    call = str(intent.correlation_id)
+    return ModelLlmDelegationCallRequest(
+        request_id=call,
+        correlation_id=call,
+        causation_id=call,
+        model_id=intent.model,
+        endpoint_ref=row.endpoint_url,
+        inference_protocol=row.inference_protocol,
+        system_prompt="".join(m["content"] for m in messages[:-1]),
+        prompt=messages[-1]["content"],
+        prompt_hash="",
+        max_tokens=intent.max_tokens,
+        temperature=intent.temperature,
+        timeout_seconds=_resolve_effective_timeout(intent),
+        response_format=intent.response_format,
+        provider_request_options=options,
+        extra_headers=intent.extra_headers or {},
+    )
+
+
+def _chat_payload(intent: ModelInferenceIntent, base_url: str) -> dict[str, Any]:
+    """The chat-completions body for ``intent``, with only what this provider takes."""
+    messages, provider_request_options = _build_messages_and_request_options(intent)
+    # OMN-21257: the endpoint's catalogue row names the token-limit field.
+    payload: dict[str, Any] = {
+        "model": intent.model,
+        "messages": messages,
+        token_limit_field_for_endpoint(base_url): intent.max_tokens,
+        "temperature": intent.temperature,
+    }
+    if intent.response_format is not None:
+        payload["response_format"] = intent.response_format
+    payload = with_reserved_slot(
+        _merge_provider_request_options(payload, provider_request_options),
+        endpoint_url=base_url,
+        tenant_id=intent.tenant_id,
+        correlation_id=str(intent.correlation_id),
+    )
+    return PROVIDER_REQUEST_FIELDS.handle(
+        ModelProviderRequestFieldsRequest(
+            endpoint_url=base_url,
+            model_id=intent.model,
+            provider=intent.provider,
+            fields=payload,
+        )
+    ).fields
+
+
+def _native_answer_as_chat(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Anthropic's answer in the chat form this step reads, and where its text was.
+
+    One reader then judges both formats: an error, a cut answer and an empty one are
+    refused as before, with the tokens that were used (OMN-26688 AC10).
+    """
+    content = body.get("content") or [{"type": "text", "text": ""}]
+    reading = anthropic_messages.parse_messages_response({**body, "content": content})
+    if reading is None:
+        return body, "content"
+    end = reading.stop_reason.to_finish_reason()
+    known = end is not EnumProviderFinishReason.UNRECOGNISED
+    finish_reason = end.value if known else body.get("stop_reason")
+    chat = {
+        "id": body.get("id"),
+        "model": reading.served_model,
+        "error": body.get("error"),
+        "choices": [
+            {"message": {"content": reading.content}, "finish_reason": finish_reason}
+        ],
+        "usage": {
+            "prompt_tokens": reading.prompt_tokens,
+            "completion_tokens": reading.output_tokens,
+        },
+    }
+    return chat, reading.source_field
+
+
 def _response_contract_evidence_from_sent_payload(
     intent: ModelInferenceIntent,
     payload: dict[str, Any],
@@ -557,6 +732,8 @@ def _response_contract_evidence_from_sent_payload(
     if not isinstance(instruction, str) or not isinstance(contract_sha256, str):
         raise ValueError("response contract intent declaration is incomplete")
     messages = payload.get("messages")
+    if "system" in payload:  # Anthropic's format has the instruction beside them.
+        messages = [{"content": payload["system"]}]
     content = ""
     if isinstance(messages, list) and messages and isinstance(messages[0], dict):
         first_message_content = messages[0].get("content")
@@ -687,6 +864,7 @@ def _resolve_api_key(api_key_ref: str | None) -> str | None:
     # whether anything remains at all.
     if not value.strip():
         return None
+    SENT_KEY_REMOVAL.require_sendable(value, api_key_ref)
     return value
 
 
@@ -725,10 +903,13 @@ def _provider_http_error_message(
     # capacity refusal lasts, and this message is the only thing the
     # orchestrator receives, so the header rides in it (before the body, whose
     # text is free-form).
-    retry_after = (response.headers.get("retry-after") or "").strip()
+    # OMN-28736: a server can repeat the key in a header or in the words of the status.
+    retry_after = scrub_secrets(response.headers.get("retry-after") or "", secrets)
+    retry_after = retry_after.strip()
     retry_part = f"retry_after={retry_after}; " if retry_after else ""
     return (
-        f"provider HTTP {response.status_code} {response.reason_phrase} "
+        f"provider HTTP {response.status_code} "
+        f"{scrub_secrets(response.reason_phrase, secrets)} "
         f"for {response.request.url}; {retry_part}response_body={body}"
     )
 
@@ -752,9 +933,8 @@ def _re_aim_intent(
 
     OMN-20157. Raises :class:`ProviderRefusalError` when no model can be
     resolved: the provider refused the key's billing, lists no other preferred
-    model, or could not be read. A key the provider rejects outright raises the
-    same class with ``PROVIDER_AUTH_FAILED``'s wording, which the orchestrator
-    already classifies as an auth failure.
+    model, or could not be read. A key the provider rejects outright raises
+    :class:`ProviderStatusError` with ``PROVIDER_AUTH_FAILED``.
     """
     discovery = discover_byok_model_sync(
         byok, api_key, exclude=exclude, exclude_families_of=exclude_families_of
@@ -781,8 +961,10 @@ def _re_aim_intent(
             reason or "provider_account_refused",
         )
     if discovery.outcome == "rejected":
-        # Worded so the orchestrator's text classifier reads an auth failure.
-        raise RuntimeError(reason or "provider_auth_failed: 401 unauthorized")
+        raise ProviderStatusError(
+            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+            reason or "provider_auth_failed: 401 unauthorized",
+        )
     if discovery.outcome == "no_match" and reason is not None:
         raise ProviderRefusalError(
             EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND, reason
@@ -908,6 +1090,20 @@ class HandlerInferenceIntent:
     ``handle`` is the runtime dispatch entrypoint (handler_wiring resolves
     handle/handle_async, never __call__).
     """
+
+    #: The longest call in seconds, when the caller states it. None reads the overlay. A person's
+    #: own computer has no overlay and no settings store, so its caller states it (OMN-28703).
+    stated_ceiling_s: float | None = None
+
+    def _ceiling_seconds(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _ceiling_seconds_for(intent)
+        return self.stated_ceiling_s
+
+    def _effective_timeout(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _resolve_effective_timeout(intent)
+        return max(1.0, min(self.stated_ceiling_s, float(intent.timeout_seconds)))
 
     async def handle_async(
         self, intent: ModelInferenceIntent
@@ -1141,7 +1337,7 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        limit = self._effective_timeout(intent)
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1154,7 +1350,7 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if self._effective_timeout(retry) > remaining:
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1204,6 +1400,14 @@ class HandlerInferenceIntent:
             headers["Authorization"] = f"Bearer {api_key}"
         if intent.extra_headers:
             headers.update(intent.extra_headers)
+        native = _native_request(intent)
+        if native is not None:
+            headers = anthropic_messages.native_headers(native, api_key or None)
+        # OMN-26688 AC10: the workspace of the key is cut from what the provider says, as
+        # the key is, on each address that takes one.
+        row = resolve_byok_backend_by_endpoint(base_url)
+        workspace = row.workspace_header if row is not None else None
+        private = tuple(said for name, said in headers.items() if name == workspace)
 
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
@@ -1218,8 +1422,17 @@ class HandlerInferenceIntent:
         # a key is not probed: its key never goes to a URL the provider's docs did
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
+        # OMN-28737: a customer's own server gets the guarded task only. A key of a few
+        # characters does not count as one here, and this question has no such guard.
+        guarded = CUSTOMER_SERVER_CALL.handle(
+            base_url,
+            tenant_id=intent.tenant_id,
+            api_key_ref=intent.api_key_ref,
+            route=intent.route,
+        )
         served_ids: frozenset[str] | None = None
-        if not secrets_from_headers(headers):
+        sent_keys = secrets_from_headers(headers) + private
+        if not guarded and not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1239,19 +1452,10 @@ class HandlerInferenceIntent:
                 f"{_model_source_attribution(intent.model, base_url)}"
             )
 
-        messages, provider_request_options = _build_messages_and_request_options(intent)
-        # OMN-21257: the endpoint's catalogue row names the token-limit field.
-        payload: dict[str, Any] = {
-            "model": intent.model,
-            "messages": messages,
-            token_limit_field_for_endpoint(base_url): intent.max_tokens,
-            "temperature": intent.temperature,
-        }
-        if intent.response_format is not None:
-            payload["response_format"] = intent.response_format
-        payload = _merge_provider_request_options(
-            payload,
-            provider_request_options,
+        payload = (
+            _chat_payload(intent, base_url)
+            if native is None
+            else anthropic_messages.build_messages_payload(native)
         )
 
         params: dict[str, str] | None = None
@@ -1259,16 +1463,12 @@ class HandlerInferenceIntent:
             correlation_id = str(intent.correlation_id)
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
+        # OMN-26688 AC15: what the provider's docs ask every client to send, as the
+        # user's own computer sends it. One task is one conversation.
+        headers.update(client_headers(base_url, str(intent.correlation_id)))
 
-        payload = with_reserved_slot(
-            payload,
-            endpoint_url=base_url,
-            tenant_id=intent.tenant_id,
-            correlation_id=str(intent.correlation_id),
-        )
-
-        ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        ceiling_seconds = self._ceiling_seconds(intent)
+        timeout = self._effective_timeout(intent)
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
@@ -1290,7 +1490,10 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                **guarded,
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
@@ -1324,7 +1527,12 @@ class HandlerInferenceIntent:
                 resolved_timeout=timeout,
                 ceiling_seconds=ceiling_seconds,
             ) from exc
-        except httpx.TimeoutException as exc:
+        except httpx.TransportError as exc:
+            # OMN-28736: httpx can name the key, as in "Illegal header value".
+            said = scrub_secrets(str(exc), sent_keys)
+            if not isinstance(exc, httpx.TimeoutException):
+                raise type(exc)(said) from None
+            exc.args = (said,)
             raise _inference_timeout_error(
                 intent,
                 exc,
@@ -1341,7 +1549,7 @@ class HandlerInferenceIntent:
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            sent_keys = secrets_from_headers(headers)
+            exc.args = (scrub_secrets(str(exc), sent_keys),)
             refusal = failure_class_for_status(
                 exc.response.status_code, exc.response.text
             )
@@ -1380,10 +1588,14 @@ class HandlerInferenceIntent:
                         )
                     ),
                 ) from exc
-            raise RuntimeError(
-                keep(_provider_http_error_message(exc, sent_keys))
+            raise ProviderStatusError(
+                _class_of_status(exc.response.status_code, refusal),
+                keep(_provider_http_error_message(exc, sent_keys)),
             ) from exc
         data: dict[str, Any] = response.json()
+        source_field = "choices[0].message.content"
+        if native is not None:
+            data, source_field = _native_answer_as_chat(data)
 
         # OMN-13408: parse the provider's served ``usage`` block FIRST, before any
         # truncation / empty-content / empty-choices raise. The OpenAI-compatible
@@ -1402,13 +1614,18 @@ class HandlerInferenceIntent:
         # non-retryable marker set carries the second one's exact wording, so
         # reporting the second for the first turns a transient outage into a
         # terminal refusal (live: correlation c1838c39, 2026-09-12T19:11:59Z).
-        provider_error = provider_error_from_body(data)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        provider_error = provider_error_from_body(data) or provider_error_from_body(
+            next(iter(data.get("choices") or ()), None)
+        )
         if provider_error is not None:
             raise InferenceUsageError(
-                provider_error.as_error_message(),
+                # OMN-28736: a server can repeat the key, whatever form it has.
+                provider_error.as_error_message(sent_keys),
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
+                failure_class=_class_of_error_in_a_200(provider_error),
             )
 
         choices = data.get("choices") or []
@@ -1422,6 +1639,17 @@ class HandlerInferenceIntent:
 
         choice = choices[0]
         finish_reason = finish_reason_from_choice(choice)
+        broken = finish_reason is EnumProviderFinishReason.ERROR or choice.get("error")
+        if broken or finish_reason is EnumProviderFinishReason.CONTENT_FILTER:
+            raise InferenceUsageError(
+                BROKEN_OFF_MESSAGE if broken else REFUSED_BY_PROVIDER_MESSAGE,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                failure_class=EnumDelegationFailureClass.MODEL_UNAVAILABLE
+                if broken
+                else None,
+            )
         # OMN-18278: the comparison and the refusal message both live in
         # ``omnimarket.inference.provider_finish_reason`` now. This handler and
         # ``HandlerLlmDelegationCall`` are the two effect boundaries that read a
@@ -1440,12 +1668,28 @@ class HandlerInferenceIntent:
 
         content_raw = choice.get("message", {}).get("content")
         if response_contract_evidence is not None and isinstance(content_raw, str):
+            record = ModelDelegationRawResponse.from_provider_content(
+                content_raw, source_field=source_field
+            )
+            # OMN-28794: the reply's own id and model name, never the requested
+            # model, the served list or an id of ours. The installed record
+            # decides what may be added, and an addition is validated again.
+            origin = {
+                name: value
+                for name, value in (
+                    ("provider_response_id", data.get("id")),
+                    ("provider_reported_model", data.get("model")),
+                )
+                if name in ModelDelegationRawResponse.model_fields
+                and isinstance(value, str)
+                and value.strip()
+            }
+            if origin:
+                record = ModelDelegationRawResponse.model_validate(
+                    {**record.model_dump(), **origin}
+                )
             response_contract_evidence = response_contract_evidence.model_copy(
-                update={
-                    "raw_response": ModelDelegationRawResponse.from_provider_content(
-                        content_raw, source_field="choices[0].message.content"
-                    )
-                }
+                update={"raw_response": record}
             )
         content = content_raw.strip() if isinstance(content_raw, str) else ""
         if not content:
@@ -1456,7 +1700,7 @@ class HandlerInferenceIntent:
                 total_tokens=total_tokens,
             )
 
-        response_id: str = data.get("id") or call_id
+        reply_id = data.get("id")
 
         logger.info(
             "HandlerInferenceIntent succeeded: model=%s tokens=%d latency=%dms "
@@ -1468,6 +1712,7 @@ class HandlerInferenceIntent:
             getattr(intent, "tenant_id", None),
         )
 
+        end_word = str(choice.get("finish_reason"))
         return ModelInferenceResponseData(
             correlation_id=intent.correlation_id,
             content=content,
@@ -1476,7 +1721,9 @@ class HandlerInferenceIntent:
             # model says so there); else the live ``/v1/models`` confirmation of
             # the requested id; else unknown (""), never the requested model.
             model_used=_answering_model(data, intent.model, served_ids),
-            llm_call_id=response_id,
+            llm_call_id=(
+                reply_id if isinstance(reply_id, str) and reply_id.strip() else call_id
+            ),
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -1486,7 +1733,12 @@ class HandlerInferenceIntent:
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
             **_reported_charge_fields(data),
-            **_finish_reason_fields(finish_reason),
+            **_finish_reason_fields(
+                finish_reason,
+                end_word[:64]
+                if scrub_secrets(end_word, sent_keys) == end_word
+                else None,
+            ),
         )
 
 
