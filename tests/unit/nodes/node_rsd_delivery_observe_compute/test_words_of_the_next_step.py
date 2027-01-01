@@ -3,7 +3,7 @@
 """The checks of the cut next-step decision (OMN-28849, AC1).
 
 The table, the order and the three adapters are decided by the contract and are
-tested here with stand-in words. The six word rules are asked directly; their
+tested here with stand-in words. The seven word rules are asked directly; their
 frames are unfilled on this branch, so each of those checks is red for that one
 reason until a body is placed. Every expected word was written from the agreed
 rule texts before any body existed.
@@ -29,6 +29,11 @@ from omnimarket.models.rsd_delivery.model_evidence_checks import (
 )
 from omnimarket.models.rsd_delivery.model_evidence_identity import ChangeState
 from omnimarket.models.rsd_delivery.model_evidence_readings import ReaderVerdict
+from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
+from omnimarket.models.rsd_delivery.model_evidence_standing_orders import (
+    ModelStandingOrders,
+    StandingOrderKind,
+)
 from omnimarket.models.rsd_delivery.model_next_step import (
     AnswerKind,
     ExceptionStep,
@@ -44,6 +49,7 @@ from omnimarket.models.rsd_delivery.model_rsd_delivery_reducer_request import (
 from omnimarket.models.rsd_delivery.model_step_words import (
     ChecksWord,
     IdentityWord,
+    OrdersWord,
     ReadingsWord,
     StateWord,
     StepName,
@@ -82,11 +88,16 @@ from .support import (
     reader_row,
     readings,
     record,
+    standing_order,
+    standing_orders,
     use,
     worker,
 )
 
 NODE = "node_rsd_delivery_observe_compute"
+
+#: A row that takes its reason from the deciding order, not from the contract.
+ORDER_TEXT = "the text of the deciding order"
 
 #: word: kind, observations, step or exception, owner, reason. Written apart from the contract.
 TABLE: dict[str, tuple[str, str, str, str, str]] = {
@@ -147,6 +158,15 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
         "none",
         "the claim names more than one owner",
     ),
+    "orders_unread": (
+        "exception",
+        "",
+        "source_unread",
+        "claim",
+        "the standing orders are not_read",
+    ),
+    "held_by_order": ("exception", "", "draft_held", "claim", ORDER_TEXT),
+    "key_needed": ("exception", "merged", "adoption_unread", "none", ORDER_TEXT),
     "closed": ("refusal", "closed", "", "none", "closed_without_merge"),
     "worker_count": ("refusal", "merged", "", "none", "worker_count_not_one"),
     "worker_unread": (
@@ -284,7 +304,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
         "green, read and proven at one head",
     ),
 }
-GOES_ON = {"passes", "open", "settled"}
+GOES_ON = {"passes", "no_order", "open", "settled"}
 OWNER_NONE_LINE = "owner: none, to be named by the merge owner"
 
 
@@ -299,6 +319,7 @@ def row_of(data: dict, word: str) -> dict:
 def words_of(**over: str) -> dict[StepName, str]:
     words = {
         StepName.identity: "passes",
+        StepName.orders: "no_order",
         StepName.state: "open",
         StepName.checks: "settled",
         StepName.readings: "green",
@@ -318,7 +339,7 @@ def test_words_of_the_next_step_table_is_the_agreed_table() -> None:
             " ".join(o.value for o in row.observations),
             (row.step or row.exception or "") and str(row.step or row.exception),
             row.owner.value,
-            row.reason,
+            ORDER_TEXT if row.reason_from_order else row.reason,
         )
         for word, row in table.rows.items()
         if row.kind is not WordKind.goes_on
@@ -327,6 +348,7 @@ def test_words_of_the_next_step_table_is_the_agreed_table() -> None:
     assert table.owner_none_line == OWNER_NONE_LINE
     assert [name.value for name in table.order] == [
         "identity",
+        "orders",
         "state",
         "checks",
         "readings",
@@ -334,7 +356,7 @@ def test_words_of_the_next_step_table_is_the_agreed_table() -> None:
 
 
 def test_words_of_the_next_step_every_word_has_exactly_one_row() -> None:
-    enums = (IdentityWord, StateWord, ChecksWord, ReadingsWord)
+    enums = (IdentityWord, OrdersWord, StateWord, ChecksWord, ReadingsWord)
     words = [word.value for enum in enums for word in enum]
     assert sorted(words) == sorted(row["word"] for row in contract()["step_words"])
 
@@ -361,7 +383,9 @@ def test_words_of_the_next_step_two_rows_for_one_word_are_refused() -> None:
         h.load_step_table(data)
 
 
-@pytest.mark.parametrize("left_out", ["identity", "state", "checks", "readings"])
+@pytest.mark.parametrize(
+    "left_out", ["identity", "orders", "state", "checks", "readings"]
+)
 def test_words_of_the_next_step_an_order_leaving_a_decision_out_is_refused(
     left_out: str,
 ) -> None:
@@ -403,7 +427,7 @@ def test_words_of_the_next_step_the_first_stopping_word_is_answered(
 
 def test_words_of_the_next_step_a_changed_order_changes_the_answer() -> None:
     data = contract()
-    data["step_order"] = ["identity", "checks", "state", "readings"]
+    data["step_order"] = ["identity", "orders", "checks", "state", "readings"]
     words = words_of(state="not_adopted", checks="pending")
     assert h.choose_word(h.load_step_table(data), words).word == "pending"
     assert h.choose_word(h.step_table(), words).word == "not_adopted"
@@ -459,6 +483,7 @@ def test_words_of_the_next_step_each_row_renders_one_whole_answer(word: str) -> 
         people=people(),
         after_merge=after_merge(workers=[worker()]),
         named_check=failing("unit-tests", run="r4"),
+        order=standing_order(text=ORDER_TEXT),
     )
     assert step.kind is AnswerKind(kind)
     assert step.observations == tuple(ObservationWord(o) for o in observations.split())
@@ -498,7 +523,7 @@ def test_words_of_the_next_step_one_of_two_workers_is_no_owner() -> None:
     assert step.owner is None
 
 
-def test_words_of_the_next_step_the_handler_wires_the_six(
+def test_words_of_the_next_step_the_handler_wires_the_seven(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: dict[str, dict] = {}
@@ -512,6 +537,7 @@ def test_words_of_the_next_step_the_handler_wires_the_six(
 
     named = failing("unit-tests")
     stand_in("identity_word", IdentityWord.passes)
+    stand_in("orders_word", OrdersWord.no_order)
     stand_in("state_word", StateWord.open)
     stand_in("checks_word", ChecksWord.test_failure)
     stand_in("readings_word", ReadingsWord.green)
@@ -570,6 +596,9 @@ def reducer_after(repairs: int):
             contract_source="contract",
             repair_limit=2,
             independent_reader=READER,
+            head_writers=(WRITER,),
+            repair_history="from_start",
+            history_source="contract",
             events=tuple(events),
         )
     )
@@ -877,7 +906,7 @@ def test_words_of_the_next_step_action_key_of_a_fixed_input() -> None:
         after_merge=after_merge(),
         named_check=named,
     )
-    key = h.action_key(step=step, evidence=record(), named_check=named)
+    key = h.action_key(step=step, evidence=record(), named_check=named, order_fact=None)
     assert key == "308d0cc04ca159563fb59c2b3701eb7b691c24ec780b665f5776954c50d1d843"
 
 
@@ -1092,3 +1121,504 @@ def test_words_of_the_next_step_the_writer_is_asked_where_a_reader_accepts(
         draft=False,
     )
     assert answered is ReadingsWord(word)
+
+
+# Amendment N5: the standing orders. The records and the adapters are asked directly; a case that
+# needs a decision word is red while its frame is unfilled.
+
+STAY = StandingOrderKind.stay_draft
+KEY = StandingOrderKind.needs_key
+
+
+def orders_of(*orders, **over):
+    return standing_orders(orders, **over)
+
+
+def drafted(*orders, **over):
+    """An open draft that is otherwise complete, under these orders."""
+    return record(
+        identity_part=identity(draft=True), orders_part=orders_of(*orders), **over
+    )
+
+
+def merged_under(*orders, workers=(), **over):
+    """A merged change under these orders, with these recorded workers."""
+    return merged_record(
+        after_merge_part=after_merge(workers=workers),
+        orders_part=orders_of(*orders),
+        **over,
+    )
+
+
+def unread_worker(name: str = WORKER):
+    return worker(worker_name=name, state=WorkerRevisionState.not_read, revision=None)
+
+
+def both_ways(first, second):
+    return [(first, second), (second, first)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    both_ways(
+        standing_order(source_id="o-1"),
+        standing_order(source_id="o-1", source_revision="2", revoked=True),
+    ),
+)
+def test_words_of_the_next_step_n5_one_identity_twice_is_refused(first, second) -> None:
+    with pytest.raises(ValueError, match="two rows with one source_id"):
+        standing_orders((first, second))
+
+
+def test_words_of_the_next_step_n5_two_equal_rows_are_refused() -> None:
+    with pytest.raises(ValueError, match="two rows with one source_id"):
+        standing_orders((standing_order(), standing_order()))
+
+
+def test_words_of_the_next_step_n5_a_source_and_its_list_agree() -> None:
+    with pytest.raises(ValueError, match="not read"):
+        ModelStandingOrders(source=not_read(), orders=())
+    with pytest.raises(ValueError, match="gives its orders"):
+        ModelStandingOrders(source=read("orders"), orders=None)
+    assert standing_orders(source=not_read()).orders is None
+    assert standing_orders().orders == ()
+
+
+@pytest.mark.parametrize("field", ["text", "source_id", "source_revision"])
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_words_of_the_next_step_n5_an_empty_name_is_refused(field, empty) -> None:
+    with pytest.raises(ValueError, match="empty"):
+        standing_order(**{field: empty})
+
+
+@pytest.mark.parametrize("over", [{"repo": "example/other"}, {"number": 52}])
+def test_words_of_the_next_step_n5_an_order_of_another_change_is_refused(over) -> None:
+    with pytest.raises(ValueError, match="another change"):
+        record(orders_part=orders_of(standing_order(**over)))
+
+
+def test_words_of_the_next_step_n5_a_record_without_orders_is_refused() -> None:
+    data = record().model_dump()
+    del data["standing_orders"]
+    with pytest.raises(ValueError, match="standing_orders"):
+        ModelEvidenceRecord.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    both_ways(
+        standing_order(source_id="o-b", given_at=LATER, revoked=True),
+        standing_order(source_id="o-a", given_at=AT),
+    ),
+)
+def test_words_of_the_next_step_n5_a_revoked_order_leaves_the_independent_one(
+    first, second
+) -> None:
+    assert h.standing(orders_of(first, second), STAY).source_id == "o-a"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    both_ways(
+        standing_order(source_id="o-1", text="one"),
+        standing_order(source_id="o-2", text="two"),
+    ),
+)
+def test_words_of_the_next_step_n5_one_moment_is_decided_by_the_identity(
+    first, second
+) -> None:
+    assert h.standing(orders_of(first, second), STAY).source_id == "o-2"
+
+
+def test_words_of_the_next_step_n5_the_later_order_decides() -> None:
+    held = orders_of(
+        standing_order(source_id="o-9", given_at=AT),
+        standing_order(source_id="o-1", given_at=LATER),
+    )
+    assert h.standing(held, STAY).source_id == "o-1"
+
+
+@pytest.mark.parametrize(
+    "orders",
+    [
+        orders_of(),
+        orders_of(standing_order(revoked=True)),
+        orders_of(standing_order(kind=KEY)),
+        orders_of(standing_order(), source=read("orders", stale=True)),
+        orders_of(source=not_read()),
+    ],
+    ids=["empty", "revoked", "other-kind", "stale", "not-read"],
+)
+def test_words_of_the_next_step_n5_no_order_of_the_kind_stands(orders) -> None:
+    assert h.standing(orders, STAY) is None
+
+
+@pytest.mark.parametrize(
+    ("orders", "was_read"),
+    [
+        (orders_of(), True),
+        (orders_of(source=read("orders", stale=True)), False),
+        (orders_of(source=not_read()), False),
+    ],
+)
+def test_words_of_the_next_step_n5_a_source_that_counts(orders, was_read) -> None:
+    assert h.source_read(orders) is was_read
+
+
+@pytest.mark.parametrize(
+    ("workers", "was_read"),
+    [
+        ((), False),
+        ((unread_worker(), unread_worker("other-worker")), False),
+        ((worker(state=WorkerRevisionState.not_read),), False),
+        ((worker(revision="  ", contains_merge=None),), False),
+        ((worker(revision=None),), False),
+        ((worker(contains_merge=False),), True),
+        ((worker(worker_name="  "),), True),
+        ((unread_worker(), worker(worker_name="other-worker")), True),
+        (
+            (worker(state=WorkerRevisionState.read_other_revision, revision=OLD_HEAD),),
+            True,
+        ),
+    ],
+)
+def test_words_of_the_next_step_n5_a_worker_revision_that_was_read(
+    workers, was_read
+) -> None:
+    assert h.worker_revision_read(after_merge(workers=workers)) is was_read
+
+
+def test_words_of_the_next_step_n5_the_order_fact_is_data_of_one_row() -> None:
+    table = h.step_table()
+    order = standing_order(text="stop\x1fhere ü")
+    fact = h.order_fact_of(table.rows["held_by_order"], order)
+    assert fact == '["stay_draft","stop\\u001fhere \\u00fc"]'
+    assert h.order_fact_of(table.rows["held"], order) is None
+    assert h.order_fact_of(table.rows["orders_unread"], order) is None
+
+
+@pytest.mark.parametrize(
+    "change", [{}, {"reason": "a reason", "reason_from_order": True}]
+)
+def test_words_of_the_next_step_n5_a_stopping_row_has_one_reason(change) -> None:
+    data = contract()
+    row = row_of(data, "held_by_order")
+    del row["reason_from_order"]
+    row.update(change)
+    with pytest.raises(ValueError, match="exactly one"):
+        h.load_step_table(data)
+
+
+def test_words_of_the_next_step_n5_a_text_is_never_formatted() -> None:
+    table = h.step_table()
+    step = h.render_step(
+        table.rows["held_by_order"],
+        table=table,
+        people=people(),
+        after_merge=after_merge(),
+        named_check=failing("unit-tests", run="r4"),
+        order=standing_order(text="wait {run} {other}"),
+    )
+    assert step.reason == "wait {run} {other}"
+    assert step.refusal_reason is None
+
+
+def test_words_of_the_next_step_n5_a_row_of_an_order_needs_one() -> None:
+    table = h.step_table()
+    with pytest.raises(ValueError, match="none stands"):
+        h.render_step(
+            table.rows["key_needed"],
+            table=table,
+            people=people(),
+            after_merge=after_merge(),
+            named_check=None,
+        )
+
+
+@pytest.mark.parametrize(
+    ("word", "deciding"), [("held_by_order", "stay"), ("key_needed", "key")]
+)
+def test_words_of_the_next_step_n5_reason_and_key_take_one_order(
+    monkeypatch: pytest.MonkeyPatch, word: str, deciding: str
+) -> None:
+    seen: dict[str, dict] = {}
+
+    def stand_in(name: str, value: object):
+        def decide(**facts: object) -> object:
+            seen[name] = facts
+            return value
+
+        monkeypatch.setattr(h, name, decide)
+
+    stand_in("identity_word", IdentityWord.passes)
+    stand_in("orders_word", OrdersWord(word))
+    stand_in("state_word", StateWord.open)
+    stand_in("checks_word", ChecksWord.settled)
+    stand_in("readings_word", ReadingsWord.green)
+    stand_in("named_check", None)
+    stand_in("action_key", "a-key")
+    stay = standing_order(source_id="s", text="stay")
+    key = standing_order(source_id="k", kind=KEY, text="key")
+    answer = ask(
+        record(
+            identity_part=identity(draft=True),
+            after_merge_part=after_merge(workers=[unread_worker()]),
+            orders_part=orders_of(stay, key),
+        )
+    )
+    chosen = {"stay": stay, "key": key}[deciding]
+    assert answer.next_step.reason.split(";")[0] == chosen.text
+    assert seen["action_key"]["order_fact"] == (
+        f'["{chosen.kind.value}","{chosen.text}"]'
+    )
+    assert seen["orders_word"] == {
+        "state": ChangeState.open,
+        "draft": True,
+        "source_read": True,
+        "stay_draft": True,
+        "needs_key": True,
+        "worker_revision_read": False,
+    }
+
+
+def test_words_of_the_next_step_n5_a_stale_source_keeps_no_key_order() -> None:
+    word = h.orders_word(
+        state=ChangeState.merged,
+        draft=False,
+        source_read=False,
+        stay_draft=False,
+        needs_key=True,
+        worker_revision_read=False,
+    )
+    assert word == "no_order"
+
+
+def answered(evidence):
+    step = ask(evidence).next_step
+    return step.exception, step.step, step.reason
+
+
+STAY_ORDER = standing_order(text="stay a draft")
+KEY_ORDER = standing_order(source_id="k-1", kind=KEY, text="a worker needs a key")
+
+
+@pytest.mark.parametrize(
+    ("evidence", "exception", "reason"),
+    [
+        (
+            drafted(STAY_ORDER),
+            NamedException.draft_held,
+            "stay a draft",
+        ),
+        (
+            merged_under(
+                KEY_ORDER, workers=[unread_worker(), unread_worker("other-worker")]
+            ),
+            NamedException.adoption_unread,
+            "a worker needs a key",
+        ),
+        (
+            merged_under(KEY_ORDER),
+            NamedException.adoption_unread,
+            "a worker needs a key",
+        ),
+        (
+            merged_under(KEY_ORDER, workers=[unread_worker()]),
+            NamedException.adoption_unread,
+            "a worker needs a key",
+        ),
+    ],
+    ids=["held", "two-unread-workers", "no-worker", "one-unread-worker"],
+)
+def test_words_of_the_next_step_n5_an_order_answers(
+    evidence, exception, reason
+) -> None:
+    step = ask(evidence).next_step
+    assert (step.exception, step.reason) == (exception, reason)
+
+
+@pytest.mark.parametrize(
+    ("evidence", "reason"),
+    [
+        (
+            merged_under(
+                KEY_ORDER, workers=[unread_worker(), worker(worker_name="other")]
+            ),
+            "worker_count_not_one",
+        ),
+        (
+            merged_under(
+                KEY_ORDER,
+                workers=[
+                    worker(
+                        state=WorkerRevisionState.read_other_revision, revision=MERGE
+                    )
+                ],
+            ),
+            "the adoption by the worker is not_read",
+        ),
+        (
+            merged_under(KEY_ORDER, workers=[worker(contains_merge=False)]),
+            "the adoption by the worker is not_read",
+        ),
+        (
+            merged_under(KEY_ORDER, workers=[worker(worker_name="  ")]),
+            "the adoption by the worker is not_read",
+        ),
+    ],
+    ids=[
+        "one-read-one-unread",
+        "read-other-revision",
+        "contradictory-containment",
+        "blank-name",
+    ],
+)
+def test_words_of_the_next_step_n5_a_read_revision_leaves_the_old_words(
+    evidence, reason: str
+) -> None:
+    assert ask(evidence).next_step.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("with_order", "without"),
+    [
+        (drafted(KEY_ORDER), drafted()),
+        (
+            record(orders_part=orders_of(STAY_ORDER)),
+            record(),
+        ),
+        (
+            merged_under(STAY_ORDER, workers=[worker()]),
+            merged_under(workers=[worker()]),
+        ),
+        (drafted(standing_order(revoked=True)), drafted()),
+        (
+            merged_record(
+                orders_part=orders_of(KEY_ORDER, source=read("orders", stale=True))
+            ),
+            merged_record(),
+        ),
+    ],
+    ids=[
+        "key-on-a-draft",
+        "stay-on-ready",
+        "stay-on-merged",
+        "revoked-alone",
+        "stale-on-merged",
+    ],
+)
+def test_words_of_the_next_step_n5_an_order_that_changes_nothing(
+    with_order, without
+) -> None:
+    one, two = ask(with_order), ask(without)
+    assert (one.next_step, one.action_key) == (two.next_step, two.action_key)
+
+
+def test_words_of_the_next_step_n5_read_and_empty_is_not_not_read_on_a_draft() -> None:
+    unread = record(
+        identity_part=identity(draft=True),
+        orders_part=orders_of(source=not_read()),
+    )
+    assert answered(unread) == (
+        NamedException.source_unread,
+        None,
+        "the standing orders are not_read",
+    )
+    assert answered(drafted())[2] == "complete and still a draft"
+
+
+def test_words_of_the_next_step_n5_a_stale_list_on_a_draft_is_unread() -> None:
+    stale = record(
+        identity_part=identity(draft=True),
+        orders_part=orders_of(STAY_ORDER, source=read("orders", stale=True)),
+    )
+    assert answered(stale)[2] == "the standing orders are not_read"
+
+
+@pytest.mark.parametrize("text", ["wait {run} {other}", "hold_draft check_red"])
+def test_words_of_the_next_step_n5_the_text_of_a_draft_hold_is_data(text: str) -> None:
+    evidence = drafted(
+        standing_order(text=text), checks_part=red(failing("unit-tests"))
+    )
+    result = ask(evidence)
+    assert result.next_step.exception is NamedException.draft_held
+    assert result.next_step.step is None
+    assert result.next_step.reason == text
+    table = h.step_table()
+    step = h.render_step(
+        table.rows["held_by_order"],
+        table=table,
+        people=evidence.people,
+        after_merge=evidence.after_merge,
+        named_check=None,
+        order=evidence.standing_orders.orders[0],
+    )
+    fact = f'["stay_draft","{text}"]'
+    assert result.action_key == h.action_key(
+        step=step, evidence=evidence, named_check=failing("unit-tests"), order_fact=fact
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    both_ways(
+        standing_order(source_id="o-1", text="one"),
+        standing_order(source_id="o-2", text="two"),
+    ),
+)
+def test_words_of_the_next_step_n5_one_moment_answers_one_way(first, second) -> None:
+    result = ask(drafted(first, second))
+    assert result.next_step.reason == "two"
+    assert result.action_key == ask(drafted(second, first)).action_key
+
+
+def key_of(*orders, source=None) -> str:
+    over = {} if source is None else {"source": source}
+    return ask(
+        record(
+            identity_part=identity(draft=True),
+            orders_part=standing_orders(orders, **over),
+        )
+    ).action_key
+
+
+def test_words_of_the_next_step_n5_a_reading_time_keeps_the_key() -> None:
+    assert key_of(STAY_ORDER) == key_of(
+        STAY_ORDER, source=read("orders", at=EVEN_LATER)
+    )
+
+
+def test_words_of_the_next_step_n5_a_changed_letter_changes_the_key() -> None:
+    assert key_of(standing_order(text="stay a draft")) != key_of(
+        standing_order(text="stay a drafs")
+    )
+
+
+def test_words_of_the_next_step_n5_kind_and_text_are_not_swapped() -> None:
+    one = key_of(
+        standing_order(text="a"), standing_order(source_id="o-2", kind=KEY, text="b")
+    )
+    two = key_of(
+        standing_order(text="b"), standing_order(source_id="o-2", kind=KEY, text="a")
+    )
+    assert one != two
+
+
+def test_words_of_the_next_step_n5_the_order_joins_the_key_as_the_last_fact() -> None:
+    table = h.step_table()
+    step = h.render_step(
+        table.rows["test_failure"],
+        table=table,
+        people=people(),
+        after_merge=after_merge(),
+        named_check=failing("unit-tests", run="r4"),
+    )
+    named = failing("unit-tests", run="r4")
+    plain = h.action_key(
+        step=step, evidence=record(), named_check=named, order_fact=None
+    )
+    with_fact = h.action_key(
+        step=step, evidence=record(), named_check=named, order_fact='["stay_draft","a"]'
+    )
+    assert plain == "308d0cc04ca159563fb59c2b3701eb7b691c24ec780b665f5776954c50d1d843"
+    assert with_fact != plain

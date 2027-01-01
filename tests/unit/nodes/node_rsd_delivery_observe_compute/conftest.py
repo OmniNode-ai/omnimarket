@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MIT
 """The planting seam of the next-step checks (OMN-28839, OMN-28849).
 
-The six word frames of node_rsd_delivery_observe_compute are unfilled on this
+The seven word frames of node_rsd_delivery_observe_compute are unfilled on this
 branch, so every test that asks a word or an answer is red for that one reason.
 The worker who places the bodies, and the planted runs, point the environment
-variable OMN_28849_BODY at one Python module that defines any of the six
+variable OMN_28849_BODY at one Python module that defines any of the seven
 decisions; this conftest binds them in place of the frames. With the variable
 unset nothing is patched.
 """
@@ -25,6 +25,7 @@ from omnimarket.nodes.node_rsd_delivery_observe_compute.handlers import (
 _BODY = os.environ.get("OMN_28849_BODY")
 _DECISIONS = (
     "identity_word",
+    "orders_word",
     "state_word",
     "checks_word",
     "readings_word",

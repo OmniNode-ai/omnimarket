@@ -43,6 +43,11 @@ from omnimarket.models.rsd_delivery.model_evidence_readings import (
     ReaderVerdict,
 )
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
+from omnimarket.models.rsd_delivery.model_evidence_standing_orders import (
+    ModelStandingOrder,
+    ModelStandingOrders,
+    StandingOrderKind,
+)
 from omnimarket.models.rsd_delivery.model_next_step import (
     ModelRsdDeliveryObserveComputeRequest,
 )
@@ -274,6 +279,40 @@ def history(
     )
 
 
+def standing_order(
+    source_id: str = "order-1",
+    kind: StandingOrderKind = StandingOrderKind.stay_draft,
+    text: str = "stay a draft until the reader has answered",
+    given_at: datetime = AT,
+    revoked: bool = False,
+    source_revision: str = "1",
+    repo: str = "example/factory",
+    number: int = 51,
+) -> ModelStandingOrder:
+    return ModelStandingOrder(
+        repo=repo,
+        number=number,
+        source_revision=source_revision,
+        source_id=source_id,
+        kind=kind,
+        text=text,
+        given_at=given_at,
+        revoked=revoked,
+    )
+
+
+def standing_orders(
+    orders=(),
+    source: ModelSourceReading | None = None,
+) -> ModelStandingOrders:
+    """Read and empty when a case says nothing about orders; none when not read."""
+    source = source if source is not None else read("orders")
+    return ModelStandingOrders(
+        source=source,
+        orders=None if source.state is ReadingState.not_read else tuple(orders),
+    )
+
+
 def record(
     repo: str = "example/factory",
     number: int = 51,
@@ -283,6 +322,7 @@ def record(
     readings_part: ModelReadings | None = None,
     after_merge_part: ModelAfterMerge | None = None,
     history_part: ModelHistory | None = None,
+    orders_part: ModelStandingOrders | None = None,
 ) -> ModelEvidenceRecord:
     return ModelEvidenceRecord(
         repo=repo,
@@ -295,6 +335,7 @@ def record(
         else readings(rows=[reader_row()]),
         after_merge=after_merge_part if after_merge_part is not None else after_merge(),
         history=history_part if history_part is not None else history(),
+        standing_orders=orders_part if orders_part is not None else standing_orders(),
     )
 
 
