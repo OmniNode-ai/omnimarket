@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import textwrap
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from pydantic import SecretStr
 from rich.text import Text
@@ -126,16 +126,17 @@ async def read_cloud_places(
 
 async def tested_and_offered(
     app: OnexApp,
-    places: ModelCloudProviderPlaces,
+    places: Callable[[], Awaitable[ModelCloudProviderPlaces]],
     provider: str,
     saved_key: Callable[[str], tuple[SecretStr, tuple[str, ...]] | None],
     progress: Callable[[str], None],
     on_its_way: Callable[[bool], None],
 ) -> Text:
     """Test each model of ``provider``; then a key that is only here is offered for the
-    cloud too, once, when it passed. ``on_its_way`` hears when a yes begins the save."""
+    cloud too, once, when it passed. ``places`` is asked after the test: before it, the
+    page may not have the cloud's list yet. ``on_its_way`` hears when a yes begins the save."""
     said = await app.test_provider(provider, every=True)
-    row = _of(places, provider)
+    row = _of(await places(), provider)
     if row is None or row.in_cloud is not False:
         return said
     saved = await asyncio.to_thread(saved_key, provider)

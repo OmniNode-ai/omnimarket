@@ -293,8 +293,10 @@ class ProvidersScreen(_TabbedScreen[None]):
         # Where keys are kept and how each one shows (AC62), read when the page opens.
         self._stored_here = True
         self._shown_keys: dict[str, str] = {}
-        #: Where each provider is, as the cloud's list said (OMN-28737).
+        #: Where each provider is, as the cloud's list said (OMN-28737), and whether the
+        #: read of it that began last has ended.
         self._cloud = ModelCloudProviderPlaces()
+        self._cloud_read = asyncio.Event()
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
@@ -382,14 +384,26 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     async def _read_keys(self) -> None:
         """Where the keys are kept, and each one's start and last four (AC62)."""
-        hosted = [p for p in self._set_up() if _hosted(p)]
-        self._stored_here, self._shown_keys = await cli_config_page.read_keys(
-            hosted, user_config_path().parent
-        )
-        self._show_details()
-        self._cloud = await read_cloud_places(cloud_places_now, hosted)
+        before, self._cloud_read = self._cloud_read, asyncio.Event()
+        before.set()  # who waited for it waits for this one now
+        read = self._cloud_read
+        try:
+            hosted = [p for p in self._set_up() if _hosted(p)]
+            self._stored_here, self._shown_keys = await cli_config_page.read_keys(
+                hosted, user_config_path().parent
+            )
+            self._show_details()
+            self._cloud = await read_cloud_places(cloud_places_now, hosted)
+        finally:
+            read.set()
         if self._built and self.query("#providers"):  # the page may have closed
             self._fill()
+
+    async def _cloud_known(self) -> ModelCloudProviderPlaces:
+        """The cloud's list once its read has ended. The test of a key can be faster."""
+        while not (read := self._cloud_read).is_set():
+            await read.wait()
+        return self._cloud
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -1004,7 +1018,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._run(
             lambda app: tested_and_offered(
                 app,
-                self._cloud,
+                self._cloud_known,
                 provider,
                 saved_cloud_key,
                 self._note,

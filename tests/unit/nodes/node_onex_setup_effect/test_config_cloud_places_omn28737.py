@@ -518,6 +518,56 @@ async def test_c12_before_the_second_question_esc_stops_again(
     assert only_here.bodies == []
 
 
+@pytest.mark.parametrize("end", ["read", "esc", "broken"])
+async def test_c15_t_before_the_clouds_list_is_read_still_asks(
+    end: str, only_here: _Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test of a key can end before the list has come. onex waits for the list then."""
+    cloud = _Held()
+    read = tui_providers.cloud_places_now
+
+    def slow(here: tuple[str, ...]) -> ModelCloudProviderPlaces:
+        cloud.wait()
+        if end == "broken":
+            raise RuntimeError("no list")
+        return read(here)
+
+    monkeypatch.setattr(tui_providers, "cloud_places_now", slow)
+    backend = _SlowTest()
+    app = sup.app(backend)
+
+    def tested() -> bool:
+        return any(call[:2] == ("models", "test") for call in backend.calls)
+
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        try:
+            page = await _open(app, pilot)
+            await _until(pilot, cloud.reached.is_set)
+            await _on(pilot, page, "openrouter")
+            page.query_one("#providers").focus()
+            await pilot.press("t")
+            await _until(pilot, tested)
+            await pilot.pause(0.5)
+            assert not page._cloud.places
+            assert not _asked(app)
+            if end == "esc":
+                assert page._busy  # the page says that it still works
+                await pilot.press("escape")
+                await _until(pilot, lambda: not page._busy)
+        finally:
+            cloud.let_go()
+        if end == "read":
+            await _until(pilot, lambda: _asked(app))
+            await pilot.press("escape")
+            await _until(pilot, lambda: not _asked(app))
+        await _done(app, pilot)
+        await _until(pilot, lambda: bool(page._cloud.places))
+        assert not _asked(app)
+        if end != "esc":
+            assert "Tested" in _note(page)
+    assert only_here.bodies == []
+
+
 async def test_c7_the_page_shows_while_the_cloud_is_slow(
     gateway: _Gateway, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
