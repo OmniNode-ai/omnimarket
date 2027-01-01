@@ -7112,6 +7112,7 @@
   "tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py": 1.23,
   "tests/unit/nodes/node_pr_landing_decision_compute/test_liveness_hold.py": 0.04,
   "tests/unit/nodes/node_pr_landing_decision_compute/test_review_finding_class.py": 0.21,
+  "tests/unit/nodes/node_pr_landing_decision_compute/test_upstream_open_hold_omn26208.py": 0.4,
   "tests/unit/nodes/node_pr_landing_decision_compute/test_worker_engine_routing.py": 1.81,
   "tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py": 0.1,
   "tests/unit/nodes/node_pr_landing_github_effect/test_contract.py": 15.38,

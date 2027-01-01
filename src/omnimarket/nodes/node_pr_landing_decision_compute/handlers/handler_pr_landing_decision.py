@@ -132,6 +132,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingCompanionVerdict,
     EnumLandingDegradedReason,
     EnumLandingEngine,
+    EnumLandingExternalBlockerKind,
     EnumLandingLandSkipReason,
     EnumLandingMemberEligibility,
     EnumLandingMemberPosition,
@@ -197,6 +198,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_stat
     ModelLandingRebuildRecord,
     ModelLandingUncovered,
     ModelLandingVerdictRerun,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_upstream_hold import (
+    ModelLandingUpstreamHold,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.required_scope import (
     scope_to_required,
@@ -530,6 +534,7 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
     _record(t, pr, lease.lease_id, outcome, reason)
+    t.put_record(pr, upstream_hold=_upstream_hold_of(t, pr, result, outcome))
     if reason is not EnumLandingOutcomeReason.BARE_BLOCKED:
         t.put_record(pr, **_NO_BLOCKED)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
@@ -2352,6 +2357,69 @@ def _external_judgement_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
     return False
 
 
+def _open_upstream(
+    t: _Tick, p: ModelLandingPrFacts, ref: str
+) -> ModelLandingUpstreamHold | None:
+    """``ref`` and its head as this tick reads them while it is open, else None.
+
+    The tick's own pull requests are read first; one it does not carry is read from ``blocker_refs``.
+    A ref with no head read is None: nothing could show it moved.
+    """
+    short = _short_ref(ref)
+    upstream = next((x for x in t.prs.values() if _short_ref(x.pr) == short), None)
+    if upstream is not None:
+        head = upstream.head_sha if upstream.state is EnumLandingPrState.OPEN else None
+    else:
+        head = next(
+            (
+                b.head_sha
+                for b in p.blocker_refs
+                if _short_ref(b.ref) == short and b.state.lower() == "open"
+            ),
+            None,
+        )
+    return None if head is None else ModelLandingUpstreamHold(ref=short, head_sha=head)
+
+
+def _upstream_hold_of(
+    t: _Tick,
+    pr: str,
+    result: ModelLandingWorkerResult,
+    outcome: EnumLandingOutcome,
+) -> ModelLandingUpstreamHold | None:
+    """The upstream change the last worker's ``upstream_open`` result waits on, if read open with a head.
+
+    Any other result replaces the hold with None: only the last worker's answer counts.
+    """
+    p = t.prs.get(pr)
+    ref = _short_ref(result.blocker_ref or "")
+    if (
+        p is None
+        or outcome is not EnumLandingOutcome.EXTERNAL_BLOCKER
+        or result.blocker_kind is not EnumLandingExternalBlockerKind.UPSTREAM_OPEN
+        or ref == _short_ref(pr)
+        or _REF_PATTERN.fullmatch(ref) is None
+    ):
+        return None
+    return _open_upstream(t, p, ref)
+
+
+def _upstream_hold_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
+    """The last worker ended ``upstream_open`` and that upstream has not moved (OMN-26208).
+
+    It moves when it gets a new head or is no longer read open, which is where a merged one goes.
+    Neither a new head of the held pull request nor the controller dropping its own memory of the
+    ref ends the hold. A hold that ends is removed from the record.
+    """
+    hold = t.record_of(p.pr).upstream_hold
+    if hold is None:
+        return False
+    if _open_upstream(t, p, hold.ref) == hold:
+        return True
+    t.put_record(p.pr, upstream_hold=None)
+    return False
+
+
 def _cause_pr_dirty_watch(t: _Tick, p: ModelLandingPrFacts) -> None:
     """A shared-red cause PR whose head stays DIRTY past the window raises one MSG per head.
 
@@ -2561,6 +2629,8 @@ def _land_or_work(
                 kind=EnumLandingActionKind.RERUN, subject=pr, head_sha=p.head_sha
             )
         )
+        return
+    if needs_worker and _upstream_hold_stands(t, p):
         return
     if pr in t.suppressed:  # a member of a leased, fixing or owned parked cause
         return
