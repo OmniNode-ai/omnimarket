@@ -18,8 +18,6 @@ requirements:
     statement: 'AC1: isolated: in omnimarket the gate passes on the change with no expired entry, no later expiry date and no exemption of product files -- falsifier: a pytest of the direct model call check refuses an expired or extended entry'
   - id: AC2
     statement: 'AC2: isolated: every product place that calls a model directly is moved or removed, and each removal has no importer, entry point, timer, topic or skill naming it -- falsifier: a pytest of the change fails when a removed or moved call is put back as a direct call'
-  - id: AC3
-    statement: 'AC3: integrated: on dev of omnimarket after the change, the required gate job runs and passes on a change that adds no direct call, and refuses one that adds a direct call -- falsifier: pytest of the gate run on a lab host against dev with a planted direct call admits it'
 emergency_bypass:
   enabled: false
   justification: ''

@@ -41,12 +41,6 @@ entries:
     content_sha1: 20590c789b6e6601de0b61cb4fba52c132803929
   - path: .github/workflows/ci.yml
     family: G
-    content_sha1: f9d8eda2141491c23a85056e1f35b82a3e8c09ae
-  - path: .github/workflows/ci.yml
-    family: G
-    content_sha1: f9d8eda2141491c23a85056e1f35b82a3e8c09ae
-  - path: .github/workflows/ci.yml
-    family: G
     content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
   - path: .github/workflows/ci.yml
     family: G
@@ -198,9 +192,6 @@ entries:
   - path: .github/workflows/ci.yml
     family: G
     content_sha1: f1d660a4d4557750fda77876394729c3679a2992
-  - path: .github/workflows/ci.yml
-    family: G
-    content_sha1: b76211f04f4e5507c74c4c57ab60168f3a388d21
   - path: .github/workflows/ci.yml
     family: G
     content_sha1: f97288a02fd617cbfe02c9788f421a50b1b550d6

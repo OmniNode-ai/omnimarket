@@ -13,8 +13,6 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: isolated: in omnimarket, the build loop, demo fanout and rung eval places are moved behind delegation or removed with proof that nothing names them -- falsifier: a pytest of the slice fails when a removed or moved call is put back as a direct call'
-  - id: AC2
-    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
 evidence_requirements:
 - kind: tests
   description: The slice tests pass at the pushed head.

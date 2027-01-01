@@ -2914,7 +2914,7 @@ jobs:
         run: |
           # Refuse shape-gate detector jobs that depend on the preflight (OMN-20298)
           uv run --no-project \
-            --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a' \
+            --with 'omnibase-core @ git+${{ github.server_url }}/${{ github.repository_owner }}/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a' \
             python -m omnibase_core.handlers.handler_shape_gate_independence
 
       # WORKFLOW MODULE-RESOLUTION GUARD (OMN-14176) — failing-rollup sub-job.
@@ -2950,7 +2950,7 @@ jobs:
         run: |
           # Ratchet non-canonical lifecycle-word classes against frozen allowlist (OMN-14350)
           uv run --no-project \
-            --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a' \
+            --with 'omnibase-core @ git+${{ github.server_url }}/${{ github.repository_owner }}/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a' \
             python -m omnibase_core.validators.no_noncanonical_lifecycle_classes \
             --check-stale \
             --allowlist .onex_ratchets/noncanonical_class_allowlist.yaml \
@@ -3292,7 +3292,7 @@ jobs:
     # push run for the OMN-24409 merge was cancelled at the limit and left CI Summary red.
     timeout-minutes: 30
     env:
-      DIRECT_MODEL_CALL_CORE: "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a"
+      DIRECT_MODEL_CALL_CORE: "omnibase-core @ git+${{ github.server_url }}/${{ github.repository_owner }}/omnibase_core@887e04ec1696928d76876607b0a87ae51033a92a"
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
