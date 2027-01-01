@@ -5,7 +5,6 @@ summary: "Piece 15 (delegation) read WORKING only from delegation terminal rows;
 is_seam_ticket: false
 delivers:
 - AC1
-- AC2
 - AC3
 interface_change: false
 interfaces_touched: []
