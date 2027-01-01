@@ -54,18 +54,72 @@ def place(
 
 def test_ac1_cheapest_ready_rung_and_local_slot_fallback() -> None:
     result = place()
-    assert (result.rung, result.host, result.engine, result.experiment) == (
+    assert (result.rung, result.engine, result.experiment) == (
         "code-edit",
-        "h201",
-        "claude_sonnet",
+        "code-edit",
         None,
     )
+    assert result.host is not None
     result = place(ladder={"local_model_slots": 0})
     assert result.rung == "glm"
     assert [(v.engine, v.reason) for v in result.rungs] == [
         ("code-edit", "no-local-slot"),
         ("glm", "chosen"),
     ]
+
+
+def red_check(failed_tries: int, outcome: str = "checks-red") -> dict[str, Any]:
+    """A writer for one named red required check, after some failed code-edit tries."""
+    return {
+        "lane_kind": "red-test-fix",
+        "attempts": [
+            {"engine": "code-edit", "model": f"lab-model-{number}", "outcome": outcome}
+            for number in range(1, failed_tries + 1)
+        ],
+    }
+
+
+def test_omn28945_first_failed_code_edit_try_runs_the_code_edit_node_again() -> None:
+    result = place(ladder=red_check(1))
+    assert (result.rung, result.engine) == ("code-edit", "code-edit")
+    assert result.experiment is not None
+    assert (result.experiment.model, result.experiment.next_engine) == (
+        "lab-model-1",
+        "code-edit",
+    )
+
+
+@pytest.mark.parametrize("outcome", ["failed", "blocked-own-work", "checks-red"])
+def test_omn28945_two_failed_code_edit_tries_go_to_sonnet_and_say_so(
+    outcome: str,
+) -> None:
+    result = place(ladder=red_check(2, outcome))
+    assert (result.rung, result.engine) == ("sonnet", "claude_sonnet")
+    assert [(v.engine, v.reason) for v in result.rungs] == [
+        ("sonnet", "chosen: code-edit failed 2 tries on lab-model-1, lab-model-2")
+    ]
+    assert result.experiment is not None
+    assert (result.experiment.attempt, result.experiment.next_engine) == (2, "sonnet")
+
+
+def test_omn28945_a_failed_sonnet_after_code_edit_climbs_to_opus() -> None:
+    facts = red_check(2)
+    facts["attempts"].append(
+        {"engine": "sonnet", "model": "model-a", "outcome": "failed"}
+    )
+    result = place(
+        ladder={"ceiling": "opus", **facts},
+        readings=[
+            {
+                "name": "pool-a",
+                "engines": ["claude_sonnet", "claude_opus"],
+                "lane_slots": 2,
+                "lane_cap": 4,
+                "rank_free": 10.0,
+            }
+        ],
+    )
+    assert result.rung == "opus"
 
 
 @pytest.mark.parametrize(("slots", "rung"), [(0, "glm"), (1, "code-edit")])
