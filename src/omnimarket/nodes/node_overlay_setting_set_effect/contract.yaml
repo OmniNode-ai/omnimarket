@@ -2330,6 +2330,23 @@ settable_settings:
     document_model: "omnimarket.nodes.node_item_owner_dispatch_effect.overlay:ModelItemOwnerOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28934: the host disk cleaner. The orchestrator's whole record (cadence, practice mode, result deadline, alert
+  # channel) and the decision's whole policy (floor, classes, fill marks, hosts). Neither has a default in code, so the
+  # first set writes all of it and the model refuses a partial one.
+  - overlay_id: node_host_disk_orchestrator
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_host_disk_orchestrator:ModelHostDiskOrchestratorOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_host_disk_decision_compute
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_host_disk_decision:ModelHostDiskPolicy"
+    first_document: {}
+    whole_document: true
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
