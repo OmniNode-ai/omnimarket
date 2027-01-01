@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -96,6 +97,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
+    ModelBorrows,
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
     ModelDiskAlarm,
@@ -719,7 +721,10 @@ class HandlerLabDiskWatermark:
         open_jobs: tuple[str, ...] = ()
         if settings.job_reading is not None:
             classes, ended, open_jobs = self._read_jobs(
-                row, settings.job_reading, classes
+                row,
+                settings.job_reading,
+                classes,
+                interval_seconds=settings.interval_seconds,
             )
             classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
         read = ModelHostDiskRead(
@@ -770,6 +775,8 @@ class HandlerLabDiskWatermark:
         row: ModelWatermarkHost,
         settings: ModelJobReadingSettings,
         classes: tuple[ModelDiskClassReading, ...],
+        *,
+        interval_seconds: int,
     ) -> tuple[tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...]]:
         """The classes with each unheld folder's own work filled in, and the ended and open jobs.
 
@@ -791,6 +798,8 @@ class HandlerLabDiskWatermark:
         found = self.jobs(names, settings)
         if found is None:
             return classes, (), ()
+        # One pass checks one slice of the folders; the reading interval turns the slice.
+        slot = int(self.now().timestamp() // interval_seconds) % settings.folder_slices
         # One order over every class, so the total time goes to the folders that hold the most first.
         order = sorted(
             (-group.bytes, reading.class_name, group.package, group.revision)
@@ -815,7 +824,8 @@ class HandlerLabDiskWatermark:
         for _, class_name, package, revision in order:
             own: bool | None = None
             cut: list[bool] = []
-            if self.monotonic() < deadline:
+            in_slice = zlib.crc32(package.encode()) % settings.folder_slices == slot
+            if in_slice and self.monotonic() < deadline:
                 own = self.own_work(
                     roots[class_name] / package,
                     settings,
@@ -832,6 +842,21 @@ class HandlerLabDiskWatermark:
                 "scan_unreached": bool(cut),
             }
         kept: dict[str, int] = {}
+        # A folder another clone borrows from is kept and counted; one whose borrowers are not known is kept. The
+        # search comes after the folders, so it takes none of their time, and only when a folder has a store to lend.
+        borrows: ModelBorrows | None = None
+        for key, verdict in verdicts.items():
+            if verdict["own_work"] is not False or not stores.get(key):
+                continue
+            owning, folder_name, _ = key
+            if borrows is None:
+                borrows = self.read_borrows(
+                    tuple(roots.values()), settings, deadline=deadline
+                )
+            borrowed = self.borrowed(roots[owning] / folder_name, borrows, stores[key])
+            if borrowed is not False:
+                kept[owning] = kept.get(owning, 0) + 1
+                verdict["own_work"] = True if borrowed else None
         if passed:
             for key, verdict in verdicts.items():
                 if verdict["own_work"] is not False:
@@ -1079,6 +1104,93 @@ class HandlerLabDiskWatermark:
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
         return not set(held) <= set(reached.split())
+
+    def read_borrows(
+        self,
+        class_roots: tuple[Path, ...],
+        settings: ModelJobReadingSettings,
+        *,
+        deadline: float | None = None,
+    ) -> ModelBorrows:
+        """Every objects directory an alternates file names, under the class roots and the declared search roots.
+
+        ``complete`` is False when no search root is declared, or when a folder or an alternates file under one could
+        not be read inside the time allowed: a clone may then be borrowed by one that was not seen (OMN-28934).
+        """
+        if not settings.borrower_search_roots:
+            return ModelBorrows(borrows=(), complete=False)
+        if deadline is None:
+            deadline = self.monotonic() + settings.total_scan_seconds
+        declared = (*class_roots, *map(Path, settings.borrower_search_roots))
+        roots = {root.resolve() for root in declared}
+        borrows: list[tuple[str, str]] = []
+        failed: list[OSError] = []
+        complete = True
+        for root in sorted(r for r in roots if not roots & set(r.parents)):
+            for current, names, files in os.walk(root, onerror=failed.append):
+                if self.monotonic() >= deadline:
+                    return ModelBorrows(borrows=tuple(borrows), complete=False)
+                if "objects" in names:
+                    objects = Path(current, "objects")
+                    alternates = objects / "info" / "alternates"
+                    try:
+                        lines = os.fsdecode(alternates.read_bytes()).splitlines()
+                        for line in lines:
+                            if not line or line.startswith("#"):
+                                continue
+                            # A quoted path is not decoded here, so the search does not count as complete.
+                            complete = complete and not line.startswith('"')
+                            borrows.append(
+                                (
+                                    str(alternates.resolve()),
+                                    str((objects / line).resolve()),
+                                )
+                            )
+                    except (FileNotFoundError, NotADirectoryError):
+                        pass
+                    except OSError as exc:
+                        failed.append(exc)
+                names[:] = [
+                    n
+                    for n in names
+                    if n not in settings.skip_folder_names
+                    and not (n == "objects" and "HEAD" in files)
+                ]
+        complete = complete and all(isinstance(e, FileNotFoundError) for e in failed)
+        return ModelBorrows(borrows=tuple(borrows), complete=complete)
+
+    def borrowed(
+        self,
+        folder: Path,
+        borrows: ModelBorrows,
+        stores: Sequence[Path] | None = None,
+    ) -> bool | None:
+        """Whether a clone outside ``folder`` names an objects directory inside it; None when that is not known.
+
+        It is not known when the search was not complete and ``folder`` holds a git object store of its own.
+        ``stores`` are the repositories already found under ``folder``; None walks it for them.
+        """
+        real = folder.resolve()
+        if any(
+            Path(target).is_relative_to(real) and not Path(source).is_relative_to(real)
+            for source, target in borrows.borrows
+        ):
+            return True
+        if borrows.complete:
+            return False
+        if stores is None:
+            stores = []
+            unreadable: list[OSError] = []
+            for current, names, files in os.walk(real, onerror=unreadable.append):
+                if ".git" in names or ("HEAD" in files and "objects" in names):
+                    stores.append(Path(current))
+            if unreadable:
+                return None
+        owned = any(
+            (store / "objects").is_dir() or (store / ".git" / "objects").is_dir()
+            for store in stores
+        )
+        return None if owned else False
 
     @staticmethod
     def has_tree_elsewhere(common: Path, folder: Path) -> bool:

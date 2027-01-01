@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
+        ModelBorrows,
         ModelJobReadingSettings,
     )
 
@@ -35,3 +36,9 @@ class ProtocolHostDiskFolderChecks(Protocol):
     ) -> bool | None: ...
 
     def process_references(self) -> ProtocolHeldPaths | None: ...
+
+    def read_borrows(
+        self, class_roots: tuple[Path, ...], settings: ModelJobReadingSettings
+    ) -> ModelBorrows: ...
+
+    def borrowed(self, folder: Path, borrows: ModelBorrows) -> bool | None: ...

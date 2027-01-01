@@ -639,7 +639,10 @@ def _overlay(
         "interval_seconds": 300,
     }
     if job_reading:
-        reading["job_reading"] = _settings().model_dump(mode="json")
+        # A clone is taken only where its borrowers can be searched for (OMN-28934).
+        reading["job_reading"] = _settings(
+            borrower_search_roots=(str(runs),)
+        ).model_dump(mode="json")
     path = tmp_path / "overlay.yaml"
     path.write_text(
         yaml.safe_dump(

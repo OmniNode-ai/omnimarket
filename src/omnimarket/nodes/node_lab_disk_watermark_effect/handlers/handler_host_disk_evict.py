@@ -162,7 +162,12 @@ class HandlerHostDiskEvict:
             return failed(refused, "not a command of whole folders")
         if checks.jobs(tuple(t.package for t in command.targets), settings) is None:
             return failed(refused, "the ledger could not be read")
-        root = Path(root_text)
+        # The process table names a working directory by its real path, so the root is resolved before it is compared.
+        declared_root = Path(root_text)
+        root = declared_root.resolve()
+        borrows = checks.read_borrows(
+            tuple(Path(text) for text in request.roots.values()), settings
+        )
         removed = 0
         freed = 0
         notes: list[str] = []
@@ -195,11 +200,19 @@ class HandlerHostDiskEvict:
                 why = self.folder_refusal(
                     name=member,
                     is_symlink=path.is_symlink(),
-                    held=refs is None or self.is_held(path, refs),
+                    held=refs is None
+                    or self.is_held(path, refs)
+                    or self.is_held(declared_root / member, refs),
                     own_work=own_work,
                     open_names=frozenset(jobs[1]),
                     owner=checks.job_of(member, settings.job_name_patterns),
                 )
+                if not why:
+                    borrowed = checks.borrowed(path, borrows)
+                    if borrowed:
+                        why = "borrowed by another clone"
+                    elif borrowed is None:
+                        why = "borrowers of its git objects not known"
                 if why:
                     return why if member == name else f"its companion {member}: {why}"
             return ""

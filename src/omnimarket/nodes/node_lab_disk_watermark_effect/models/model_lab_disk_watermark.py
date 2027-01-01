@@ -83,9 +83,16 @@ class ModelJobReadingSettings(_Frozen):
     #: The time one host's whole job reading may take, the ledger reads included (OMN-28934). Folders are checked
     #: largest first; one not reached in this time is kept, counted as unread and never a candidate.
     total_scan_seconds: int = Field(gt=0)
+    #: The folders are split into this many slices by name and one pass checks one slice, so every folder is reached
+    #: within that many passes instead of the largest being checked every time (OMN-28934).
+    folder_slices: int = Field(default=1, gt=0)
     #: Folder names not searched for repositories.
     skip_folder_names: tuple[NonEmptyStr, ...] = ()
     companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
+    #: Where another clone may borrow a folder's git objects (OMN-28934). Every alternates file under these and under the
+    #: host's class roots is read before a folder with a git object store of its own is taken. None declared: no search
+    #: is made, so every such folder is kept.
+    borrower_search_roots: tuple[NonEmptyStr, ...] = ()
 
     @model_validator(mode="after")
     def _patterns_name_a_job(self) -> ModelJobReadingSettings:
@@ -99,6 +106,14 @@ class ModelJobReadingSettings(_Frozen):
             if "job" not in groups:
                 raise ValueError(f"job name pattern {pattern!r} has no group named job")
         return self
+
+
+class ModelBorrows(_Frozen):
+    """What the alternates files under the searched roots name, and whether the search was complete (OMN-28934)."""
+
+    #: (alternates file, objects directory it names), both real paths.
+    borrows: tuple[tuple[str, str], ...]
+    complete: bool
 
 
 class ModelHostDiskEvictInput(_Frozen):

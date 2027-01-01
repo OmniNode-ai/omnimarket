@@ -55,6 +55,18 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_declared_omn28934.py
       tests/nodes/node_host_disk_orchestrator/test_schedule_switch_omn28934.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn28934-removal-guards
+  description: A clone an outside alternates file names is kept, a folder a live process works in is kept under a
+    symlinked class root, and the folders are read in slices that together reach every folder.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_borrowed_and_linked_root_omn28934.py
+      -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn28934-integration-proof
   description: On a lab host, at the pushed sha, the tests of this slice run through the lab work unit. It binds no
     criterion of its own.

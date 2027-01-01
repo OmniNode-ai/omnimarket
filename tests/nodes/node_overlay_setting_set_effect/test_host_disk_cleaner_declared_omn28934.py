@@ -64,6 +64,8 @@ def test_the_orchestrator_and_the_policy_are_whole_documents_of_the_store() -> N
     assert sorted(found) == sorted([ORCHESTRATOR, POLICY])
     for row in found.values():
         assert row["whole_document"] is True
+        # No loader asserts these records, so a set must not wait for a fresh assertion of them.
+        assert row["loader_asserted"] is False
         assert row["first_document"] == {}
 
 
