@@ -14,6 +14,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
     LabDiskHygieneConfigurationError,
@@ -50,6 +53,7 @@ class Docker:
 def _handle(tmp: Path, docker: Docker, cap: float | None = None, **kw: Any) -> Any:
     (tmp / "census.yaml").write_text("lanes: {}\n")
     return HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("census.yaml", cap),
         run=docker.run,
         disk_free=lambda _: 1,

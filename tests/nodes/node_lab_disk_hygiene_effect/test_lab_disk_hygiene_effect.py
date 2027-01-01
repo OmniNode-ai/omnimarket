@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
     declared_lane_objects,
@@ -101,6 +104,7 @@ CONTAINERS = [
 
 def _handle(tmp: Path, docker: FakeDocker, **kw: Any) -> Any:
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=docker.run,
         disk_free=docker.disk_free,
@@ -166,6 +170,7 @@ def test_an_old_engine_keeps_named_volumes_and_uses_keep_storage(
         return real(argv, **kw)
 
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=old,
         disk_free=docker.disk_free,
@@ -184,6 +189,7 @@ def test_an_old_engine_keeps_named_volumes_and_uses_keep_storage(
 def test_an_unreadable_census_removes_no_container(tmp_path: Path) -> None:
     docker = FakeDocker(CONTAINERS)
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=docker.run,
         disk_free=docker.disk_free,
@@ -210,6 +216,7 @@ def test_dry_run_lists_and_prunes_nothing(tmp_path: Path) -> None:
 
 def test_no_docker_is_reported_not_failed(tmp_path: Path) -> None:
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=None,
         disk_free=lambda _: 1,
@@ -247,6 +254,7 @@ def test_stale_tmp_entries_go_and_fresh_held_or_foreign_ones_stay(
     _aged(tmp / "l2000", 48)
     os.utime(tmp / "l2000" / "deep" / "new.txt")  # one fresh file keeps the whole entry
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=None,
         disk_free=lambda _: 0,
@@ -273,6 +281,7 @@ def test_stale_tmp_is_skipped_when_process_paths_are_unknown(tmp_path: Path) -> 
     (tmp / "old").mkdir(parents=True)
     _aged(tmp / "old", 48)
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=None,
         disk_free=lambda _: 0,
@@ -294,6 +303,7 @@ def test_stale_tmp_dry_run_lists_and_removes_nothing(tmp_path: Path) -> None:
     (tmp / "old").mkdir(parents=True)
     _aged(tmp / "old", 48)
     handler = HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment("unused.yaml"),
         run=None,
         disk_free=lambda _: 0,

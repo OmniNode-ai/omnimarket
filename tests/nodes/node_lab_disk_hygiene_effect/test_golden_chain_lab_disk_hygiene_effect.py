@@ -10,6 +10,9 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.models import (
     ModelLabDiskHygieneDeployment,
 )
@@ -44,6 +47,7 @@ def test_golden_chain_lab_disk_hygiene_effect(tmp_path: Path) -> None:
         result_type = getattr(importlib.import_module(output_module), output_name)
         docker = FakeDocker(CONTAINERS)
         handler = handler_type(
+            engine=HandlerDockerEngine(),
             overlay=deployment,
             run=docker.run,
             disk_free=docker.disk_free,

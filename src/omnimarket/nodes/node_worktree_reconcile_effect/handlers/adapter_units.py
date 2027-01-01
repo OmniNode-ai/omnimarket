@@ -6,8 +6,9 @@
 ``systemctl cat`` prints each definition with its drop-ins, and the environment files a unit names
 are read as well. Nothing here guesses: a manager that cannot be asked, a command that fails or a
 required environment file that cannot be read raises :class:`UnitSnapshotError`, and the facts probe
-turns that into a probe error, which keeps every tree. Two exceptions: a file the run user
-cannot open falls back to the paths the host overlay declared it holds, and a transient unit that
+turns that into a probe error, which keeps every tree. Three exceptions: a file the run user
+cannot open falls back to the paths the host overlay declared it holds, a regular file of zero
+bytes that cannot be opened names no path, and a transient unit that
 is not running, runs from no worktree and names a required environment file that is gone is skipped
 with a typed reason (:class:`ModelSkippedUnit`) and the scan goes on (OMN-24901).
 """
@@ -16,7 +17,9 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from stat import S_ISREG
 
 from omnimarket.handlers.rules_unit_roots import (
     UnitRoots,
@@ -85,6 +88,12 @@ def _read_environment_file(
         # A file the run user cannot open: use the paths the host overlay declared it holds.
         if declared is not None and path in declared:
             return frozenset(p.rstrip("/") for p in declared[path])
+        # A regular file of zero bytes holds no path. stat needs no read permission; a file
+        # whose size cannot be read falls through and still refuses.
+        with suppress(OSError):
+            info = Path(path).stat()
+            if S_ISREG(info.st_mode) and not info.st_size:
+                return frozenset()
         raise UnitSnapshotError(f"environment file {path}: PermissionError") from None
     except (OSError, UnicodeDecodeError) as exc:
         raise UnitSnapshotError(
@@ -108,6 +117,14 @@ class SystemdUnitRootReader:
         self._declared = declared_environment_files
         self._read_file = read_file
 
+    def _systemctl(self, scope: str, verb: str, what: str, *args: str) -> str:
+        done = self._run(["systemctl", scope, verb, *args])
+        if done.returncode:
+            raise UnitSnapshotError(
+                f"systemctl {scope} {what} exited {done.returncode}"
+            )
+        return done.stdout
+
     def _skippable(
         self, scope: str, unit: str, state: str, paths: set[str], missing: str
     ) -> bool:
@@ -118,46 +135,37 @@ class SystemdUnitRootReader:
         """
         if state != _TRANSIENT or any(under_worktrees(p) for p in (*paths, missing)):
             return False
-        shown = self._run(
-            ["systemctl", scope, "show", unit, "--property=ActiveState", "--value"]
+        shown = self._systemctl(
+            scope,
+            "show",
+            f"show {unit}",
+            unit,
+            "--property=ActiveState",
+            "--value",
         )
-        if shown.returncode:
-            raise UnitSnapshotError(
-                f"systemctl {scope} show {unit} exited {shown.returncode}"
-            )
-        return shown.stdout.strip() in _NOT_RUNNING
+        return shown.strip() in _NOT_RUNNING
 
     def read(self) -> UnitRoots:
         per_unit: dict[str, set[str]] = {}
         skipped: list[ModelSkippedUnit] = []
         for scope in self._scopes:
-            listing = self._run(
-                [
-                    "systemctl",
-                    scope,
-                    "list-unit-files",
-                    "--type=service",
-                    "--no-legend",
-                    "--plain",
-                ]
+            listing = self._systemctl(
+                scope,
+                "list-unit-files",
+                "list-unit-files",
+                "--type=service",
+                "--no-legend",
+                "--plain",
             )
-            if listing.returncode:
-                raise UnitSnapshotError(
-                    f"systemctl {scope} list-unit-files exited {listing.returncode}"
-                )
-            rows = [
-                line.split() for line in listing.stdout.splitlines() if line.strip()
-            ]
-            names = [row[0] for row in rows]
-            states = {row[0]: row[1] if len(row) > 1 else "" for row in rows}
-            if not names:
+            states = {
+                row[0]: "".join(row[1:2])
+                for line in listing.splitlines()
+                if (row := line.split())
+            }
+            if not states:
                 continue
-            cat = self._run(["systemctl", scope, "cat", *names])
-            if cat.returncode:
-                raise UnitSnapshotError(
-                    f"systemctl {scope} cat exited {cat.returncode}"
-                )
-            units = split_systemctl_cat(cat.stdout)
+            cat = self._systemctl(scope, "cat", "cat", *states)
+            units = split_systemctl_cat(cat)
             if not units:
                 raise UnitSnapshotError(f"systemctl {scope} cat printed no unit")
             for name, text in units.items():

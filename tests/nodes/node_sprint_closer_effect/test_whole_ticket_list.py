@@ -274,7 +274,7 @@ def test_whole_ticket_list_is_what_a_run_reads(tmp_path: Path) -> None:
     order.mark("OMN-1")
     sources = _sources(tmp_path, _stored_age())
     sources.read_order = order
-    selection = sources.list_tickets(_plan())
+    selection = sources.list_tickets(_plan(dry_run=False))
     assert selection.ticket_ids == ("OMN-2", "OMN-1")
     assert selection.list_read_at == "2026-12-25T01:00:00Z"
     assert selection.list_unread is None

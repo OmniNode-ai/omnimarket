@@ -7,14 +7,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-import yaml
-from omnibase_infra.runtime.models.model_postgres_pool_config import (
-    ModelPostgresPoolConfig,
-)
-from omnibase_infra.runtime.providers.provider_postgres_pool import ProviderPostgresPool
-from omnibase_infra.runtime.state_io.state_store_adapter import StateStoreAdapter
-
-from omnimarket.config.settings import get_settings
 from omnimarket.enums.enum_pr_landing_refusal_detail import (
     EnumPrLandingRefusalDetail,
 )
@@ -27,12 +19,10 @@ from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
-from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.nodes.node_pr_landing_orchestrator.container.container_inmemory import (
     bind_arm_gate,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
-    CONTRACT_PATH,
     load_contract_config,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
@@ -54,33 +44,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authoriza
 LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
 
 
-async def _load(key: str) -> tuple[str, int] | None:
-    with CONTRACT_PATH.open(encoding="utf-8") as stream:
-        source = yaml.load(stream, Loader=YAML_LOADER)["state_io"]
-    if source["database"] != "omnibase_infra":
-        raise ValueError("Unsupported landing state store")
-    # The analytics fallback of get_effective_postgres_dsn cannot own this row.
-    dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
-    if not dsn:
-        raise ValueError("The landing state store is not configured")
-    pool = ProviderPostgresPool(ModelPostgresPoolConfig.from_dsn(dsn))
-    adapter = StateStoreAdapter(
-        dsn,
-        table=source["table"],
-        key_column=source["key"],
-        pool_factory=pool.create,
-    )
-    try:
-        return await adapter.load(key)
-    finally:
-        await adapter.close()
-
-
 async def is_command_pending(
     command: ModelPrLandingGithubRequest,
     policy_read: ModelGithubPrStateFact,
     *,
-    load: LoadLanding = _load,
+    load: LoadLanding,
 ) -> PendingAnswer:
     """The first read of a queued command; the answer is false when it refuses.
 

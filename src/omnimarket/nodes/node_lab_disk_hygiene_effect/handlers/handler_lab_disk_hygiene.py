@@ -27,6 +27,12 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.docker_engine import (
+    EnumDockerEngineOperation,
+    ModelDockerEngineRequest,
+)
+from omnimarket.protocols.protocol_docker_engine import ProtocolDockerEngine
+
 from ..models.model_lab_disk_hygiene_deployment import ModelLabDiskHygieneDeployment
 from ..models.model_lab_disk_hygiene_request import ModelLabDiskHygieneRequest
 from ..models.model_lab_disk_hygiene_result import (
@@ -41,12 +47,6 @@ IMAGE_STORE_KEY = "cluster_image_store_max_gb"
 CLUSTER_IMAGES = ("sudo", "-n", "k3s", "crictl")
 # buildx names a builder's container `buildx_buildkit_<builder><node number>`.
 BUILDER_CONTAINER_PREFIX = "buildx_buildkit_"
-# Creation time, open exec sessions (every buildx client is one) and the volume mounted at the builder's state
-# directory, which the contract names, of a builder's container.
-BUILDER_FACTS_FORMAT = (
-    "{{.Created}}\t{{json .ExecIDs}}\t"
-    '{{range .Mounts}}{{if eq .Destination "%s"}}{{.Name}}{{end}}{{end}}'
-)
 
 
 class LabDiskHygieneConfigurationError(ValueError):
@@ -279,6 +279,9 @@ def _freed(detail: str) -> str:
 def _builder_facts(text: str) -> tuple[datetime | None, bool, str] | None:
     """(created, a client is connected, state volume) from ``BUILDER_FACTS_FORMAT``; None when the text is not that."""
     fields = text.rstrip("\n").split("\t")
+    # The engine node strips its output, which drops the tab before an empty volume name.
+    if len(fields) == 2:
+        fields.append("")
     if len(fields) != 3:
         return None
     try:
@@ -340,6 +343,7 @@ class HandlerLabDiskHygiene:
 
     def __init__(
         self,
+        engine: ProtocolDockerEngine,
         run: Runner | None = None,
         disk_free: Callable[[Path], int] | None = None,
         which: Callable[[str], str | None] | None = None,
@@ -353,6 +357,7 @@ class HandlerLabDiskHygiene:
         self._which = which or shutil.which
         self._now = now or (lambda: datetime.now(UTC))
         self._held_paths = held_paths or _held_paths
+        self._engine = engine
 
     def handle(self, request: ModelLabDiskHygieneRequest) -> ModelLabDiskHygieneResult:
         return _with_line(self._pass(request))
@@ -643,6 +648,16 @@ class HandlerLabDiskHygiene:
             self._record(f"builder_cache:{builder}", argv, proc, steps, errors)
         return removed, kept
 
+    def _call_engine(
+        self, engine: ProtocolDockerEngine, request: ModelDockerEngineRequest
+    ) -> tuple[list[str], subprocess.CompletedProcess[str]]:
+        """One call of the Docker engine node: (argv, what it said)."""
+        result = engine.handle(request)
+        argv = list(result.argv)
+        return argv, subprocess.CompletedProcess(
+            argv, result.code, result.output, result.detail
+        )
+
     def _leftover_builder(
         self,
         builder: str,
@@ -656,17 +671,18 @@ class HandlerLabDiskHygiene:
         ended: a connected client or a container younger than the bar keeps every node.
         """
         name = f"builder_leftover:{builder}"
+        engine = self._engine
         limits = _leftover_limits()
         volumes: dict[str, str] = {}
         for container in containers:
-            read = self._run(
-                [
-                    "docker",
-                    "inspect",
-                    "--format",
-                    BUILDER_FACTS_FORMAT % limits["state_dir"],
-                    container,
-                ]
+            _, read = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.BUILDER_FACTS,
+                    reference=container,
+                    state_dir=limits["state_dir"],
+                    timeout_s=DOCKER_TIMEOUT_S,
+                ),
             )
             facts = _builder_facts(read.stdout) if read.returncode == 0 else None
             if facts is None:
@@ -682,18 +698,29 @@ class HandlerLabDiskHygiene:
                 return False
         for container, volume in volumes.items():
             # BuildKit's own record of its cache; walking the state directory did not end in 120 s on a lab host.
-            used = self._run(
-                ["docker", "exec", container, "buildctl", "du"],
-                timeout=limits["size_read_timeout_seconds"],
+            _, used = self._call_engine(
+                engine,
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.BUILDER_CACHE_SIZE,
+                    reference=container,
+                    timeout_s=limits["size_read_timeout_seconds"],
+                ),
             )
             size = _freed(_tail(used.stdout)) if used.returncode == 0 else ""
-            commands = [["docker", "rm", "-f", container]]
+            removals = [(EnumDockerEngineOperation.REMOVE_CONTAINER, container)]
             if volume:
-                commands.append(["docker", "volume", "rm", volume])
-            for argv in commands:
-                proc = self._run(argv)
+                removals.append((EnumDockerEngineOperation.REMOVE_VOLUME, volume))
+            for operation, target in removals:
+                argv, proc = self._call_engine(
+                    engine,
+                    ModelDockerEngineRequest(
+                        operation=operation,
+                        reference=target,
+                        timeout_s=DOCKER_TIMEOUT_S,
+                    ),
+                )
                 # The space is free once the last command of the node has run.
-                done = argv is commands[-1] and proc.returncode == 0
+                done = target == removals[-1][1] and proc.returncode == 0
                 self._record(
                     name,
                     argv,

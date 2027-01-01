@@ -17,6 +17,15 @@ from typing import Any
 
 import pytest
 
+from omnimarket.models.docker_engine import (
+    ModelDockerEngineRequest,
+    ModelDockerEngineResult,
+)
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+    command_for,
+)
+from omnimarket.nodes.node_lab_disk_hygiene_effect import runtime_lab_disk_hygiene_tick
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers import (
     handler_lab_disk_hygiene as handler_module,
 )
@@ -42,6 +51,24 @@ NODE = "buildx_buildkit_builder-0a1b2c3d0"
 BUILDER = "builder-0a1b2c3d"
 ORDINARY = "buildx_buildkit_onex-shared0"
 NO_RECORD = 'ERROR: no builder "{}" found\n'
+
+
+class _EngineNode:
+    """The Docker engine node's commands over the modelled engine's runner, stripping output as the node does."""
+
+    def __init__(self, run: Any) -> None:
+        self._run = run
+
+    def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
+        argv = command_for(request)
+        proc = self._run(list(argv), timeout=request.timeout_s)
+        return ModelDockerEngineResult(
+            operation=request.operation,
+            argv=argv,
+            code=proc.returncode,
+            detail=proc.stderr.strip(),
+            output=proc.stdout.strip(),
+        )
 
 
 def _rendered(template: str, node: str) -> str:
@@ -109,6 +136,7 @@ def _handle(tmp: Path, engine: Engine, **kw: Any) -> Any:
     return HandlerLabDiskHygiene(
         overlay=ModelLabDiskHygieneDeployment("census.yaml"),
         run=engine.run,
+        engine=_EngineNode(engine.run),
         disk_free=lambda _: 1,
         which=lambda name: "d" if name == "docker" else None,
         now=lambda: NOW,
@@ -283,6 +311,7 @@ def test_an_unreadable_census_keeps_every_builder(tmp_path: Path) -> None:
     result = HandlerLabDiskHygiene(
         overlay=ModelLabDiskHygieneDeployment("missing.yaml"),
         run=engine.run,
+        engine=_EngineNode(engine.run),
         disk_free=lambda _: 1,
         which=lambda name: "d" if name == "docker" else None,
         now=lambda: NOW,
@@ -328,6 +357,7 @@ def test_a_failed_inspect_is_not_read_from_what_it_printed(tmp_path: Path) -> No
     result = HandlerLabDiskHygiene(
         overlay=ModelLabDiskHygieneDeployment("census.yaml"),
         run=run,
+        engine=_EngineNode(run),
         disk_free=lambda _: 1,
         which=lambda name: "d" if name == "docker" else None,
         now=lambda: NOW,
@@ -353,6 +383,7 @@ def test_the_tick_line_says_which_builder_went(tmp_path: Path) -> None:
     handler = HandlerLabDiskHygiene(
         overlay=ModelLabDiskHygieneDeployment("census.yaml"),
         run=engine.run,
+        engine=_EngineNode(engine.run),
         disk_free=lambda _: 1,
         which=lambda name: "d" if name == "docker" else None,
         now=lambda: NOW,
@@ -362,3 +393,18 @@ def test_the_tick_line_says_which_builder_went(tmp_path: Path) -> None:
 
     assert code == 0
     assert f"builder_leftover:{BUILDER}:12.3GB" in str(line["line"])
+
+
+def test_the_tick_entry_point_wires_the_docker_engine_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: dict[str, Any] = {}
+
+    def record(**kwargs: Any) -> Any:
+        built.update(kwargs)
+        raise RuntimeError("built")
+
+    monkeypatch.setattr(runtime_lab_disk_hygiene_tick, "HandlerLabDiskHygiene", record)
+    with pytest.raises(RuntimeError, match="built"):
+        runtime_lab_disk_hygiene_tick.run_once(registry_root=tmp_path, dry_run=True)
+    assert isinstance(built["engine"], HandlerDockerEngine)

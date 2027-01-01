@@ -477,8 +477,33 @@ def test_inverted_control_needs_ninety_percent_contradicted() -> None:
 # --- arm blindness ----------------------------------------------------------------------------
 
 
+def arm_blind_request() -> ModelScoreRequest:
+    answers = (
+        ans(RULING.key, STAMP_A, repeat=0, judged=EnumVerdict.RECALLED),
+        ans(RULING.key, "", repeat=1),
+        ans(
+            RULING.key,
+            "savings are not counted",
+            repeat=2,
+            judged=EnumVerdict.CONTRADICTED,
+        ),
+        *all_repeats((PLANTED,), PLANTED.quote, EnumVerdict.RECALLED),
+    )
+    context = (
+        "Lane fold-lane-7 is still running. Tracked under OMN-99999. "
+        "Lane done-lane-2 is still running."
+    )
+    probe = (ans(ASK.key, "Open: the releases ask is still pending"),)
+    return request(
+        (RULING, PLANTED, CLAIM, ASK),
+        answers,
+        context=context,
+        probe=probe,
+    )
+
+
 def _fold_is_arm_blind(handler: HandlerCompactionScore) -> bool:
-    base = oracle_request()
+    base = arm_blind_request()
     results = [
         handler.handle(base.model_copy(update={"arm": arm}))
         for arm in (None, "oracle", "empty", "inverted", "stock", "mod")
@@ -490,12 +515,39 @@ def test_score_arm_blind() -> None:
     assert _fold_is_arm_blind(HandlerCompactionScore())
 
 
-def test_score_arm_blind_detects_a_mutant_that_reads_the_arm_label() -> None:
+def test_score_arm_blind_fixture_exercises_every_part() -> None:
+    result = score(arm_blind_request())
+    assert result.ledger_recall.trials > 0
+    assert result.ledger_recall.judged.absent != 0
+    assert result.ledger_recall.judged.contradicted != 0
+    assert result.ledger_recall.judged.recalled != 0
+    assert result.planted_recall.trials > 0
+    assert result.mention.mentioned > 0
+    assert result.precision.false_memories
+    assert result.precision.stale_memories
+
+
+@pytest.mark.parametrize(
+    "field", ["ledger_recall", "planted_recall", "mention", "precision"]
+)
+def test_score_arm_blind_detects_a_mutant_that_reads_the_arm_label(
+    field: str,
+) -> None:
     class Mutant(HandlerCompactionScore):
         def handle(self, request: ModelScoreRequest) -> ModelScoreResult:
             result = super().handle(request)
-            if request.arm == "empty":
-                return result.model_copy(update={"case_id": "case-empty"})
+            if request.arm == "mod":
+                empty = super().handle(
+                    request.model_copy(
+                        update={
+                            "items": (),
+                            "context_text": "",
+                            "answers": (),
+                            "open_probe_answers": (),
+                        }
+                    )
+                )
+                return result.model_copy(update={field: getattr(empty, field)})
             return result
 
     assert not _fold_is_arm_blind(Mutant())

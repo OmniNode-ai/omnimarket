@@ -13,6 +13,7 @@ redelivered command for the same reading is recognisable by the effect that exec
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Self
@@ -73,12 +74,77 @@ class ModelHostDiskHostPolicy(_Frozen):
     classes: dict[DiskClassName, ModelHostDiskClassPolicy] = Field(default_factory=dict)
 
 
+#: The classes whose entries are folders one job makes, so a folder has an owner and an age of its own. A package
+#: cache is not one: its entries are shared by every job.
+FILL_CLASSES: tuple[DiskClassName, ...] = ("temp", "lab_run", "worktrees", "user_cache")
+
+
+class ModelHostDiskFillPolicy(_Frozen):
+    """The rule that acts by how full the drive is (OMN-28167). Every value is a setting.
+
+    ``job_name_patterns`` are full-match regular expressions of a folder name whose ``job`` group is the owning job
+    name or run id. ``keep_name_patterns`` are full-match regular expressions of folder names never removed.
+    """
+
+    classes: tuple[DiskClassName, ...] = Field(min_length=1)
+    start_used_fraction: float = Field(gt=0, lt=1)
+    fail_used_fraction: float = Field(gt=0, lt=1)
+    job_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    keep_name_patterns: tuple[NonEmptyStr, ...] = ()
+    companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
+
+    @model_validator(mode="after")
+    def _the_rule_is_safe(self) -> Self:
+        if self.start_used_fraction > self.fail_used_fraction:
+            msg = "start_used_fraction must not exceed fail_used_fraction"
+            raise ValueError(msg)
+        if len(set(self.classes)) != len(self.classes):
+            msg = "a fill class is named twice"
+            raise ValueError(msg)
+        if not set(self.classes) <= set(FILL_CLASSES):
+            msg = f"fill classes must be folder classes, one of {FILL_CLASSES}"
+            raise ValueError(msg)
+        for pattern in (*self.job_name_patterns, *self.keep_name_patterns):
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                msg = f"pattern {pattern!r} does not compile ({exc})"
+                raise ValueError(msg) from None
+        for pattern in self.job_name_patterns:
+            if "job" not in re.compile(pattern).groupindex:
+                msg = f"job name pattern {pattern!r} has no group named job"
+                raise ValueError(msg)
+        return self
+
+
+class ModelHostDiskFillFolder(_Frozen):
+    """One folder the fill rule may take: already past every rule that keeps a folder."""
+
+    class_name: DiskClassName
+    name: str
+    bytes: int = Field(ge=0)
+    age_seconds: int | None = Field(default=None, ge=0)
+    owner_ended: bool
+
+
+class ModelHostDiskHostFill(_Frozen):
+    """How full one host's volume was when the fill rule was applied to it."""
+
+    host_name: NonEmptyStr
+    volume_path: NonEmptyStr
+    class_names: tuple[DiskClassName, ...] = ()
+    used_fraction: float = Field(ge=0)
+    fail_used_fraction: float = Field(gt=0, lt=1)
+
+
 class ModelHostDiskPolicy(_Frozen):
     """The whole policy. ``hosts`` names every host the fleet expects, so a host with no reading alarms."""
 
     max_reading_age_seconds: int = Field(gt=0)
     defaults: ModelHostDiskDefaults
     hosts: dict[NonEmptyStr, ModelHostDiskHostPolicy] = Field(default_factory=dict)
+    #: None: the fill rule is off and every class is decided by its own keep days and cap.
+    fill: ModelHostDiskFillPolicy | None = None
 
     @model_validator(mode="after")
     def _every_named_host_has_a_floor(self) -> Self:
@@ -118,6 +184,8 @@ class ModelHostDiskHostReading(_Frozen):
     read_at: datetime
     volumes: tuple[ModelHostDiskVolume, ...]
     classes: tuple[ModelDiskClassReading, ...]
+    ended_jobs: tuple[str, ...] = ()
+    open_jobs: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _read_at_carries_a_timezone(self) -> Self:
@@ -153,10 +221,14 @@ class EnumHostDiskReason(StrEnum):
     AGE_PAST_KEEP_DAYS = "age_past_keep_days"
     CLASS_OVER_CAP = "class_over_cap"
     HOST_UNDER_FLOOR = "host_under_floor"
+    OWNER_ENDED = "owner_ended"
+    DRIVE_OVER_FILL = "drive_over_fill"
 
 
 #: When one command carries targets for several reasons, the command names the highest.
 REASON_PRIORITY: tuple[EnumHostDiskReason, ...] = (
+    EnumHostDiskReason.DRIVE_OVER_FILL,
+    EnumHostDiskReason.OWNER_ENDED,
     EnumHostDiskReason.HOST_UNDER_FLOOR,
     EnumHostDiskReason.CLASS_OVER_CAP,
     EnumHostDiskReason.AGE_PAST_KEEP_DAYS,
@@ -190,6 +262,7 @@ class EnumHostDiskAlarmKind(StrEnum):
     UNDER_FLOOR = "under_floor"
     STALE_READING = "stale_reading"
     MISSING_READING = "missing_reading"
+    FULL_AND_NOTHING_FREED = "full_and_nothing_freed"
 
 
 class ModelHostDiskAlarm(_Frozen):
@@ -207,9 +280,12 @@ class ModelHostDiskDecision(_Frozen):
     decided_at: datetime
     commands: tuple[ModelHostDiskCommand, ...] = ()
     alarms: tuple[ModelHostDiskAlarm, ...] = ()
+    #: One row per host the fill rule was applied to.
+    fills: tuple[ModelHostDiskHostFill, ...] = ()
 
 
 __all__: list[str] = [
+    "FILL_CLASSES",
     "REASON_PRIORITY",
     "SECONDS_PER_DAY",
     "EnumHostDiskAlarmKind",
@@ -222,6 +298,9 @@ __all__: list[str] = [
     "ModelHostDiskDecisionRequest",
     "ModelHostDiskDefaults",
     "ModelHostDiskEvictTarget",
+    "ModelHostDiskFillFolder",
+    "ModelHostDiskFillPolicy",
+    "ModelHostDiskHostFill",
     "ModelHostDiskHostPolicy",
     "ModelHostDiskHostReading",
     "ModelHostDiskPolicy",

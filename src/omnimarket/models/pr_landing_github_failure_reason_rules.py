@@ -7,6 +7,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from omnimarket.enums.enum_pr_landing_refusal_detail import is_known_refusal
+from omnimarket.enums.enum_pr_landing_withheld_reason import (
+    EnumPrLandingWithheldReason,
+)
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
     EnumPrLandingGithubFailureReason as Reason,
 )
@@ -15,6 +18,9 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
 )
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
+)
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
+    EnumPrLandingWindowRefusal,
 )
 
 if TYPE_CHECKING:
@@ -47,7 +53,11 @@ class _FailureFields(Protocol):
 
 
 NO_REQUEST_REASONS = frozenset(
-    {Reason.LANDING_IDENTITY_NOT_APP, Reason.MINTED_PERMISSIONS_INSUFFICIENT}
+    {
+        Reason.LANDING_IDENTITY_NOT_APP,
+        Reason.MINTED_PERMISSIONS_INSUFFICIENT,
+        Reason.WINDOW_NOT_THIS_CHANGE,
+    }
 )
 
 
@@ -59,7 +69,11 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
     # OMN-23777: an identity refusal is made before any request, so it has
     # no response, no status and no quota reading behind it either.
     no_request = f.reason in NO_REQUEST_REASONS
-    if f.quota is None and not no_response and not no_request:
+    # A window refusal can come before the first request or after several.
+    window = f.reason is Reason.WINDOW_REFUSED
+    if window:
+        EnumPrLandingWindowRefusal(f.detail)
+    if f.quota is None and not no_response and not no_request and not window:
         raise ValueError(
             f"a {f.reason.value} failure must carry the header quota reading"
         )
@@ -72,6 +86,8 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
             f"a {f.reason.value} refusal made no request and carries neither "
             "an http_status nor a quota reading"
         )
+    if f.reason is Reason.WINDOW_NOT_THIS_CHANGE and f.pr_state is not None:
+        raise ValueError("window_not_this_change carries no policy read")
     if f.pr_state is not None and f.operation not in (
         EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
         EnumPrLandingGithubOperation.ENQUEUE,
@@ -90,5 +106,7 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
             f.head_sha,
         ):
             raise ValueError("gate_withheld needs the policy read for this PR and head")
+        if f.detail == EnumPrLandingWithheldReason.WINDOW_NOT_THIS_CHANGE.value:
+            raise ValueError("window_not_this_change has a failure reason of its own")
         if not is_known_refusal(f.detail):
             raise ValueError("gate_withheld detail is a known reason and detail")

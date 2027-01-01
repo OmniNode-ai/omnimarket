@@ -69,10 +69,23 @@ class ModelTempRetentionHost(_Frozen):
     store_ceilings: tuple[ModelStoreCeiling, ...] = ()
 
 
+class ModelKeepList(_Frozen):
+    """What a pass never removes on any host, whatever its age.
+
+    ``name_words`` are substrings of a temp entry's own name. ``paths`` are fnmatch patterns of one or
+    more "/" separated components; an entry that is, or holds anywhere inside it, a path ending in one
+    of them is kept.
+    """
+
+    name_words: tuple[NonEmptyStr, ...] = ()
+    paths: tuple[NonEmptyStr, ...] = ()
+
+
 class ModelTempRetentionOverlay(_Frozen):
-    """The hosts that declare temp-directory retention."""
+    """The hosts that declare temp-directory retention, and the keep list they share."""
 
     hosts: Annotated[tuple[ModelTempRetentionHost, ...], Field(min_length=1)]
+    keep: ModelKeepList = ModelKeepList()
 
 
 class ModelRetentionCadence(_Frozen):
@@ -91,6 +104,8 @@ class ModelRetentionBounds(_Frozen):
     temp_root_leaf_names: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     temp_root_leaf_patterns: tuple[NonEmptyStr, ...] = ()
     store_leaf_names: dict[Literal["pnpm"], NonEmptyStr] = Field(min_length=1)
+    git_timeout_seconds: float = Field(gt=0)
+    report_class_count: int = Field(gt=0)
 
 
 class ModelRetentionSchedule(_Frozen):
@@ -100,6 +115,22 @@ class ModelRetentionSchedule(_Frozen):
         str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     ]
     cadence: ModelRetentionCadence
+
+
+class ModelKeptEntry(_Frozen):
+    """An entry the keep list or the git check holds, named apart with its reason."""
+
+    path: str
+    reason: str
+    mib: int = 0
+
+
+class ModelEntryClass(_Frozen):
+    """Removed (or, in a dry run, to be removed) entries of one class of names."""
+
+    name: str
+    count: int
+    mib: int
 
 
 class ModelRetentionPass(_Frozen):
@@ -126,6 +157,10 @@ class ModelRetentionPass(_Frozen):
     windows: dict[str, float] = Field(default_factory=dict)
     stores: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    kept_reasons: dict[str, int] = Field(default_factory=dict)  # reason -> entries
+    kept_named: tuple[ModelKeptEntry, ...] = ()  # keep list and git work
+    kept_named_count: int = 0
+    largest_classes: tuple[ModelEntryClass, ...] = ()
 
 
 class ModelRetentionScheduleResult(_Frozen):

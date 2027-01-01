@@ -25,6 +25,10 @@ class EnumDockerEngineOperation(StrEnum):
     BUILD_IMAGE = "build_image"
     PUSH_IMAGE = "push_image"
     RUN_CONTAINER = "run_container"
+    BUILDER_FACTS = "builder_facts"
+    BUILDER_CACHE_SIZE = "builder_cache_size"
+    REMOVE_CONTAINER = "remove_container"
+    REMOVE_VOLUME = "remove_volume"
 
 
 class ModelDockerEngineRequest(BaseModel):
@@ -36,7 +40,14 @@ class ModelDockerEngineRequest(BaseModel):
     timeout_s: int = Field(default=30, ge=1, le=3600)
     reference: str | None = Field(
         default=None,
-        description="The image reference to tag (build_image), push (push_image) or run (run_container).",
+        description=(
+            "The image reference to tag (build_image), push (push_image) or run (run_container); the container "
+            "(builder_facts, builder_cache_size, remove_container) or volume (remove_volume) acted on."
+        ),
+    )
+    state_dir: str | None = Field(
+        default=None,
+        description="builder_facts: where the builder's state volume is mounted.",
     )
     dockerfile: str | None = Field(
         default=None, description="build_image: the Dockerfile path."
@@ -64,6 +75,7 @@ class ModelDockerEngineResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: EnumDockerEngineOperation
+    argv: tuple[str, ...] = Field(default=(), description="The command that ran.")
     code: int = Field(
         description="Exit code; 127 when the program is missing, 124 when it hung."
     )

@@ -17,6 +17,9 @@ from pathlib import Path
 from omnimarket.handlers.tick_unit_arguments import (
     write_tick_heartbeat,
 )
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
     LabDiskHygieneConfigurationError,
@@ -33,9 +36,9 @@ def run_once(
     handler: HandlerLabDiskHygiene | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Run one hygiene pass and return the exit code and the line to print."""
-    handler = handler or HandlerLabDiskHygiene()
+    handler = handler or HandlerLabDiskHygiene(engine=HandlerDockerEngine())
     result = handler.handle(ModelLabDiskHygieneRequest(registry_root, dry_run=dry_run))
-    errors = [str(error) for error in result.errors]
+    errors = list(result.errors)
     line: dict[str, object] = {
         "status": "ok" if not errors else "failed",
         "docker": result.docker,

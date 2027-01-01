@@ -313,7 +313,8 @@ def test_handover_owed_rejected_seconds_are_not_charged_and_order_is_kept(
     root = _build(tmp_path, base_files=base, change_files={MODEL: "VALUE = 1\n"})
     result, given = _ran_files(root, policy=_policy(direct_test_seconds=120))
 
-    assert [files for files in given if node in files] == [[*today, node]]
+    # One sorted list, whichever choice each file came from: no folder's files stand apart.
+    assert [files for files in given if node in files] == [sorted([*today, node])]
     assert _owed(result) == [], "a file the naming budget rejected is not owed"
     assert rejected not in _files(given)
 

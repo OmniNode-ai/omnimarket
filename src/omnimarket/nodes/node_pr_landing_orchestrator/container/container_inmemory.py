@@ -7,8 +7,20 @@ The handler never constructs the store itself: it takes the one this module bind
 
 from __future__ import annotations
 
+from pydantic import SecretStr
+
+from omnimarket.config.settings import get_settings
+from omnimarket.handlers.floor_fill_state_store_postgres import (
+    PostgresFloorStateStore,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
+    ModelPrLandingWindowSetting,
+)
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    load_window_store_names,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
     HandlerPrLandingGoalBinding,
@@ -35,6 +47,20 @@ def bind_row_store() -> InMemoryPrLandingRowStore:
 def bind_reducer() -> HandlerPrLandingReducer:
     """Bind the pure node_pr_landing_reducer handler; the orchestrator handler never builds it itself (OMN-23600)."""
     return HandlerPrLandingReducer()
+
+
+def bind_window_store(setting: ModelPrLandingWindowSetting) -> PostgresFloorStateStore:
+    """Bind the window's conditional store to the table the contract names (OMN-28609)."""
+    schema, table = load_window_store_names()
+    dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
+    if not dsn:
+        raise ValueError("the window store is not configured")
+    return PostgresFloorStateStore.from_values(
+        dsn=SecretStr(dsn),
+        schema_name=schema,
+        table_name=table,
+        connect_timeout_seconds=setting.store_connect_timeout_seconds,
+    )
 
 
 def bind_arm_gate() -> ProtocolPrLandingArmGate:

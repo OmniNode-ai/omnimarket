@@ -9,6 +9,7 @@ callers that import them from the publisher keep working.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import (
     BaseModel,
@@ -18,6 +19,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from omnimarket.handlers.routing.byok_provider_backends import (
     ANTHROPIC_WORKSPACE_ID_PATTERN,
@@ -32,6 +34,10 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 )
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
+)
+from omnimarket.protocols.protocol_public_address import (
+    SERVER_ADDRESS_REFUSED_MESSAGE,
+    SERVER_ADDRESS_REFUSED_OUTCOME,
 )
 
 #: OMN-21012. A lab host table row name: one lowercase DNS label (h201, h200),
@@ -117,6 +123,28 @@ class ModelInferenceCredentialCreateRequest(BaseModel):
 
     base_url: str | None = None
     connection_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _an_address_only_as_onex_sends_it(cls, data: Any) -> Any:
+        """OMN-28737: the cloud takes no server address, and says so with one sentence.
+
+        onex on a person's own computer builds this request too: with a connection name,
+        for the provider that takes an address. That one passes here, and the hosted save
+        refuses it.
+        """
+        if not isinstance(data, dict) or data.get("base_url") is None:
+            return data
+        if data.get("connection_id") is not None:
+            try:
+                own = resolve_byok_provider_backend(str(data.get("provider")))
+            except ByokCatalogError:  # our fault, and the provider's own check says so
+                return data
+            if own is not None and own.endpoint_from_registration:
+                return data
+        raise PydanticCustomError(
+            SERVER_ADDRESS_REFUSED_OUTCOME, SERVER_ADDRESS_REFUSED_MESSAGE
+        )
 
     @model_validator(mode="after")
     def _registered_endpoint(self) -> ModelInferenceCredentialCreateRequest:

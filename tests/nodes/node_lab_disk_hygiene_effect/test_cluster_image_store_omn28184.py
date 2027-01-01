@@ -14,6 +14,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_disk_hygiene_effect.handlers.handler_lab_disk_hygiene import (
     HandlerLabDiskHygiene,
 )
@@ -56,6 +59,7 @@ def _handle(
 ) -> Any:
     (tmp / "census.yaml").write_text("lanes: {}\n")
     return HandlerLabDiskHygiene(
+        engine=HandlerDockerEngine(),
         overlay=ModelLabDiskHygieneDeployment(
             "census.yaml", cluster_image_store_max_gb=cap
         ),

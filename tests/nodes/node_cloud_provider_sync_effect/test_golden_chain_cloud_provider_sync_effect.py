@@ -48,6 +48,7 @@ import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import yaml
@@ -85,6 +86,8 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 )
 from tests.nodes.node_cloud_provider_sync_effect.stand_in_cloud import (
     KEYS_PATH,
+    TEAM_A,
+    TEAM_B,
     StandInCloud,
 )
 
@@ -116,7 +119,7 @@ def _yes(
     return ModelCloudKeyYes(
         provider=provider,
         environment=environment,
-        team="team-a",
+        team_id=UUID(TEAM_A[0]),
         replaces=replaces,
         key=SecretStr(_PLANTED),
     )
@@ -134,10 +137,13 @@ class Onex:
         )
         self.keep_cloud_key("dev")
 
-    def keep_cloud_key(self, name: str, team: str = "team-a") -> None:
+    def keep_cloud_key(
+        self, name: str, team: str = "team-a", key: str | None = None
+    ) -> None:
+        """``team`` is only the name that the cloud login wrote down beside the key."""
         cloud = self.clouds[name]
         StoreGatewayCredential(onex_home=self.home / ".onex").save_api_key(
-            tenant_slug=team, api_key=cloud.cloud_key, base_url=cloud.url
+            tenant_slug=team, api_key=key or cloud.cloud_key, base_url=cloud.url
         )
 
     def container(self) -> ModelONEXContainer:
@@ -235,7 +241,7 @@ def test_each_provider_shows_where_it_is_with_its_cloud_models_in_order(
 
     result = onex.list("gemini", "openai")
 
-    assert (result.why, result.team) == (None, "team-a")
+    assert (result.why, str(result.team_id), result.team) == (None, *TEAM_A)
     assert result.models_there
     assert [(r.provider, r.here, r.in_cloud, r.models) for r in result.providers] == [
         ("gemini", True, False, ()),
@@ -472,15 +478,30 @@ def test_nothing_is_sent_without_a_yes_to_this_key_here(
 
 
 def test_a_yes_given_for_one_team_never_sends_the_key_to_another(onex: Onex) -> None:
-    """K2: the question named the team of the list; then another window changed the team."""
-    asked_for = onex.list().team
-    assert asked_for == "team-a"
-    onex.keep_cloud_key("dev", team="team-b")
+    """K2: then another window saved a cloud key of another team, under the same name."""
+    dev = onex.clouds["dev"]
+    dev.other_keys["cloud-key-of-b"] = TEAM_B
+    onex.keep_cloud_key("dev", key="cloud-key-of-b")
 
     result = onex.save()
 
     assert (result.status, result.why) == (Status.NOT_DONE, Why.NO_YES)
-    assert onex.clouds["dev"].heard_of("POST") == []
+    assert dev.heard_of("POST") == []
+
+
+def test_the_account_is_checked_last_and_with_the_cloud_key_of_the_save(
+    onex: Onex,
+) -> None:
+    """K2: nothing comes between the check and the save, so no other account can."""
+    assert onex.save().status is Status.DONE
+
+    heard = onex.clouds["dev"].heard
+    assert [(one.method, one.path) for one in heard] == [
+        ("GET", KEYS_PATH),
+        ("GET", "/v1/whoami"),
+        ("POST", KEYS_PATH),
+    ]
+    assert all("cloud-key-dev" in one.headers for one in heard)
 
 
 def test_a_yes_to_one_key_never_sends_another(onex: Onex) -> None:
@@ -519,7 +540,12 @@ def test_a_question_has_to_say_what_the_key_replaces() -> None:
     """AC5, K10: a caller that forgets it cannot build a yes."""
     with pytest.raises(ValidationError, match="replaces"):
         ModelCloudKeyYes.model_validate(
-            {"provider": "p", "environment": "dev", "team": "t", "key": _PLANTED}
+            {
+                "provider": "p",
+                "environment": "dev",
+                "team_id": TEAM_A[0],
+                "key": _PLANTED,
+            }
         )
 
 
@@ -586,14 +612,12 @@ def test_a_second_try_before_the_list_shows_the_first(
 
 
 @pytest.mark.parametrize(
-    ("old", "left"), [(False, 2), (True, 1)], ids=["dev", "8_december"]
+    ("old", "active"), [(False, 1), (True, 2)], ids=["dev", "8_december"]
 )
-def test_two_saves_close_together_leave_two_keys_in_use(
-    onex: Onex, old: bool, left: int
-) -> None:
-    """K15, a known limit: the list does not show the first key when the second is saved. Both
-    people read done. The next save names the newer key; the server of 8 December then retires
-    both, that of dev only the newer one."""
+def test_two_saves_close_together(onex: Onex, old: bool, active: int) -> None:
+    """K15: the list does not show the first key when the second is saved. The server of dev
+    retires it from its own record. On the server of 8 December both stay in use, a known
+    limit, until the next save, which names the newer one."""
     dev = onex.clouds["dev"]
     dev.old = old
     dev.lag = 9
@@ -604,9 +628,9 @@ def test_two_saves_close_together_leave_two_keys_in_use(
         dev.listed()
 
     assert [r.status for r in results] == [Status.DONE, Status.DONE]
-    assert len({row["name"] for row in dev.active("openai")}) == 2
+    assert len({row["name"] for row in dev.active("openai")}) == active
     assert onex.save().status is Status.DONE
-    assert len(dev.active("openai")) == left
+    assert len(dev.active("openai")) == 1
 
 
 def test_a_request_cannot_bring_an_address(onex: Onex) -> None:
@@ -766,7 +790,8 @@ def test_a_key_that_cannot_be_sent_is_refused_here(
     result = onex.save(key=key, yes=yes)
 
     assert (result.status, result.why) == (Status.NOT_DONE, Why.REFUSED)
-    assert len(onex.clouds["dev"].heard) == 1, "the list before the save, and no look"
+    heard = [one.path for one in onex.clouds["dev"].heard]
+    assert heard == [KEYS_PATH, "/v1/whoami"], "both before the save, and no look"
     assert _PLANTED not in caplog.text
 
 
@@ -796,7 +821,7 @@ def test_a_save_that_the_server_took_back_is_not_told_as_done(onex: Onex) -> Non
 
     result = onex.save()
 
-    assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
+    assert (result.status, result.why) == (Status.NOT_KNOWN, Why.CLOUD_PROBLEM)
     assert result.detail == "", "the server's words are for a refusal only"
     assert len(dev.rows) == 1
     assert dev.active("openai") == []
@@ -856,9 +881,11 @@ def test_a_save_that_cannot_be_seen_is_never_called_saved(
 
     result = onex.save()
 
-    assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
+    why = Why.NO_ANSWER if failure == "dropped" else Why.CLOUD_PROBLEM
+    assert (result.status, result.why) == (Status.NOT_KNOWN, why)
     assert len(dev.heard_of("POST")) == 1
-    assert len(dev.heard_of("GET")) == 1 + onex.settings.read_back_tries
+    reads = [one for one in dev.heard_of("GET") if one.path == KEYS_PATH]
+    assert len(reads) == 1 + onex.settings.read_back_tries
 
 
 # --- Models ---------------------------------------------------------------
@@ -971,11 +998,30 @@ def test_each_provider_reaches_the_cloud_and_comes_back_in_the_list(
         assert (row.here, row.in_cloud) == (True, False)
 
 
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_change_that_timed_out_on_the_server_is_looked_up(
+    onex: Onex, stored: bool
+) -> None:
+    """M2: a 408 does not say that nothing was changed."""
+    dev = onex.clouds["dev"]
+    row = dev.add("openai", ["a", "b"])
+    if stored:
+        dev.answer_after_write = (408, {})
+    else:
+        dev.refuse_write = (408, {})
+
+    result = onex.change(row, "b", "a")
+
+    expected = (Status.DONE, None) if stored else (Status.NOT_KNOWN, Why.CLOUD_PROBLEM)
+    assert (result.status, result.why) == expected
+    assert len(dev.heard_of("PATCH")) == 1
+
+
 # --- The time limit -------------------------------------------------------
 
 
 def test_the_time_limit_is_longer_than_the_longest_save() -> None:
-    """T1: a list, a save and every look, each slow to connect and slow to answer."""
+    """T1: a list, the account, a save and every look, each slow to connect and to answer."""
     settings = ModelCloudProviderSyncSettings.model_validate({})
     contract = yaml.safe_load(
         Path(handler_cloud_provider_sync.__file__)
@@ -983,7 +1029,7 @@ def test_the_time_limit_is_longer_than_the_longest_save() -> None:
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    requests = 2 + settings.read_back_tries
+    requests = 3 + settings.read_back_tries
     longest = (
         requests * 2 * settings.timeout_seconds
         + settings.read_back_tries * settings.read_back_wait_seconds

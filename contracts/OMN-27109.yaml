@@ -3,11 +3,11 @@ schema_version: "1.0.0"
 title: "The dev redeploy recreates the runtime once per batch of merges and lets runs in flight finish"
 ticket_id: OMN-27109
 summary: >
-  AC3, the omnimarket half (merged): the settings store can hold the record runtime_shutdown_drain.
-  AC5: lab dev is built and rolled by the lab Kubernetes CronJobs. The build decision waits while the infra dev head
-  has no runtime base yet, up to a declared wait, when the CronJob passes the four --infra-* arguments; passing them
-  is a change to the lab deployment manifests that this one does not carry. AC1, AC2 and AC4 are not delivered by this change.
-delivers: ["AC5"]
+  AC7, the build decision: without a request it answers wait until four hours have passed since the newest dev
+  build, and a request for the current dev head can build before that. Not carried by this change: the live count of
+  one day of lab builds, the sender of a request, and the lab CronJob that must run an image holding this decision.
+  Earlier shutdown setting and base wait evidence remains below.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +30,12 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: isolated: a newer infrastructure base that is still building holds the dev build, so one merge in each of two repositories inside one window gives one build and one roll -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute/test_dev_redeploy_coalesces.py -q -k holds_build_while_base_builds fails at the merge base and passes on the change"
+  - id: req-lab-build-on-request
+    statement: "Build the latest dev head on request or at most once every four hours."
+    acceptance:
+      - id: "AC7"
+        statement: >-
+          AC7: a lab image is built when a lab update or the runtime image change asks for it, and otherwise at most once in four hours with the newest commit; a merge alone starts no build -- falsifier: uv run pytest over the build decision with three merges in one hour and no request, plus kubectl get jobs of one day on the lab cluster showing at most six unasked builds
 evidence_requirements:
   - kind: tests
     description: "The setter stores the record the runtime reads and refuses what its reader refuses."
@@ -70,4 +76,17 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: "onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27109 --kind test -- uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_dev_build_decision_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: dod-omn27109-ac7-build-on-request
+    description: >-
+      Exercise the command and decision with three merges in one hour, both explicit requests,
+      the four-hour boundary and a day of ten-minute polls with a different commit each time.
+    source: manual
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_lab_dev_build_decision_compute/test_lab_dev_build_decide_command.py -q -k build_on_request --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_lab_dev_build_decision_compute/test_golden_chain_lab_dev_build_decision.py -q -k build_on_request --no-cov -p no:randomly"
         cwd: "."
