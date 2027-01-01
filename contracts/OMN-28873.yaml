@@ -5,11 +5,13 @@ ticket_id: OMN-28873
 title: "No new job is dealt to the comparison group any more, and the recorded comparison stays as it was"
 summary: >-
   The intake of the RSD comparison ends at 2026-12-31T17:53:48Z, the moment no new ticket was dealt to the control
-  group any more: the outcomes report counts no job that started after the end of the intake, and every recorded job
-  keeps its group because the holdout modulus stays 5. The digit rule of the rsd_version settings document becomes
-  settable in the settings store, with the same document model as split_enabled and v2_steps, so a caller can write a
-  rule with an empty control group. The contract default of the digit rule keeps its value and no stored value changes
-  with this.
+  group any more: the comparison of the outcomes report counts no job that started at or after the end of the intake,
+  neither in an arm nor in the version 2 exclusion, and every recorded job keeps its group. The holdout modulus stays 5.
+  The digit rule of the rsd_version settings document becomes settable in the settings store, with the same document
+  model as split_enabled and v2_steps, so a caller can write a rule with an empty control group. The contract default
+  of the digit rule now has an empty control group, so a process that reads no stored record deals no job to control,
+  and it logs that it read none. A stored rule with a control group still deals as before. This change writes no stored
+  value.
 delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
