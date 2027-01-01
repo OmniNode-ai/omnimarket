@@ -9,6 +9,9 @@ from collections.abc import Callable
 from omnimarket.handlers.chain_scenarios.doubles import BindingContext
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.models.lane_settlement import ModelHostRuns
+from omnimarket.models.ledger_read.model_ledger_read_route import (
+    ModelCommandLedgerReadRoute,
+)
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -19,9 +22,6 @@ from omnimarket.models.pr_state.model_pr_state_projection_page import (
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
-)
-from omnimarket.nodes.node_reading_writer_effect.overlay import (
-    ModelCommandLedgerReadRoute,
 )
 from omnimarket.nodes.node_work_drive_scheduled_effect.models import (
     ModelWorkDriveScheduleOverlay,
