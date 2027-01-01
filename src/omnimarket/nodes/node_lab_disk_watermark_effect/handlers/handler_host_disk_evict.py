@@ -225,13 +225,23 @@ class HandlerHostDiskEvict:
                 else checks.own_work(root / member, settings)
                 for member in members
             ]
-            # A context folder of plain files holds no work once its records are copied.
+            # With records declared, a context folder's files may go only as copied records.
             records: dict[str, tuple[Path, ...]] = {}
-            for member, own_work in zip(members, own_works, strict=True):
-                if own_work is None:
-                    files = checks.record_files(root / member, settings)
-                    if files is not None:
-                        records[member] = files
+            for index, member in enumerate(members):
+                if (
+                    settings.records is None
+                    or own_works[index] is True
+                    or not any(
+                        member.endswith(suffix)
+                        for suffix in settings.companion_suffixes
+                    )
+                ):
+                    continue
+                files = checks.record_files(root / member, settings)
+                if files is None or files:
+                    own_works[index] = None
+                if files:
+                    records[member] = files
             due = checks.records_due(tuple(records), settings)
             own_works = [
                 False if member in due else own_work

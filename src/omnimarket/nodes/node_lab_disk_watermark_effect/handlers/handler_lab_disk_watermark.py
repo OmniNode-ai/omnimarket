@@ -1152,14 +1152,26 @@ class HandlerLabDiskWatermark:
     def own_works(
         self, root: Path, names: tuple[str, ...], settings: ModelJobReadingSettings
     ) -> dict[str, bool | None]:
-        """Each folder's own work; a context folder of due records counts as holding none."""
+        """Each folder's own work.
+
+        With records declared, a context folder holds none only when it holds no file at all, or only records that
+        are due to be copied; anything else in it is not known, so it is kept.
+        """
         works = {name: self.own_work(root / name, settings) for name in names}
-        records = tuple(
-            name
-            for name, work in works.items()
-            if work is None and self.record_files(root / name, settings) is not None
-        )
-        for name in self.records_due(records, settings):
+        if settings.records is None:
+            return works
+        records: list[str] = []
+        for name, work in works.items():
+            if work is True or not any(
+                name.endswith(suffix) for suffix in settings.companion_suffixes
+            ):
+                continue
+            files = self.record_files(root / name, settings)
+            if files is None or files:
+                works[name] = None
+            if files:
+                records.append(name)
+        for name in self.records_due(tuple(records), settings):
             works[name] = False
         return works
 

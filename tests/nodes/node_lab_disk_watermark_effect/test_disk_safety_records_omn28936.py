@@ -216,3 +216,18 @@ def test_the_reading_lets_the_decision_take_a_due_context(tmp_path: Path) -> Non
         runs, names, settings
     )
     assert early == {RUN: False, CTX: None}
+
+
+def test_files_beside_a_pushed_repository_in_the_context_are_never_lost_uncopied(
+    tmp_path: Path,
+) -> None:
+    runs, records = _layout(tmp_path)
+    _pushed_repo(runs / CTX / "repo", tmp_path / "remotes")
+    settings = _record_settings(records)
+    works = _reader(_Rows(terminal=("lane-a",)), now=lambda: AFTER_A_DAY).own_works(
+        runs, (CTX,), settings
+    )
+    assert works == {CTX: None}
+    result = _run(runs, settings)
+    assert result.evicted_count == 0
+    assert (runs / CTX / "run.out").exists()
