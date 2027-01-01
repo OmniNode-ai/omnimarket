@@ -267,13 +267,8 @@ def _withdrawn_by_of(reading: _ReportReading) -> str | None:
     for answer in reading.answers:
         if answer.reading is not EnumDeclarationReading.DECLARED:
             continue
-        if _declared(answer.outcome) != "withdrawn":
-            continue
-        citations.append(
-            answer.citation_candidates[0].rstrip(".,;")
-            if len(answer.citation_candidates) == 1
-            else None
-        )
+        cited = [value for value in answer.citation_candidates if value]
+        citations.append(cited[0].rstrip(".,;") if len(cited) == 1 else None)
     for entry in reading.json_lines:
         if not entry.parsed:
             return None

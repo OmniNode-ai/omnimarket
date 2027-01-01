@@ -10,6 +10,8 @@ red while the body of node_lane_declaration_line_compute is unfilled, like the c
 
 from __future__ import annotations
 
+import pytest
+
 from omnimarket.enums.enum_declaration_reading import EnumDeclarationReading
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
@@ -126,13 +128,38 @@ def test_the_citation_is_read_from_the_candidates_never_from_the_raw_line_again(
     )
 
 
-def test_an_empty_citation_beside_a_filled_one_gives_no_citation() -> None:
-    """Two withdrawn-by cells are two candidates, also when one of them is empty."""
+def test_an_empty_citation_beside_a_filled_one_leaves_the_filled_one() -> None:
+    """A withdrawn-by cell without a value cites nothing, as before OMN-28838."""
     line = (
         "LANE_RESULT outcome=withdrawn withdrawn-by= withdrawn-by=2026-12-30T19:17:48Z"
     )
     reader = CountingReader(by_line={line: _withdrawn(("", "2026-12-30T19:17:48Z"))})
-    assert final_lane_withdrawn_by(line, reader=reader) is None
+    assert final_lane_withdrawn_by(line, reader=reader) == "2026-12-30T19:17:48Z"
+    assert final_lane_withdrawn_by(line) == "2026-12-30T19:17:48Z"
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        "withdrawn-by=2026-12-30T19:17:48Z withdrawn-by=2026-12-30T19:17:48Z",
+        "withdrawn-by=. withdrawn-by=2026-12-30T19:17:48Z",
+        "withdrawn-by=",
+    ],
+)
+def test_two_filled_citations_or_none_give_no_citation(cells: str) -> None:
+    """Empty values go before the count, punctuation only after it."""
+    line = f"LANE_RESULT outcome=withdrawn {cells}"
+    assert final_lane_outcome(line) == "withdrawn"
+    assert final_lane_withdrawn_by(line) is None
+
+
+def test_the_contract_order_keeps_the_role_of_each_marker() -> None:
+    """Prose behind TERMINAL is no declaration; LANE_RESULT without an outcome stays unknown."""
+    declared = "LANE_RESULT outcome=done"
+    assert final_lane_outcome(f"TERMINAL describes progress\n{declared}") == "done"
+    assert (
+        final_lane_outcome(f"LANE_RESULT describes progress\n{declared}") == "unknown"
+    )
 
 
 def test_a_quoted_only_citation_gives_withdrawn_without_a_citation() -> None:
