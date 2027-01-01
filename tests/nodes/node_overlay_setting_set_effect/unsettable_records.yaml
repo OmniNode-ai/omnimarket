@@ -300,9 +300,6 @@ records:
   - record: node_floor_compare_effect
     read_by: nodes/node_floor_compare_effect/handlers/handler_floor_compare.py
     decides: no-row-yet
-  - record: node_floor_delegation_history_effect
-    read_by: nodes/node_floor_delegation_history_effect/handlers/handler_floor_delegation_history.py
-    decides: the database, reports and policy of the delegation history
   - record: node_floor_emissions_publish_effect
     read_by: nodes/node_floor_emissions_publish_effect/runtime_floor_emissions_publish.py
     decides: no-row-yet

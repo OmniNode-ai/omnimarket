@@ -1443,6 +1443,15 @@ settable_settings:
     key: routes.psql_command
     path: routes/psql_command
     document_model: "omnimarket.nodes.node_floor_delegation_effect.models.model_floor_delegation:ModelDelegationOverlay"
+  # OMN-26662: the delegation history's database, report sources and policy. The publisher runs the history each cycle and it
+  # refuses without this record.
+  - overlay_id: node_floor_delegation_history_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_floor_delegation_history_effect.models.model_floor_delegation_history:ModelHistoryOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-26521: the floor fill's live seam keys (the pool snapshot file and its read-at record, the ticket deadline, the andon stop queue
   # directory). Each is optional in the overlay: a seam whose key is absent answers UNKNOWN naming it. A declared setting holds no secret.
   - overlay_id: node_floor_fill_orchestrator
