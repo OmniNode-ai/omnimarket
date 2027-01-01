@@ -1182,10 +1182,7 @@ class HandlerSilentFailureAlarm:
         delivered_log: dict[str, dict[str, object]],
         warnings: list[str],
     ) -> None:
-        """One message when a condition that was posted ends (OMN-26619).
-
-        An episode whose alert never reached the channel, or one another host posted, sends nothing.
-        """
+        """One message when a posted condition ends; an alert never delivered here sends nothing (OMN-26619)."""
         sent = delivered_log.get(name)
         if sent is None or str(sent.get("at") or "") < str(entry.get("started") or ""):
             return
@@ -1512,10 +1509,7 @@ class HandlerSilentFailureAlarm:
     def _watch_drainer(
         self, now: datetime, apply: bool, warnings: list[str]
     ) -> tuple[str, str, ModelDrainerResult]:
-        """Read the hook-emit drainer, reinstall it when that is safe, and decide the alarm.
-
-        A tick that applies nothing reads and decides only; the reinstall is the one mutation.
-        """
+        """Read the hook-emit drainer, reinstall it when safe (the one mutation, only when applying), and decide."""
         options = self._options.drainer
         if self._watch is None or options is None:
             return (
@@ -1691,12 +1685,8 @@ class HandlerSilentFailureAlarm:
     def _unposted_failed_units(
         self, entry: dict[str, object], units: tuple[str, ...]
     ) -> set[str]:
-        """The failed units the open alarm has not posted yet; updates the entry's record of the posted ones.
-
-        Each unit is posted on its own, also while the host's alarm is open (OMN-28167). A posted unit is forgotten
-        only after it read not-failed on HEALTHY_TICKS_TO_RESOLVE ticks in a row, so a timer unit read while it runs
-        again is not posted twice, and one that recovered and then failed again is.
-        """
+        """The failed units the open alarm has not posted yet, each posted on its own; updates the entry (OMN-28167).
+        A posted one is forgotten only after HEALTHY_TICKS_TO_RESOLVE ticks in a row not failed, so a rerun is not reposted."""
         raw = entry.get("units")
         posted: dict[str, int] = {}
         for name, away in (raw if isinstance(raw, dict) else {}).items():
