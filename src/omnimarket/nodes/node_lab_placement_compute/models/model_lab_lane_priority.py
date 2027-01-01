@@ -60,6 +60,8 @@ class ModelLanePriorityRequest(BaseModel):
     declared: str | None = None
     #: Repositories of a class that the private overlay lists (class -> names); added to the contract's.
     private_repos: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
+    #: The lane is a lane queue line marked P0 (OMN-24520); it takes the contract's first class.
+    p0: bool = False
     #: Free slots across the pool; None: the pool is not judged, only the class.
     free_slots: int | None = Field(None, ge=0)
     #: Classes with a unit waiting for a slot.
@@ -72,7 +74,7 @@ class ModelLanePriorityResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     priority_class: str
-    #: ``red-check``, ``declared``, ``class-line``, ``ticket``, ``factory-epic``, ``repository`` or ``default``.
+    #: ``p0-line``, ``red-check``, ``declared``, ``class-line``, ``ticket``, ``factory-epic``, ``repository`` or ``default``.
     source: str
     #: ``PRIORITY-HOLDBACK: ...`` or ``NO-FREE-SLOT: ...`` when the pool refuses the lane, else None.
     refusal: str | None = None

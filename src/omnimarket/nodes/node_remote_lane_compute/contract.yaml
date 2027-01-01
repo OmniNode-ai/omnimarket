@@ -28,6 +28,8 @@ description: >
   A lane declaring a capability the Codex sandbox cannot grant skips the Codex rung.
   A brief that reads another host or a port names each route as a route:<target> required input; a host whose
   reading lacks one takes no lane and its verdict reads no-route (OMN-22887).
+  A lane not marked P0 takes no place that the P0 lines waiting in the shared lane queue need: the caller
+  sends their count, and the refusal is a PRIORITY-HOLDBACK line (OMN-24520).
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -51,6 +53,10 @@ event_bus:
 terminal_event: onex.evt.omnimarket.remote-lane-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.remote-lane-decision-requested.v1
+  # OMN-28118: the remote-lane runner asks this node for each placement through the node command.
+  on_demand:
+    command: uv run onex node node_remote_lane_compute --input <request.json>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.remote-lane-decided.v1
 metadata:

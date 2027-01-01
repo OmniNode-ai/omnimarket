@@ -170,6 +170,12 @@ class ModelRemoteLanePlacementRequest(BaseModel):
     launching_venv_hash: str | None = Field(default=None, min_length=1)
     dispatch_venv_required: bool = False
     ladder: ModelRemoteLaneLadder | None = None
+    # Whether this lane is a queue line marked P0, and how many such lines wait for a place in the shared
+    # lane queue record (its pending lines that declare the mark), whichever host asks (OMN-24520). A lane
+    # not marked takes a place only when more places are free than those lines need. False and 0: an old
+    # producer's request, placed as before.
+    p0: bool = False
+    waiting_p0_lines: int = Field(default=0, ge=0)
     # The same reason for a request without ladder facts (the legacy single-engine placement).
     escalation_reason: str | None = None
     # The lane the lane is bound to, when the caller binds it. None: the host's own ``bus_lane``.
@@ -244,7 +250,8 @@ class ModelRemoteLanePlacementResult(BaseModel):
     rung: str | None = None
     rungs: tuple[ModelRemoteLaneRungVerdict, ...] = ()
     experiment: ModelEngineExperimentRow | None = None
-    # The refusal line that names the stop and its swarm lane, when a stop kept the engine off.
+    # The refusal line that names the stop and its swarm lane, when a stop kept the engine off, the inputs
+    # no host holds, or the waiting P0 lines the free places are held for.
     refusal: str | None = None
     # ``stop_gate``'s answer for the engine when the request carried stop facts, whatever the outcome
     # (an observed stop is named here and refuses nothing).

@@ -8,8 +8,9 @@ summary: >-
   whose brief has "priority: P0" on a line of its own now goes before every other, and a pass names each such line it left
   unplaced with its reason. The idle-slot fill node also holds settled, blocked and held tickets and sends in the class
   order of the fill_priority overlay. The running-host criterion AC4 is not delivered: the throughput tick still calls
-  its own copy of the fill.
-delivers: ["AC1", "AC2", "AC3", "AC5"]
+  its own copy of the fill. The placement decision also takes the count of waiting P0 lines and gives an unmarked lane no
+  place those lines need; its callers do not send the count yet.
+delivers: ["AC1", "AC2", "AC3", "AC5", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +35,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: the lane queue places a pending line marked P0 before every pending line not so marked, whatever the load order, and a placement pass names a P0 line it left unplaced with its refusal -- falsifier: uv run pytest -q -k lane_queue_p0_line_first fails at the merge base and passes on the change"
+  - id: "req-omn24520-ac7"
+    statement: "An unmarked lane takes no place a waiting P0 line needs, and a P0 line's lane is not classed other"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: while a lane queue line marked P0 is waiting for a place, a lane not marked P0 takes no place that would leave the waiting P0 lines without one, whichever host or caller asks, and a P0 line's lane is not classed other -- falsifier: a test of the placement compute with one free place, one waiting P0 line and one unmarked request fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -107,4 +113,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24520 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_p0_line_first.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24520-p0-place"
+    description: "One free place, one waiting P0 line and one unmarked request: refused; the marked lane takes it and is not classed other. Red at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_compute/test_p0_waiting_placement.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24520-p0-place-deploy-source"
+    description: "The placement handler reads the waiting P0 count at the pushed revision, in the checked-out tree and, read from the repository API, at that tree's own head."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_compute/test_p0_waiting_placement.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -q 'def _p0_holdback' src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def _p0_holdback'"
         cwd: "."
