@@ -54,6 +54,7 @@ from omnimarket.models.model_host_disk_orchestrator import (
     EnumHostDiskRunOutcome,
     ModelHostDiskCommandOutcome,
     ModelHostDiskEvictRequested,
+    ModelHostDiskOrchestratorOverlay,
     ModelHostDiskPassOutcome,
     ModelHostDiskRunCompleted,
     run_outcome,
@@ -480,6 +481,35 @@ def select_by_fill(
     return tuple(chosen)
 
 
+def evict_requests(
+    commands: tuple[ModelHostDiskCommand, ...],
+    overlay: ModelHostDiskOrchestratorOverlay,
+    *,
+    run_id: str,
+    deadline_at: datetime,
+) -> tuple[tuple[ModelHostDiskEvictRequested, ...], bool]:
+    """Each command with its host's practice switch, and whether the whole run practises.
+
+    A host not named in ``host_practice_mode`` takes ``practice_mode``. The run practises only when no command of it
+    may remove; a run with no command states the overlay's own switch.
+    """
+    requests = tuple(
+        ModelHostDiskEvictRequested(
+            run_id=run_id,
+            idempotency_key=command.idempotency_key,
+            practice_mode=overlay.host_practice_mode.get(
+                command.host_name, overlay.practice_mode
+            ),
+            deadline_at=deadline_at,
+            command=command,
+        )
+        for command in commands
+    )
+    if not requests:
+        return requests, overlay.practice_mode
+    return requests, all(request.practice_mode for request in requests)
+
+
 def decide_pass_outcome(
     *,
     host_name: str,
@@ -538,17 +568,14 @@ def decide_run_passes(
     passes: list[ModelHostDiskPassOutcome] = []
     alarms: list[ModelHostDiskAlarm] = []
     for fill in run.decision.fills:
+        sent = tuple(c for c in run.commands if c.command.host_name == fill.host_name)
         outcome = decide_pass_outcome(
             host_name=fill.host_name,
             used_fraction=fill.used_fraction,
             fail_used_fraction=fill.fail_used_fraction,
-            practice_mode=run.practice_mode,
-            commands=tuple(
-                c
-                for c in run.commands
-                if c.command.host_name == fill.host_name
-                and c.command.class_name in fill.class_names
-            ),
+            # A host's commands all carry its own switch; the run's stands for a host sent none.
+            practice_mode=sent[0].practice_mode if sent else run.practice_mode,
+            commands=tuple(c for c in sent if c.command.class_name in fill.class_names),
             outcomes=run.results,
             volume_path=fill.volume_path,
         )

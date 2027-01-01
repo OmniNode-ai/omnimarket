@@ -40,3 +40,10 @@ reading:
     folder_scan_seconds: 60
     git_timeout_seconds: 30
     skip_folder_names: [node_modules, site-packages, __pycache__]
+    # Optional (OMN-28936): copy the plain files of a context folder whose job ended more than this long ago to the
+    # records folder, then let the folders go. A held name (login, key, database, restore) keeps the folder. Without
+    # this block a context folder holding files is kept.
+    records:
+      folder: /srv/example/job-records
+      min_ended_hours: 24
+      held_name_patterns: ['.*\.(pem|key|sqlite|sqlite3|db|dump)', '.*(credential|secret|login|password|restore|backup).*', '\.env(\..*)?']

@@ -28,7 +28,6 @@ from omnimarket.models.model_host_disk_decision import (
 )
 from omnimarket.models.model_host_disk_orchestrator import (
     EnumHostDiskRunOutcome,
-    ModelHostDiskEvictRequested,
     ModelHostDiskOrchestratorOverlay,
     ModelHostDiskRunCompleted,
 )
@@ -36,6 +35,7 @@ from omnimarket.nodes.node_host_disk_decision_compute.handlers.handler_host_disk
     decide_closed_run,
     decide_host_disk,
     decide_run_passes,
+    evict_requests,
 )
 from omnimarket.nodes.node_host_disk_orchestrator.handlers.contract_config import (
     evict_requested_topic,
@@ -117,15 +117,8 @@ def start_run(
         )
         return (_envelope(refused, correlation_id, run_completed_topic()),)
     deadline = now + timedelta(seconds=overlay.result_deadline_seconds)
-    requests = tuple(
-        ModelHostDiskEvictRequested(
-            run_id=run_id,
-            idempotency_key=c.idempotency_key,
-            practice_mode=overlay.practice_mode,
-            deadline_at=deadline,
-            command=c,
-        )
-        for c in decision.commands
+    requests, run_practice = evict_requests(
+        decision.commands, overlay, run_id=run_id, deadline_at=deadline
     )
     alarm_envelopes = _alarm_envelopes(
         decision.alarms, overlay.alarm_channel, now, correlation_id
@@ -135,7 +128,7 @@ def start_run(
         trigger=trigger,
         started_at=now,
         finished_at=now,
-        practice_mode=overlay.practice_mode,
+        practice_mode=run_practice,
         outcome=EnumHostDiskRunOutcome.NOTHING_DUE,
         readings=summarise(
             readings, {r.host_name: policy.volume_for(r.host_name) for r in readings}

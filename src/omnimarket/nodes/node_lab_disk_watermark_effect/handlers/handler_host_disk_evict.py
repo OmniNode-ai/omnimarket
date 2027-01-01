@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -113,6 +115,54 @@ class HandlerHostDiskEvict:
 
         shutil.rmtree(path, onexc=make_writable)
 
+    @staticmethod
+    def _digest(path: Path) -> str:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+    @staticmethod
+    def _copy_one(source: Path, target: Path) -> None:
+        """Copy ``source`` to ``target`` (or beside it) and read the copy back; raises OSError when it is not there."""
+        wanted = HandlerHostDiskEvict._digest(source)
+        if os.path.lexists(target):
+            if (
+                not target.is_symlink()
+                and target.is_file()
+                and HandlerHostDiskEvict._digest(target) == wanted
+            ):
+                return
+            target = target.with_name(f"{target.name}.{wanted[:12]}")
+            if os.path.lexists(target):
+                if (
+                    not target.is_symlink()
+                    and HandlerHostDiskEvict._digest(target) == wanted
+                ):
+                    return
+                raise OSError(f"{target.name} is taken")
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        handle, part_name = tempfile.mkstemp(dir=target.parent, suffix=".part")
+        part = Path(part_name)
+        try:
+            with os.fdopen(handle, "wb") as out, source.open("rb") as data:
+                while block := data.read(1 << 20):
+                    out.write(block)
+                out.flush()
+                os.fsync(out.fileno())
+            if HandlerHostDiskEvict._digest(part) != wanted:
+                raise OSError(f"{target.name} does not read back")
+            os.replace(part, target)
+        finally:
+            part.unlink(missing_ok=True)
+
+    @staticmethod
+    def copy_records(folder: Path, files: tuple[Path, ...], target: Path) -> None:
+        """Copy ``files`` of ``folder`` under ``target``, keeping their places; raises OSError on the first that fails."""
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for source in files:
+            if source.is_symlink():
+                raise OSError(f"{source.name} became a link")
+            HandlerHostDiskEvict._copy_one(source, target / source.relative_to(folder))
+
     def handle(
         self, request: ModelHostDiskEvictInput
     ) -> ModelHostDiskEvictCompleted | ModelHostDiskEvictFailed:
@@ -175,6 +225,28 @@ class HandlerHostDiskEvict:
                 else checks.own_work(root / member, settings)
                 for member in members
             ]
+            # With records declared, a context folder's files may go only as copied records.
+            records: dict[str, tuple[Path, ...]] = {}
+            for index, member in enumerate(members):
+                if (
+                    settings.records is None
+                    or own_works[index] is True
+                    or not any(
+                        member.endswith(suffix)
+                        for suffix in settings.companion_suffixes
+                    )
+                ):
+                    continue
+                files = checks.record_files(root / member, settings)
+                if files is None or files:
+                    own_works[index] = None
+                if files:
+                    records[member] = files
+            due = checks.records_due(tuple(records), settings)
+            own_works = [
+                False if member in due else own_work
+                for member, own_work in zip(members, own_works, strict=True)
+            ]
             jobs = checks.jobs(tuple(members), settings)
             if jobs is None:
                 return "the ledger could not be read"
@@ -191,6 +263,26 @@ class HandlerHostDiskEvict:
                 )
                 if why:
                     return why if member == name else f"its companion {member}: {why}"
+            if evict.practice_mode or settings.records is None:
+                return ""
+            # Every record of the unit is copied before its first folder is removed.
+            kept_in = Path(settings.records.folder).resolve()
+            if any(
+                kept_in.is_relative_to(Path(r).resolve())
+                for r in request.roots.values()
+            ):
+                return "records not copied, the records folder is inside a cleaned root"
+            for member in members:
+                if member not in due:
+                    continue
+                try:
+                    self.copy_records(
+                        root / member,
+                        records[member],
+                        kept_in / command.host_name / member,
+                    )
+                except OSError as exc:
+                    return f"records not copied, {type(exc).__name__}"
             return ""
 
         def gone(name: str) -> bool:

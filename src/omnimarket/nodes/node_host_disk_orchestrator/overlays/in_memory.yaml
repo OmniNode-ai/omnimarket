@@ -6,6 +6,7 @@
 job_id: host_disk
 run_interval_seconds: 3600
 grace_seconds: 600
+# host_practice_mode names one host's own switch; a host not named takes practice_mode.
 practice_mode: true
 result_deadline_seconds: 300
 alarm_channel: CEXAMPLE0001
