@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -66,6 +67,31 @@ class ModelDockerReader(_Frozen):
     timeout_seconds: int = Field(gt=0)
 
 
+class ModelJobRecordSettings(_Frozen):
+    """Where an ended job's plain context files are kept before its folders go (OMN-28936). Every value is a setting.
+
+    ``held_name_patterns`` are full-match patterns, any case, of a file or folder name that keeps the whole context
+    folder: logins, keys, databases and restores.
+    """
+
+    folder: NonEmptyStr
+    min_ended_hours: int = Field(gt=0)
+    held_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _values_are_usable(self) -> ModelJobRecordSettings:
+        if not Path(self.folder).is_absolute():
+            raise ValueError("the records folder must be an absolute path")
+        for pattern in self.held_name_patterns:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(
+                    f"pattern {pattern!r} does not compile ({exc})"
+                ) from None
+        return self
+
+
 class ModelJobReadingSettings(_Frozen):
     """How the reader learns which jobs ended and which folders hold own work (OMN-28167)."""
 
@@ -82,6 +108,8 @@ class ModelJobReadingSettings(_Frozen):
     #: Folder names not searched for repositories.
     skip_folder_names: tuple[NonEmptyStr, ...] = ()
     companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
+    #: Absent: a context folder holding files is kept, as any folder with unchecked files is.
+    records: ModelJobRecordSettings | None = None
 
     @model_validator(mode="after")
     def _patterns_name_a_job(self) -> ModelJobReadingSettings:

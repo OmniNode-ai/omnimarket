@@ -34,6 +34,9 @@ description: >-
   linked work tree outside its folder counts as not checked. The `evict` operation, HandlerHostDiskEvict as the node
   package exports it, checks every folder of one command again, a run folder and its context folder as one, and removes
   only when the command is outside practice mode; no timer and no bus subscription calls it.
+  When `job_reading` declares `records` (OMN-28936), a context folder that holds only plain files, of a job ended longer
+  ago than the declared age, counts as holding no own work; before its unit's first folder is removed those files are
+  copied under the declared records folder, and a copy that fails removes nothing.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark

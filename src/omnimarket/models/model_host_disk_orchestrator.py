@@ -5,8 +5,8 @@
 The orchestrator sends one ``ModelHostDiskEvictRequested`` per decided command and receives one
 ``ModelHostDiskEvictCompleted`` or ``ModelHostDiskEvictFailed`` for it, matched by ``idempotency_key``. A command
 that gets neither by its deadline is recorded as a ``no_result_by_deadline`` failure; nothing is silently dropped.
-In this step every command carries ``practice_mode`` true, set by the overlay: the effect reports what it would remove
-and removes nothing.
+Each command carries its host's ``practice_mode``, set by the overlay and true unless it says otherwise: the effect
+then reports what it would remove and removes nothing.
 """
 
 from __future__ import annotations
@@ -42,6 +42,8 @@ class ModelHostDiskOrchestratorOverlay(ModelScheduleDeclaration):
     """
 
     practice_mode: bool = True
+    #: One host's own switch (OMN-28936); a host not named takes ``practice_mode``.
+    host_practice_mode: dict[NonEmptyStr, bool] = Field(default_factory=dict)
     result_deadline_seconds: int = Field(gt=0)
     alarm_channel: NonEmptyStr
     max_hosts: int = Field(default=256, ge=1, le=4096)

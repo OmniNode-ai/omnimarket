@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -41,6 +42,7 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
 )
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
+    DiskClassName,
     FailureReason,
     ModelDiskClassReading,
     ModelHostDiskRead,
@@ -132,6 +134,7 @@ if TYPE_CHECKING:
 
 _LANE_CELL = re.compile(r"\| lane=([^ |]+)")
 _LANES_PER_QUERY = 40
+_ROW_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \| TERMINAL \|")
 
 
 class WatermarkRefusalError(ValueError):
@@ -786,15 +789,22 @@ class HandlerLabDiskWatermark:
         found = self.jobs(names, settings)
         if found is None:
             return classes, (), ()
+        works: dict[DiskClassName, dict[str, bool | None]] = {
+            reading.class_name: self.own_works(
+                roots[reading.class_name],
+                tuple(g.package for g in reading.groups if not g.held_copies),
+                settings,
+            )
+            for reading in classes
+            if reading.class_name in settings.classes and reading.status == "read"
+        }
         checked = tuple(
             reading.model_copy(
                 update={
                     "groups": tuple(
                         group.model_copy(
                             update={
-                                "own_work": self.own_work(
-                                    roots[reading.class_name] / group.package, settings
-                                )
+                                "own_work": works[reading.class_name][group.package]
                             }
                         )
                         if not group.held_copies
@@ -803,7 +813,7 @@ class HandlerLabDiskWatermark:
                     )
                 }
             )
-            if reading.class_name in settings.classes and reading.status == "read"
+            if reading.class_name in works
             else reading
             for reading in classes
         )
@@ -1011,6 +1021,21 @@ class HandlerLabDiskWatermark:
         self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings
     ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
         """(ended, open) job names for the folders, or None when the ledger could not be read."""
+        found = self._job_rows(folder_names, settings)
+        if found is None:
+            return None
+        terminal, claims = found
+        lanes = tuple(
+            cell[1]
+            for line in terminal
+            if (cell := _LANE_CELL.search(line)) is not None
+        )
+        return self.ended_and_open_jobs(lanes, claims)
+
+    def _job_rows(
+        self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings
+    ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]] | None:
+        """(TERMINAL rows of the folders' jobs, open claims), or None when the ledger could not be read."""
         rows = self.ledger_rows_from(self.environ)
         lanes = sorted(
             {self.job_of(n, settings.job_name_patterns) or n for n in folder_names}
@@ -1029,18 +1054,114 @@ class HandlerLabDiskWatermark:
             )
             terminal: list[str] = []
             for start in range(0, len(lanes), _LANES_PER_QUERY):
-                for line in rows.rows(
-                    reader=settings.ledger_reader,
-                    window_hours=settings.ledger_window_hours,
-                    kinds=("TERMINAL",),
-                    lanes=lanes[start : start + _LANES_PER_QUERY],
-                ):
-                    found = _LANE_CELL.search(line)
-                    if found is not None and "| TERMINAL |" in line:
-                        terminal.append(found[1])
+                terminal.extend(
+                    line
+                    for line in rows.rows(
+                        reader=settings.ledger_reader,
+                        window_hours=settings.ledger_window_hours,
+                        kinds=("TERMINAL",),
+                        lanes=lanes[start : start + _LANES_PER_QUERY],
+                    )
+                    if "| TERMINAL |" in line
+                )
         except LedgerReadError:
             return None
-        return self.ended_and_open_jobs(tuple(terminal), claims)
+        return tuple(terminal), claims
+
+    def records_due(
+        self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings
+    ) -> frozenset[str]:
+        """The folders whose job's newest TERMINAL row is older than the records age; none when it cannot be told."""
+        if settings.records is None or not folder_names:
+            return frozenset()
+        found = self._job_rows(folder_names, settings)
+        if found is None:
+            return frozenset()
+        terminal, claims = found
+        open_names = self.ended_and_open_jobs((), claims)[1]
+        newest: dict[str, datetime] = {}
+        undated: set[str] = set()
+        for line in terminal:
+            lane = _LANE_CELL.search(line)
+            if lane is None:
+                continue
+            stamp = _ROW_TIME.search(line)
+            if stamp is None:
+                undated.add(lane[1])
+                continue
+            at = datetime.fromisoformat(stamp[1])
+            newest[lane[1]] = max(at, newest.get(lane[1], at))
+        before = self.now() - timedelta(hours=settings.records.min_ended_hours)
+        due: set[str] = set()
+        for name in folder_names:
+            job = self.job_of(name, settings.job_name_patterns) or name
+            if job in open_names or name in open_names or job in undated:
+                continue
+            if job in newest and newest[job] < before:
+                due.add(name)
+        return frozenset(due)
+
+    def record_files(
+        self, folder: Path, settings: ModelJobReadingSettings
+    ) -> tuple[Path, ...] | None:
+        """Every plain file of a context folder that holds only records, else None.
+
+        A repository, a link, a special file, a skipped folder or a held name keeps the folder, as does anything
+        that could not be read inside the time allowed (OMN-28936).
+        """
+        if (
+            settings.records is None
+            or folder.is_symlink()
+            or not folder.is_dir()
+            or not any(
+                folder.name.endswith(suffix) and len(folder.name) > len(suffix)
+                for suffix in settings.companion_suffixes
+            )
+        ):
+            return None
+        held_name_patterns = settings.records.held_name_patterns
+        skip_folder_names = settings.skip_folder_names
+        deadline = self.monotonic() + settings.folder_scan_seconds
+        monotonic = self.monotonic
+        held = [re.compile(p, re.IGNORECASE) for p in held_name_patterns]
+        unreadable: list[OSError] = []
+        found: list[Path] = []
+        for current, names, files in os.walk(folder, onerror=unreadable.append):
+            if monotonic() >= deadline:
+                return None
+            bare = "HEAD" in files and {"objects", "refs"} <= set(names)
+            if bare or ".git" in names or ".git" in files:
+                return None
+            if any(name in skip_folder_names for name in names):
+                return None
+            for name in (*names, *files):
+                if any(p.fullmatch(name) for p in held):
+                    return None
+            for name in (*names, *files):
+                path = Path(current, name)
+                try:
+                    mode = path.lstat().st_mode
+                except OSError:
+                    return None
+                if stat.S_ISREG(mode):
+                    found.append(path)
+                elif not stat.S_ISDIR(mode):
+                    return None
+        return None if unreadable else tuple(sorted(found))
+
+    def own_works(
+        self, root: Path, names: tuple[str, ...], settings: ModelJobReadingSettings
+    ) -> dict[str, bool | None]:
+        """Each folder's own work; a context folder of due records counts as holding none."""
+        works = {name: self.own_work(root / name, settings) for name in names}
+        records = tuple(
+            name
+            for name, work in works.items()
+            if work is None and self.record_files(root / name, settings) is not None
+        )
+        for name in self.records_due(records, settings):
+            works[name] = False
+        return works
 
     def own_work(self, folder: Path, settings: ModelJobReadingSettings) -> bool | None:
         """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed."""
