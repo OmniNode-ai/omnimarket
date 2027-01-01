@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -219,6 +220,10 @@ _KEPT = (
 )
 
 
+#: What a terminal draws with: colors, places, titles.
+_DRAWING = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+
+
 class Terminal:
     """A real ``onex cloud`` process on its own pseudo-terminal, or with no terminal at all."""
 
@@ -226,12 +231,19 @@ class Terminal:
     started: ClassVar[list[subprocess.Popen[bytes]]] = []
 
     def __init__(
-        self, *words: str, terminal: bool = True, group: str = "cloud"
+        self,
+        *words: str,
+        terminal: bool = True,
+        group: str = "cloud",
+        code: str | None = None,
     ) -> None:
-        code = {
-            "cloud": "from omnimarket.cli.cli_cloud import cloud_group as c; c()",
-            "logout": "from omnimarket.nodes.node_onex_sign_in_effect.cli import logout_command as c; c()",
-        }[group]
+        code = (
+            code
+            or {
+                "cloud": "from omnimarket.cli.cli_cloud import cloud_group as c; c()",
+                "logout": "from omnimarket.nodes.node_onex_sign_in_effect.cli import logout_command as c; c()",
+            }[group]
+        )
         self.said = ""
         self._mine: int | None = None
         theirs: int | None = None
@@ -242,7 +254,8 @@ class Terminal:
             stdin=theirs if terminal else subprocess.DEVNULL,
             stdout=theirs if terminal else subprocess.PIPE,
             stderr=theirs if terminal else subprocess.STDOUT,
-            env={k: os.environ[k] for k in _KEPT if k in os.environ},
+            env={"TERM": "xterm-256color"}
+            | {k: os.environ[k] for k in _KEPT if k in os.environ},
             start_new_session=True,
             preexec_fn=_own_terminal if terminal else None,
         )
@@ -252,7 +265,7 @@ class Terminal:
 
     def reads(self, words: str, seconds: float = 40.0) -> bool:
         """Whether the person sees ``words`` in time."""
-        return until(lambda: words in self._screen(), seconds)
+        return until(lambda: words in _DRAWING.sub("", self._screen()), seconds)
 
     def _screen(self) -> str:
         while self._mine is not None and select.select([self._mine], [], [], 0)[0]:

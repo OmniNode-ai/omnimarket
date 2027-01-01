@@ -1,10 +1,10 @@
 {
-  "snapshot_id": "sha256:f4d54e2657dbf44f30f1e8acf7c34a20be73ec64d5bb1649f7463160662bcb1f",
+  "snapshot_id": "sha256:99006ce21de3fc4be34aa997094b2049b5e72e1739168c3341a171be7608f50a",
   "format_version": 1,
-  "enola_version": "0.5.10",
-  "extractor_version": "v966",
-  "generated_at": "2026-12-24T01:14:54Z",
-  "duration": "709.074272ms",
+  "enola_version": "dev",
+  "extractor_version": "v1028",
+  "generated_at": "2026-12-31T09:02:17Z",
+  "duration": "36.204262ms",
   "repo_path": "/src/shop/head/shop",
   "extractors": [
     "manifests",
@@ -48,6 +48,7 @@
     "openapi-impl",
     "generated-clients",
     "generated-reach",
+    "python-imports",
     "ember-resolver",
     "grpc-impl",
     "http-handler",
@@ -66,6 +67,7 @@
     "warehouse-lineage",
     "unmatched-routes",
     "test-exercises",
+    "python-inherited",
     "import-aliases"
   ],
   "renderers": [
@@ -77,14 +79,14 @@
   "ignore_glob_hash": "sha256:32cdcadd254f4413289819fe1afcd8f82b3a54f8b89e021920532ae4a6778dc1",
   "output_hashes": {
     "docs.jsonl": "sha256:def233135a92e968466b68f9ff9b1c468cc8b6f6e6dd87586eec4d4f1cc39272",
-    "facts.jsonl": "sha256:44baa670c61d8588d5ab22de25682b0d278d9e703f2121f762ae14ee07a9e525",
+    "facts.jsonl": "sha256:a2fb5464bc42b85386808bb9af25c6cd375c2b54da7ad936f30b909724322571",
     "flows.json": "sha256:480b0b1f82c405615b83d3757c64e22ac9719f7c3e78d89747c8e68c4d039906",
-    "insights.json": "sha256:ddac8090cd1aa1a089858d9f13be9ea9ee67d99553d1ddd356c7506597a7bcb7",
-    "llm_context.md": "sha256:ebfb4179564793c87e03d6ffde7d046681929bd333e8a969684ef487cd379599",
+    "insights.json": "sha256:83e4fb047f4f85eaba15d3595832315219fd98fe7fa71e84accc343f4bf09731",
+    "llm_context.md": "sha256:e5937f30efd2b271bbd239305cebc00d629b797ed574e3c58f5e467e7392f419",
     "unparsed.jsonl": "sha256:8c8b641d26e982ba9a8cd9d866e57b11e90903c67792bcf208c1478be258a394"
   },
-  "fact_count": 51,
-  "insight_count": 7,
+  "fact_count": 55,
+  "insight_count": 6,
   "quality": {
     "files_seen": 27,
     "files_parsed": 16,
@@ -94,7 +96,7 @@
       "tests/test_shop.py (glob: **/test_*.py)"
     ],
     "parse_errors": 0,
-    "heuristic_insights": 7,
+    "heuristic_insights": 6,
     "census": {
       "files_walked": 28,
       "parsed": 16,

@@ -3991,10 +3991,11 @@ class HandlerDelegationWorkflow:
             prior_prompt_tokens -= prompt_tokens
             prior_completion_tokens -= completion_tokens
         content, history_dicts = _terminal_response_fields(workflow, "")
-        reason = (
+        reason = CUSTOMER_MODEL_LIST.name_every_model_asked(
             f"the request time limit of {request.requested_timeout_seconds}s "
             f"passed before the next model could be tried; {attempts} attempt(s) "
-            f"ran and no further one was started."
+            f"ran and no further one was started.",
+            workflow.customer_model_failures,
         )
         terminal_inputs = TerminalEmissionInputs(
             completed=False,
@@ -5027,6 +5028,27 @@ class HandlerDelegationWorkflow:
             f"contract-declared completion bound of {bound}s; recorded as "
             f"expired and not re-routed. Resubmit the request."
         )
+        # OMN-28736: each model that the customer chose and the task asked is named with
+        # its reason, this late one too. A late refusal is still the refusal.
+        if (
+            workflow.current_tier_name == TENANT_OVERLAY_TIER_NAME
+            and not _is_house_overlay_route(workflow)
+        ):
+            late = EnumChosenModelFailure.NO_ANSWER_IN_TIME
+            if response.error_message:
+                late = CUSTOMER_MODEL_LIST.why(
+                    _inference_error_failure_class(
+                        response.error_message, typed=response.failure_class
+                    ),
+                    response.error_message,
+                )
+            reason = CUSTOMER_MODEL_LIST.name_every_model_asked(
+                reason,
+                {
+                    **workflow.customer_model_failures,
+                    workflow.routing_decision.selected_model: late,
+                },
+            )
         # The answering attempt is the final rung of this run, so it is recorded
         # in the history like every other failure terminal's final attempt. This
         # appends history only: the spend is priced once by ``_emit_terminal``
