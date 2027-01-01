@@ -57,6 +57,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation: the ledger skills build a row with it, the check runner and the work-state projection's effect fold with it."
+  callers:
+    - path: src/omnimarket/nodes/node_commitment_writer_effect/runtime_commitment_writer.py
+    - path: src/omnimarket/nodes/node_commitment_check_runner_effect/runtime_commitment_check.py
 descriptor:
   node_archetype: compute
   purity: pure
