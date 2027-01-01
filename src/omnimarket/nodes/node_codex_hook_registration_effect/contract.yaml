@@ -27,7 +27,8 @@ node_type: EFFECT_GENERIC
 description: >
   Merges missing shipped Codex hook commands into the user hooks file.
   Dry runs report the commands to add; applying backs up any existing file
-  and atomically replaces it while preserving existing hook groups.
+  and atomically replaces it while preserving existing hook groups. A request
+  may pin the host drainer's state folder on each command.
 
 input_model:
   name: ModelCodexHookRegistrationRequest
@@ -72,6 +73,9 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.codex-hook-registration.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_codex_hook_registration_effect.runtime_codex_hook_registration --plugin-root <onex plugin dir> --state-dir <drainer state dir> --apply
+    owner: OmniNode Platform Team
   terminal_events:
     success: onex.evt.omnimarket.codex-hook-registration-applied.v1
 

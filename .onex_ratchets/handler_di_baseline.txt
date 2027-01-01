@@ -381,7 +381,6 @@ src/omnimarket/nodes/node_code_quarantine_effect/handlers/handler_stage2_duplica
 src/omnimarket/nodes/node_codebase_intelligence_bridge_effect/handlers/handler_codebase_intelligence_bridge.py 2
 src/omnimarket/nodes/node_codegen_handler_test_effect/handlers/handler_codegen_handler_test.py 1
 src/omnimarket/nodes/node_codex_gitlink_compute/__init__.py 3
-src/omnimarket/nodes/node_codex_hook_registration_effect/handlers/handler_codex_hook_registration.py 1
 src/omnimarket/nodes/node_codex_landing_compute/__init__.py 3
 src/omnimarket/nodes/node_codex_lane_mcp_server_effect/handlers/handler_codex_lane_mcp_server_effect.py 3
 src/omnimarket/nodes/node_codex_model_compute/handlers/handler_codex_model.py 3
