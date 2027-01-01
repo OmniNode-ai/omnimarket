@@ -151,3 +151,32 @@ def test_overflow_day_cost_limits_missing_field_refused() -> None:
 def test_overflow_day_cost_limits_negative_value_refused() -> None:
     with pytest.raises(ValidationError):
         ModelOverflowLimits.model_validate(_limits(cost_micro_usd_per_day=-1))
+
+
+def test_overflow_day_cost_race_allowed_answer_reports_runs_the_money_allows() -> None:
+    decision = decide(
+        _request(TWO_OVER, LONG_AGO, cost_micro_usd_per_day=3 * _per_run_cost() + 1)
+    )
+    assert decision.goes is True
+    assert decision.cost_allows_runs == 3
+
+
+def test_overflow_day_cost_race_refused_answer_has_no_cost_allows_runs() -> None:
+    decision = decide(_request(TWO_OVER, LONG_AGO, cost_micro_usd_per_day=0))
+    assert decision.goes is False
+    assert decision.cost_allows_runs is None
+
+
+def test_overflow_day_cost_race_zero_price_allowed_answer_has_no_cost_allows_runs() -> (
+    None
+):
+    decision = decide(
+        _request(
+            TWO_OVER,
+            LONG_AGO,
+            price_micro_usd_per_minute=0,
+            cost_micro_usd_per_day=0,
+        )
+    )
+    assert decision.goes is True
+    assert decision.cost_allows_runs is None

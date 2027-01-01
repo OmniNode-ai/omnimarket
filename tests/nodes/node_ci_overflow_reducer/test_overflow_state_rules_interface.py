@@ -39,7 +39,9 @@ NEW_WITH_DEFAULT = {
         "terms",
         "day_cost_micro_usd",
         "day_cost_limit_micro_usd",
+        "cost_allows_runs",
     },
+    "ModelOverflowOffer": {"cost_places_left"},
 }
 
 

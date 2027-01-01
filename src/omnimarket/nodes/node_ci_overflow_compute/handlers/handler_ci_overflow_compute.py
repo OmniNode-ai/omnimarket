@@ -106,6 +106,14 @@ def highest_day_cost(runs_today: int, limits: ModelOverflowLimits) -> int:
     )
 
 
+def runs_the_money_allows(limits: ModelOverflowLimits) -> int | None:
+    """How many longest runs the day's money allows, or None when a run costs nothing."""
+    cost = limits.workflow.outside_limit_minutes * limits.price_micro_usd_per_minute
+    if cost <= 0:
+        return None
+    return limits.cost_micro_usd_per_day // cost
+
+
 def decide(request: ModelOverflowDecisionRequest) -> ModelOverflowDecision:
     overload = read_overload(request.load, request)
     held_up = read_held_up(request.backlog, request.limits.held_up_runs)
@@ -190,6 +198,7 @@ def decide(request: ModelOverflowDecisionRequest) -> ModelOverflowDecision:
         held_up=held_up,
         day_limit=request.limits.outside_runs_per_day,
         overtaxed_since=request.load.overtaxed_since,
+        cost_allows_runs=runs_the_money_allows(request.limits),
     )
 
 
