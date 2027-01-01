@@ -17,13 +17,24 @@ here until onex has a child, so the moment does not depend on the load.
   S1  the child lives on, the cancel does not come back, or it comes back while onex
       is not cleaned up yet: each kind of run.
   S2  the same for a cancel in the turns of the loop around the end of the start.
+      Also in the first turns, when onex runs and nothing else has been done for it.
   S3  a second cancel cuts off the clean-up of the first: the child lives on, or, when
       the loop closes right after it, the program does not end.
-  S4  the start takes longer than a stopped run is waited for: the cancel waits for
-      it without a limit, or the late run lives on.
+  S4  the start never comes to its end: the cancel waits for it, or the child lives on.
   S5  a quit that cancels its reads leaves such a run behind.
   S6  a program that left the run's session holds the output: the cancel waits for it.
-  S7  onex cannot be started: its error is lost, or the start stays on record.
+  S7  onex cannot be started: its error is lost, or the run or a pipe stays behind.
+  S8  the program ends while the start goes on (a quit, two quits, Esc and a quit, no
+      waiting at all, the onex TUI itself): it stands still, or the child lives on.
+
+  S9  what hears the run breaks off with an error of its own: the run goes on.
+  S10 a quit comes back before the slower of two runs is reaped and off the record.
+
+What a run is given and what it answers, in every kind of run:
+  N1  a large input and a large answer wait for each other for ever.
+  N2  onex ends without reading its input: an error comes in place of its answer.
+  N3  a run that has ended leaves a pipe open, or stays on record.
+  N4  a run that has told its steps and ended is waited for all the same.
 """
 
 from __future__ import annotations
@@ -40,6 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.handlers import handler_onex_command
@@ -62,7 +74,11 @@ def _runner_with_child(tmp_path: Path) -> tuple[HandlerOnexCommand, Path]:
     """An `onex` that starts a long-lived child, records its pid, and waits."""
     pid_file = tmp_path / "child.pid"
     onex = tmp_path / "onex"
-    onex.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > {pid_file}\nwait\n")
+    (tmp_path / "children").touch()
+    onex.write_text(
+        "#!/bin/sh\nsleep 300 &\n"
+        f"echo $! >> {tmp_path}/children\necho $! > {pid_file}\nwait\n"
+    )
     onex.chmod(0o755)
     runner = HandlerOnexCommand()
     runner._onex = [str(onex)]  # the fake, in place of the installed onex
@@ -243,54 +259,154 @@ async def test_a_cancel_as_the_start_ends_ends_what_onex_started(
         assert (await held.answered(), await held.child_ended()) == (True, True)
 
 
+def _onex_running(tmp_path: Path) -> list[int]:
+    found = []
+    for process in psutil.process_iter(["pid", "cmdline"]):
+        if f"{tmp_path}/onex" in (process.info["cmdline"] or []):
+            found.append(process.info["pid"])
+    return found
+
+
+@pytest.mark.parametrize("run", list(_RUNS))
+async def test_a_cancel_in_the_first_turns_ends_onex(tmp_path: Path, run: str) -> None:
+    """S2."""
+    runner, _ = _runner_with_child(tmp_path)
+    for turns in range(16):
+        task = asyncio.ensure_future(_RUNS[run][1](runner))
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        children = [int(pid) for pid in (tmp_path / "children").read_text().split()]
+        left = _onex_running(tmp_path)
+        left += [child for child in children if not _soon_ended(child)]
+        for pid in left:
+            _end(pid)
+        assert (turns, left) == (turns, [])
+
+
 async def test_a_second_cancel_during_the_start_leaves_nothing_running(
     tmp_path: Path,
 ) -> None:
     """S3."""
     async with _held_start(tmp_path) as held:
         held.task.cancel()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)  # the run is being ended, its task has not come back
+        assert not held.task.done()
         held.task.cancel()
-        await asyncio.sleep(0.05)
-        held.go_on.set()
         assert (await held.answered(), await held.child_ended()) == (True, True)
 
 
-async def _cancel_twice_and_close(tmp_path: Path) -> None:
+async def test_a_quit_waits_for_the_slower_of_two_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S10."""
+    runner, _ = _runner_with_child(tmp_path)
+    reap, asked = handler_onex_command._reap, list[subprocess.Popen[bytes]]()
+
+    async def first_slowly(process: subprocess.Popen[bytes]) -> None:
+        asked.append(process)
+        await reap(process)
+        if process is asked[0]:
+            await asyncio.sleep(0.5)
+
+    monkeypatch.setattr(handler_onex_command, "_reap", first_slowly)
+    reads = asyncio.gather(*(runner.capture(("delegate", "x")) for _ in range(2)))
+    children, running = tmp_path / "children", handler_onex_command._RUNNING
+    async with asyncio.timeout(20):
+        while len(running) < 2 or len(children.read_text().split()) < 2:
+            await asyncio.sleep(0.01)
+    try:
+        await handler_onex_command.stop_and_reap_running([reads])
+        left = len(handler_onex_command._LAUNCHING), len(running)
+        pids = [int(pid) for pid in children.read_text().split()]
+        alive = [pid for pid in pids if not _soon_ended(pid)]
+        assert (left, len(asked), alive) == ((0, 0), 2, [])
+    finally:
+        for pid in children.read_text().split():
+            _end(int(pid))
+        reads.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reads
+
+
+async def _end_while_starting(tmp_path: Path, way: str) -> None:
+    """The start never ends by itself. Returning from here closes the loop."""
     held = await _hold_a_start(tmp_path, "capture", "sleep 300")
-    held.task.cancel()
-    await asyncio.sleep(0)
-    held.task.cancel()
-    asyncio.get_running_loop().call_later(0.2, held.go_on.set)
-    await asyncio.wait({held.task}, timeout=8)
+    stop = handler_onex_command.stop_and_reap_running
+    if way == "quit":
+        await stop([held.task])
+    elif way == "two quits":
+        await asyncio.gather(stop([held.task]), stop([held.task]))
+    elif way == "esc and quit":
+        held.task.cancel()
+        await asyncio.sleep(0)
+        await stop([held.task])
+    elif way == "esc twice":
+        held.task.cancel()
+        await asyncio.sleep(0)
+        held.task.cancel()
+    elif way == "esc":
+        held.task.cancel()
+        await asyncio.sleep(0)
 
 
-def test_a_second_cancel_and_then_the_end_of_the_program(tmp_path: Path) -> None:
-    """S3, in a program of its own: only there the loop closes right after the cancel."""
+def _quit_the_tui_while_starting(tmp_path: Path) -> None:
+    """The onex TUI, quit while none of its own first runs has come through its start."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    onex = str(tmp_path / "onex")
+    handler_onex_command.onex_argv = lambda: [onex]
+    runner, pid_file = _runner_with_child(tmp_path)
+    assert runner._onex == [onex]
+    loops: Any = asyncio.base_events.BaseEventLoop
+
+    async def never(*_: object) -> None:
+        await asyncio.Event().wait()
+
+    loops.connect_read_pipe = never
+
+    async def quit_(pilot: Any) -> None:
+        while not (pid_file.exists() and pid_file.read_text().strip()):
+            await asyncio.sleep(0.05)
+        signal.alarm(60)  # from here on, standing still is the fault
+        await pilot.press("ctrl+c")
+
+    cli_tui.OnexTui().run(headless=True, size=(100, 30), auto_pilot=quit_)
+
+
+@pytest.mark.timeout(240)  # the TUI took 46 s to start onex on two crowded cores
+@pytest.mark.parametrize(
+    "way", ["quit", "two quits", "esc and quit", "esc twice", "esc", "nothing", "tui"]
+)
+def test_the_end_of_the_program_during_a_start(tmp_path: Path, way: str) -> None:
+    """S3 and S8, in a program of its own: only there the loop closes."""
+    home = {name: str(tmp_path) for name in ("HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
     try:
         ended = subprocess.run(
-            [sys.executable, __file__, str(tmp_path)], timeout=60, check=False
+            [sys.executable, __file__, str(tmp_path), way],
+            env={**os.environ, **home},
+            timeout=180,
+            check=False,
         ).returncode
     except subprocess.TimeoutExpired:
         ended = None
-    pid_file = tmp_path / "child.pid"
-    assert pid_file.exists(), (
-        f"onex has started nothing, the program ended with {ended}"
-    )
-    child = int(pid_file.read_text())
+    children = [int(pid) for pid in (tmp_path / "children").read_text().split()]
     try:
-        assert (ended, _soon_ended(child)) == (0, True)
+        assert children, f"onex has started nothing, the program ended with {ended}"
+        left = [child for child in children if not _soon_ended(child)]
+        assert (ended, left) == (0, [])
     finally:
-        _end(child)
+        for child in children:
+            _end(child)
 
 
-async def test_a_start_that_ends_late_leaves_nothing_running(tmp_path: Path) -> None:
+async def test_a_start_that_never_ends_leaves_nothing_running(tmp_path: Path) -> None:
     """S4."""
     async with _held_start(tmp_path) as held:
         held.task.cancel()
-        assert await held.answered()
-        held.go_on.set()
-        assert await held.child_ended()
+        assert (await held.answered(), await held.child_ended()) == (True, True)
 
 
 async def test_a_quit_during_the_start_leaves_nothing_running(tmp_path: Path) -> None:
@@ -322,14 +438,105 @@ async def test_a_program_outside_the_session_does_not_hold_the_cancel(
         assert await held.answered()
 
 
-async def test_an_onex_that_cannot_start_says_so(tmp_path: Path) -> None:
+def _open_files() -> set[str]:
+    """What this program holds open: its pipes and files by their own names."""
+    found = set()
+    for name in os.listdir("/dev/fd"):
+        with contextlib.suppress(OSError):
+            found.add(f"{name} {os.fstat(int(name)).st_ino}")
+    return found
+
+
+@pytest.mark.parametrize("run", list(_RUNS))
+async def test_an_onex_that_cannot_start_says_so(tmp_path: Path, run: str) -> None:
     """S7."""
     runner = HandlerOnexCommand()
     runner._onex = [str(tmp_path / "no-onex")]
+    before = _open_files()
     with pytest.raises(FileNotFoundError):
-        await runner.capture(("delegate", "x"))
+        await _RUNS[run][1](runner)
+    await asyncio.sleep(0.05)
+    assert _open_files() <= before
     assert not handler_onex_command._LAUNCHING
 
 
+@pytest.mark.parametrize("run", ["stream", "capture_live"])
+async def test_an_error_in_what_hears_a_run_ends_the_run(
+    tmp_path: Path, run: str
+) -> None:
+    """S9."""
+    runner, pid_file = _runner_with_child(tmp_path)
+    script = tmp_path / "onex"
+    script.write_text(script.read_text().replace("wait\n", "echo said >&2\nwait\n"))
+
+    def breaks(_line: str) -> None:
+        raise ZeroDivisionError
+
+    with pytest.raises(ZeroDivisionError) as error:
+        await getattr(runner, run)(("delegate", "x"), breaks)
+    child = int(pid_file.read_text())
+    try:
+        assert _soon_ended(child), error  # the error still holds on to the run
+        assert not handler_onex_command._RUNNING
+    finally:
+        _end(child)
+
+
+_GIVEN = "a line of the task\n" * 120_000  # over 2 MB, a pipe holds 64 KiB
+
+
+async def _answer(tmp_path: Path, run: str, script: str) -> tuple[int, str, str]:
+    """What a run answers to ``_GIVEN``, and that nothing of it stays behind."""
+    onex = tmp_path / "onex"
+    onex.write_text(f"#!/bin/sh\n{script}\n")
+    onex.chmod(0o755)
+    runner = HandlerOnexCommand()
+    runner._onex = [str(onex)]
+    before, heard = _open_files(), list[str]()
+    argv = ("delegate", "x")
+    async with asyncio.timeout(20):
+        if run == "capture":
+            answer = await runner.capture(argv, _GIVEN)
+        elif run == "stream":
+            code = await runner.stream(argv, heard.append, _GIVEN)
+            answer = code, "".join(f"{line}\n" for line in heard), ""
+        else:
+            answer = await runner.capture_live(
+                argv, heard.append, _GIVEN, hear=lambda _step: None
+            )
+    await asyncio.sleep(0.05)
+    assert _open_files() <= before
+    assert not handler_onex_command._RUNNING
+    return answer
+
+
+@pytest.mark.parametrize("run", list(_RUNS))
+async def test_a_large_input_and_a_large_answer(tmp_path: Path, run: str) -> None:
+    """N1 and N3."""
+    assert await _answer(tmp_path, run, "cat") == (0, _GIVEN, "")
+
+
+@pytest.mark.parametrize("run", list(_RUNS))
+async def test_an_onex_that_does_not_read_its_input(tmp_path: Path, run: str) -> None:
+    """N2 and N3."""
+    assert await _answer(tmp_path, run, "echo no; exit 3") == (3, "no\n", "")
+
+
+async def test_a_run_that_told_its_steps_is_not_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N4: only a program left behind is given this time, never a run that ended."""
+    monkeypatch.setattr(handler_onex_command, "_DRAIN_SECONDS", 60.0)
+    assert await _answer(tmp_path, "capture_live", "cat >/dev/null; echo done") == (
+        0,
+        "done\n",
+        "",
+    )
+
+
 if __name__ == "__main__":
-    asyncio.run(_cancel_twice_and_close(Path(sys.argv[1])))
+    folder, how = Path(sys.argv[1]), sys.argv[2]
+    if how == "tui":
+        _quit_the_tui_while_starting(folder)
+    else:
+        asyncio.run(_end_while_starting(folder, how))

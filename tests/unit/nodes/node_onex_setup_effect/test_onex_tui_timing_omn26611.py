@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -359,13 +360,14 @@ async def test_start_up_reads_start_programs_and_a_later_read_does_not(
     read after start-up runs inside the TUI. Without SEPARATE_RUNS the start-up
     reads start no program and the first assertion fails."""
     started: list[tuple[str, ...]] = []
-    real_spawn = asyncio.create_subprocess_exec
+    real_start = subprocess.Popen.__init__
 
-    async def spy(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+    def spy(self: Any, args: Any, *rest: Any, **kwargs: Any) -> None:
         started.append(tuple(args))
-        return await real_spawn(*args, **kwargs)
+        real_start(self, args, *rest, **kwargs)
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    # asyncio starts its programs with it too.
+    monkeypatch.setattr(subprocess.Popen, "__init__", spy)
     runner = _Counting()
     app = cli_tui.OnexTui(root=_root, runner=runner)
     async with app.run_test(size=(140, 45)) as pilot:
