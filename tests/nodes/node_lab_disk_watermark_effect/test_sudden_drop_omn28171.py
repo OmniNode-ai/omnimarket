@@ -19,6 +19,7 @@ import yaml
 from omnimarket.models.model_host_disk_reading import ALL_CLASSES
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
     disk_alarm,
+    handler_lab_disk_watermark,
     host_disk_classes,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
@@ -55,6 +56,14 @@ START = datetime(2026, 12, 21, 11, 0, 0, tzinfo=UTC)
 GIB = 1024**3
 MIB = 1024**2
 _ADDED = ("lab_database", "temp", "user_cache")
+
+
+@pytest.fixture(autouse=True)
+def _folders_lie_on_the_made_up_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The made-up volume is ``/``; where the run's temp folder is another disk, its folders must still count as on it."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark, "_same_filesystem", lambda *_paths: True
+    )
 
 
 class _Appender:
@@ -303,7 +312,7 @@ def test_the_row_says_an_added_class_with_a_closed_subfolder_was_not_measured(
         (alarm,) = host.tick(535).disk_alarms
     finally:
         closed.chmod(0o700)
-    not_measured = alarm.text.split("not measured: ")[1].split(", ")
+    not_measured = alarm.text.split("not measured: ")[1].split(";")[0].split(", ")
     assert "lab_database" in not_measured
     assert "temp" not in not_measured
 
