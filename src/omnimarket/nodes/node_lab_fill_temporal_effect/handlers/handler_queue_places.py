@@ -16,8 +16,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     NO_TICKET,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    HELD_REFUSAL,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_unplaced import (
+    ModelLaneQueueUnplaced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
@@ -44,6 +50,52 @@ class HandlerQueuePlaces:
 
     held_ticket = HELD_TICKET
     held_pr = HELD_PR
+
+    def refused_as_held(self, lane: str, row: Mapping[str, Any]) -> tuple[str, ...]:
+        """``(lane,)`` when the runner's last answer to it was that another lane holds it, else empty.
+
+        Such a line is sent again, but holds no place: it may be refused again.
+        """
+        return (lane,) if HELD_REFUSAL.search(str(row.get("reason", ""))) else ()
+
+    def unplaced_p0(
+        self,
+        queue: ProtocolQueueRows,
+        gave_up: Collection[str],
+        order: ModelQueuePlaces,
+        done: Collection[str],
+        over_room: Collection[str],
+        *,
+        refused: str,
+        unsettled: Collection[str],
+        held_draft: Collection[str],
+        room: int,
+        now: datetime,
+        owners: Mapping[str, list[str]],
+    ) -> tuple[ModelLaneQueueUnplaced, ...]:
+        """Each P0 line this plan gave up or did not lease, with why."""
+        left = [*(lane for lane in gave_up if queue.is_p0(lane)), *order.marked]
+        # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
+        finished = {*order.take, *done}
+        full = len(order.take) - len(over_room) >= room
+        return tuple(
+            ModelLaneQueueUnplaced(
+                lane=lane,
+                reason=self.not_taken(
+                    queue,
+                    lane,
+                    refused=refused,
+                    unsettled=unsettled,
+                    held_draft=held_draft,
+                    full=full,
+                    room=room,
+                    now=now,
+                    owners=owners,
+                ),
+            )
+            for lane in left
+            if lane not in finished
+        )
 
     def running_holders(
         self, claims: Iterable[ModelOpenClaim], running: Collection[str]
@@ -130,8 +182,24 @@ class HandlerQueuePlaces:
             take=take,
             marked=marked,
             p0_taken=p0_taken,
-            groups=tuple(tuple(group) for group in groups.values()),
+            groups=tuple(
+                part
+                for group in groups.values()
+                for part in self._alone(group, request.extra)
+            ),
         )
+
+    def _alone(self, group: list[str], extra: Collection[str]) -> list[tuple[str, ...]]:
+        """``group`` in rank order, cut so that each line of ``extra`` is a part of its own."""
+        parts: list[list[str]] = []
+        shared = False
+        for lane in group:
+            if lane not in extra and shared:
+                parts[-1].append(lane)
+            else:
+                parts.append([lane])
+            shared = lane not in extra
+        return [tuple(part) for part in parts]
 
     def admit(
         self,

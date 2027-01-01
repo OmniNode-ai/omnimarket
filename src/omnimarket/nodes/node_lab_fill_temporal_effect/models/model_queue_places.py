@@ -15,6 +15,8 @@ class ModelQueuePlacesRequest(BaseModel):
     hosts: dict[str, str]
     pool_host: str
     places: int | None
+    #: Leased lines that hold no place: each settles by itself before the lines ranked after it.
+    extra: frozenset[str] = frozenset()
 
 
 class ModelQueuePlaces(BaseModel):

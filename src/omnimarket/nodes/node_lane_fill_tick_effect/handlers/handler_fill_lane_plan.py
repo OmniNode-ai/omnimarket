@@ -38,6 +38,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     REASON_CHARS,
     ModelLaneQueueBounds,
     ModelLaneQueuePlan,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_unplaced import (
     ModelLaneQueueUnplaced,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (

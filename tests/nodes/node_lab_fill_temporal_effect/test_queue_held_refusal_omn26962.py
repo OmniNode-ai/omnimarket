@@ -4,11 +4,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
@@ -21,6 +28,7 @@ from tests.nodes.node_lab_fill_temporal_effect import (
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     BOUNDS,
+    QUEUE,
     _Lab,
 )
 
@@ -71,15 +79,17 @@ def test_a_held_line_is_leased_by_the_first_pass_after_the_holder_ends(
     # The holder has ended: the very next pass, one second later, takes the line and places it.
     lab.now += timedelta(seconds=1)
     plan = lab.plan("run-2", room=1)
-    assert plan.take == ("q-a",)
-    assert lab.launch(plan) == {"q-a": "placed"}
+    # It keeps its rank; the line behind it is leased beside it and gets no place.
+    assert plan.take[0] == "q-a"
+    assert lab.launch(plan)["q-a"] == "placed"
+    assert lab.sent == ["q-a"]
 
 
 def test_a_line_held_pass_after_pass_is_never_retired() -> None:
     lab = _Lab()
     for run in range(BOUNDS.max_attempts * 3):
         plan = lab.plan(f"run-{run}", room=1)
-        assert lab.launch(plan, lambda _line: (3, HELD_TICKET)) == {"q-a": "release"}
+        assert lab.launch(plan, lambda _line: (3, HELD_TICKET))["q-a"] == "release"
         lab.now += timedelta(seconds=600)
     row = lab.queue.row("q-a") or {}
     assert (row["state"], row["attempts"]) == ("released", 0)
@@ -114,7 +124,9 @@ def test_a_held_refusal_read_from_the_host_spends_no_send(held: str) -> None:
         0,
     )
     lab.now += timedelta(seconds=1)
-    assert lab.launch(lab.plan("run-3", room=1)) == {"q-a": "placed"}
+    lab.sent.clear()
+    assert lab.launch(lab.plan("run-3", room=1))["q-a"] == "placed"
+    assert lab.sent == ["q-a"]
 
 
 def test_a_hold_with_a_repair_preserves_the_repair_and_the_last_attempt() -> None:
@@ -162,3 +174,70 @@ def test_only_a_newer_host_hold_can_reopen_a_placement(tmp_path: Path) -> None:
     row = lab.row()
     assert (row["state"], row["attempts"], row["restarts"]) == ("leased", 0, 0)
     assert lab.told == []
+
+
+def _one_held_one_free() -> _Lab:
+    """A queue of two lines of different tickets: q-a ranks first, q-c after it."""
+    lab = _Lab()
+    lab.queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(),
+        now=lambda: lab.now,
+        lease_ttl_seconds=600,
+    )
+    lines = [line for line in QUEUE.splitlines() if line.startswith(("q-a\t", "q-c\t"))]
+    lab.queue.enqueue_documents(lane_queue.read_lines("\n".join(lines) + "\n"))
+    return lab
+
+
+def _q_a_is_held(
+    lab: _Lab,
+) -> Callable[[lane_queue.ModelLaneQueueLine], tuple[int, str]]:
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 3, HELD_TICKET
+        lab.claimed.add(line.lane)
+        return 0, f"PLACED lane={line.lane}"
+
+    return place
+
+
+@HELD
+def test_a_held_line_uses_up_no_place_and_the_free_line_goes_by_the_second_pass(
+    held: str,
+) -> None:
+    lab = _one_held_one_free()
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        return (3, held) if line.lane == "q-a" else _q_a_is_held(lab)(line)
+
+    assert lab.launch(lab.plan("run-1", room=1), place) == {"q-a": "release"}
+    lab.now += timedelta(seconds=600)
+    plan = lab.plan("run-2", room=1)
+    assert plan.take == ("q-a", "q-c")
+    assert lab.launch(plan, place) == {"q-a": "release", "q-c": "placed"}
+    row = lab.queue.row("q-a") or {}
+    assert (row["state"], row["attempts"], row["reason"]) == ("released", 0, held)
+
+
+def test_a_freed_line_goes_first_and_the_line_behind_it_waits_uncounted() -> None:
+    lab = _one_held_one_free()
+    assert lab.launch(lab.plan("run-1", room=1), _q_a_is_held(lab)) == {
+        "q-a": "release"
+    }
+    lab.now += timedelta(seconds=1)
+    assert lab.launch(lab.plan("run-2", room=1)) == {
+        "q-a": "placed",
+        "q-c": "release",
+    }
+    assert lab.sent == ["q-a"]
+    row = lab.queue.row("q-c") or {}
+    assert (row["state"], row["attempts"]) == ("released", 0)
+
+
+def test_a_held_line_adds_no_place_where_there_is_no_room() -> None:
+    lab = _one_held_one_free()
+    assert lab.launch(lab.plan("run-1", room=1), _q_a_is_held(lab)) == {
+        "q-a": "release"
+    }
+    lab.now += timedelta(seconds=600)
+    assert lab.plan("run-2", room=0).take == ()

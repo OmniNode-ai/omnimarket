@@ -260,7 +260,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -p no:randomly -k late_writer
     cwd: .
 - id: dod-omn26962-ac8-held-refusal
-  description: 'AC8: a refusal because another lane holds the ticket or the pull request is released with no attempt counted on the last attempt, is placed by the first pass after the holder ends, is never retired however many passes it is held, and spends no send when the refusal is read from the host.'
+  description: 'AC8: a refusal because another lane holds the ticket or the pull request is released with no attempt counted on the last attempt, is placed by the first pass after the holder ends, is never retired however many passes it is held, and spends no send when the refusal is read from the host. A line last refused as held uses up no place: with one held line, one free line and room for one, the free line is placed by the second pass.'
   source: manual
   binds_ac:
   - AC8
