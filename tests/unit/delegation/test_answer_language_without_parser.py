@@ -342,6 +342,30 @@ def test_answer_language_without_parser_judges_the_python_markers_for_python() -
     assert "follows_codebase_conventions" not in result.skipped_checks
 
 
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize(
+    ("language", "head"),
+    [
+        ("swift", "func f() -> "),
+        ("typescript", "function f(): "),
+        ("rust", "fn f() -> "),
+        ("kotlin", "fun f(): "),
+    ],
+)
+def test_answer_language_without_parser_reads_a_runaway_blank_run(
+    language: str, head: str
+) -> None:
+    """A model that repeats blanks must not stall the gate."""
+    reading = CODE_ARTIFACT_PRESENCE.handle(
+        ModelCodeArtifactPresenceRequest(
+            languages=CODE_LANGUAGES,
+            content=_answer(language, head + " \n" * 4000 + " " * 20000 + "!"),
+            task_prompt="Write the function.",
+        )
+    )
+    assert reading.presence == "absent"
+
+
 def test_answer_language_without_parser_refuses_prose_without_block() -> None:
     _assert_no_artifact(
         _gate("Write a Python function.", "This function parses an integer.")

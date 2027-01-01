@@ -43,6 +43,9 @@ def _declaration_rule(entry: ModelCodeLanguageEntry, body: str) -> bool:
     for opening, closing in (("{", "}"), ("(", ")"), ("[", "]")):
         if cleaned.count(opening) != cleaned.count(closing):
             return False
+    # A run of blanks means what one blank means to every declaration, and the
+    # patterns backtrack over long runs: one runaway answer would stall the gate.
+    cleaned = re.sub(r"\n(?: ?\n)+", "\n", re.sub(r"[^\S\n]+", " ", cleaned))
     return any(
         re.search(declaration, cleaned, re.MULTILINE)
         for declaration in entry.declarations
