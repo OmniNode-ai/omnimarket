@@ -274,18 +274,14 @@ def test_one_unreadable_table_leaves_the_others_graded(
     assert published == []
 
 
-def test_on_demand_writer_owes_no_row_beside_a_subscribed_writer(
-    tmp_path: Path,
-) -> None:
-    _contract(tmp_path, "alpha", "alpha_rows", topics=("evt.a",))
-    _contract(tmp_path, "alpha_replay", "alpha_rows", topics=())
-    _contract(tmp_path, "beta_replay", "beta_rows", topics=())
-    catalogue = load_declared_tables(tmp_path, writer_group_name=_writer_group_name())
-    assert {t.table_name: [w.node for w in t.writers] for t in catalogue} == {
-        "alpha_rows": ["alpha"],
-        # With no subscribed writer the table stays listed, owed by nothing.
-        "beta_rows": ["beta_replay"],
-    }
+def _writers_owing_nothing(catalogue: tuple[Any, ...]) -> list[str]:
+    """Writers with no owing topic whose contract does not declare on-request."""
+    return [
+        w.node
+        for t in catalogue
+        for w in t.writers
+        if not (w.owing_topics or w.on_request)
+    ]
 
 
 def test_catalogue_holds_every_declared_write_of_the_shipped_contracts() -> None:
@@ -303,7 +299,40 @@ def test_catalogue_holds_every_declared_write_of_the_shipped_contracts() -> None
         (t.database_ref, t.schema_name, t.table_name) for t in catalogue
     } == declared
     assert [t.declaration_error for t in catalogue if t.declaration_error] == []
-    assert all(w.owing_topics for t in catalogue for w in t.writers)
+    assert _writers_owing_nothing(catalogue) == []
+
+
+_ON_DEMAND = {"command": "uv run onex node node_alpha", "owner": "a team"}
+
+
+@pytest.mark.parametrize(
+    ("topics", "dispatch", "on_request", "unowed"),
+    [
+        ((), {"on_demand": _ON_DEMAND}, True, []),
+        ((), None, False, ["alpha"]),
+        ((), {"on_demand": {"command": "uv run onex node x"}}, False, ["alpha"]),
+        ((), {"on_demand": {"owner": "a team"}}, False, ["alpha"]),
+        (("evt.a",), {"on_demand": _ON_DEMAND}, False, []),
+    ],
+)
+def test_only_a_declared_on_request_write_owes_no_topic(
+    tmp_path: Path,
+    topics: tuple[str, ...],
+    dispatch: dict[str, Any] | None,
+    on_request: bool,
+    unowed: list[str],
+) -> None:
+    _contract(
+        tmp_path,
+        "alpha",
+        "alpha_rows",
+        topics=topics,
+        extra={"consumer_group": "alpha-group", "runtime_dispatch": dispatch},
+    )
+    catalogue = load_declared_tables(tmp_path, writer_group_name=_writer_group_name())
+    writer = catalogue[0].writers[0]
+    assert (writer.on_request, writer.owing_topics) == (on_request, topics)
+    assert _writers_owing_nothing(catalogue) == unowed
 
 
 def test_deployed_standalone_writer_group_counts_as_consuming(

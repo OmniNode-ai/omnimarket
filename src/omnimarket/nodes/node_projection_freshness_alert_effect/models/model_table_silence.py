@@ -4,7 +4,13 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+)
 
 from omnimarket.nodes.node_projection_freshness_alert_effect.models.enum_freshness_state import (
     EnumFreshnessState,
@@ -37,6 +43,20 @@ class ModelTableWriter(BaseModel):
     node: str
     consumer_names: tuple[str, ...]
     owing_topics: tuple[str, ...]
+    on_request: bool = False
+
+    @field_validator("on_request", mode="before")
+    @classmethod
+    def _read_declaration(cls, dispatch: object, info: ValidationInfo) -> bool:
+        """True only for a writer owing no topic whose contract block
+        ``runtime_dispatch.on_demand`` names a command and an owner."""
+        run = dispatch.get("on_demand") if isinstance(dispatch, dict) else None
+        return bool(
+            not info.data.get("owing_topics")
+            and isinstance(run, dict)
+            and run.get("command")
+            and run.get("owner")
+        )
 
 
 class ModelDeclaredTable(BaseModel):
@@ -49,18 +69,6 @@ class ModelDeclaredTable(BaseModel):
     writers: tuple[ModelTableWriter, ...]
     written_at_column: str | None = None
     declaration_error: str | None = None
-
-    @field_validator("writers")
-    @classmethod
-    def _leave_out_on_demand_writers(
-        cls, writers: tuple[ModelTableWriter, ...]
-    ) -> tuple[ModelTableWriter, ...]:
-        """A contract that subscribes to no topic runs on demand and owes no row.
-
-        It is left out when another writer owes rows. A table that only such
-        contracts write keeps them, so it stays listed.
-        """
-        return tuple(w for w in writers if w.owing_topics) or writers
 
     @property
     def relation(self) -> str:

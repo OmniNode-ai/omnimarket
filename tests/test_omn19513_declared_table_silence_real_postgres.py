@@ -147,3 +147,24 @@ def test_idle_standalone_writer_with_an_old_row_is_not_alerted(
     )
     assert verdict.state is EnumFreshnessState.IDLE
     assert verdict.writer_consuming is True
+
+
+@pytest.mark.integration
+def test_an_on_request_writer_reads_its_table_and_owes_no_topic(
+    reader: PostgresFreshnessReader, tmp_path: Path
+) -> None:
+    (tmp_path / "node_redrive").mkdir()
+    (tmp_path / "node_redrive" / "contract.yaml").write_text(
+        "name: redrive\n"
+        "event_bus: {subscribe_topics: []}\n"
+        "runtime_dispatch:\n"
+        "  on_demand: {command: uv run onex node redrive, owner: a team}\n"
+        "db_io:\n"
+        "  db_tables:\n"
+        f"    - {{name: stamped, schema: {_SCHEMA}, database_ref: application}}\n"
+    )
+    (table,) = load_declared_tables(
+        tmp_path, writer_group_name="omnimarket-projections.{writer}-writer"
+    )
+    assert [(w.on_request, w.owing_topics) for w in table.writers] == [(True, ())]
+    assert _read(reader, table.table_name) is not None

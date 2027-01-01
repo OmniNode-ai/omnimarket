@@ -4,6 +4,8 @@
 
 A writer contract may add ``table_silence.<table>.owed_by`` (the subscribed topics
 that owe a row) and ``table_silence.<table>.written_at_column``.
+A writer that subscribes to nothing and declares ``runtime_dispatch.on_demand``
+writes on request only and owes no topic.
 """
 
 from pathlib import Path
@@ -37,8 +39,6 @@ def load_declared_tables(
             document.update(part or {})
         declared = (document.get("db_io") or {}).get("db_tables") or []
         written = [t for t in declared if t.get("access", "write") != "read"]
-        if not written:
-            continue
         event_bus = document.get("event_bus") or {}
         topics = tuple(event_bus.get("subscribe_topics") or ())
         node = str(document.get("name") or path.parent.name)
@@ -75,6 +75,7 @@ def load_declared_tables(
                     node=node,
                     consumer_names=tuple(dict.fromkeys(names)),
                     owing_topics=owing,
+                    on_request=document.get("runtime_dispatch"),
                 )
             )
     return tuple(
