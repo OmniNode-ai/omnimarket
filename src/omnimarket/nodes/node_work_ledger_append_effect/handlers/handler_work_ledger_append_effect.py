@@ -9,7 +9,7 @@ import re
 import socket
 import time
 from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from typing import Literal
 
@@ -78,6 +78,7 @@ from omnimarket.protocols.protocol_work_ledger_judge_acceptance import (
 )
 
 logger = logging.getLogger(__name__)
+_bus_logger = logging.getLogger("omnimarket.work_ledger_bus.bus")
 
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+) \| ")
 VIA_BUS_PREFIX = "via=bus:"
@@ -260,6 +261,50 @@ class HandlerWorkLedgerAppendEffect:
             self._bus_store = store
             self._bus_judge = judge
             self._bus_accepted = accepted
+
+    @staticmethod
+    def log_refusal(receipt: ModelWorkLedgerAppendReceipt) -> None:
+        """A mirrored row that was refused has no writer to read the receipt, so the serve says so."""
+        _bus_logger.warning(
+            "work-ledger host %s request %s refused: %s",
+            receipt.ledger_host,
+            receipt.request_id,
+            receipt.message,
+        )
+
+    @staticmethod
+    def log_arrival(
+        request: ModelWorkLedgerAppendRequest, command: dict[str, object]
+    ) -> None:
+        """Log when a command was asked for, published and received (OMN-28167).
+
+        The worker reads its clock after dequeue. The interval includes local
+        queue time and any difference between the publisher and worker clocks.
+        """
+        received = datetime.now(UTC)
+        timestamp = command.get("envelope_timestamp")
+        try:
+            published = (
+                datetime.fromisoformat(timestamp)
+                if isinstance(timestamp, str)
+                else None
+            )
+        except ValueError:
+            published = None
+        if published is None or published.tzinfo is None:
+            stamp = waited = "-"
+        else:
+            stamp = published.isoformat()
+            waited = str(round((received - published).total_seconds() * 1000))
+        _bus_logger.info(
+            "work-ledger request %s arrived requested_at=%s published_at=%s received_at=%s "
+            "publish_to_receive_ms=%s",
+            request.request_id,
+            request.requested_at.isoformat(),
+            stamp,
+            received.isoformat(),
+            waited,
+        )
 
     def handle(
         self,

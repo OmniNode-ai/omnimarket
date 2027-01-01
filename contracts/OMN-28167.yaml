@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC182: the drift dispatch pass writes and checks a lane brief from the ledger store, and gives
-  the check command more time than it waits for a lab slot.
-delivers: ["AC182"]
+  The work ledger worker logs request, envelope publication and receipt times for each append command.
+  It still processes commands with missing or unusable publish times.
+delivers: ["AC183"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -205,6 +205,11 @@ requirements:
     acceptance:
       - id: "AC182"
         statement: "AC182: isolated: the drift dispatch pass writes and checks a lane brief from the ledger store, naming no ledger file, and gives the check command more time than it waits for a lab slot -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_brief_check.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-ledger-arrival-times"
+    statement: "The work ledger serve logs when each append command was asked for, published and received."
+    acceptance:
+      - id: "AC183"
+        statement: "AC183: isolated: the work ledger serve logs, for each append command, when it was asked for, published and received, and still serves a command that carries no usable publish time -- falsifier: uv run pytest tests/unit/work_ledger_bus/test_append_arrival_times_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -588,4 +593,21 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_drift_owner_dispatch_effect/adapters/runtime_adapters.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'LANE_BRIEF_LAB_WAIT_S=str(wait)' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-ledger-arrival-times"
+    description: >-
+      The worker logs the request, publication and receipt times and the elapsed milliseconds.
+      It accepts a valid request even when the publish time is absent, malformed or lacks a time zone.
+    source: "manual"
+    binds_ac: ["AC183"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_arrival_times_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-ledger-arrival-times"
+    description: "Check the pushed handler for the elapsed time field in the arrival log."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'publish_to_receive_ms=' > /dev/null"
         cwd: "."
