@@ -12,6 +12,14 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
   - "public_api"
+context:
+  ac_binding_provenance:
+    dod-omn28872-rsd-job-line:
+      - label: AC4
+        criterion_hash: "sha256:9d49941a1ccc41b442c60c4218fb40b06e826f70697d0b4070c126825cfcc2eb"
+        proposed_by: lane=q-rsd-doorline-0306
+        accepted_by: lane=q-rsd-doorread2-0556
+        accepted_at: "2027-01-01T11:35:57Z"
 requirements:
   - id: "req-omn28872-rsd-job-line"
     statement: "A code job's order carries exactly one complete rsd-job line."
