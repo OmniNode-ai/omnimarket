@@ -28,6 +28,7 @@ START = f"Lab: head={'a' * 40} host=a lab worker lane=example command=`uv run py
         "observed=12 passed, 0 failed",
         "observed=12 passed (failed=0)",
         "observed=12 passed, failed=0 errors=0. Evidence verified at the head",
+        "observed=12 passed; failures=0 errors: 0",
     ],
 )
 def test_lab_line_zero_count_records_a_pass(said: str) -> None:
@@ -56,6 +57,10 @@ def test_lab_line_zero_count_records_a_pass(said: str) -> None:
         "unit tests passed; integration failed: 0 tests ran",
         "unit tests passed; e2e suite fails: 0 tests collected",
         "observed=12 passed; the run failed: 00:41 in setup",
+        "observed=12 passed failures=0 errors=3",
+        "observed=12 passed failed=0 errors: 2",
+        "observed=12 passed, failed=0, errors=10",
+        "observed=12 passed failed=0 error=1",
     ],
 )
 def test_lab_line_nonzero_count_records_no_pass(said: str) -> None:
