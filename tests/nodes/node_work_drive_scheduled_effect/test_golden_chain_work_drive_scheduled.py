@@ -614,3 +614,71 @@ def test_work_drive_next_step_only_a_required_red_check_wants_a_writer(
     _event, steps = run(watcher_node(InMemoryLedger([]), path))
     assert steps is not None
     assert [step for step in steps.changes if step.owner == "writer" and step.due] == []
+
+
+def test_work_drive_state_from_rows_claim_of_a_lane_that_ended_holds_nothing() -> None:
+    """The run is still listed as live, but the lane wrote its end after the claim.
+
+    A second claim that is still open makes the pass read the hosts at all.
+    """
+    other = line(
+        "20:35:00",
+        "CLAIM",
+        "read-two",
+        "ticket=OMN-2",
+        "host=h1",
+        "run=rlane-read-two-1",
+    )
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    closing = line(
+        "20:40:00", "TERMINAL", "read-one", "ticket=OMN-1", "outcome=blocked"
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), claim, other, closing]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+def test_work_drive_next_step_release_of_another_hold_lifts_nothing() -> None:
+    hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#7 | wait"
+    other = "2026-12-30T20:50:00Z | RELEASE | lane=owner | re=h2 | go"
+    steps = run(
+        node(InMemoryLedger([end("alpha#7"), hold, other]), page(change_row(7)))
+    )[1]
+    assert [(s.reason, s.owner) for s in steps.changes] == [("held", "holder")]
+
+
+def test_work_drive_next_step_hold_on_a_surface_holds_no_change() -> None:
+    hold = (
+        "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | repo=alpha "
+        "| surface=lab-slot | wait"
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7"), hold]), page(change_row(7))))[1]
+    assert [s.reason for s in steps.changes] == ["reader_due"]
+
+
+def test_work_drive_next_step_refusal_in_capitals_is_counted() -> None:
+    refused = line(
+        "20:30:00",
+        "TERMINAL",
+        "read-one",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD}",
+        "verdict=REFUSED",
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7"), refused]), page(change_row(7))))[1]
+    assert [(s.reason, s.owner, s.refusals) for s in steps.changes] == [
+        ("refused", "writer", 1)
+    ]
