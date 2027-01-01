@@ -202,13 +202,31 @@ _HASH_NAMES = {
         r"(?<![A-Za-z0-9_])(?:sha|sha-?256|digest|blob)[\s=:(/`*]{0,3}\Z", re.IGNORECASE
     ),
 }
-_SENTENCE_END = re.compile(r"[.;!?]\s|\n")
+#: The end of a sentence. An abbreviation (``e.g. ``) or a number (``v2. ``) ends none, and a line that
+#: closes with a colon or an equals sign goes on in the next one.
+_SENTENCE_END = re.compile(
+    r"(?<![a-z]\.[a-z])(?<!\betc)(?<!\bcf)(?<!\bvs)(?<!\bno)(?<!\d)\.\s|[;!?]\s|(?<![:=])\n",
+    re.IGNORECASE,
+)
+#: What may stand between the last word and the value without ending the sentence they share.
+_BEFORE_VALUE = " \t.,;:=!?\"'`([{<*-0123456789"
 #: A word that names a secret, alone or inside a name (``client_secret``, ``clientSecret``). A count
 #: (``2,195 tokens``) names none.
 _SECRET_NAMED = re.compile(
     r"(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z0-9])(?=[A-Z])))(?<!\d )"
     r"(?:passwords?|passwd|passcodes?|passphrases?|pwd|pw|secrets?|tokens?"
     r"|keys?|apikeys?|bearer|credentials?|auth)(?-i:(?![a-z]))",
+    re.IGNORECASE,
+)
+#: The same written as one word (``secretkey``, ``APISECRET``). Many plain words end in "key", so
+#: that one counts only behind a word that says what it opens; ``tokenizer`` names no secret.
+_SECRET_COMPOUND = re.compile(
+    r"(?<![A-Za-z0-9])(?<!\d )(?:[A-Za-z0-9]{1,40}?"
+    r"(?:passwords?|passwd|passcodes?|passphrases?|secrets?|tokens?|credentials?)"
+    r"|(?:secret|private|access|signing|sign|encryption|decryption|session|refresh|client|api|app|auth"
+    r"|oauth|jwt|hmac|ssh|gpg|pgp|ssl|tls|aws|db|database|user|admin|root|master|service|server|bot"
+    r"|webhook|deploy|shared|license|account|login|host|provider|vault|backup|storage|store){1,4}keys?)"
+    r"(?![A-Za-z])",
     re.IGNORECASE,
 )
 #: A code file with its line numbers (``authorization.py:52-154``) is no named field. The numbers stand
@@ -307,8 +325,8 @@ def _is_hash(text: str, start: int, length: int) -> bool:
         return _HASH_NAMED.search(before) is not None
     if named.search(before):
         return True
-    sentence = _SENTENCE_END.split(text[:start])[-1]
-    return _SECRET_NAMED.search(sentence) is None
+    sentence = _SENTENCE_END.split(text[:start].rstrip(_BEFORE_VALUE))[-1]
+    return not (_SECRET_NAMED.search(sentence) or _SECRET_COMPOUND.search(sentence))
 
 
 def _is_file_line(field: re.Match[str], value: str) -> bool:
