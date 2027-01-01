@@ -30,6 +30,10 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.floor_projection import (
+    load_bundle,
+    projection_payload,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -491,7 +495,7 @@ class HandlerFactoryFloorPublish:
         simple_data = self._read_simple(home / rt.simple_data_relpath)
         simple_reads = self._read_simple(home / rt.simple_reads_relpath)
         compare_page = (NODE_DIR / rt.compare_page_relpath).read_bytes()
-        compare_data = self._read_simple(home / rt.compare_data_relpath)
+        compare_data, compare_status = self._compare_document(home, rt, now)
         tracker_page = (
             (NODE_DIR / rt.delegation_tracker_page_relpath)
             .read_bytes()
@@ -539,7 +543,7 @@ class HandlerFactoryFloorPublish:
             "steps": [r.model_dump(exclude={"diagnostic"}) for r in results],
             "cache_tally": cache_tally_status(home, now),
             "simple_floor": "published" if simple_data is not None else "absent",
-            "floor_compare": "published" if compare_data is not None else "absent",
+            "floor_compare": compare_status,
             "delegation_tracker": "published" if tracker_data is not None else "absent",
             "delegation_history": "published" if history_data is not None else "absent",
             "process_health": "published" if health is not None else "absent",
@@ -566,8 +570,7 @@ class HandlerFactoryFloorPublish:
             files.append((rt.names.simple_reads, simple_reads))
         if simple_data is not None:
             files.append((rt.names.simple_data, simple_data))
-        if compare_data is not None:
-            files.append((rt.names.compare_data, compare_data))
+        files.append((rt.names.compare_data, compare_data))
         if tracker_data is not None:
             files.append((rt.names.delegation_tracker_data, tracker_data))
         if history_data is not None:
@@ -1048,6 +1051,28 @@ class HandlerFactoryFloorPublish:
                 f"the factory floor record {path} lacks generated_at or lines; refusing to publish it"
             )
         return data
+
+    @staticmethod
+    def _compare_document(
+        home: Path, rt: ModelFactoryFloorPublishRuntime, now: datetime
+    ) -> tuple[bytes, str]:
+        """The comparison the page draws, from its bus projection, and its status (OMN-23391).
+
+        A projection that cannot be read or is older than its bound is served as an unread document, so the serving
+        host never keeps showing the last comparison. No file of the compare node is read.
+        """
+        cfg = rt.compare_projection
+        reading = projection_payload(
+            load_bundle(home / cfg.bundle_relpath), cfg.projection_id, now
+        )
+        if reading.payload is not None:
+            return json.dumps(reading.payload, indent=1).encode(), "published"
+        unread = {
+            "unread": True,
+            "reason": reading.reason,
+            "as_of": None if reading.as_of is None else reading.as_of.isoformat(),
+        }
+        return json.dumps(unread).encode(), f"unread: {reading.reason}"
 
     @staticmethod
     def _read_simple(path: Path) -> bytes | None:

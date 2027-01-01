@@ -91,6 +91,8 @@ const st = {q: "", cat: "", ver: "", sort: "big", page: 1};
 const DAYS = () => (doc ? doc.windows.map(w => String(w.days)) : ["1", "7", "30"]);
 const pick = () => { const h = String(location.hash || "").replace(/^#/, ""); return DAYS().includes(h) ? h : "1"; };
 const MARK = {better: "✓ Better", worse: "▼ Worse", same: "– Same", unread: "? Unread"};
+// An unread document says the publisher had no fresh comparison; it replaces the last one, which is no longer current.
+const unreadDoc = d => !!d && typeof d === "object" && d.unread === true;
 // A refresh replaces the document only when draw can render it; otherwise the last usable one stays and the failure is shown.
 const renderable = d => !!d && typeof d === "object" && Number.isFinite(Date.parse(d.generated_at)) && Array.isArray(d.windows) && d.windows.length > 0
   && d.windows.every(w => !!w && !!w.counts && Array.isArray(w.worse) && Array.isArray(w.better) && Array.isArray(w.unread));
@@ -99,7 +101,7 @@ async function load(){
     const r = await fetch(DATA, {cache: "no-store"});
     if (!r.ok) throw new Error("HTTP " + r.status);
     const next = await r.json();
-    if (!renderable(next)) throw new Error("the comparison has no renderable shape or no valid generated_at");
+    if (!unreadDoc(next) && !renderable(next)) throw new Error("the comparison has no renderable shape or no valid generated_at");
     doc = next; failure = "";
   } catch (e) { failure = String(e.message || e); }
   draw();
@@ -159,17 +161,32 @@ function drawDetails(w){
   $("dbody").innerHTML = h;
   $("dsum").textContent = all.length ? `${all.length} numbers, searchable, ${pages > 1 ? pages + " pages" : "one page"}` : "none yet";
 }
+const ageOf = d => Math.max(0, Math.floor((Date.now() - Date.parse(d.generated_at)) / 1000));
+// Why the comparison cannot be shown: the publisher had no fresh projection, or the one held here is past the limit.
+function unreadWhy(){
+  if (unreadDoc(doc)) return doc.reason || "no reason given";
+  const age = ageOf(doc);
+  return age > FALLBACK_MAX_AGE_S ? `it is ${ago(age)} old, the limit is ${Math.floor(FALLBACK_MAX_AGE_S / 60)} min` : "";
+}
+function clearBody(){
+  for (const id of ["sw", "intro", "cards", "dbody"]) { $(id).innerHTML = ""; }
+  $("intro").textContent = ""; $("dsum").textContent = "unread";
+}
 function drawAlert(){
   if (!doc) {
     $("alert").innerHTML = `<div class="frozen">The comparison cannot be read (${esc(failure)}). Nothing below can be trusted.</div>`;
     return;
   }
-  const age = Math.max(0, Math.floor((Date.now() - Date.parse(doc.generated_at)) / 1000));
-  const limit = FALLBACK_MAX_AGE_S, w = win();
-  document.title = (failure || age > limit ? "STALE " : "") + "Factory floor: better and worse than " + w.label + " ago";
+  const why = unreadWhy();
+  if (why) {
+    document.title = "UNREAD Factory floor: better and worse";
+    $("alert").innerHTML = `<div class="frozen">The comparison is unread: ${esc(why)}. No number is shown.</div>`;
+    return;
+  }
+  const age = ageOf(doc), w = win();
+  document.title = (failure ? "STALE " : "") + "Factory floor: better and worse than " + w.label + " ago";
   let a = "";
   if (failure) a += `<div class="frozen">The last refresh failed (${esc(failure)}); this is the comparison from ${ago(age)}.</div>`;
-  else if (age > limit) a += `<div class="frozen">The comparison is ${ago(age)} old, the limit is ${Math.floor(limit / 60)} min. Everything below is old.</div>`;
   if (doc.categories_error) a += `<div class="frozen warn">The category cards are not drawn: ${esc(doc.categories_error)} The numbers are all in the details below.</div>`;
   $("alert").innerHTML = a;
 }
@@ -179,7 +196,8 @@ function draw(){
     for (const id of ["sw", "intro", "cards", "dbody"]) $(id).innerHTML = "";
     return;
   }
-  const age = Math.max(0, Math.floor((Date.now() - Date.parse(doc.generated_at)) / 1000)), w = win();
+  if (unreadWhy()) { clearBody(); return; }
+  const age = ageOf(doc), w = win();
   $("sw").innerHTML = doc.windows.map(x => `<button type="button" data-act="days" data-days="${x.days}" aria-pressed="${String(x.days) === String(w.days)}">${esc(x.label)}</button>`).join("");
   $("intro").textContent = `What is better and what is worse now than ${w.label} ago. History: ${doc.history_points} dated readings${doc.oldest_point ? ", the oldest from " + doc.oldest_point : ""}. A number with no reading from then is counted as unread, never as zero. Record read ${ago(age)}.`;
   const list = cards(w);
@@ -204,5 +222,5 @@ $("cat").addEventListener("change", refilter("cat", "cat"));
 $("ver").addEventListener("change", refilter("ver", "ver"));
 $("sort").addEventListener("change", refilter("sort", "sort"));
 window.addEventListener("hashchange", () => { st.page = 1; if (doc) draw(); });
-load(); setInterval(load, REFRESH_MS); setInterval(drawAlert, 10000);
+load(); setInterval(load, REFRESH_MS); setInterval(() => { drawAlert(); if (doc && unreadWhy()) clearBody(); }, 10000);
 </script></body></html>

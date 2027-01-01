@@ -47,6 +47,7 @@ descriptor:
     - appends each live rebuild piece's day-7 verdict once to the verdict record the piece measures overlay names
     - reads the repository names overlay (the file ONEX_FLOOR_REPOSITORY_NAMES_OVERLAY names, else the host's own under the state directory, else overlay.repository_names.yaml) and the registry's clone list and writes every per-repository key of the comparison under the registry's canonical repository name (OMN-23134); the history file keeps each source's spelling
     - reads the node's deployment overlay (the category grouping of the page) from ONEX_SKILL_OVERLAY_ROOTS
+    - publishes the comparison on its projection snapshot topic, stamped with the time of the data it read, when a publish overlay names the bus
 
 input_model:
   name: ModelFloorCompareRequest
@@ -58,6 +59,14 @@ output_model:
   description: Whether the cycle wrote the comparison, and the history it read.
 
 terminal_event: onex.evt.omnimarket.floor-compare-written.v1
+
+# The cycle subscribes to no topic: the factory floor publish runs it as a step.
+lab_proof_surface:
+  runs_by: command
+  reason: "The factory floor publish tick on a lab host runs one cycle as a step; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host, and the branch installed on a lab host whose timer writes the comparison"
+    host_classes: [lab]
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.floor-compare-cycle-requested.v1
@@ -72,6 +81,21 @@ event_bus:
 
 externally_consumed_topics:
   - onex.evt.omnimarket.floor-compare-written.v1
+  # The floor publish reads it through node_floor_projection_read_effect (OMN-23391).
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.floor-compare.v1
+
+# The snapshot topic is published by a bus client, so it is declared here, as for the work-state projection.
+published_events:
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - topic: onex.snapshot.projection.floor-compare.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-compare.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-compare.v1, operation: DESCRIBE}
 
 runtime:
   home_env: OMNI_HOME
@@ -93,6 +117,15 @@ runtime:
   max_lines_per_window: 40
   # The page's details table shows this many rows to a page; its search and category filter run over every line of the window.
   details_page_size: 25
+  # OMN-23391: the comparison is also published as the floor_compare floor projection, as of the data's own time, when a publish
+  # overlay names the bus. The floor publish serves the page from that projection and never from the file written here.
+  publish:
+    overlay_id: floor_compare_projection
+    file_env: ONEX_FLOOR_COMPARE_PROJECTION_OVERLAY
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.floor-compare.v1
+    timeout_seconds: 5
+    envelope_headroom_bytes: 65536
   # A snapshot is the reading at now minus N days only inside the tolerance; outside it the number is unread.
   windows:
     - {days: 1, label: "1 day", tolerance_hours: 3}
