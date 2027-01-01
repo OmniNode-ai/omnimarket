@@ -148,6 +148,42 @@ def _via_stamped(text: str, cell: str, via_cell: str) -> str:
     return "".join(out)
 
 
+def _delegated_cell_refusal(line: str) -> str | None:
+    """Refuse a TERMINAL naming pushed work that stands something in for delegated=
+    (OMN-28857): delegation=na: or a bare lab=/glm= count.
+
+    A row that closes another lane's CLAIM and the fallback written for a refused row are
+    not the writer's own code work. Only the words leading each pipe cell are read.
+    """
+    if grammar.governed_terminal_row(line) is None:
+        return None
+    cells: dict[str, str] = {}
+    for cell in line.split("|"):
+        for word in cell.split():
+            key, eq, value = word.partition("=")
+            if not eq or re.fullmatch(r"[A-Za-z_-]+", key) is None:
+                break
+            cells.setdefault(key, value)
+    if (
+        cells.get("delegated", "").strip(" ,;.")
+        or cells.get("closed-by") not in (None, "", cells.get("lane"))
+        or cells.get("outcome") == "ended-unrecorded"
+    ):
+        return None
+    pushed = any(
+        cells.get(key, "").lower() not in ("", "none", "n/a", "-")
+        for key in ("pr", "head", "squash")
+    ) or cells.get("worktree", "").startswith(("kept:", "pinned-removed:"))
+    if not pushed:
+        return None
+    return (
+        "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= "
+        "cell, and delegation=na: or lab=/glm= counts do not stand in (OMN-28857): close "
+        "with delegated=<n> runs=<ids> or delegated=0 "
+        "delegation_reason=<why from the closed list>"
+    )
+
+
 class HandlerWorkLedgerAppendEffect:
     def __init__(
         self,
@@ -374,6 +410,14 @@ class HandlerWorkLedgerAppendEffect:
                     EnumWorkLedgerAppendStatus.REFUSED,
                     65,
                     f"row {row_number}: {running_refusal}",
+                )
+            # OMN-28857: a code lane's TERMINAL needs its delegated= cell, in both modes.
+            cell_refusal = _delegated_cell_refusal(line)
+            if cell_refusal is not None:
+                return receipt(
+                    EnumWorkLedgerAppendStatus.REFUSED,
+                    65,
+                    f"row {row_number}: {cell_refusal}",
                 )
         # OMN-28426: a test fixture row is refused before the lock (the rule is its own module).
         fixture_refusal = fixture_row_refusal(

@@ -69,6 +69,43 @@ REFUSAL_FIX = (
 )
 
 
+def _missing_delegated_cell(cells: dict[str, str]) -> str | None:
+    """Why a TERMINAL naming pushed work needs a delegated= cell, or None (OMN-28857).
+
+    A row that closes another lane's CLAIM and the fallback written for a refused row are
+    not the writer's own code work.
+    """
+    if cells.get("delegated", "").strip(" ,;."):
+        return None
+    if cells.get("closed-by") not in (None, "", cells.get("lane")):
+        return None
+    if cells.get("outcome") == "ended-unrecorded":
+        return None
+    pushed = any(
+        cells.get(key, "").strip().lower() not in ("", "none", "n/a", "-")
+        for key in ("pr", "head", "squash")
+    ) or cells.get("worktree", "").startswith(("kept:", "pinned-removed:"))
+    if not pushed:
+        return None
+    return (
+        "TERMINAL names a pr=, pushed head= or worktree with commits but no delegated= cell, "
+        "and delegation=na: does not stand in (OMN-28857): close with delegated=<n> runs=<ids> "
+        "or delegated=0 delegation_reason=<why from the closed list>"
+    )
+
+
+def _leading_tokens(cells: list[str]) -> dict[str, str]:
+    """The key=value words that lead each pipe cell; free text is never read."""
+    out: dict[str, str] = {}
+    for cell in cells:
+        for token in cell.split():
+            key, eq, value = token.partition("=")
+            if not eq or re.fullmatch(r"[A-Za-z_-]+", key) is None:
+                break
+            out.setdefault(key, value)
+    return out
+
+
 def terminal_delegation_refusal(cells: dict[str, str]) -> str | None:
     """Why a TERMINAL's cells do not carry the delegation step, or None when they do."""
     if (
@@ -79,7 +116,8 @@ def terminal_delegation_refusal(cells: dict[str, str]) -> str | None:
             None  # a machine writer delegates nothing and is exempt, as in the grammar
         )
     if cells.get("delegation", "").startswith("na:"):
-        return None  # the typed not-applicable form; the grammar checks its slug
+        # The typed not-applicable form never stands in for a code lane's cell.
+        return _missing_delegated_cell(cells)
     raw = cells.get("delegated", "").rstrip(",;.")
     if not raw:
         return (
@@ -164,7 +202,7 @@ def terminal_refusals(argv: list[str], append_rows_text: str | None) -> list[str
     for line in lines:
         parts = [p.strip() for p in line.split(" | ")]
         if len(parts) > 2 and parts[1] == "TERMINAL":
-            why = terminal_delegation_refusal(_tokens(parts[2:]))
+            why = terminal_delegation_refusal(_leading_tokens(parts[2:]))
             if why:
                 found.append(f"{parts[0]} TERMINAL: {why}")
     return found
