@@ -86,6 +86,9 @@ NO_CODE: tuple[tuple[str, str], ...] = (
 )
 
 CODE: tuple[tuple[str, str], ...] = (
+    ("typescript", "/* outer /* inner */\nfunction f() {}"),
+    ("javascript", "/* outer /* inner */\nfunction f() {}"),
+    ("go", "/* outer /* inner */\nfunc f() {}"),
     ("swift", "let count = if true\n{ 1 } else { 0 }"),
     ("swift", "let first = one, second = two"),
     ("javascript", "const close = /[)]/; const open = /[(]/;"),
