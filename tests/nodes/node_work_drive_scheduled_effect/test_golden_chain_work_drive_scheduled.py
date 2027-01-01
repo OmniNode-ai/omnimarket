@@ -1418,3 +1418,66 @@ def test_work_drive_next_step_jobs_alive_are_counted_from_open_claim_rows() -> N
     steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
     assert steps.live_job_lanes == ("reading2-alpha-1-abc-v",)
     assert steps.max_jobs_alive == 0
+
+
+def test_work_drive_state_from_rows_jobs_alive_skip_a_dead_run_and_keep_an_unread_host() -> (
+    None
+):
+    lines = [
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-dead",
+            "ticket=OMN-2",
+            "host=h1",
+            "run=rlane-dead",
+        ),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-live",
+            "ticket=OMN-2",
+            "host=h1",
+            "run=rlane-live",
+        ),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "writer2-unread",
+            "ticket=OMN-2",
+            "host=h2",
+            "run=rlane-unread",
+        ),
+    ]
+    workers = (
+        ModelHostRuns(host="h1", live=("rlane-live",)),
+        ModelHostRuns(host="h2", unread="exit 255"),
+    )
+    steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
+    assert steps.live_job_lanes == ("reading2-live", "writer2-unread")
+
+
+def test_work_drive_state_from_rows_claim_with_a_pr_cell_stays_off_the_tickets_other_change() -> (
+    None
+):
+    lines = [
+        end("alpha#7"),
+        end("alpha#8"),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-eight",
+            "ticket=OMN-1",
+            "pr=alpha#8",
+            "host=h1",
+            "run=rlane-eight",
+        ),
+    ]
+    workers = (ModelHostRuns(host="h1", live=("rlane-eight",)),)
+    steps = run(
+        node(InMemoryLedger(lines), page(change_row(7), change_row(8)), workers)
+    )[1]
+    assert {s.number: (s.reason, s.due) for s in steps.changes} == {
+        7: ("reader_due", True),
+        8: ("claimed", False),
+    }
