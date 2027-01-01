@@ -20,6 +20,17 @@ def _acting_lane(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _new_window_judgment() -> None:
+    """Each window test takes its own judgment time, when it first needs one."""
+    # Imported here: only the window tests need the road module.
+    from tests.unit.nodes.node_pr_landing_github_effect import (
+        test_pr_landing_window_road_omn_28609 as road,
+    )
+
+    road._JUDGED_AT.clear()
+
+
+@pytest.fixture(autouse=True)
 def _ordinary_merge_lane(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests of the ordinary road run it under the ``ordinary`` merge lane.
 

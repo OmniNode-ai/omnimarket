@@ -321,9 +321,8 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
     return load
 
 
-# When the judgment of a hand-built command was made: within its age limit for
-# a test that runs the effect on the real clock.
-JUDGED_AT = datetime.now(UTC)
+# The time bound() took for each judgment, so pending_command() states the same.
+_judged_times: dict[str, datetime] = {}
 
 
 def _judged(
@@ -340,7 +339,7 @@ def _judged(
 
 
 def bound(
-    command: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    command: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> ModelPrLandingGithubRequest:
     """A hand-built command as a dispatch makes it: bound to an admitting judgment."""
     writes = (
@@ -349,6 +348,8 @@ def bound(
     )
     if command.operation not in writes or command.head_sha is None:
         return command
+    if judged_at is None:
+        judged_at = datetime.now(UTC)
     # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
         ModelPrLandingGoalBinding,
@@ -364,11 +365,12 @@ def bound(
         pr_number=command.pr_number,
         head_sha=command.head_sha,
     )
+    _judged_times[binding.judgment_id] = judged_at
     return command.model_copy(update={"goal_binding": binding})
 
 
 def pending_command(
-    expected: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    expected: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> Callable[
     [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[PendingAnswer]
 ]:
@@ -376,6 +378,10 @@ def pending_command(
 
     Both reads give the same row: the judgment the command is bound to, in flight.
     """
+    if judged_at is None:
+        judged_at = datetime.now(UTC)
+        if expected.goal_binding is not None:
+            judged_at = _judged_times.get(expected.goal_binding.judgment_id, judged_at)
     # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
         PendingAnswer,
@@ -405,7 +411,7 @@ def pending_command(
                 pr_number=command.pr_number,
                 head_sha=command.head_sha,
             ),
-            sent_at=JUDGED_AT,
+            sent_at=judged_at,
             goal_binding=command.goal_binding,
         )
         read = PendingRead(
@@ -416,7 +422,7 @@ def pending_command(
                 pr_number=command.pr_number,
                 goal=_judged(command, judged_at),
                 effect_in_flight=flight,
-                updated_at=JUDGED_AT,
+                updated_at=judged_at,
             ),
         )
 

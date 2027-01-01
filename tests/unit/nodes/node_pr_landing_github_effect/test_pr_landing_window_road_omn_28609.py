@@ -113,10 +113,18 @@ def document(
     )
 
 
-ACTIVE = document()
-#: One judgment for the whole module: the command is bound to exactly it.
-JUDGED_AT = datetime.now(UTC)
+#: A fixed far expiry: a grant dated from load time runs out in a slow run.
+ACTIVE = document(expires_at=datetime(2100, 1, 1, tzinfo=UTC))
+#: One judgment for each test: the command is bound to exactly it.
+_JUDGED_AT: list[datetime] = []
 JUDGED_ID = uuid4()
+
+
+def judged_at() -> datetime:
+    """When this test's judgment was made: taken at the first call."""
+    if not _JUDGED_AT:
+        _JUDGED_AT.append(datetime.now(UTC))
+    return _JUDGED_AT[0]
 
 
 def judgment(verdict: str = "admitted") -> ModelPrLandingGoalJudged:
@@ -128,7 +136,7 @@ def judgment(verdict: str = "admitted") -> ModelPrLandingGoalJudged:
             "head_sha": HEAD,
             "verdict": verdict,
             "reason": "scripted",
-            "observed_at": JUDGED_AT,
+            "observed_at": judged_at(),
         }
     )
 

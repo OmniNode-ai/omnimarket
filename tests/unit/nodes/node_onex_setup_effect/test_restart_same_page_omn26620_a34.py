@@ -35,6 +35,7 @@ import json
 import os
 import stat
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -545,11 +546,11 @@ def test_a_good_file_is_read_once(folder: Path) -> None:
         "[1, 2]",
         '"words"',
         json.dumps({"written": 0}),
-        json.dumps(_good(format=2)),
-        json.dumps(_good(written=time.time() - 601)),
-        json.dumps(_good(written=time.time() + 3600)),
-        json.dumps(_good(written="yesterday")),
-        json.dumps(_good(history=7)),
+        lambda: json.dumps(_good(format=2)),
+        lambda: json.dumps(_good(written=time.time() - 601)),
+        lambda: json.dumps(_good(written=time.time() + 3600)),
+        lambda: json.dumps(_good(written="yesterday")),
+        lambda: json.dumps(_good(history=7)),
         "\udcff".encode("utf-8", "surrogateescape").decode("latin-1"),
     ],
     ids=[
@@ -566,9 +567,12 @@ def test_a_good_file_is_read_once(folder: Path) -> None:
         "not-text",
     ],
 )
-def test_a_file_that_cannot_be_used_is_removed(folder: Path, content: str) -> None:
+def test_a_file_that_cannot_be_used_is_removed(
+    folder: Path, content: str | Callable[[], str]
+) -> None:
     """R13."""
-    path = _put(folder, content)
+    # A file dated from now is written here, not when this module loaded.
+    path = _put(folder, content if isinstance(content, str) else content())
     assert tui_restart.remembered() is None
     assert not path.exists()
 
