@@ -52,7 +52,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungroup
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
     AppendStageTimes,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.handlers import terminal_refused
+from omnimarket.nodes.node_work_ledger_append_effect.handlers import (
+    HandlerWorkLedgerAppendEffect,
+    terminal_refused,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_support import (
     WRITE_PATH_FAILURES,
     error_receipt,
@@ -484,6 +487,7 @@ class WorkLedgerAppendHost:
                         if key not in {"principal", "signature"}
                     }
                 request = ModelWorkLedgerAppendRequest.model_validate(payload)
+                HandlerWorkLedgerAppendEffect.log_arrival(request, raw)
         except ValidationError as exc:
             await self._publish_failure(
                 command_id, "", f"not a ledger append request: {exc}"
@@ -614,12 +618,7 @@ class WorkLedgerAppendHost:
         if refused is not None:
             await self._publish_terminal_refused(refused, command_id)
         if mirror and receipt.status == EnumWorkLedgerAppendStatus.REFUSED:
-            logger.warning(
-                "work-ledger host %s request %s refused: %s",
-                receipt.ledger_host,
-                receipt.request_id,
-                receipt.message,
-            )
+            HandlerWorkLedgerAppendEffect.log_refusal(receipt)
         log_append_done(receipt, times)
 
     async def _publish_terminal_refused(
