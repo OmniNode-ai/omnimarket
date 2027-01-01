@@ -844,13 +844,16 @@ class HandlerLabDiskWatermark:
 
     @staticmethod
     def own_work_verdict(
-        scan_complete: bool, repos: tuple[tuple[bool, int, int, int], ...]
+        scan_complete: bool,
+        repos: tuple[tuple[bool, int, int, int], ...],
+        loose_files: bool = False,
     ) -> bool | None:
         """Whether a folder holds own work, from the git repositories found under it.
 
         Each repo is (readable, changed, untracked, unpushed). True when any readable repo has a count above zero.
         Otherwise None (not known) when the scan was not complete or any repo was not readable. Otherwise False.
-        No repo at all and a complete scan is False.
+        No repo at all, loose files, and a complete scan is None: the files were not checked.
+        No repo at all, no loose files, and a complete scan is False.
         """
         for readable, changed, untracked, unpushed in repos:
             if readable and (changed > 0 or untracked > 0 or unpushed > 0):
@@ -860,6 +863,8 @@ class HandlerLabDiskWatermark:
         for readable, *_ in repos:
             if not readable:
                 return None
+        if not repos and loose_files:
+            return None
         return False
 
     @staticmethod
@@ -1042,11 +1047,18 @@ class HandlerLabDiskWatermark:
         deadline = self.monotonic() + settings.folder_scan_seconds
         unreadable: list[OSError] = []
         repos: list[tuple[bool, int, int, int]] = []
+        loose_files = False
         complete = True
         for current, names, files in os.walk(folder, onerror=unreadable.append):
             if self.monotonic() >= deadline:
                 complete = False
                 break
+            if (
+                files
+                or any(Path(current, name).is_symlink() for name in names)
+                or any(name in settings.skip_folder_names for name in names)
+            ):
+                loose_files = True
             bare = "HEAD" in files and {"objects", "refs"} <= set(names)
             if ".git" in names or ".git" in files or bare:
                 repos.append(
@@ -1059,7 +1071,9 @@ class HandlerLabDiskWatermark:
                 for n in names
                 if n != ".git" and n not in settings.skip_folder_names and not bare
             ]
-        return self.own_work_verdict(complete and not unreadable, tuple(repos))
+        return self.own_work_verdict(
+            complete and not unreadable, tuple(repos), loose_files
+        )
 
     def process_references(self) -> ProtocolHeldPaths | None:
         """What the live processes hold now; None when it cannot be read."""

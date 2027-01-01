@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from omnibase_core.models.delegation.wire import (
     ModelInferenceIntent,
@@ -14,16 +14,18 @@ from omnibase_core.models.delegation.wire import (
 )
 from pydantic import SecretStr
 
-from omnimarket.models.model_endpoint_models import (
-    ModelEndpointModelsRequest,
-    ModelEndpointModelsResult,
-)
 from omnimarket.models.model_own_computer import (
     EnumOwnComputerReason,
     ModelOwnComputerRecord,
     ModelOwnServer,
     ModelOwnTask,
 )
+
+if TYPE_CHECKING:  # it brings the inference package, which would slow the start of onex
+    from omnimarket.models.model_endpoint_models import (
+        ModelEndpointModelsRequest,
+        ModelEndpointModelsResult,
+    )
 
 
 @runtime_checkable
@@ -82,6 +84,8 @@ class ProtocolSignIns(Protocol):
     def session(
         self, environment: str, refused: str | None
     ) -> ProtocolSignedIn | None: ...
+
+    def gateway(self, environment: str) -> str: ...
 
 
 @runtime_checkable

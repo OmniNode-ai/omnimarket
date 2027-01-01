@@ -36,6 +36,7 @@ from omnimarket.nodes.node_projection_hook_ledger.models.model_hook_ledger_event
     HookLedgerProjectionError,
     ModelHookLedgerProjectionRequest,
     ModelHookLedgerProjectionResult,
+    derive_event_sha,
     derive_hook_ledger_row,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
@@ -150,6 +151,39 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
             return False
         return slug is not None and canonical in self._canonical_topics
 
+    @staticmethod
+    def as_gateway_record(wire_topic: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Adapt hook cloud sender records to the gateway envelope shape.
+
+        Handles the flat hook events from ``node_hook_cloud_forward_effect``
+        and the journal records from ``node_hook_cloud_send_effect``.
+        """
+        sent = data.get("_envelope")
+        if not isinstance(sent, dict) or "envelope_id" in sent or "metadata" in sent:
+            return data
+        hook_event: dict[str, Any] = sent
+        if sent.get("event_type") == "hook.event" and isinstance(
+            sent.get("payload"), dict
+        ):
+            hook_event = sent["payload"]
+        if (
+            not isinstance(hook_event.get("hook_event_name"), str)
+            or not isinstance(hook_event.get("lineage"), dict)
+            or not isinstance(hook_event.get("payload"), dict)
+        ):
+            return data
+        _, canonical_topic = resolve_tenant_from_wire_topic(wire_topic)
+        return {
+            **hook_event,
+            "_envelope": {
+                "envelope_id": hook_event.get("event_id"),
+                "correlation_id": sent.get("correlation_id"),
+                "metadata": {
+                    "tags": {"event_id": derive_event_sha(canonical_topic, hook_event)}
+                },
+            },
+        }
+
     # -- BaseProjectionRunner surface ----------------------------------------
 
     @property
@@ -221,7 +255,7 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
 
         row = derive_hook_ledger_row(
             wire_topic=topic,
-            data=data,
+            data=self.as_gateway_record(topic, data),
             partition=meta.partition,
             offset=meta.offset,
         )
@@ -287,7 +321,7 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
 
         row = derive_hook_ledger_row(
             wire_topic=request.wire_topic,
-            data=request.record,
+            data=self.as_gateway_record(request.wire_topic, request.record),
             partition=request.partition,
             offset=request.offset,
         )

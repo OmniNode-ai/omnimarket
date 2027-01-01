@@ -1,7 +1,9 @@
 schema_version: 1.0.0
 ticket_id: OMN-25018
 title: The Mac lab-alarm-broker-lag exit 2 is read as a real lag with a named owner or fixed as a reading fault
-summary: 'The broker-lag ALARM the Mac job prints is a real, growing consumer-group backlog on the dev broker, not a reading fault. This change adds a test file pinning what one run of the broker-lag verb prints: the alarm lines name the group and its topic, the manifest fallback note and the alarm print in the same run, a manifest that answered prints no fallback note, and the verb prints no effects-held reading. No source file changes.'
+summary: 'The broker-lag ALARM the Mac job printed on 2026-11-16 was a real consumer-group backlog. Read again on 2026-12-31, the job can read no lag at all: its stored manifest address is stale and six of its seven declared nodes left the served manifest. The handler no longer lets an absent declared node silence the others: it names the absent nodes, reads the rest, and never reads OK.'
+delivers:
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -56,13 +58,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_broker_lag_job_output.py -q --no-cov -k "growth_exits_2 or effects_held"
     cwd: .
 - id: dod-omn25018-ac2
-  description: The lag is classed real, not a reading fault, so no source fix is made; the owner is named in the PR body and the job output is pinned by the new tests.
+  description: A reading fault is fixed with tests that fail at the merge base - with a declared node absent from the served manifest, the other nodes are still read and can alarm, and the run is never OK. The real lag and its owner are named in the PR body.
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_broker_lag_job_output.py -q --no-cov -k "growth_exits_2"
+    check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_broker_lag_absent_node.py -q --no-cov
     cwd: .
 - id: dod-omn25018-ac3
   description: The alarm does not hide the fallback note, prints no fallback note when the manifest answered, and prints no effects-held reading -- proven by the named tests.
