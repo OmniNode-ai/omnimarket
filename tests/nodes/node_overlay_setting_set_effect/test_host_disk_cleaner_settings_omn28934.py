@@ -40,6 +40,7 @@ POLICY_DOCUMENT: dict[str, Any] = {
         "start_used_fraction": 0.5,
         "fail_used_fraction": 0.6,
         "job_name_patterns": ["run-(?P<job>.+)"],
+        "large_folder_bytes": 1000,
     },
 }
 
