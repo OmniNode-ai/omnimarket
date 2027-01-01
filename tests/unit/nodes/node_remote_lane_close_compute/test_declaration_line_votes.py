@@ -36,26 +36,23 @@ class CountingReader:
     def __init__(
         self,
         answer: ModelDeclarationAnswer | None = None,
-        by_line: dict[str, ModelDeclarationAnswer] | None = None,
     ) -> None:
         self.calls: list[tuple[str, tuple[str, ...], frozenset[str]]] = []
         self._answer = answer
-        self._by_line = by_line or {}
 
     def handle(
         self, request: ModelLaneDeclarationLineComputeRequest
     ) -> ModelLaneDeclarationLineComputeResult:
         self.calls.append((request.line, request.markers, request.outcome_vocabulary))
-        answer = self._by_line.get(request.line, self._answer)
-        assert answer is not None
-        return ModelLaneDeclarationLineComputeResult(read_declaration=answer)
+        assert self._answer is not None
+        return ModelLaneDeclarationLineComputeResult(read_declaration=self._answer)
 
 
-def _withdrawn(candidates: tuple[str, ...]) -> ModelDeclarationAnswer:
+def _prose() -> ModelDeclarationAnswer:
     return ModelDeclarationAnswer(
-        reading=EnumDeclarationReading.DECLARED,
-        outcome="withdrawn",
-        citation_candidates=candidates,
+        reading=EnumDeclarationReading.NONE,
+        outcome=None,
+        citation_candidates=(),
     )
 
 
@@ -73,72 +70,55 @@ def _request(message: str) -> ModelRemoteLaneResultRequest:
     )
 
 
-def test_one_withdrawal_with_two_equal_candidates_gives_no_citation() -> None:
-    reader = CountingReader(answer=_withdrawn((STAMP, STAMP)))
-    message = "LANE_RESULT outcome=withdrawn"
-    assert final_lane_outcome(message, reader=reader) == "withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) is None
-    result = HandlerRemoteLaneResult(declaration_reader=reader).handle(
-        _request(message)
-    )
-    assert result.declared_outcome == "withdrawn"
-    assert result.withdrawn_by is None
-
-
-def test_two_withdrawals_one_without_candidate_gives_no_citation() -> None:
-    reader = CountingReader(
-        by_line={
-            "LANE_RESULT outcome=withdrawn": _withdrawn((STAMP,)),
-            "TERMINAL outcome=withdrawn": _withdrawn(()),
-        }
-    )
-    message = "LANE_RESULT outcome=withdrawn\nTERMINAL outcome=withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) is None
-
-
-def test_two_withdrawals_with_same_single_candidate_give_it() -> None:
-    reader = CountingReader(
-        by_line={
-            "LANE_RESULT outcome=withdrawn": _withdrawn((STAMP,)),
-            "TERMINAL outcome=withdrawn": _withdrawn((STAMP,)),
-        }
-    )
-    message = "LANE_RESULT outcome=withdrawn\nTERMINAL outcome=withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) == STAMP
-
-
-def test_two_withdrawals_with_different_candidates_give_none() -> None:
-    reader = CountingReader(
-        by_line={
-            "LANE_RESULT outcome=withdrawn": _withdrawn((STAMP,)),
-            "TERMINAL outcome=withdrawn": _withdrawn((OTHER_STAMP,)),
-        }
-    )
-    message = "LANE_RESULT outcome=withdrawn\nTERMINAL outcome=withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) is None
-
-
-def test_trailing_punctuation_is_stripped_before_voting() -> None:
-    reader = CountingReader(
-        by_line={
-            "LANE_RESULT outcome=withdrawn": _withdrawn((STAMP + ".",)),
-            "TERMINAL outcome=withdrawn": _withdrawn((STAMP,)),
-        }
-    )
-    message = "LANE_RESULT outcome=withdrawn\nTERMINAL outcome=withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) == STAMP
-
-
-def test_json_line_without_withdrawn_by_votes_none() -> None:
-    reader = CountingReader(answer=_withdrawn((STAMP,)))
-    message = 'LANE_RESULT outcome=withdrawn\n{"outcome": "withdrawn"}'
-    assert final_lane_withdrawn_by(message, reader=reader) is None
-
-
-def test_json_line_with_same_withdrawn_by_agrees() -> None:
-    reader = CountingReader(answer=_withdrawn((STAMP,)))
-    message = f'LANE_RESULT outcome=withdrawn\n{{"outcome": "withdrawn", "withdrawn-by": "{STAMP}"}}'
-    assert final_lane_withdrawn_by(message, reader=reader) == STAMP
+@pytest.mark.parametrize(
+    ("message", "citation"),
+    [
+        (f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}", STAMP),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP} withdrawn-by={STAMP}",
+            None,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP} withdrawn-by={OTHER_STAMP}",
+            None,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\nTERMINAL outcome=withdrawn",
+            None,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\n"
+            f"TERMINAL outcome=withdrawn withdrawn-by={STAMP}",
+            STAMP,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\n"
+            f"TERMINAL outcome=withdrawn withdrawn-by={OTHER_STAMP}",
+            None,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}.\n"
+            f"TERMINAL outcome=withdrawn withdrawn-by={STAMP}",
+            STAMP,
+        ),
+        (
+            f'LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\n{{"outcome": "withdrawn"}}',
+            None,
+        ),
+        (
+            f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\n"
+            f'{{"outcome": "withdrawn", "withdrawn-by": "{STAMP}"}}',
+            STAMP,
+        ),
+    ],
+)
+def test_every_declaration_of_a_withdrawal_votes_on_its_citation(
+    message: str, citation: str | None
+) -> None:
+    assert final_lane_outcome(message) == "withdrawn"
+    assert final_lane_withdrawn_by(message) == citation
+    result = HandlerRemoteLaneResult().handle(_request(message))
+    assert (result.declared_outcome, result.withdrawn_by) == ("withdrawn", citation)
 
 
 def test_a_whole_json_report_keeps_its_citation() -> None:
@@ -149,41 +129,36 @@ def test_a_whole_json_report_keeps_its_citation() -> None:
     assert reader.calls == []
 
 
-def test_two_different_candidates_on_one_line_give_none() -> None:
-    reader = CountingReader(answer=_withdrawn((STAMP, OTHER_STAMP)))
-    message = "LANE_RESULT outcome=withdrawn"
-    assert final_lane_withdrawn_by(message, reader=reader) is None
-
-
 def test_withdrawn_and_done_give_unknown_and_no_citation() -> None:
-    reader = CountingReader(
-        by_line={
-            "LANE_RESULT outcome=withdrawn": _withdrawn((STAMP,)),
-            "TERMINAL outcome=done": _done(),
-        }
+    message = (
+        f"LANE_RESULT outcome=withdrawn withdrawn-by={STAMP}\nTERMINAL outcome=done"
     )
-    message = "LANE_RESULT outcome=withdrawn\nTERMINAL outcome=done"
-    assert final_lane_outcome(message, reader=reader) == "unknown"
-    assert final_lane_withdrawn_by(message, reader=reader) is None
+    assert final_lane_outcome(message) == "unknown"
+    assert final_lane_withdrawn_by(message) is None
 
 
-def test_reader_is_called_only_for_marker_lines_in_order() -> None:
-    reader = CountingReader(answer=_done())
+def test_reader_is_called_only_for_marker_lines_without_a_cell_in_order() -> None:
+    reader = CountingReader(answer=_prose())
     message = (
         "LANE_RESULT outcome=done\n"
-        "  TERMINAL outcome=done  \n"
+        "  TERMINAL is queued  \n"
         "TERMINALLY done\n"
         "LANE_RESULT\n"
-        "LANE_RESULT outcome=done\n"
+        "LANE_RESULT\u00a0outcome=done\n"
+        "TERMINAL outcome=done `was outcome=done.`\n"
         "A plain sentence."
     )
-    assert final_lane_outcome(message, reader=reader) == "done"
+    assert final_lane_outcome(message, reader=reader) == "unknown"
     assert reader.calls == [
-        ("LANE_RESULT outcome=done", ("LANE_RESULT", "TERMINAL"), LANE_OUTCOMES),
-        ("TERMINAL outcome=done", ("LANE_RESULT", "TERMINAL"), LANE_OUTCOMES),
+        ("TERMINAL is queued", ("LANE_RESULT", "TERMINAL"), LANE_OUTCOMES),
         ("LANE_RESULT", ("LANE_RESULT", "TERMINAL"), LANE_OUTCOMES),
-        ("LANE_RESULT outcome=done", ("LANE_RESULT", "TERMINAL"), LANE_OUTCOMES),
     ]
+
+
+def test_only_prose_is_left_out_and_every_other_answer_keeps_unknown() -> None:
+    message = "LANE_RESULT outcome=done\nTERMINAL is queued"
+    assert final_lane_outcome(message, reader=CountingReader(_prose())) == "done"
+    assert final_lane_outcome(message, reader=CountingReader(_done())) == "unknown"
 
 
 def test_the_markers_are_the_contract_words_in_contract_order() -> None:

@@ -18,7 +18,6 @@ from typing import Any, NamedTuple
 
 from omnimarket.enums.enum_declaration_reading import EnumDeclarationReading
 from omnimarket.models.model_declaration_line import (
-    ModelDeclarationAnswer,
     ModelLaneDeclarationLineComputeRequest,
 )
 from omnimarket.models.remote_lane_close import (
@@ -60,10 +59,10 @@ DELEGATION_KEYS = frozenset(
     {"delegated", "runs", "codex", "lab", "glm", "jev", "reason", "delegation_reason"}
 )
 DECLARATION_RE = re.compile(
-    r"^(?:"
-    + "|".join(re.escape(marker) for marker in DECLARATION_MARKERS)
-    + r")(?:\s|$)"
+    r"^(?:" + "|".join(re.escape(marker) for marker in DECLARATION_MARKERS) + r")(\s|$)"
 )
+OUTCOME_CELL_RE = re.compile(r"(?:^|[\s|])outcome=([^\s|]+)")
+WITHDRAWN_BY_CELL_RE = re.compile(r"(?:^|[\s|])withdrawn-by=([^\s|]+)")
 MESSAGE_STAMP_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?:-[A-Za-z0-9][A-Za-z0-9_.:-]*)?"
 )
@@ -127,8 +126,8 @@ def _declared(value: object) -> str:
     return value if isinstance(value, str) and value in LANE_OUTCOMES else "unknown"
 
 
-class _JsonLine(NamedTuple):
-    """One unfenced line that starts with a brace, as the closing readers take it."""
+class _ReadLine(NamedTuple):
+    """One unfenced declaration line, or one line that starts with a brace."""
 
     parsed: bool
     outcome: str | None
@@ -136,28 +135,23 @@ class _JsonLine(NamedTuple):
 
 
 class _ReportReading(NamedTuple):
-    """One classification of a whole final report (OMN-28838).
-
-    The walk -- the first DELEGATION boundary, fences, the whole-report JSON object --
-    stays with this caller; every unfenced line that begins with a declaration marker is
-    classified exactly once by the injected decision, and both closing readers read this
-    one result instead of walking the report again.
-    """
+    """One reading of a whole final report; both closing readers take this one (OMN-28838)."""
 
     json_report: bool
     json_outcome: str | None
     json_citation: str | None
-    answers: tuple[ModelDeclarationAnswer, ...]
-    json_lines: tuple[_JsonLine, ...]
+    lines: tuple[_ReadLine, ...]
 
 
 def read_declarations(
     final_message: str | None, reader: ProtocolDeclarationLine = DECLARATION_LINE
 ) -> _ReportReading:
-    """Classify every unfenced declaration line of the report once (OMN-28838).
+    """Read every unfenced declaration line of the report once (OMN-28838).
 
-    ``none`` contributes neither vote nor citation; ``malformed`` forces ``unknown``; only
-    ``declared`` votes, and a declared withdrawal carries its citation candidates.
+    A line with an outcome cell is read as it was before OMN-28838. A line that begins with a
+    marker and has no such cell always counted as ``unknown``; for it the injected decision
+    says whether it is prose. Prose is left out only when exactly one declaration, a JSON line
+    counted, stands beside it; every other answer and every other report keeps ``unknown``.
     """
     report = DELEGATION_LINE_RE.split(final_message or "", maxsplit=1)[0].strip()
     try:
@@ -172,10 +166,9 @@ def read_declarations(
             outcome if isinstance(outcome, str) else None,
             citation if isinstance(citation, str) else None,
             (),
-            (),
         )
-    answers: list[ModelDeclarationAnswer] = []
-    json_lines: list[_JsonLine] = []
+    lines: list[_ReadLine] = []
+    prose = False
     fence: str | None = None
     for raw in report.splitlines():
         line = raw.strip()
@@ -188,35 +181,50 @@ def read_declarations(
             continue
         if fence is not None:
             continue
-        if DECLARATION_RE.match(line):
-            answers.append(
-                reader.handle(
+        if opening := DECLARATION_RE.match(line):
+            outcomes = OUTCOME_CELL_RE.findall(line)
+            # The decision knows a space, a tab or the end behind a marker; another
+            # separator keeps the old answer.
+            if (
+                not outcomes
+                and opening.group(1) in ("", " ", "\t")
+                and reader.handle(
                     ModelLaneDeclarationLineComputeRequest(
                         line=line,
                         markers=DECLARATION_MARKERS,
                         outcome_vocabulary=LANE_OUTCOMES,
                     )
-                ).read_declaration
+                ).read_declaration.reading
+                is EnumDeclarationReading.NONE
+            ):
+                prose = True
+                continue
+            cited = WITHDRAWN_BY_CELL_RE.findall(line)
+            lines.append(
+                _ReadLine(
+                    True,
+                    outcomes[0].rstrip(".,;") if len(outcomes) == 1 else None,
+                    cited[0].rstrip(".,;") if len(cited) == 1 else None,
+                )
             )
         elif line.startswith("{"):
             try:
                 obj = json.loads(line, object_pairs_hook=_unique_object)
             except (ValueError, TypeError):
-                json_lines.append(_JsonLine(False, None, None))
+                lines.append(_ReadLine(False, None, None))
                 continue
-            if isinstance(obj, dict):
-                cited = obj.get("withdrawn-by")
-                outcome = obj.get("outcome")
-                json_lines.append(
-                    _JsonLine(
-                        True,
-                        outcome if isinstance(outcome, str) else None,
-                        cited if isinstance(cited, str) else None,
-                    )
+            found = obj if isinstance(obj, dict) else {}
+            outcome, citation = found.get("outcome"), found.get("withdrawn-by")
+            lines.append(
+                _ReadLine(
+                    True,
+                    outcome if isinstance(outcome, str) else None,
+                    citation if isinstance(citation, str) else None,
                 )
-            else:
-                json_lines.append(_JsonLine(True, None, None))
-    return _ReportReading(False, None, None, tuple(answers), tuple(json_lines))
+            )
+    if prose and len(lines) != 1:
+        lines.append(_ReadLine(True, None, None))
+    return _ReportReading(False, None, None, tuple(lines))
 
 
 def final_lane_outcome(
@@ -229,16 +237,7 @@ def final_lane_outcome(
 def _outcome_of(reading: _ReportReading) -> str:
     if reading.json_report:
         return _declared(reading.json_outcome)
-    declarations: list[str] = []
-    for answer in reading.answers:
-        if answer.reading is EnumDeclarationReading.NONE:
-            continue
-        if answer.reading is EnumDeclarationReading.MALFORMED:
-            declarations.append("unknown")
-            continue
-        declarations.append(_declared(answer.outcome))
-    declarations.extend(_declared(entry.outcome) for entry in reading.json_lines)
-    distinct = set(declarations)
+    distinct = {_declared(line.outcome) for line in reading.lines}
     return distinct.pop() if len(distinct) == 1 else "unknown"
 
 
@@ -263,17 +262,9 @@ def _withdrawn_by_of(reading: _ReportReading) -> str | None:
             if isinstance(citation, str) and MESSAGE_STAMP_RE.fullmatch(citation)
             else None
         )
-    citations: list[str | None] = []
-    for answer in reading.answers:
-        if answer.reading is not EnumDeclarationReading.DECLARED:
-            continue
-        cited = [value for value in answer.citation_candidates if value]
-        citations.append(cited[0].rstrip(".,;") if len(cited) == 1 else None)
-    for entry in reading.json_lines:
-        if not entry.parsed:
-            return None
-        citations.append(entry.citation)
-    distinct = set(citations)
+    if not all(line.parsed for line in reading.lines):
+        return None
+    distinct = {line.citation for line in reading.lines}
     if len(distinct) != 1:
         return None
     citation = distinct.pop()

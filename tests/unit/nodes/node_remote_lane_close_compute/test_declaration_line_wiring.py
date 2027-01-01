@@ -47,10 +47,7 @@ REPORT_WITH_TWO_MARKER_LINES = (
     '{"outcome": "done"}\n'
     "LANE_RESULT outcome=done"
 )
-LINE_WITH_A_QUOTED_CITATION_EXAMPLE = (
-    "LANE_RESULT outcome=withdrawn withdrawn-by=2026-12-30T19:17:48Z "
-    "`withdrawn-by=2026-12-31T09:00:00Z`"
-)
+PROSE_LINE = "TERMINAL accepted (ledger row of the close). The lane is complete."
 
 
 class CountingReader:
@@ -59,27 +56,21 @@ class CountingReader:
     def __init__(
         self,
         answer: ModelDeclarationAnswer | None = None,
-        by_line: dict[str, ModelDeclarationAnswer] | None = None,
     ) -> None:
         self.calls: list[tuple[str, tuple[str, ...], frozenset[str]]] = []
         self._answer = answer
-        self._by_line = by_line or {}
 
     def handle(
         self, request: ModelLaneDeclarationLineComputeRequest
     ) -> ModelLaneDeclarationLineComputeResult:
         self.calls.append((request.line, request.markers, request.outcome_vocabulary))
-        answer = self._by_line.get(request.line, self._answer)
-        assert answer is not None
-        return ModelLaneDeclarationLineComputeResult(read_declaration=answer)
+        assert self._answer is not None
+        return ModelLaneDeclarationLineComputeResult(read_declaration=self._answer)
 
 
-def _withdrawn(candidates: tuple[str, ...]) -> ModelDeclarationAnswer:
-    return ModelDeclarationAnswer(
-        reading=EnumDeclarationReading.DECLARED,
-        outcome="withdrawn",
-        citation_candidates=candidates,
-    )
+PROSE = ModelDeclarationAnswer(
+    reading=EnumDeclarationReading.NONE, outcome=None, citation_candidates=()
+)
 
 
 def _request(message: str) -> ModelRemoteLaneResultRequest:
@@ -89,43 +80,15 @@ def _request(message: str) -> ModelRemoteLaneResultRequest:
 
 
 def test_each_eligible_line_is_classified_once_for_a_whole_close() -> None:
-    """The outcome and the withdrawal read one classification, never two (OMN-28838)."""
-    reader = CountingReader(
-        answer=ModelDeclarationAnswer(
-            reading=EnumDeclarationReading.DECLARED,
-            outcome="done",
-            citation_candidates=(),
-        )
-    )
+    """The outcome and the withdrawal take one answer, never two (OMN-28838)."""
+    reader = CountingReader(answer=PROSE)
     closer = HandlerRemoteLaneResult(declaration_reader=reader)
     result = closer.handle(_request(REPORT_WITH_TWO_MARKER_LINES))
-    assert result.declared_outcome == "done"
+    assert result.declared_outcome == "unknown"
     assert result.withdrawn_by is None
-    assert len(reader.calls) == 2
-    markers = handler_remote_lane_result.DECLARATION_MARKERS
     assert reader.calls == [
-        (
-            "TERMINAL accepted (ledger row of the close). The lane is complete.",
-            markers,
-            LANE_OUTCOMES,
-        ),
-        ("LANE_RESULT outcome=done", markers, LANE_OUTCOMES),
+        (PROSE_LINE, handler_remote_lane_result.DECLARATION_MARKERS, LANE_OUTCOMES)
     ]
-
-
-def test_the_citation_is_read_from_the_candidates_never_from_the_raw_line_again() -> (
-    None
-):
-    """A quoted withdrawn-by example beside a real stamp must not reach the citation."""
-    reader = CountingReader(
-        by_line={
-            LINE_WITH_A_QUOTED_CITATION_EXAMPLE: _withdrawn(("2026-12-30T19:17:48Z",))
-        }
-    )
-    assert (
-        final_lane_withdrawn_by(LINE_WITH_A_QUOTED_CITATION_EXAMPLE, reader=reader)
-        == "2026-12-30T19:17:48Z"
-    )
 
 
 def test_an_empty_citation_beside_a_filled_one_leaves_the_filled_one() -> None:
@@ -133,8 +96,6 @@ def test_an_empty_citation_beside_a_filled_one_leaves_the_filled_one() -> None:
     line = (
         "LANE_RESULT outcome=withdrawn withdrawn-by= withdrawn-by=2026-12-30T19:17:48Z"
     )
-    reader = CountingReader(by_line={line: _withdrawn(("", "2026-12-30T19:17:48Z"))})
-    assert final_lane_withdrawn_by(line, reader=reader) == "2026-12-30T19:17:48Z"
     assert final_lane_withdrawn_by(line) == "2026-12-30T19:17:48Z"
 
 
@@ -162,8 +123,8 @@ def test_the_contract_order_keeps_the_role_of_each_marker() -> None:
     )
 
 
-def test_a_quoted_only_citation_gives_withdrawn_without_a_citation() -> None:
-    """OMN-28838: only unquoted withdrawn-by values are citation candidates."""
+def test_a_quoted_citation_counts_as_before() -> None:
+    """A backtick directly before the cell hides it from the closer, before and after OMN-28838."""
     line = "LANE_RESULT outcome=withdrawn `withdrawn-by=2026-12-30T19:17:48Z`"
     assert final_lane_outcome(line) == "withdrawn"
     assert final_lane_withdrawn_by(line) is None
@@ -171,29 +132,24 @@ def test_a_quoted_only_citation_gives_withdrawn_without_a_citation() -> None:
 
 def test_the_closer_takes_the_injected_reader_by_constructor() -> None:
     """Road one: an explicitly injected decision answers, and nothing is resolved."""
+    message = _request(f"{PROSE_LINE}\nLANE_RESULT outcome=done")
     reader = CountingReader(
         answer=ModelDeclarationAnswer(
-            reading=EnumDeclarationReading.NONE, outcome=None, citation_candidates=()
+            reading=EnumDeclarationReading.MALFORMED,
+            outcome=None,
+            citation_candidates=(),
         )
     )
     closer = HandlerRemoteLaneResult(declaration_reader=reader)
-    assert (
-        closer.handle(_request("LANE_RESULT outcome=done")).declared_outcome
-        == "unknown"
-    )
+    assert closer.handle(message).declared_outcome == "unknown"
     assert len(reader.calls) == 1
+    assert HandlerRemoteLaneResult().handle(message).declared_outcome == "done"
 
 
 def _spy_declaration_line(monkeypatch, calls: list[str]) -> None:
     def spy(self, request):
         calls.append(request.line)
-        return ModelLaneDeclarationLineComputeResult(
-            read_declaration=ModelDeclarationAnswer(
-                reading=EnumDeclarationReading.DECLARED,
-                outcome="done",
-                citation_candidates=(),
-            )
-        )
+        return ModelLaneDeclarationLineComputeResult(read_declaration=PROSE)
 
     monkeypatch.setattr(HandlerLaneDeclarationLineCompute, "handle", spy)
 
@@ -206,9 +162,9 @@ def test_the_closer_without_an_argument_calls_the_bound_declaration_line(
     _spy_declaration_line(monkeypatch, calls)
     closer = HandlerRemoteLaneResult()
     assert closer._declaration_reader is DECLARATION_LINE
-    result = closer.handle(_request("LANE_RESULT outcome=done"))
+    result = closer.handle(_request("LANE_RESULT outcome=done\nTERMINAL partial"))
     assert result.declared_outcome == "done"
-    assert calls == ["LANE_RESULT outcome=done"]
+    assert calls == ["TERMINAL partial"]
 
 
 def test_the_ordinary_start_closes_a_withdrawn_lane_through_the_bound_decision(
@@ -238,9 +194,7 @@ def test_the_ordinary_start_closes_a_withdrawn_lane_through_the_bound_decision(
                 asked.outcome_vocabulary,
             )
         )
-        return ModelLaneDeclarationLineComputeResult(
-            read_declaration=_withdrawn((stamp,))
-        )
+        return ModelLaneDeclarationLineComputeResult(read_declaration=PROSE)
 
     monkeypatch.setattr(HandlerLaneDeclarationLineCompute, "handle", spy)
     rig = Rig(
@@ -249,7 +203,7 @@ def test_the_ordinary_start_closes_a_withdrawn_lane_through_the_bound_decision(
             exit_polls=1,
             log_lines=(
                 stream_result(
-                    f"{line}\nDELEGATION delegated=0 reason=not-attempted:withdrawn"
+                    f"{PROSE_LINE}\n{line}\nDELEGATION delegated=0 reason=not-attempted:withdrawn"
                 ),
             ),
         ),
@@ -258,7 +212,7 @@ def test_the_ordinary_start_closes_a_withdrawn_lane_through_the_bound_decision(
     assert calls == [
         (
             True,
-            line,
+            PROSE_LINE,
             handler_remote_lane_result.DECLARATION_MARKERS,
             LANE_OUTCOMES,
         )
