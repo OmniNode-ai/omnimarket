@@ -54,6 +54,34 @@ output_model:
   name: ModelLanePushResult
   module: omnimarket.nodes.node_lane_push_effect.models.model_lane_push
 
+# Local comparison only. No branch, materialization, credentials or network.
+# The per-assignment container binds the workspace and independent source job.
+in_process_handlers:
+  lane_push_prepare:
+    handler:
+      module: omnimarket.nodes.node_lane_push_effect.handlers.handler_lane_push_prepare
+      class: HandlerLanePushPrepare
+    input_model: omnimarket.nodes.node_lane_push_effect.models.model_lane_push.ModelLanePrepareRequest
+    output_model: omnimarket.nodes.node_lane_push_effect.models.model_lane_push.ModelLanePrepareResult
+  # Single use inside a separately isolated, offline worker. No remote operation.
+  lane_push_commit:
+    handler:
+      module: omnimarket.nodes.node_lane_push_effect.handlers.handler_lane_push_prepare
+      class: HandlerLaneCommit
+    input_model: omnimarket.nodes.node_lane_push_effect.models.model_lane_push.ModelLaneCommitRequest
+    output_model: omnimarket.nodes.node_lane_push_effect.models.model_lane_push.ModelLaneCommitResult
+
+# The local commit step resolves this service before it touches its checkout.
+protocol_dependencies:
+  - name: prepare_step
+    protocol: omnimarket.nodes.node_lane_push_effect.protocols.protocol_lane_push:ProtocolLanePreparer
+    bind_as: prepare_step
+    required: true
+    implementations:
+      - handler:
+          name: HandlerLanePushPrepare
+          module: omnimarket.nodes.node_lane_push_effect.handlers.handler_lane_push_prepare
+
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -101,11 +129,20 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.lane-push-completed.v1
     failure: onex.evt.omnimarket.lane-push-failed.v1
+  # One push is asked for when one is wanted, never on a timer.
+  on_demand:
+    command: onex run-node node_lane_push_effect --input '<request json>' --timeout <seconds>
+    owner: OmniNode Platform Team
 
 # The lane (and the landing controller) read both results.
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-push-completed.v1
   - onex.evt.omnimarket.lane-push-failed.v1
+
+# Nothing starts this node yet; the criterion that hands a lane's commits to it adds the caller.
+caller_owed:
+  ticket: OMN-26666
+  criterion: AC1
 
 # The node holds no secret of its own: the credential is requested per push from
 # node_github_git_credential_effect and is never in a request, a result or a log.

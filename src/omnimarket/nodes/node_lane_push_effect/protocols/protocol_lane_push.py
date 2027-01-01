@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -17,6 +18,21 @@ from omnimarket.nodes.node_lane_push_effect.models import (
     ModelLanePushSource,
     ModelLaneRulingState,
 )
+from omnimarket.nodes.node_lane_push_effect.models.model_lane_push import (
+    ModelLanePrepareJob,
+    ModelLanePrepareRequest,
+    ModelLanePrepareResult,
+)
+
+
+class ProtocolLanePrepareContext(Protocol):
+    """Trusted job-local inputs, never read from the model's working directory."""
+
+    @property
+    def repository_path(self) -> Path: ...
+
+    @property
+    def job(self) -> ModelLanePrepareJob: ...
 
 
 class CommandOutcome(BaseModel):
@@ -73,10 +89,36 @@ class ProtocolCommandRunner(Protocol):
     ) -> CommandOutcome: ...
 
 
+class ProtocolLanePreparer(Protocol):
+    """The commit step consumes the independently checked prepare verdict."""
+
+    async def handle(
+        self, request: ModelLanePrepareRequest
+    ) -> ModelLanePrepareResult: ...
+
+
+class ProtocolLaneCommitWorkspace(Protocol):
+    """One single-use checkout in a credential-free worker with network denied.
+
+    The owner retains its objects for later publication and disposes of refusals.
+    It supplies a clean, detached repository with the original hooks installed.
+    No shared repository or caller-provided working directory is eligible.
+    """
+
+    @property
+    def offline_isolated(self) -> bool: ...
+
+    @property
+    def checkout(self) -> Path: ...
+
+
 __all__ = [
     "CommandOutcome",
     "ProtocolCommandRunner",
     "ProtocolCredentialIssuer",
+    "ProtocolLaneCommitWorkspace",
+    "ProtocolLanePrepareContext",
+    "ProtocolLanePreparer",
     "ProtocolLanePushCheck",
     "ProtocolPusher",
     "ProtocolRemoteHeadReader",
