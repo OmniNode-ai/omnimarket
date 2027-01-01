@@ -195,7 +195,7 @@ def test_work_drive_state_from_rows_newest_end_is_not_taken_as_writer() -> None:
 def test_work_drive_state_from_rows_new_head_does_not_keep_the_old_reading() -> None:
     refused = row("21:00:00", "r03", lane="read-one", verdict="refused")
     rewritten = row("22:00:00", "r04", lane="build-two", head=NEXT_HEAD)
-    reader = ask((WRITTEN, refused, rewritten)).reader
+    reader = ask((WRITTEN, refused, rewritten), now(head=NEXT_HEAD)).reader
     assert (reader.reason, reader.head, reader.writer) == (
         "reader_needed",
         NEXT_HEAD,
@@ -597,6 +597,93 @@ def test_work_drive_next_step_unseen_writer_refused_in_any_case_is_refused(
     refused = row("21:00:00", "r03", lane="read-one", verdict=verdict)
     answer = ask((refused,))
     assert (answer.reader.reason, answer.reader.writer) == ("refused", None)
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "verdict"),
+    [("done", "refused"), ("skipped-owned", None)],
+    ids=["late_reading", "late_end_with_no_verdict"],
+)
+def test_work_drive_state_from_rows_late_end_of_an_old_head_keeps_the_live_head(
+    outcome: str, verdict: str | None
+) -> None:
+    repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD)
+    late = row("22:00:00", "r04", lane="read-one", outcome=outcome, verdict=verdict)
+    answer = ask((WRITTEN, repaired, late), now(head=NEXT_HEAD))
+    assert (answer.reader.head, answer.reader.writer) == (NEXT_HEAD, "fix-one")
+    assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+
+
+def test_work_drive_state_from_rows_short_row_head_names_the_live_head() -> None:
+    repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD[:10])
+    late = row("22:00:00", "r04", lane="read-one", verdict="refused")
+    answer = ask((WRITTEN, repaired, late), now(head=NEXT_HEAD))
+    assert (answer.reader.writer, answer.step.reason) == ("fix-one", "reader_due")
+
+
+#: The end rows of two changes as the work record holds them: stamp, lane, head, outcome.
+_RECORDED_ENDS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
+    "first_change": (
+        ("2026-11-17T03:05:53Z", "run5798-0232", "79c6f1a117", "partial"),
+        ("2026-11-17T08:58:00Z", "run5798-0751", "47a86ab53b", "partial"),
+        ("2026-11-17T18:19:00Z", "run5798-1650", "79c6f1a117", "partial"),
+        ("2026-11-17T19:20:00Z", "run5798-1941", "79c6f1a117", "partial"),
+        ("2026-11-17T19:38:00Z", "run5798-1941", "79c6f1a117", "partial"),
+        ("2026-11-18T05:48:44Z", "run5798-0511", "79c6f1a117", "partial"),
+    ),
+    "second_change": (
+        ("2026-12-28T14:38:37Z", "q-fix26905-0920", "bb4c095d80", "done"),
+        ("2026-12-28T18:51:25Z", "q-rd9510-1715", "bb4c095d80", "done"),
+        ("2026-12-28T20:05:48Z", "q-fix9510-1905", "2a1610fcc4", "partial"),
+        ("2026-12-28T21:32:36Z", "q-rd9510-2016", "7ec283c51f", "done"),
+        ("2026-12-28T21:34:10Z", "q-rd9510-2016", "2a1610fcc4", "skipped-owned"),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "late_stamp", "live_head", "writer"),
+    [
+        ("first_change", "2026-11-17T18:19:00Z", "47a86ab53b", "run5798-0751"),
+        ("first_change", "2026-11-17T19:20:00Z", "47a86ab53b", "run5798-0751"),
+        ("first_change", "2026-11-17T19:38:00Z", "47a86ab53b", "run5798-0751"),
+        ("first_change", "2026-11-18T05:48:44Z", "47a86ab53b", "run5798-0751"),
+        ("second_change", "2026-12-28T21:34:10Z", "7ec283c51f", "q-rd9510-2016"),
+    ],
+)
+def test_work_drive_state_from_rows_recorded_late_row_of_an_older_head(
+    change: str, late_stamp: str, live_head: str, writer: str
+) -> None:
+    rows = tuple(
+        ModelWorkRow(
+            stamp=stamp,
+            row_id=f"{stamp}-{lane}",
+            kind="TERMINAL",
+            lane=lane,
+            outcome=outcome,
+            head=head,
+            verdict=None,
+        )
+        for stamp, lane, head, outcome in _RECORDED_ENDS[change]
+        if stamp <= late_stamp
+    )
+    answer = ask(rows, now(head=live_head))
+    assert (answer.reader.head, answer.reader.writer) == (live_head, writer)
+    assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+
+
+def test_work_drive_next_step_late_reading_of_an_old_head_keeps_the_writer_step() -> (
+    None
+):
+    repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD)
+    refused = row("21:30:00", "r04", lane="read-one", head=NEXT_HEAD, verdict="refused")
+    late = row("22:00:00", "r05", lane="read-two", verdict="accepted")
+    answer = ask((WRITTEN, repaired, refused, late), now(head=NEXT_HEAD))
     assert (answer.step.due, answer.step.reason, answer.owner) == (
         True,
         "refused",
