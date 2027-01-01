@@ -44,6 +44,7 @@ class HandlerWorkDriveCompute:
         reader_needed_value = reader_needed(
             rows=request.rows,
             ended_with_draft=request.ended_with_draft,
+            live_head=request.now.head,
         )
         step_due_value = step_due(
             reader_needed=reader_needed_value,
@@ -62,10 +63,21 @@ class HandlerWorkDriveCompute:
         )
 
 
+def same_revision(a: str, b: str) -> bool:
+    """Whether one head is a prefix of the other."""
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    return longer.startswith(shorter)
+
+
 def reader_needed(
-    rows: tuple[ModelWorkRow, ...], ended_with_draft: frozenset[str]
+    rows: tuple[ModelWorkRow, ...],
+    ended_with_draft: frozenset[str],
+    live_head: str | None,
 ) -> ModelReaderNeeded:
-    """Say whether the newest revision of ONE change waits for a reader nobody has claimed."""
+    """Say whether one revision of ONE change waits for a reader nobody has claimed.
+
+    The revision is the live head when an end row names it, else the head of the newest end row.
+    """
     seen: set[tuple[str, str]] = set()
     ordered: list[ModelWorkRow] = []
     for row in sorted(rows, key=lambda r: (r.stamp, r.row_id)):
@@ -86,7 +98,14 @@ def reader_needed(
             row_id=None,
         )
 
-    head_opt = ends[-1].head
+    live_ends = [
+        row
+        for row in ends
+        if live_head is not None
+        and row.head is not None
+        and same_revision(row.head, live_head)
+    ]
+    head_opt = (live_ends or ends)[-1].head
     if head_opt is None:
         return ModelReaderNeeded(
             needed=False,
@@ -97,10 +116,6 @@ def reader_needed(
             row_id=None,
         )
     head = head_opt
-
-    def same_revision(a: str, b: str) -> bool:
-        shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
-        return longer.startswith(shorter)
 
     head_ends: list[ModelWorkRow] = []
     for row in ends:
@@ -208,10 +223,7 @@ def step_due(reader_needed: ModelReaderNeeded, now: ModelChangeNow) -> ModelStep
         return ModelStepDue(due=False, reason="change_unread")
     if now.state is not EnumChangeState.OPEN:
         return ModelStepDue(due=False, reason="closed")
-    if reader_needed.head is None or (
-        not now.head.startswith(reader_needed.head)
-        and not reader_needed.head.startswith(now.head)
-    ):
+    if reader_needed.head is None or not same_revision(now.head, reader_needed.head):
         return ModelStepDue(due=False, reason="head_moved")
     if not reader_needed.needed:
         return ModelStepDue(due=False, reason=reader_needed.reason)
