@@ -61,6 +61,12 @@ description: |
   or absent login (exit_cause not_logged_in) moves to the next declared credential; with none left the call is refused by
   name. The receipt carries the model the harness reported it ran (OMN-26043).
 
+  The Grok Build harness (harness: grok-build, OMN-28950) is explicit_pin_only and runs grok headless on the signed-in
+  plan alone, with read-only tools in a clean temporary directory. XAI_API_KEY in the environment, or a model key in
+  the Grok config, is refused by name (api_key_login_refused). With no sign-in nothing is launched: the pin is refused
+  as not_signed_in and the task class's chain runs. Its claude_harness_tiers row names credential_order
+  [subscription] and max_concurrent_jobs, the runs one host holds at once.
+
   HandlerClaudeCredentialProbe runs one Claude Code call that proves the credential in
   the host's environment (OMN-21626). It takes ModelClaudeCredentialProbeRequest (prompt,
   model, timeout_seconds) and returns ModelClaudeCredentialProbeReceipt (redacted bounded
