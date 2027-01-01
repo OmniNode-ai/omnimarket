@@ -321,6 +321,16 @@ def test_the_first_reason_of_several_is_given() -> None:
     [
         ("a: [\n", "", "the contract does not parse: "),
         ("a: 2020-13-45\n", "", "the contract does not parse: "),
+        ("a: !!bool maybe\n", "", "the contract does not parse: "),
+        ('a: !!int ""\n', "", "the contract does not parse: "),
+        ("a: !!timestamp x\n", "", "the contract does not parse: "),
+        ("a: !!timestamp {=: !!bool }\n", "", "the contract does not parse: "),
+        pytest.param(
+            "a: " + "1:" + ":".join(["59"] * 200) + ".5\n",
+            "",
+            "the contract does not parse: ",
+            id="a number beyond its range",
+        ),
         pytest.param(
             "a: " + "9" * 5000 + "\n",
             "",

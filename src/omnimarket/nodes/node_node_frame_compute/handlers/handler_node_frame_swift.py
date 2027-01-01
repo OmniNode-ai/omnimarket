@@ -91,13 +91,15 @@ _KEYWORDS: Final = frozenset(
 )
 # A type name begins with a capital: every other name of the written text and nearly every word of Swift does not.
 _TYPE_NAME: Final = re.compile(r"[A-Z][A-Za-z0-9_]*")
-# Names the written file or the Swift language itself uses for a type.
+# Names the written file or the Swift language itself uses for a type; the four literal types are looked up by name
+# wherever a literal stands without a type.
 _TAKEN_TYPES: Final = frozenset(
     [
         "Any",
         "AnyObject",
         "Array",
         "Bool",
+        "BooleanLiteralType",
         "CaseIterable",
         "Character",
         "Codable",
@@ -113,9 +115,11 @@ _TAKEN_TYPES: Final = frozenset(
         "Encoder",
         "Equatable",
         "Error",
+        "FloatLiteralType",
         "Hashable",
         "Int",
         "Int64",
+        "IntegerLiteralType",
         "Never",
         "Optional",
         "Protocol",
@@ -123,6 +127,7 @@ _TAKEN_TYPES: Final = frozenset(
         "Sendable",
         "Set",
         "String",
+        "StringLiteralType",
         "Type",
         "Void",
     ]

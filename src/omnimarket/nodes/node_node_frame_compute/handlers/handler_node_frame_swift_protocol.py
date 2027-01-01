@@ -210,14 +210,27 @@ def _refused(refusal: ModelFrameRefusal) -> ModelNodeFrameSwiftProtocolResult:
     return ModelNodeFrameSwiftProtocolResult(refusals=(refusal,))
 
 
+# What the loader raises on a text it cannot read: besides its own errors a date that does not exist, a word behind
+# an explicit tag that is none of its values (`!!bool maybe`, `!!int ""`, `!!timestamp x`), a number beyond its range
+# and lists nested too deep.
+_UNREADABLE: Final = (
+    yaml.YAMLError,
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
+
+
 def _read(
     source: str,
 ) -> tuple[ModelSwiftContract, tuple[str, ...]] | ModelFrameRefusal:
     """The contract and the keys at its top that are not carried, or why it is not one."""
     try:
         document: object = yaml.safe_load(source)
-    except (yaml.YAMLError, ValueError, RecursionError) as exc:
-        # a date that does not exist, a number too long to read and lists nested too deep are no YAML errors
+    except _UNREADABLE as exc:
         return ModelFrameRefusal(reason=f"the contract does not parse: {exc}")
     if not isinstance(document, Mapping) or not all(
         isinstance(key, str) for key in document
