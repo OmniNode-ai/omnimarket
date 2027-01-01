@@ -129,6 +129,14 @@ REDPANDA_IMAGE = (
 # never published and lives only in the broker's own namespace.
 INTERNAL_PORT = 9092
 
+# Ports the broker already listens on inside its own container: the internal
+# listener, schema registry, HTTP proxy, admin API and inter-node RPC. The
+# external listener shares that namespace, so picking one of these kills the
+# broker at boot with "Address already in use". `docker run` still succeeds, so
+# the port reselection below never sees it. 33145 lies in the Linux ephemeral
+# range, which is where `_free_port()` picks from.
+_BROKER_OWN_PORTS = frozenset({INTERNAL_PORT, 8081, 8082, 9644, 33145})
+
 # Applied to every container this harness starts. Concurrent CI jobs share one
 # Docker host; a leaked container has to be attributable.
 HARNESS_LABEL = "com.omninode.omn18012-harness"
@@ -179,9 +187,12 @@ class HarnessError(RuntimeError):
 
 
 def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+        if port not in _BROKER_OWN_PORTS:
+            return port
 
 
 def _read_cgroup() -> str:

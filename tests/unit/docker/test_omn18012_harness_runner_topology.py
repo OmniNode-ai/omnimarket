@@ -328,6 +328,35 @@ def test_a_docker_host_port_collision_selects_a_fresh_port(
     assert str(broker.port) in second_port
 
 
+def test_the_external_port_is_never_one_the_broker_binds_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The external listener shares the broker's namespace with its RPC port
+    (33145, inside the ephemeral range). Picking it kills the broker at boot
+    after ``docker run`` has already succeeded."""
+    offered = iter([33145, 40123])
+
+    class _OfferingSocket:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> _OfferingSocket:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            pass
+
+        def bind(self, _address: object) -> None:
+            pass
+
+        def getsockname(self) -> tuple[str, int]:
+            return ("127.0.0.1", next(offered))
+
+    monkeypatch.setattr(harness.socket, "socket", _OfferingSocket)
+
+    assert harness._free_port() == 40123
+
+
 def test_an_unrelated_docker_run_failure_is_not_retried(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
