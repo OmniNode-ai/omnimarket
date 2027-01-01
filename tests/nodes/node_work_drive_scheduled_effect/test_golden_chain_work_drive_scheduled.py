@@ -518,11 +518,12 @@ def watched(
     head: str = HEAD,
     failing: str = "lint",
     base: str = "dev",
+    draft: bool = True,
 ) -> dict[str, object]:
     return {
         "facts": {
             "state": "OPEN",
-            "draft": True,
+            "draft": draft,
             "base": base,
             "head_sha": head,
             "title": "feat(OMN-7): a draft",
@@ -558,7 +559,8 @@ def test_work_drive_next_step_watcher_state_is_the_list_of_open_changes(
     tmp_path: Path,
 ) -> None:
     path = watcher_file(
-        tmp_path, **{"alpha#7": watched(7), "alpha#8": watched(8, red=True)}
+        tmp_path,
+        **{"alpha#7": watched(7), "alpha#8": watched(8, red=True, draft=False)},
     )
     event, steps = run(
         watcher_node(InMemoryLedger([end("alpha#7")]), path, placing=True)
@@ -600,8 +602,9 @@ def test_work_drive_unread_is_named_old_watcher_state_ends_the_pass(
 @pytest.mark.parametrize(
     "record",
     [
-        watched(8, red=True, failing="optional advice"),
-        watched(8, red=True, base="a-branch-the-file-never-read"),
+        watched(8, red=True, draft=False, failing="optional advice"),
+        watched(8, red=True, draft=False, base="a-branch-the-file-never-read"),
+        watched(8, red=True, draft=True),
     ],
 )
 def test_work_drive_next_step_only_a_required_red_check_wants_a_writer(

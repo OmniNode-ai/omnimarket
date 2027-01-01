@@ -473,7 +473,7 @@ def test_work_drive_next_step_refusal_of_an_old_head_wants_nobody_new() -> None:
 
 
 def test_work_drive_next_step_red_check_wants_a_writer_not_a_reader() -> None:
-    answer = ask((WRITTEN,), now(required_red=True))
+    answer = ask((WRITTEN,), now(draft=False, required_red=True))
     assert (answer.step.due, answer.step.reason, answer.owner) == (
         True,
         "check_red",
@@ -481,15 +481,28 @@ def test_work_drive_next_step_red_check_wants_a_writer_not_a_reader() -> None:
     )
 
 
+@pytest.mark.parametrize("draft", [True, None])
+def test_work_drive_next_step_red_check_of_a_draft_wants_a_reader_not_a_writer(
+    draft: bool | None,
+) -> None:
+    """A draft's required checks are red until it is marked ready, so they say nothing about a repair."""
+    answer = ask((WRITTEN,), now(draft=draft, required_red=True))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "reader_due",
+        "reader",
+    )
+
+
 def test_work_drive_next_step_red_check_with_no_row_wants_a_writer() -> None:
-    answer = ask((), now(required_red=True))
+    answer = ask((), now(draft=False, required_red=True))
     assert (answer.step.due, answer.step.reason) == (True, "check_red")
     assert answer.obligation_id is not None
 
 
 def test_work_drive_next_step_red_check_with_a_live_lane_is_claimed() -> None:
     live = claim("fix-one", "2026-12-31T05:00:00Z", ended=False)
-    answer = ask((WRITTEN, live), now(required_red=True))
+    answer = ask((WRITTEN, live), now(draft=False, required_red=True))
     assert (answer.step.due, answer.step.reason) == (False, "claimed")
 
 
@@ -497,19 +510,19 @@ def test_work_drive_next_step_red_check_with_a_live_lane_is_claimed() -> None:
 def test_work_drive_next_step_red_check_of_an_unread_change_is_not_due(
     unread: dict[str, object],
 ) -> None:
-    answer = ask((), now(required_red=True, **unread))
+    answer = ask((), now(draft=False, required_red=True, **unread))
     assert answer.step.due is False
 
 
 def test_work_drive_next_step_red_check_of_a_held_change_is_held() -> None:
-    answer = ask((WRITTEN,), now(required_red=True, holds=("stop",)))
+    answer = ask((WRITTEN,), now(draft=False, required_red=True, holds=("stop",)))
     assert (answer.step.due, answer.step.reason) == (False, "held")
 
 
 def test_work_drive_next_step_one_writer_key_for_refusal_and_red() -> None:
     assert (
         ask((WRITTEN, REFUSED)).obligation_id
-        == ask((WRITTEN, REFUSED), now(required_red=True)).obligation_id
+        == ask((WRITTEN, REFUSED), now(draft=False, required_red=True)).obligation_id
     )
 
 

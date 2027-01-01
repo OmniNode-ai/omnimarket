@@ -264,7 +264,7 @@ def writer_step(
     rows: tuple[ModelWorkRow, ...],
     now: ModelChangeNow,
 ) -> ModelStepDue:
-    """Say whether the change as it stands waits for a writer: a refused head, or a red required check."""
+    """Say whether the change as it stands waits for a writer: a refused head, or a ready change's red required check."""
     readable = (
         now.state is EnumChangeState.OPEN
         and now.head is not None
@@ -275,7 +275,12 @@ def writer_step(
         return step_due
     if step_due.reason == "refused":
         reason = "refused"
-    elif now.required_red and reader_needed.reason != "writer_blocked":
+    elif (
+        # A draft's required checks are red until it is marked ready, so only a ready change's red wants a writer.
+        now.draft is False
+        and now.required_red
+        and reader_needed.reason != "writer_blocked"
+    ):
         reason = "check_red"
     else:
         return step_due
