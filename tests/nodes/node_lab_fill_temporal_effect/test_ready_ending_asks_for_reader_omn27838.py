@@ -777,6 +777,51 @@ def test_a_readers_ready_of_an_old_head_keeps_the_writers_request(
     assert case.plan() == [case.name()]
 
 
+@pytest.mark.parametrize(
+    "lane", ["q-rqc2-0605", "q-rdi3-0605", "q-iosread2-0605", "q-any-0605"]
+)
+@pytest.mark.parametrize("verdict", ["accepted", "refused", "incomplete"])
+def test_a_readers_ready_ending_with_a_verdict_never_asks(
+    tmp_path: Path, lane: str, verdict: str
+) -> None:
+    """A reader that accepts ends READY as a writer does; only its verdict cell tells them apart."""
+    case = _Case(tmp_path)
+    result = f"verdict={verdict} | rsd-check=READY"
+    case.rows = [case.claim(lane), case.ending(lane, result)]
+    assert case.plan() == []
+
+
+@pytest.mark.parametrize("lane", ["q-rqc2-0605", "q-rd7-0605", "q-any-0605"])
+@pytest.mark.parametrize(
+    ("verdict", "asks"),
+    [("accepted", False), ("Refused", False), ("incomplete", True), ("none", True)],
+)
+def test_only_a_verdict_word_answers_the_head(
+    tmp_path: Path, lane: str, verdict: str, asks: bool
+) -> None:
+    case = _Case(tmp_path)
+    cells = f"outcome=done | verdict={verdict} | rsd-check=NO-CHANGE"
+    case.rows.append(_reading(case, lane, cells))
+    lines = case.plan()
+    assert lines == ([case.name()] if asks else [])
+
+
+@pytest.mark.parametrize(
+    ("mine", "other", "asks"),
+    [("incomplete", "accepted", True), ("refused", "incomplete", False)],
+)
+def test_an_ending_of_two_changes_answers_each_by_its_own_part(
+    tmp_path: Path, mine: str, other: str, asks: bool
+) -> None:
+    case = _Case(tmp_path)
+    verdict = f"{PR.rpartition('#')[2]}:{mine},9990:{other}"
+    prs, heads = f"{PR},omnimarket#9990", f"{case.head},{'0' * 40}"
+    said = f"ticket=OMN-1 | outcome=done | verdict={verdict} | pr={prs} | head={heads}"
+    case.rows.append(case.row("TERMINAL", "q-rqc2-0605", said, "read two", 1))
+    lines = case.plan()
+    assert lines == ([case.name()] if asks else [])
+
+
 def _tick(
     case: _Case,
     *,

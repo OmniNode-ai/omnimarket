@@ -121,6 +121,65 @@ def _reader(
     return False
 
 
+def _readers_answers(
+    pr: str, head: str, verdict: str, words: tuple[str, ...]
+) -> tuple[tuple[str, str], ...] | None:
+    """The changes a reader's ending answered, each as (change, head); None where the ending carries no verdict.
+
+    ``pr`` and ``head`` are comma lists that belong together by place, ``verdict`` is one word or a comma list of
+    ``number:word``. Blanks around every part are dropped.
+    1. A blank verdict gives None.
+    2. A part of ``pr`` counts when it fully matches ``_PR_CELL``; its change is group 1, without an owner. A part of
+       ``head`` counts when it fully matches ``_HEAD_CELL``. Lists of different length, one part that does not
+       count, or a change named twice give ().
+    3. A word answers when its lower-case form is in ``words``. Every other word answers nothing.
+    4. A verdict without a colon is the word of every change.
+    5. A verdict with a colon is read part by part. ``9826:refused`` and ``omnimarket#9826:refused`` both speak for
+       the changes whose number after ``#`` is 9826; the word stands after the last colon. A part without a colon
+       speaks for none. A change for which no part speaks, or for which two parts give different lower-case words, is
+       left out.
+    6. The answered changes come back in the order of ``pr``, each once.
+    """
+    if not verdict.strip():
+        return None
+    pr_parts = [part.strip() for part in pr.split(",")]
+    head_parts = [part.strip() for part in head.split(",")]
+    if len(pr_parts) != len(head_parts):
+        return ()
+    changes: list[str] = []
+    for part in pr_parts:
+        match = _PR_CELL.fullmatch(part)
+        if match is None:
+            return ()
+        changes.append(match.group(1))
+    if any(_HEAD_CELL.fullmatch(part) is None for part in head_parts):
+        return ()
+    if len(set(changes)) != len(changes):
+        return ()
+    pairs = list(zip(changes, head_parts, strict=True))
+    if ":" not in verdict:
+        word = verdict.strip().lower()
+        return tuple(pairs) if word in words else ()
+    spoken: dict[str, list[str]] = {change: [] for change in changes}
+    for part in verdict.split(","):
+        part = part.strip()
+        if ":" not in part:
+            continue
+        before, _, after = part.rpartition(":")
+        number = before.rpartition("#")[2].strip()
+        word = after.strip().lower()
+        for change in changes:
+            if change.rpartition("#")[2] == number:
+                spoken[change].append(word)
+    return tuple(
+        pair
+        for pair in pairs
+        if spoken[pair[0]]
+        and len(set(spoken[pair[0]])) == 1
+        and spoken[pair[0]][0] in words
+    )
+
+
 def _verdict(
     row: _Row, results: list[str], endings: ModelSecondReaderReadyEndings
 ) -> bool:
@@ -172,8 +231,17 @@ class HandlerSecondReaderAsked:
                 head = row.cells.get("head", "")
                 pr = named[1] if named and _HEAD_CELL.fullmatch(head) else ""
                 claim = ends.get(index)
-                reader = _reader(row.lane, claim, endings)
-                if reader and pr and _verdict(row, results, endings):
+                answers = _readers_answers(
+                    row.cells.get("pr", ""),
+                    head,
+                    row.cells.get(endings.verdict_cell, ""),
+                    endings.verdict_words,
+                )
+                reader = answers is not None or _reader(row.lane, claim, endings)
+                if answers is not None:
+                    for change, read_head in answers:
+                        answered[change].append(read_head)
+                elif reader and pr and _verdict(row, results, endings):
                     answered[pr].append(head)
                 if endings.not_ready in results:
                     standing = heads.get(pr, "")

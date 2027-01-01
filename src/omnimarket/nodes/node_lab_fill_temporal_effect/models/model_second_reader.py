@@ -67,6 +67,10 @@ class ModelSecondReaderReadyEndings(BaseModel):
     reader_work_kinds: tuple[str, ...]
     #: A reader's ending with no ready and no not-ready value is a verdict only with one of these outcomes.
     verdict_outcomes: tuple[str, ...]
+    #: The cell only a reader's ending carries. With it the lane is a reader of any name, and the cell alone says what was
+    #: answered: one of the verdict words answers the head it names, any other word answers nothing.
+    verdict_cell: str = Field(min_length=1)
+    verdict_words: tuple[str, ...] = Field(min_length=1)
     #: The result value of a reader that reached no verdict.
     cannot_check: str = Field(min_length=1)
     #: The words of the TERMINAL read: every ending that can ask, withdraw or answer a head carries them.

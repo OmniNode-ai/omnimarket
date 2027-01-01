@@ -297,6 +297,9 @@ lane_queue:
       claim_named_reader_lane_patterns: ['read[0-9]?-[0-9][0-9][0-9][0-9](-?r[0-9]+)?$', '^q-rqm[0-9]*-[0-9][0-9][0-9][0-9]']
       reader_work_kinds: [review]
       verdict_outcomes: [done, completed, refused]
+      # An ending with this cell is a reader's, whatever its lane is called, and only these words answer a head.
+      verdict_cell: verdict
+      verdict_words: [accept, accepted, refuse, refused]
       cannot_check: CANNOT-CHECK
       endings_term: head=
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
