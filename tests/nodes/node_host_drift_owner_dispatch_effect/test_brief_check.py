@@ -53,7 +53,7 @@ LEDGER = "/example/ledger.md"
 LANE_BRIEF = """
 import hashlib, os, pathlib, sys
 args = sys.argv[1:]
-sub = args[args.index("--ledger") + 2]
+sub = next(a for a in args if a in ("ticket-text", "constraints", "check"))
 if sub == "ticket-text":
     print("ticket-text: OMN-1 host drift")
 elif sub == "constraints":
@@ -273,13 +273,11 @@ def test_a_real_pass_hands_the_runner_a_brief_it_accepts_and_an_unchecked_one_is
     assert "REMOTE-LANE-BRIEF-UNCHECKED" in refused.detail
 
 
-def test_a_missing_ledger_path_is_a_brief_that_did_not_pass(tmp_path: Path) -> None:
+def test_a_host_with_no_ledger_path_still_prepares_a_brief(tmp_path: Path) -> None:
     prepared = _preparer(tmp_path, ledger=None).prepare(
         lane="x", name="x-brief.md", text=_task()
     )
-    assert not prepared.passed
-    assert "EXAMPLE_LEDGER_PATH is not set" in prepared.detail
-    assert prepared.sha256 == ""
+    assert prepared.passed, prepared.detail
 
 
 class _Scripted:
@@ -290,9 +288,11 @@ class _Scripted:
     ) -> None:
         self.outcomes = outcomes
         self.calls: list[list[str]] = []
+        self.options: list[dict[str, object]] = []
 
-    def __call__(self, argv: list[str], **_: object) -> CompletedProcess[str]:
+    def __call__(self, argv: list[str], **options: object) -> CompletedProcess[str]:
         self.calls.append(argv)
+        self.options.append(options)
         key = next(
             (w for w in ("ticket-text", "constraints", "check") if w in argv),
             "rules",
@@ -369,7 +369,6 @@ def test_the_check_command_carries_the_overlays_values(tmp_path: Path) -> None:
     )
     _preparer(tmp_path, run=run).prepare(lane="x", name="b.md", text=_task())
     check = next(c for c in run.calls if "check" in c)
-    assert check[check.index("--ledger") + 1] == LEDGER
     assert "--recompute" in check
     assert "--lab" in check
     assert check[check.index("--where") + 1] == "lab"
@@ -378,3 +377,51 @@ def test_the_check_command_carries_the_overlays_values(tmp_path: Path) -> None:
     assert constraints[constraints.index("--dims") + 1] == "S2A1R1V2N1C1J1"
     assert constraints[constraints.index("--model") + 1] == "sonnet"
     assert constraints[constraints.index("--ticket") + 1] == "OMN-1"
+
+
+def _passing() -> _Scripted:
+    return _scripted(
+        {
+            "rules": [_done(0, "rules")],
+            "ticket-text": [_done(0, "ticket")],
+            "constraints": [_done(0, "3a")],
+            "check": [_done(0)],
+        }
+    )
+
+
+def test_no_lane_brief_command_names_a_ledger_file(tmp_path: Path) -> None:
+    """A brief written from a local ledger export cites archive files the checking lab host does not hold."""
+    run = _passing()
+    prepared = _preparer(tmp_path, run=run).prepare(lane="x", name="b.md", text=_task())
+    assert prepared.passed, prepared.detail
+    assert len(run.calls) == 4
+    assert not [call for call in run.calls if "--ledger" in call or LEDGER in call]
+
+
+def test_the_check_is_given_more_time_than_it_may_wait_for_a_lab_slot(
+    tmp_path: Path,
+) -> None:
+    run = _passing()
+    _preparer(tmp_path, run=run).prepare(lane="x", name="b.md", text=_task())
+    options = next(
+        o for c, o in zip(run.calls, run.options, strict=True) if "check" in c
+    )
+    env = options["env"]
+    assert isinstance(env, dict)
+    slot_wait = float(env["LANE_BRIEF_LAB_WAIT_S"])
+    assert slot_wait == overlay().brief.command_timeout_seconds
+    timeout = options["timeout"]
+    assert isinstance(timeout, float)
+    assert timeout > slot_wait
+    assert timeout == 2 * overlay().brief.command_timeout_seconds
+
+
+def test_the_pass_budget_still_ends_a_check_before_its_allowance(
+    tmp_path: Path,
+) -> None:
+    run = _passing()
+    _preparer(tmp_path, run=run).prepare(
+        lane="x", name="b.md", text=_task(), budget_seconds=100
+    )
+    assert all(float(str(o["timeout"])) <= 100 for o in run.options)
