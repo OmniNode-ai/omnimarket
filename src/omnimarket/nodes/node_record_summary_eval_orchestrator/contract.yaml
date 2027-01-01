@@ -1,0 +1,84 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: record_summary_eval_orchestrator
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: orchestrator
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Offline paired evaluation of record-summary policies (OMN-27667). Checks a frozen run manifest
+  (disjoint development and test sets, arm-by-kind eligibility, complete execution matrix), takes
+  the supplied cells or runs the arms' fake-priced scripts in rotated order, and returns a JSON
+  report with cluster-resampled one-sided paired estimates and Wilson bounds, raw strict pass,
+  accept rate and shipped as separate columns, false accept from hand labels only, and the
+  Markdown rendered from that report. Calls no model, reads no file and reads no clock.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: record_summary_eval
+      handler:
+        name: HandlerRecordSummaryEval
+        module: omnimarket.nodes.node_record_summary_eval_orchestrator.handlers.handler_record_summary_eval
+      event_model:
+        name: ModelRecordSummaryEvalRequest
+        module: omnimarket.nodes.node_record_summary_eval_orchestrator.models.model_record_summary_eval_request
+
+handler:
+  module: omnimarket.nodes.node_record_summary_eval_orchestrator.handlers.handler_record_summary_eval
+  class: HandlerRecordSummaryEval
+  input_model: omnimarket.nodes.node_record_summary_eval_orchestrator.models.model_record_summary_eval_request.ModelRecordSummaryEvalRequest
+  output_model: omnimarket.nodes.node_record_summary_eval_orchestrator.models.model_record_summary_eval_result.ModelRecordSummaryEvalResult
+
+descriptor:
+  node_archetype: orchestrator
+  purity: pure
+  idempotent: true
+  timeout_ms: 300000
+  runtime_profiles: [main]
+
+inputs:
+  correlation_id: {type: uuid, required: true, description: Correlation identifier of the run.}
+  mode: {type: str, required: true, description: confirmatory or dry_run.}
+  manifest: {type: object, required: true, description: The run manifest frozen before any call.}
+  cells: {type: tuple, required: false, description: Observed cells; empty runs the fake scripts.}
+  hand_labels: {type: object, required: false, description: Hand labels that define false accept.}
+
+outputs:
+  status: {type: str, description: completed or refused.}
+  report: {type: object, description: The JSON report, absent when refused.}
+  markdown: {type: str, description: The Markdown rendered from the JSON report.}
+
+terminal_event: onex.evt.omnimarket.record-summary-eval-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.record-summary-eval-start.v1
+  publish_topics:
+    - onex.evt.omnimarket.record-summary-eval-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.record-summary-eval-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.record-summary-eval-start.v1
+  on_demand:
+    command: uv run onex node node_record_summary_eval_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.record-summary-eval-start.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.record-summary-eval-start.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.record-summary-eval-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.record-summary-eval-completed.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka
+  description: "Record-summary policy evaluation harness"
+  author: "OmniNode Platform Team"
+  created: "2026-12-23"
+  related_tickets:
+    - "OMN-27667"
