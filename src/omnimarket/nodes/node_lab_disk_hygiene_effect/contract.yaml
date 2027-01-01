@@ -31,7 +31,7 @@ descriptor:
   idempotent: true
   side_effects:
   - docker rm of exited containers outside every declared lane and every running compose
-    project
+    project, never one with restart always or unless-stopped
   - docker image prune of unused images older than the configured bar
   - docker builder prune down to the configured build cache cap
   - docker volume prune of anonymous volumes (Docker 23 and later only)

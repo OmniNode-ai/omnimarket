@@ -67,6 +67,20 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_borrowed_and_linked_root_omn28934.py
       -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn28934-resumed-search
+  description: A borrower search cut short goes on where it stopped, reads changed places again before a removal and
+    stays unfinished until both are done. No command removes stopped containers or volumes, and the hygiene run keeps a
+    stopped container set to restart.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_resumed_search_omn28934.py
+      tests/nodes/node_host_disk_decision_compute/test_stopped_containers_and_volumes_omn28934.py
+      tests/nodes/node_lab_disk_hygiene_effect/test_restart_policy_omn28934.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn28934-integration-proof
   description: On a lab host, at the pushed sha, the tests of this slice run through the lab work unit. It binds no
     criterion of its own.

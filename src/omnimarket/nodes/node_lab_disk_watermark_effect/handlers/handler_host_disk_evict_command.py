@@ -174,6 +174,7 @@ class HandlerHostDiskEvictCommand:
                 },
                 job_reading=job_reading,
                 records_file=records_file,
+                reading_file=row.reading_file,
             )
         )
         if on_practice and isinstance(result, ModelHostDiskEvictCompleted):

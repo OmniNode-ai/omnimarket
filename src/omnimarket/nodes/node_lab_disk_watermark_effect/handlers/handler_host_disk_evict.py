@@ -165,8 +165,11 @@ class HandlerHostDiskEvict:
         # The process table names a working directory by its real path, so the root is resolved before it is compared.
         declared_root = Path(root_text)
         root = declared_root.resolve()
-        borrows = checks.read_borrows(
-            tuple(Path(text) for text in request.roots.values()), settings
+        class_roots = tuple(Path(text) for text in request.roots.values())
+        search_file = (
+            None
+            if request.reading_file is None
+            else checks.borrower_search_file(request.reading_file)
         )
         removed = 0
         freed = 0
@@ -195,6 +198,12 @@ class HandlerHostDiskEvict:
             if jobs is None:
                 return "the ledger could not be read"
             refs = checks.process_references()
+            # Last of all, so that what changed during the checks above is read again before the removal.
+            borrows = checks.read_borrows(
+                class_roots,
+                settings,
+                state_file=search_file,
+            )
             for member, own_work in zip(members, own_works, strict=True):
                 path = root / member
                 why = self.folder_refusal(

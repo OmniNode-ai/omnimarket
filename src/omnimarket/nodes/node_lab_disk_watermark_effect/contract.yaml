@@ -179,6 +179,7 @@ descriptor:
   idempotent: true
   side_effects:
   - writes the host's reading file
+  - writes the saved borrower search beside the reading file
   - publishes the host disk reading, or its typed failure, on the overlay's bus lane
 metadata:
   ticket: OMN-23384

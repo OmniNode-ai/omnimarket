@@ -9,12 +9,14 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
 import uuid
 import zlib
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -525,6 +527,9 @@ class HandlerLabDiskWatermark:
             entry_cache_file=reading_file.with_name(
                 f"{reading_file.name}.uv-entries.json"
             ),
+            borrower_search_file=None
+            if request.dry_run
+            else self.borrower_search_file(str(reading_file)),
         )
         return reading.model_copy(
             update={
@@ -709,6 +714,7 @@ class HandlerLabDiskWatermark:
         *,
         budget_seconds: float | None = None,
         entry_cache_file: Path | None = None,
+        borrower_search_file: Path | None = None,
     ) -> ModelHostDiskRead | ModelHostDiskReadFailed:
         classes = self.classes.read_classes(
             row,
@@ -725,6 +731,7 @@ class HandlerLabDiskWatermark:
                 settings.job_reading,
                 classes,
                 interval_seconds=settings.interval_seconds,
+                borrower_search_file=borrower_search_file,
             )
             classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
         read = ModelHostDiskRead(
@@ -777,6 +784,7 @@ class HandlerLabDiskWatermark:
         classes: tuple[ModelDiskClassReading, ...],
         *,
         interval_seconds: int,
+        borrower_search_file: Path | None = None,
     ) -> tuple[tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...]]:
         """The classes with each unheld folder's own work filled in, and the ended and open jobs.
 
@@ -843,16 +851,17 @@ class HandlerLabDiskWatermark:
             }
         kept: dict[str, int] = {}
         # A folder another clone borrows from is kept and counted; one whose borrowers are not known is kept. The
-        # search comes after the folders, so it takes none of their time, and only when a folder has a store to lend.
-        borrows: ModelBorrows | None = None
+        # search comes after the folders, so it takes none of their time, and every pass takes it further.
+        borrows = self.read_borrows(
+            tuple(roots.values()),
+            settings,
+            deadline=deadline,
+            state_file=borrower_search_file,
+        )
         for key, verdict in verdicts.items():
             if verdict["own_work"] is not False or not stores.get(key):
                 continue
             owning, folder_name, _ = key
-            if borrows is None:
-                borrows = self.read_borrows(
-                    tuple(roots.values()), settings, deadline=deadline
-                )
             borrowed = self.borrowed(roots[owning] / folder_name, borrows, stores[key])
             if borrowed is not False:
                 kept[owning] = kept.get(owning, 0) + 1
@@ -1105,59 +1114,205 @@ class HandlerLabDiskWatermark:
             return None
         return not set(held) <= set(reached.split())
 
+    def borrower_search_file(self, reading_file: str) -> Path:
+        """The borrower search is saved beside the host's reading file (OMN-28934)."""
+        target = expand(reading_file, self.home)
+        return target.with_name(f"{target.name}.borrower-search.sqlite")
+
     def read_borrows(
         self,
         class_roots: tuple[Path, ...],
         settings: ModelJobReadingSettings,
         *,
         deadline: float | None = None,
+        state_file: Path | None = None,
     ) -> ModelBorrows:
         """Every objects directory an alternates file names, under the class roots and the declared search roots.
 
-        ``complete`` is False when no search root is declared, or when a folder or an alternates file under one could
-        not be read inside the time allowed: a clone may then be borrowed by one that was not seen (OMN-28934).
+        A place is one folder under a root. A pass reads as many unread places as its time allows and saves each in
+        ``state_file`` with its stamp, the time it was read and its alternates lines, so a later pass goes on where this
+        one stopped. Once no place is unread, every saved place is compared with its stamp and each changed one is read
+        again. ``complete`` is True only for a pass that ends all of that inside its time; without a declared search
+        root it is never True, and a clone may then be borrowed by one that was not seen (OMN-28934).
         """
         if not settings.borrower_search_roots:
             return ModelBorrows(borrows=(), complete=False)
         if deadline is None:
             deadline = self.monotonic() + settings.total_scan_seconds
         declared = (*class_roots, *map(Path, settings.borrower_search_roots))
-        roots = {root.resolve() for root in declared}
+        real = {root.resolve() for root in declared}
+        roots = sorted(r for r in real if not real & set(r.parents))
+        skip = frozenset(settings.skip_folder_names)
+        if state_file is not None:
+            try:
+                state_file.parent.mkdir(parents=True, exist_ok=True)
+                return self._search(str(state_file), roots, skip, deadline)
+            except (sqlite3.OperationalError, OSError):
+                pass  # locked, full or unwritable: the saved search is left as it is
+            except sqlite3.DatabaseError:
+                # Not a database any more: it is dropped, and the next pass starts over.
+                state_file.unlink(missing_ok=True)
+        return self._search(":memory:", roots, skip, deadline)
+
+    def _search(
+        self,
+        database: str,
+        roots: Sequence[Path],
+        skip: frozenset[str],
+        deadline: float,
+    ) -> ModelBorrows:
+        """One pass over the search saved in ``database``. Every statement commits on its own."""
+        scope = json.dumps([[str(root) for root in roots], sorted(skip)])
+        with closing(sqlite3.connect(database, isolation_level=None)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("CREATE TABLE IF NOT EXISTS scope (value TEXT NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS places (path BLOB PRIMARY KEY, stamp TEXT, read_at TEXT,"
+                " borrows TEXT, partial INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS unread ON places (path) WHERE stamp IS NULL"
+            )
+            if db.execute("SELECT value FROM scope").fetchone() != (scope,):
+                db.execute("DELETE FROM scope")
+                db.execute("DELETE FROM places")
+                db.execute("INSERT INTO scope VALUES (?)", (scope,))
+            db.executemany(
+                "INSERT OR IGNORE INTO places (path) VALUES (?)",
+                [(os.fsencode(root),) for root in roots],
+            )
+            complete = self._read_unread(db, skip, deadline)
+            if complete:
+                complete = self._mark_changed(db, deadline) and self._read_unread(
+                    db, skip, deadline
+                )
+            if complete:
+                partial_place = db.execute(
+                    "SELECT 1 FROM places WHERE partial LIMIT 1"
+                ).fetchone()
+                complete = partial_place is None
+            borrows = tuple(
+                (source, target)
+                for (text,) in db.execute(
+                    "SELECT borrows FROM places WHERE borrows IS NOT NULL"
+                )
+                for source, target in json.loads(text)
+            )
+        return ModelBorrows(borrows=borrows, complete=complete)
+
+    def _read_unread(
+        self, db: sqlite3.Connection, skip: frozenset[str], deadline: float
+    ) -> bool:
+        """Read unread places until none is left (True) or the time is up."""
+        while True:
+            row = db.execute(
+                "SELECT path FROM places WHERE stamp IS NULL LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return True
+            if self.monotonic() >= deadline:
+                return False
+            self._read_place(db, os.fsdecode(row[0]), skip)
+
+    def _mark_changed(self, db: sqlite3.Connection, deadline: float) -> bool:
+        """Mark every changed place unread; False when the time was up before all were compared."""
+        changed: list[tuple[int]] = []
+        compared = True
+        for rowid, raw, stamp in db.execute("SELECT rowid, path, stamp FROM places"):
+            if self.monotonic() >= deadline:
+                compared = False
+                break
+            if stamp != self._place_stamp(os.fsdecode(raw))[0]:
+                changed.append((rowid,))
+        db.executemany("UPDATE places SET stamp = NULL WHERE rowid = ?", changed)
+        return compared
+
+    @staticmethod
+    def _place_stamp(path: str) -> tuple[str, int]:
+        """The stamp of a place and its latest change time; an unreadable part stamps its error.
+
+        It holds the inode, change time and size of the folder and, where there is an objects folder, of ``objects``,
+        ``objects/info`` and the alternates file.
+        """
+        parts: list[str] = []
+        latest = 0
+        for part in ("", "objects", "objects/info", "objects/info/alternates"):
+            try:
+                found = os.stat(os.path.join(path, part) if part else path)
+            except (FileNotFoundError, NotADirectoryError):
+                parts.append("-")
+                if part == "objects":
+                    break
+                continue
+            except OSError as exc:
+                parts.append(type(exc).__name__)
+                continue
+            latest = max(latest, found.st_ctime_ns)
+            parts.append(f"{found.st_ino}.{found.st_ctime_ns}.{found.st_size}")
+        return "|".join(parts), latest
+
+    def _read_place(
+        self, db: sqlite3.Connection, path: str, skip: frozenset[str]
+    ) -> None:
+        """Read one place: queue the folders in it that are not yet known and save its alternates lines."""
+        read_at = datetime.now(UTC)
+        # The stamp is taken before the reading, so a change during the reading is seen by the next comparison.
+        stamp, latest = self._place_stamp(path)
+        partial = False
         borrows: list[tuple[str, str]] = []
-        failed: list[OSError] = []
-        complete = True
-        for root in sorted(r for r in roots if not roots & set(r.parents)):
-            for current, names, files in os.walk(root, onerror=failed.append):
-                if self.monotonic() >= deadline:
-                    return ModelBorrows(borrows=tuple(borrows), complete=False)
-                if "objects" in names:
-                    objects = Path(current, "objects")
-                    alternates = objects / "info" / "alternates"
-                    try:
-                        lines = os.fsdecode(alternates.read_bytes()).splitlines()
-                        for line in lines:
-                            if not line or line.startswith("#"):
-                                continue
-                            # A quoted path is not decoded here, so the search does not count as complete.
-                            complete = complete and not line.startswith('"')
-                            borrows.append(
-                                (
-                                    str(alternates.resolve()),
-                                    str((objects / line).resolve()),
-                                )
-                            )
-                    except (FileNotFoundError, NotADirectoryError):
-                        pass
-                    except OSError as exc:
-                        failed.append(exc)
-                names[:] = [
-                    n
-                    for n in names
-                    if n not in settings.skip_folder_names
-                    and not (n == "objects" and "HEAD" in files)
-                ]
-        complete = complete and all(isinstance(e, FileNotFoundError) for e in failed)
-        return ModelBorrows(borrows=tuple(borrows), complete=complete)
+        folders: list[str] = []
+        has_objects = has_head = False
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    is_folder = entry.is_dir()
+                    has_objects = has_objects or (is_folder and entry.name == "objects")
+                    has_head = has_head or (not is_folder and entry.name == "HEAD")
+                    if is_folder and not entry.is_symlink():
+                        folders.append(entry.name)
+        except (FileNotFoundError, NotADirectoryError):
+            db.execute("DELETE FROM places WHERE path = ?", (os.fsencode(path),))
+            return
+        except OSError:
+            partial = True
+        if has_objects:
+            objects = Path(path, "objects")
+            alternates = objects / "info" / "alternates"
+            try:
+                for line in os.fsdecode(alternates.read_bytes()).splitlines():
+                    if not line or line.startswith("#"):
+                        continue
+                    # A quoted path is not decoded here, so the search does not count as complete.
+                    partial = partial or line.startswith('"')
+                    borrows.append(
+                        (str(alternates.resolve()), str((objects / line).resolve()))
+                    )
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError:
+                partial = True
+        db.executemany(
+            "INSERT OR IGNORE INTO places (path) VALUES (?)",
+            [
+                (os.fsencode(os.path.join(path, name)),)
+                for name in folders
+                if name not in skip and not (name == "objects" and has_head)
+            ],
+        )
+        # A place that could not be read whole, or that changed within a second of its reading (the filesystem clock
+        # is coarse), never compares equal again.
+        recent = latest >= int((read_at.timestamp() - 1) * 1e9)
+        db.execute(
+            "UPDATE places SET stamp = ?, read_at = ?, borrows = ?, partial = ? WHERE path = ?",
+            (
+                f"again:{stamp}" if partial or recent else stamp,
+                read_at.isoformat(),
+                json.dumps(borrows) if borrows else None,
+                int(partial),
+                os.fsencode(path),
+            ),
+        )
 
     def borrowed(
         self,

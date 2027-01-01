@@ -12,7 +12,8 @@ Rules, each tied to a reason the command names:
 * ``host_under_floor``: while the host's free space on its policy volume is under its floor, the class's shorter
   ``pressure_keep_days`` window applies instead.
 * ``class_over_cap``: a class larger than its cap, after the above, loses its oldest unheld entry groups until it is
-  under the cap; a class with no per-entry age (docker) is pruned to the cap by the effect.
+  under the cap; a class with no per-entry age (docker) is pruned to the cap by the effect. Stopped containers and
+  volumes are the exception: no command is ever made for them.
 
 The newest revision of every package is never a target, and a group any lane holds is never a target. A stale
 reading decides no command: it raises ``stale_reading`` instead, as a missing one raises ``missing_reading``.
@@ -67,6 +68,12 @@ from omnimarket.models.model_host_disk_reading import (
     DiskClassName,
     ModelDiskClassReading,
     ModelDiskGroup,
+)
+
+#: Never commanded (OMN-28934). A reading holds one total for each: it names no container's restart policy and no
+#: volume's name, so a prune could take a stopped container set to restart, or an unnamed volume.
+_NEVER_COMMANDED: frozenset[str] = frozenset(
+    {"docker_exited_containers", "docker_volumes"}
 )
 
 
@@ -417,6 +424,8 @@ def _decide_class(
     *,
     under_floor: bool,
 ) -> ModelHostDiskCommand | None:
+    if class_name in _NEVER_COMMANDED:
+        return None
     keep_days = class_policy.keep_days
     if under_floor and class_policy.pressure_keep_days is not None:
         keep_days = class_policy.pressure_keep_days

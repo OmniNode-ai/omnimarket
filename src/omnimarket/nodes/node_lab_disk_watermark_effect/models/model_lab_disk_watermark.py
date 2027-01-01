@@ -91,7 +91,8 @@ class ModelJobReadingSettings(_Frozen):
     companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
     #: Where another clone may borrow a folder's git objects (OMN-28934). Every alternates file under these and under the
     #: host's class roots is read before a folder with a git object store of its own is taken. None declared: no search
-    #: is made, so every such folder is kept.
+    #: is made, so every such folder is kept. A search that does not fit in one pass goes on in the next; it is complete
+    #: once every place was read and every changed one read again, and until then every such folder is kept.
     borrower_search_roots: tuple[NonEmptyStr, ...] = ()
 
     @model_validator(mode="after")
@@ -126,6 +127,8 @@ class ModelHostDiskEvictInput(_Frozen):
     job_reading: ModelJobReadingSettings
     #: Where one record per removal or would-removal is appended before it (OMN-28939). Unset: none is written.
     records_file: NonEmptyStr | None = None
+    #: The host's reading file; the borrower search is saved beside it (OMN-28934). Unset: nothing is saved.
+    reading_file: NonEmptyStr | None = None
 
 
 class ModelHostDiskRemovalRecord(_Frozen):

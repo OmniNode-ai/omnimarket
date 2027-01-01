@@ -37,8 +37,14 @@ class ProtocolHostDiskFolderChecks(Protocol):
 
     def process_references(self) -> ProtocolHeldPaths | None: ...
 
+    def borrower_search_file(self, reading_file: str) -> Path: ...
+
     def read_borrows(
-        self, class_roots: tuple[Path, ...], settings: ModelJobReadingSettings
+        self,
+        class_roots: tuple[Path, ...],
+        settings: ModelJobReadingSettings,
+        *,
+        state_file: Path | None = None,
     ) -> ModelBorrows: ...
 
     def borrowed(self, folder: Path, borrows: ModelBorrows) -> bool | None: ...
