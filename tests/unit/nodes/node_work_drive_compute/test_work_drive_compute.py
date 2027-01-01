@@ -419,3 +419,44 @@ def test_work_drive_state_from_rows_too_short_head_is_refused(head: str) -> None
         row("20:22:40", "r02", head=head)
     with pytest.raises(ValidationError):
         now(head=head)
+
+
+@pytest.mark.parametrize("verdict", ["REFUSED", "Refused"])
+def test_work_drive_state_from_rows_refused_in_any_case_goes_to_the_writer(
+    verdict: str,
+) -> None:
+    refused = row("21:00:00", "r03", lane="read-one", verdict=verdict)
+    answer = ask((WRITTEN, refused))
+    assert answer.reader.reason == "refused"
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        False,
+        "refused",
+        "writer",
+    )
+
+
+@pytest.mark.parametrize("verdict", ["ACCEPTED", "Accepted"])
+def test_work_drive_state_from_rows_accepted_in_any_case_is_read(verdict: str) -> None:
+    accepted = row("21:00:00", "r03", lane="read-one", verdict=verdict)
+    assert ask((WRITTEN, accepted)).reader.reason == "read"
+
+
+def test_work_drive_state_from_rows_incomplete_in_capitals_needs_a_reader() -> None:
+    incomplete = row("21:00:00", "r03", lane="read-one", verdict="INCOMPLETE")
+    assert ask((WRITTEN, incomplete)).reader.reason == "reader_needed"
+
+
+@pytest.mark.parametrize("verdict", ["ACCEPT", "Refused-twice", " accepted "])
+def test_work_drive_state_from_rows_another_word_stays_unclear(verdict: str) -> None:
+    other = row("21:00:00", "r03", lane="read-one", verdict=verdict)
+    assert ask((WRITTEN, other)).reader.reason == "reading_unclear"
+
+
+def test_work_drive_state_from_rows_head_of_a_row_that_ends_nothing_is_not_taken() -> (
+    None
+):
+    beat = row(
+        "23:00:00", "r03", kind="STATUS", lane="read-one", outcome=None, head=NEXT_HEAD
+    )
+    reader = ask((WRITTEN, beat)).reader
+    assert (reader.reason, reader.head) == ("reader_needed", HEAD)

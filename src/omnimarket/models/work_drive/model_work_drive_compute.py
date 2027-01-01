@@ -7,7 +7,10 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+#: The verdict words of a reading. A row may write them in any letter case.
+_VERDICT_WORDS: frozenset[str] = frozenset({"accepted", "refused", "incomplete"})
 
 
 class EnumChangeState(StrEnum):
@@ -31,6 +34,14 @@ class ModelWorkRow(BaseModel):
     head: Annotated[str, Field(min_length=7)] | None
     verdict: str | None
     lane_ended: bool = False
+
+    @field_validator("verdict")
+    @classmethod
+    def _fold_verdict_word(cls, value: str | None) -> str | None:
+        """Lower-case one of the verdict words; every other value stays as written."""
+        if value is not None and value.lower() in _VERDICT_WORDS:
+            return value.lower()
+        return value
 
 
 class ModelReaderNeeded(BaseModel):
