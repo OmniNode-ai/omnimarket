@@ -11,6 +11,20 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28698-never-widened:
+      - label: AC1
+        criterion_hash: "sha256:03ec181e822cd9a55278016f7f7cf2f93cdd3562715853b6a25eb5bf2e78ea03"
+        proposed_by: "lane=q-rsd-sweepBbuild-2235"
+        accepted_by: "lane=q-rsd-startread-1720"
+        accepted_at: "2027-01-01T23:15:20Z"
+    dod-omn28698-producers:
+      - label: AC2
+        criterion_hash: "sha256:1d94c3761a7a78f9a50cc086bdd25f0ab9d2a5bd258cf63ea4c20089b3f52bea"
+        proposed_by: "lane=q-rsd-sweepBbuild-2235"
+        accepted_by: "lane=q-rsd-startread-1720"
+        accepted_at: "2027-01-01T23:15:20Z"
 requirements:
   - id: req-omn28698-never-widened
     statement: What was named is what is looked at, or nothing is.
