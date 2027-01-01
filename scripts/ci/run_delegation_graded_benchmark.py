@@ -12,9 +12,8 @@ recorded per-rung model outputs with objective, deterministic graders and proves
 the acceptance criterion — the floor rung scores measurably below the cloud
 ceiling (separation).
 
-The recorded per-rung outputs are captured by
-``scripts/ci/record_delegation_ladder_fixtures.py`` against the live endpoints;
-this report and the CI test grade those committed fixtures hermetically.
+The recorded per-rung outputs are committed fixtures captured from the live
+endpoints; this report and the CI test grade them hermetically.
 
 Usage:
     uv run python scripts/ci/run_delegation_graded_benchmark.py

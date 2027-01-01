@@ -88,12 +88,6 @@ jobs:
     timeout-minutes: 90
     env:
       RUNG_EVAL_TABLE_DIR: ${{ vars.RUNG_EVAL_TABLE_DIR }}
-      RUNG_EVAL_LAB_201_BASE_URL: ${{ vars.RUNG_EVAL_LAB_201_BASE_URL }}
-      RUNG_EVAL_LAB_201_MODEL: ${{ vars.RUNG_EVAL_LAB_201_MODEL }}
-      RUNG_EVAL_LAB_202_BASE_URL: ${{ vars.RUNG_EVAL_LAB_202_BASE_URL }}
-      RUNG_EVAL_LAB_202_MODEL: ${{ vars.RUNG_EVAL_LAB_202_MODEL }}
-      RUNG_EVAL_PLANNER_200_BASE_URL: ${{ vars.RUNG_EVAL_PLANNER_200_BASE_URL }}
-      RUNG_EVAL_PLANNER_200_MODEL: ${{ vars.RUNG_EVAL_PLANNER_200_MODEL }}
       # The cloud rung holds no provider key (OMN-20974): it runs as the dogfood
       # tenant through a pinned `onex delegate`, and the effect boundary reads the
       # tenant's registered key by reference.

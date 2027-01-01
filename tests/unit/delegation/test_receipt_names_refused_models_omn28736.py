@@ -8,12 +8,16 @@ renderer makes the receipt that the customer's command line prints.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from click.testing import CliRunner
 
+from omnimarket.cli.cli_cloud import cloud_group
 from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
 from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_response_data import (
     ModelInferenceResponseData,
@@ -41,6 +45,7 @@ from tests.nodes.node_gateway_workflow_terminal_effect.fakes import (
     FakeRow,
     FakeTerminalStore,
 )
+from tests.unit.cli.test_cli_cloud import _factory, _logged_in
 from tests.unit.delegation.test_customer_model_list_omn28736 import (
     ANSWER,
     BUSY,
@@ -132,7 +137,64 @@ async def test_the_receipt_names_both_refused_models_and_the_one_that_answered()
     assert receipt.terminal_model_used == "vendor/c"
     told = "vendor/a: not offered to this key; vendor/b: busy"
     assert _without_answer(receipt) == [told]
-    assert [line for line in _rule_evaluation_lines(receipt) if told in line]
+    # A person reads which model answered and why the others did not: the answer is
+    # good, so nothing says FAIL, and no name of a rule is shown.
+    assert _rule_evaluation_lines(receipt)[-3:] == (
+        "vendor/c answered. Asked before it, without an answer:",
+        "  vendor/a: not offered to this key",
+        "  vendor/b: busy",
+    )
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        "供应商/模型-一",
+        "поставщик/модель",
+        "vendor/" + "a-very-long-name-" * 11 + "end",
+    ],
+    ids=["Chinese", "Russian", "197 characters"],
+)
+async def test_the_command_line_names_a_model_in_any_script_and_length(
+    refused: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    run = _Run(
+        (refused, "vendor/b"),
+        lambda model, _: NOT_OFFERED if model == refused else ANSWER,
+        stored=lambda _row, _calls: None,
+    )
+    assert run.called == [refused, "vendor/b"]
+    factory, _made = _factory(receipt=await _receipt(run))
+
+    said = CliRunner().invoke(
+        cloud_group,
+        [
+            "delegate",
+            "Reply with OK.",
+            "--task-type",
+            "summarization",
+            "--output-dir",
+            str(tmp_path / "runs"),
+            "--onex-home",
+            str(_logged_in(tmp_path)),
+        ],
+        obj={"transport_factory": factory},
+    )
+
+    assert said.exit_code == 0, said.output
+    lines = said.output.splitlines()
+    first = lines.index("vendor/b answered. Asked before it, without an answer:")
+    assert lines[first + 1] == f"  {refused}: not offered to this key"
+    assert "FAIL" not in said.output
+    assert RULE not in said.output
+    # The saved receipt still holds the record that a script can read.
+    (saved,) = (tmp_path / "runs").glob("*/receipt.json")
+    assert [
+        e["detail"]
+        for e in json.loads(saved.read_text(encoding="utf-8"))["rule_evaluations"]
+        if e["rule"] == RULE
+    ] == [f"{refused}: not offered to this key"]
 
 
 async def test_a_model_that_was_busy_once_and_then_answered_is_not_named() -> None:

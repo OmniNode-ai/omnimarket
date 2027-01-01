@@ -94,9 +94,6 @@ from omnimarket.nodes.contract_topics import (
     contract_topic,
     contract_topic_of_payload,
 )
-from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
-    load_sign_in_environments,
-)
 from omnimarket.nodes.node_own_computer_connect_effect.protocols.protocol_own_computer import (
     ProtocolOwnComputerRecord,
     ProtocolOwnModelServers,
@@ -499,10 +496,10 @@ class _Connection:
                 "agreed": yes,
             }
         )
-        self._environment = load_sign_in_environments()[1][yes.environment]
+        self._gateway = sign_ins.gateway(yes.environment)
         self._token = CloudAttachToken(
             environment=yes.environment,
-            gateway=self._environment.gateway,
+            gateway=self._gateway,
             account=yes.account,
             sign_ins=sign_ins,
             settings=settings,
@@ -674,7 +671,7 @@ class _Connection:
             "gateway_forwarder"
         ]
         topics = block["mirror_topics"]
-        gateway = self._environment.gateway.rstrip("/")
+        gateway = self._gateway.rstrip("/")
         routes = {
             block["https_ingest"]["ingest_url_ref"]: self._settings.ingest_path,
             block["https_inbound"]["pull_url_ref"]: self._settings.pull_path,
