@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Traced code job mapping into one ledger STATUS row."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from pydantic import ValidationError
@@ -187,3 +188,81 @@ def test_code_job_trace_row_contract_lists_topic_third() -> None:
         "onex.evt.omnimarket.delegate-skill-failed.v1",
         "onex.evt.omnimarket.code-job-traced.v1",
     ]
+
+
+def test_code_job_trace_row_of_a_resumed_job_is_a_row_of_its_own() -> None:
+    first, second, third = (_row(_payload(segment=n)) for n in (1, 2, 3))
+    assert first == _row(_payload())
+    assert len({r.request_id for r in (first, second, third)}) == 3
+    assert "segment=2" in second.rows.split(" | ")
+    assert "segment=" not in first.rows
+    assert second == _row(_payload(segment=2))
+
+
+def test_code_job_trace_row_of_an_event_without_a_segment_is_the_first() -> None:
+    payload = _payload()
+    del payload["segment"]
+    assert _row(payload) == _row(_payload())
+
+
+def test_code_job_trace_row_two_resumes_of_one_receipt_are_two_rows() -> None:
+    """Two resumes that started from one receipt carry one segment number and other calls."""
+    attempts = _traced().attempts
+    first = _row(_payload(segment=2, attempts=attempts[:1]))
+    second = _row(_payload(segment=2, attempts=attempts[1:]))
+    assert first.request_id != second.request_id
+    assert first == _row(_payload(segment=2, attempts=attempts[:1]))
+
+
+def test_code_job_trace_row_two_resumes_of_one_moment_are_two_rows() -> None:
+    """Same number, same time and no call at all: another result of a check is another run."""
+    checks = [{"name": "unit", "status": "failed", "duration_ms": 1}]
+    first = _row(_payload(segment=2, attempts=(), checks=checks))
+    checks = [{**checks[0], "status": "passed"}]
+    second = _row(_payload(segment=2, attempts=(), checks=checks))
+    assert first.request_id != second.request_id
+
+
+def test_code_job_trace_row_two_resumes_with_equal_calls_are_two_rows() -> None:
+    """A timed-out call has no run id and no tokens; the time of the event tells two apart."""
+    event = _payload(segment=2, attempts=())
+    later = {**event, "emitted_at": "2026-12-31T23:59:59.250000Z"}
+    later_still = {**event, "emitted_at": "2026-12-31T23:59:59.750000Z"}
+    assert _row(later).request_id != _row(later_still).request_id
+    assert _row(later) == _row(dict(later))
+
+
+def test_code_job_trace_row_number_of_a_resumed_part_is_pinned() -> None:
+    """A redelivery after an update of this code must give the number the row already has."""
+    payload = _payload(segment=2)
+    pinned = "b156c649-0ef9-5693-9463-7c75b558c659"
+    assert str(_row(payload).request_id) == pinned
+    other_zone = {"emitted_at": "2026-10-09T02:10:00+02:00"}
+    assert str(_row({**payload, **other_zone}).request_id) == pinned
+    unset = {key: said for key, said in payload.items() if said is not None}
+    assert str(_row(unset).request_id) == pinned
+
+
+def test_code_job_trace_row_names_the_other_checks_with_their_turn() -> None:
+    other = [
+        {"name": "unit", "status": "failed", "turn": 2},
+        {"name": "li nt", "status": "passed", "turn": 4},
+    ]
+    cells = _row(_payload(other_checks=other)).rows.split(" | ")
+    assert "other_checks=2:unit:failed,4:li%20nt:passed" in cells
+    assert "checks=unit:passed,lint:passed" in cells
+
+
+def test_code_job_trace_row_without_other_checks_reads_as_before() -> None:
+    row = _row(_payload())
+    assert "other_checks" not in row.rows
+    assert row.request_id == _row(_payload(other_checks=[])).request_id
+
+
+def test_code_job_trace_row_of_a_first_run_keeps_its_old_number() -> None:
+    """The number of a first run hangs on the run alone, as before resumes had rows."""
+    later = WHEN + timedelta(hours=1)
+    for payload in (_payload(), _payload(emitted_at=later, observed_at=later)):
+        assert _row(payload).request_id == uuid5(
+            NAMESPACE_URL, "onex:work-ledger:code-job:job-1"
+        )

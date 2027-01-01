@@ -45,6 +45,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
     bound_error,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
+    DelegateCallLostError,
     DelegatePinViolationError,
     DiffReadError,
     LoopReceiptExistsError,
@@ -62,6 +63,7 @@ __all__ = [
     "MAX_ERROR_CHARS",
     "RESPONSE_CONTRACT",
     "TOOL_SCHEMAS",
+    "DelegateCallLostError",
     "DelegatePinViolationError",
     "DiffReadError",
     "EnumCodeEditStatus",

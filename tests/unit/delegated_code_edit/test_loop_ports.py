@@ -28,6 +28,7 @@ from omnimarket.delegated_code_edit.loop_ports import (
 from omnimarket.handlers.delegate_retry_cause import QUEUED_NOT_STARTED_CAUSE
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     RESPONSE_CONTRACT,
+    DelegateCallLostError,
     DelegatePinViolationError,
     EnumCodeEditStatus,
     HandlerDelegatedCodeEditOrchestrator,
@@ -297,6 +298,17 @@ def test_run_check_reports_pass_fail_and_a_stable_fingerprint(
     assert ports.run_check(request, missing).status == "infra_error"
 
 
+@pytest.mark.parametrize(("code", "status"), [(0, "passed"), (3, "failed")])
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_check_that_prints_bytes_that_are_no_text_keeps_its_result(
+    tree: Path, tmp_path: Path, stream: str, code: int, status: str
+) -> None:
+    program = f"import os, sys; os.write(sys.{stream}.fileno(), bytes([255])); sys.exit({code})"
+    check = ModelDeclaredCheck(name="bytes", argv=(sys.executable, "-c", program))
+    result = _ports(tmp_path).run_check(_request(tree), check)
+    assert (result.name, result.status, result.exit_code) == ("bytes", status, code)
+
+
 def test_fingerprint_ignores_timings() -> None:
     assert check_fingerprint(1, "1 failed in 0.52s") == check_fingerprint(
         1, "1 failed in 3.10s"
@@ -554,6 +566,80 @@ def test_an_in_process_timeout_is_not_retried(tree: Path, tmp_path: Path) -> Non
     assert len(seen) == 1
     assert not reply.ok
     assert reply.invalid_reason == "onex delegate ran past 900 s"
+
+
+@pytest.mark.parametrize("fault", [OSError("no such program"), ValueError("bad text")])
+def test_a_retry_that_never_answers_keeps_the_call_before_it(
+    tree: Path, tmp_path: Path, fault: Exception
+) -> None:
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        if len(seen) == 1:
+            raise subprocess.TimeoutExpired(argv, 900)
+        raise fault
+
+    with pytest.raises(DelegateCallLostError, match=str(fault)) as caught:
+        _ports(tmp_path, runner).delegate(_request(tree), "PROMPT", {}, 1)
+    assert caught.value.__cause__ is fault
+    lost = caught.value.reply
+    assert lost is not None
+    assert (lost.run_id, lost.ok, lost.cut_off) == ("", False, False)
+    assert type(fault).__name__ in lost.invalid_reason
+    assert lost.retried is not None
+    assert lost.retried.cut_off
+    assert len(seen) == 2
+
+
+def test_a_first_call_that_never_answers_is_a_lost_call(
+    tree: Path, tmp_path: Path
+) -> None:
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        raise OSError("no such program")
+
+    with pytest.raises(DelegateCallLostError, match="no such program") as caught:
+        _ports(tmp_path, runner).delegate(_request(tree), "PROMPT", {}, 1)
+    lost = caught.value.reply
+    assert lost is not None
+    assert lost.retried is None
+    assert "OSError" in lost.invalid_reason
+
+
+def test_a_prompt_file_that_cannot_be_written_is_no_call(
+    tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError("no room")
+
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        raise AssertionError("no call was due")
+
+    ports = _ports(tmp_path, runner)
+    request = _request(tree)
+    monkeypatch.setattr(Path, "write_text", refuse)
+    with pytest.raises(PermissionError, match="no room"):
+        ports.delegate(request, "PROMPT", {}, 1)
+    assert seen == []
+
+
+def test_a_prompt_file_that_stays_does_not_replace_the_answer(
+    tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(argv, 900)
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("the file stays")
+
+    ports = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS)
+    request = _request(tree)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    reply = ports.delegate(request, "PROMPT", {}, 1)
+    assert reply.cut_off
 
 
 @pytest.mark.parametrize("first_failure", [None, "timeout", "no_terminal"])

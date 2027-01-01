@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Map a delegation terminal to one canonical append request."""
 
+import json
 import re
 from collections.abc import Mapping
 from datetime import UTC
@@ -113,9 +114,16 @@ class HandlerWorkLedgerDelegationMirror:
         return self.handle(ModelDelegateSkillTerminalProjection.from_payload(payload))
 
     def _code_job_row(self, event: ModelCodeJobTraced) -> ModelWorkLedgerAppendRequest:
-        request_id = uuid5(
-            NAMESPACE_URL, "onex:work-ledger:code-job:" + event.correlation_id
-        )
+        name = "onex:work-ledger:code-job:" + event.correlation_id
+        if event.segment > 1:
+            # Two resumes of one receipt share the number; anything else in the event tells them apart.
+            said = event.model_dump(mode="json", exclude_defaults=True)
+            for key in ("emitted_at", "observed_at"):
+                said[key] = getattr(event, key).astimezone(UTC).isoformat()
+            name = "onex:work-ledger:code-job-segment:v1:" + json.dumps(
+                said, sort_keys=True
+            )
+        request_id = uuid5(NAMESPACE_URL, name)
         lane = event.caller_lane
         if lane is None or caller_lane_refusal(lane) is not None:
             lane = "rsd"
@@ -128,6 +136,7 @@ class HandlerWorkLedgerDelegationMirror:
             "src=rsd",
             "step=code-edit",
             f"run={quote(event.correlation_id, safe=safe)}",
+            *([f"segment={event.segment}"] if event.segment > 1 else []),
             f"outcome={quote(str(event.status), safe=safe)}",
             f"end={quote(str(event.end), safe=safe)}",
             f"parent_tests={quote(event.parent_tests, safe=safe)}",
@@ -138,6 +147,11 @@ class HandlerWorkLedgerDelegationMirror:
             f"tokens_out={sum(a.tokens_out for a in event.attempts)}",
             f"attempt_list={self._code_job_attempt_list(event)}",
             f"checks={self._code_job_checks(event)}",
+            *(
+                [f"other_checks={self._code_job_others(event)}"]
+                if event.other_checks
+                else []
+            ),
             f"req={request_id}",
             "via=bus:delegation",
         ]
@@ -189,6 +203,13 @@ class HandlerWorkLedgerDelegationMirror:
         return ",".join(
             f"{quote(c.name, safe='-_.:/')}:{quote(c.status, safe='-_.:/')}"
             for c in event.checks
+        )
+
+    @staticmethod
+    def _code_job_others(event: ModelCodeJobTraced) -> str:
+        return ",".join(
+            f"{c.turn}:{quote(c.name, safe='-_.:/')}:{quote(c.status, safe='-_.:/')}"
+            for c in event.other_checks
         )
 
     @staticmethod

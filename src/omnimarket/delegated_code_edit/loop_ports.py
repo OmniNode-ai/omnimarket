@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -67,7 +68,9 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_ru
     read_delegate_receipt,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    asked_call,
     left_the_pin,
+    retried_reply,
     turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
@@ -492,13 +495,14 @@ class DelegatedCodeEditPorts:
                 list(check.argv),
                 cwd=root,
                 capture_output=True,
-                text=True,
+                # Text, and a check that ran stands by its exit code, whatever bytes it printed.
+                errors="replace",
                 timeout=check.timeout_seconds,
                 check=False,
                 env=_check_env(),
             )
         except subprocess.TimeoutExpired as exc:
-            out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
+            out = exc.stdout if isinstance(exc.stdout, str) else ""
             return ModelCheckResult(
                 name=check.name,
                 status="timeout",
@@ -541,7 +545,13 @@ class DelegatedCodeEditPorts:
         try:
             return self._delegate_turn(request, prompt_path, response_contract)
         finally:
-            prompt_path.unlink(missing_ok=True)
+            # A file that stays never replaces the answer or the error on its way.
+            try:
+                prompt_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "a prompt file was not removed: %s", type(exc).__name__
+                )
 
     def _delegate_turn(
         self,
@@ -580,7 +590,7 @@ class DelegatedCodeEditPorts:
         argv += ["--traffic-class", request.traffic_class.value]
         if request.source_surface:
             argv += ["--source-surface", request.source_surface]
-        reply, retry_cause = self._delegate_attempt(argv)
+        reply, retry_cause = asked_call(lambda: self._delegate_attempt(argv))
         deployed_lane = any(
             flag == "--locus" and value == "deployed-lane"
             for flag, value in pairwise(flags)
@@ -596,16 +606,8 @@ class DelegatedCodeEditPorts:
             *IN_PROCESS_DELEGATE_FLAGS,
             *argv[flags_start + len(flags) :],
         ]
-        retry = self._delegate_attempt(retry_argv, reply)[0].after(reply)
-        if retry.ok:
-            return retry
-        return retry.model_copy(
-            update={
-                "invalid_reason": bound_error(
-                    f"deployed-lane {retry_cause} (run {reply.run_id or '?'}); "
-                    f"in-process retry: {retry.invalid_reason}"
-                )
-            }
+        return retried_reply(
+            lambda: self._delegate_attempt(retry_argv, reply), reply, retry_cause
         )
 
     def _delegate_attempt(
