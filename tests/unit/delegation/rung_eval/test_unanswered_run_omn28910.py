@@ -9,6 +9,7 @@ import json
 import socket
 import sys
 import urllib.request
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from types import ModuleType
@@ -19,11 +20,10 @@ from omnimarket.delegation.rung_eval.cases import load_cases
 from omnimarket.delegation.rung_eval.models import (
     EnumRungEvalStatus,
     ModelRungEvalRow,
-    ModelRungSpec,
-    ModelTransportResult,
 )
 from omnimarket.delegation.rung_eval.rows_store import write_night
 from omnimarket.delegation.rung_eval.rungs import load_rungs
+from omnimarket.delegation.rung_eval.runner import PinnedDelegateTransport
 
 pytestmark = pytest.mark.unit
 
@@ -34,8 +34,8 @@ PASSED = EnumRungEvalStatus.PASSED
 UNRESOLVED = EnumRungEvalStatus.UNRESOLVED
 
 
-class _RefusedTransport:
-    """A real request to a loopback port that nothing listens on."""
+class _RefusedDelegate:
+    """The ``onex delegate`` call, refused by a loopback port nothing listens on."""
 
     def __init__(self) -> None:
         with socket.socket() as probe:
@@ -43,11 +43,26 @@ class _RefusedTransport:
             self.port = probe.getsockname()[1]
         self.calls = 0
 
-    def complete(self, rung: ModelRungSpec, prompt: str) -> ModelTransportResult:
+    def __call__(
+        self, argv: Sequence[str], stdin: str, env: Mapping[str, str]
+    ) -> tuple[int, str, str]:
         self.calls += 1
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        opener.open(f"http://127.0.0.1:{self.port}/", timeout=5)
+        try:
+            opener.open(f"http://127.0.0.1:{self.port}/", timeout=5)
+        except OSError as exc:
+            return 1, "", str(exc)
         raise AssertionError("the closed port accepted a connection")
+
+
+def _refused_transport(delegate: _RefusedDelegate) -> PinnedDelegateTransport:
+    rungs = load_rungs()
+    names = [n for r in rungs for n in (r.backend_id_env, r.tenant_env) if n]
+    return PinnedDelegateTransport(
+        run=delegate,
+        environ=dict.fromkeys(names, "fixture"),
+        rung_backends={r.rung_id: f"backend-{r.rung_id}" for r in rungs},
+    )
 
 
 def _cli() -> ModuleType:
@@ -77,15 +92,16 @@ def test_run_with_every_call_refused_exits_non_zero(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     cli = _cli()
-    transport = _RefusedTransport()
-    monkeypatch.setattr(cli, "RungTransport", lambda _pinned: transport)
+    delegate = _RefusedDelegate()
+    transport = _refused_transport(delegate)
+    monkeypatch.setattr(cli, "PinnedDelegateTransport", lambda **_: transport)
     argv = ["x", "run", "--night", NIGHT.isoformat(), "--out-dir", str(tmp_path)]
     monkeypatch.setattr(sys, "argv", argv)
 
     run_code = cli.main()
 
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert transport.calls == len(load_rungs()) * len(load_cases())
+    assert delegate.calls == len(load_rungs()) * len(load_cases())
     assert {row["status"] for row in rows} == {"error"}
     assert all("refused" in row["detail"] for row in rows)
     assert run_code == 1

@@ -95,6 +95,7 @@ def test_injected_contract_path_controls_runtime_topic_bindings(tmp_path: Path) 
             "custom.evt.omnimarket.overnight-session-completed.v2",
             "custom.cmd.omnimarket.overnight-start.v2",
             "custom.evt.omnimarket.overnight-session-failed.v2",
+            "custom.cmd.omnimarket.delegation-target-execute.v2",
         ],
     }
     contract_path = tmp_path / "contract.yaml"

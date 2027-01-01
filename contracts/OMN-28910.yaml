@@ -3,10 +3,13 @@ ticket_id: OMN-28910
 title: The nightly routing eval ends non-zero when every call fails
 summary: 'A night on which every rung call was refused ended with exit 0, because an error row counts as present.
   The run step and the missing-night check now both exit 1 when at least one call was made and none was answered.
-  The check fails as well as the run because the scheduled unit ignores the run step''s status. The refusals come
-  from the endpoints in the eval host''s local environment file: one names the loopback address of a server that
-  now listens on another address and serves another model, and two name ports where nothing listens. Repair: point
-  each rung at a server that answers, or drop the rung. No host setting is changed here.'
+  The check fails as well as the run because the scheduled unit ignores the run step''s status. The observed
+  refusals came from stale endpoints in the eval host''s local environment file, read by the earlier direct
+  transport: one named the loopback address of a server that listened on another address and served another
+  model, and two named ports where nothing listened. That transport is gone: each rung is now reached through
+  onex delegate pinned to a backend id read from the delegation routing record, and a rung with no entry is
+  recorded unresolved, which the check reports as a gap. Repair: name a backend that answers for each rung in
+  that record, or drop the rung. No host setting or record is changed here.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []

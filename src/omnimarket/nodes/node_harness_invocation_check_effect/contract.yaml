@@ -51,6 +51,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.harness-invocation-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.harness-invocation-check-requested.v1
+  callers:
+    # the CI job step and the pre-commit hook run the module
+    - path: .github/workflows/ci.yml
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.harness-invocation-check-requested.v1
@@ -79,10 +82,7 @@ harness_invocation_policy:
   # node landed on. A new entry, a higher count or a site outside these is
   # refused; an entry whose sites are gone is refused until it is removed.
   baseline:
-    - {path: benchmarks/delegation_false_pass_growth/grade.sh, kind: cli_exec, target: claude, count: 1}
-    - {path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py, kind: cli_exec, target: claude, count: 1}
     - {path: src/omnimarket/nodes/node_lab_claude_token_effect/handlers/handler_lab_claude_token.py, kind: cli_exec, target: claude, count: 1}
-    - {path: src/omnimarket/nodes/node_overnight/handlers/handler_overnight.py, kind: cli_exec, target: claude, count: 1}
     - {path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py, kind: cli_exec, target: claude, count: 1}
     - {path: src/omnimarket/nodes/node_session_orchestrator/handlers/handler_session_orchestrator.py, kind: cli_exec, target: claude, count: 1}
 metadata:

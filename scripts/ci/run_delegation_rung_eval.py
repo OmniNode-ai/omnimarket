@@ -10,11 +10,7 @@ from pathlib import Path
 from omnimarket.delegation.rung_eval.cases import load_cases
 from omnimarket.delegation.rung_eval.rows_store import read_rows, write_night
 from omnimarket.delegation.rung_eval.rungs import load_rungs
-from omnimarket.delegation.rung_eval.runner import (
-    PinnedDelegateTransport,
-    RungTransport,
-    run_night,
-)
+from omnimarket.delegation.rung_eval.runner import PinnedDelegateTransport, run_night
 from omnimarket.nodes.node_rung_eval_verdict_compute import HandlerRungEvalVerdict
 
 
@@ -42,7 +38,7 @@ def main() -> int:
     args = parser.parse_args()
     rungs, cases = load_rungs(), load_cases()
     if args.command == "run":
-        transport = RungTransport(PinnedDelegateTransport(environ=os.environ))
+        transport = PinnedDelegateTransport(environ=os.environ)
         rows = run_night(args.night, rungs, cases, transport)
         write_night(args.out_dir, args.night, rows)
         for row in rows:
