@@ -214,6 +214,10 @@ published_events:
 # that may only shrink.
 externally_consumed_topics:
   - onex.evt.omnimarket.projection-hook-ledger-applied.v1
+  # node_projection_dlq_redrive_effect reads this dead-letter topic when a
+  # hook_ledger replay is requested. That read is not a subscription, so the
+  # redrive node's subscribe_topics stays empty and the edge is declared here.
+  - onex.dlq.omnimarket.projection-hook-ledger-malformed.v1
 
 # The cloud plane's tenant wire scope. Contract-declared, never env-sourced:
 # an env var here would be a second config authority over the one thing that
