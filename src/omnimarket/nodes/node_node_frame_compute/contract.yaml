@@ -78,6 +78,10 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_join"
       class: "HandlerNodeFrameJoin"
+  frame_swift:
+    handler:
+      module: "omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_swift"
+      class: "HandlerNodeFrameSwift"
 descriptor:
   node_archetype: compute
   purity: pure

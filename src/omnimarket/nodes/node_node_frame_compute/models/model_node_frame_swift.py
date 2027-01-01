@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The request and answer of the operation that writes a contract's models as Swift types."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute import (
+    ModelFrameRefusal,
+)
+
+_STRICT = ConfigDict(frozen=True, extra="forbid")
+
+
+class ModelNodeFrameSwiftRequest(BaseModel):
+    """The module text that holds a contract's records and string enums."""
+
+    model_config = _STRICT
+
+    models_source: str = Field(min_length=1)
+
+
+class ModelNodeFrameSwiftResult(BaseModel):
+    """The Swift text of every declared type, or the refusal and no text."""
+
+    model_config = _STRICT
+
+    swift_source: str = ""
+    refusals: tuple[ModelFrameRefusal, ...] = ()
