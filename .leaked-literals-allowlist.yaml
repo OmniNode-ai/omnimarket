@@ -96,11 +96,6 @@ exemptions:
     ticket: OMN-10580
     reason: uses lab LLM endpoint as router test input to verify local-first routing
 
-  - file: tests/test_golden_chain_local_supervisor.py
-    type: file_level
-    ticket: OMN-10580
-    reason: uses lab LLM endpoint in routing fixtures for local supervisor golden chain
-
   - file: tests/nodes/node_merge_sweep_triage_orchestrator/test_phase2_command_models.py
     type: file_level
     ticket: OMN-10580

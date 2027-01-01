@@ -13,12 +13,6 @@ entries:
   code: response = client.get(
   verdict: reads
   why: The only Slack calls are GET probes; the post method is named in text only.
-- node: node_antipattern_index_effect
-  file: handlers/handler_antipattern_index_effect.py
-  line: 376
-  code: response = await client.post(
-  verdict: reads
-  why: Asks the embedding endpoint for a vector; it writes to no outside service.
 - node: node_branch_protection_audit_effect
   not_checked: true
 - node: node_capture_silence_watch_effect
