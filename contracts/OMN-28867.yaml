@@ -15,6 +15,20 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
   - "public_api"
+context:
+  ac_binding_provenance:
+    dod-omn28867-swift-types:
+      - label: AC3
+        criterion_hash: "sha256:d70b8026a3dc2d607e246962c347bba1724783414857ba3d98827758765720a1"
+        proposed_by: lane=q-rsd-swift2apush-0401
+        accepted_by: lane=q-rsd-swiftread4-1015
+        accepted_at: "2027-01-01T15:36:43Z"
+    dod-omn28867-swift-protocol:
+      - label: AC4
+        criterion_hash: "sha256:232b9bd2c2ec39c44a4004f1440898cfddaa0d6db13115bec85047b38b8b57a3"
+        proposed_by: lane=q-rsd-swiftprot-0553
+        accepted_by: lane=q-rsd-swiftread4-1015
+        accepted_at: "2027-01-01T15:36:43Z"
 requirements:
   - id: "req-omn28867-swift-types"
     statement: "The Swift types of a contract come from its typed records, and a form outside the table is refused."
