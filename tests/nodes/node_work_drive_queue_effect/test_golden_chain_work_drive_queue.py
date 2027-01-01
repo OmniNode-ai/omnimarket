@@ -87,6 +87,7 @@ def steps(
         changes=changes,
         placing=placing,
         max_lines_per_pass=limit,
+        last_try_backend_id="example-pin-only-backend",
     )
 
 
@@ -97,6 +98,12 @@ def delivers(labels: tuple[str, ...] = ("AC1",)) -> Any:
         else ModelWorkDriveCriteria(unread="no contract at the head")
     )
     return lambda: lambda _pr, _ticket, _head: found
+
+
+def declared(backend_id: str) -> tuple[str, ...] | None:
+    """A routing record that declares one pin-only backend."""
+    served = ("code_review", "code_generation")
+    return served if backend_id == "example-pin-only-backend" else None
 
 
 class Passed:
@@ -119,6 +126,7 @@ def place(
     at: datetime = NOW,
     route: Any = routed,
     labels: tuple[str, ...] = ("AC1",),
+    backend: Any = None,
 ) -> Passed:
     return Passed(
         HandlerWorkDriveQueue(
@@ -126,6 +134,7 @@ def place(
             umbrella_tickets=lambda: umbrella,
             open_criteria=delivers(labels),
             read_route=route,
+            read_backend=backend or declared,
             clock=lambda: at,
         ).handle(request)
     )
@@ -325,14 +334,52 @@ def test_work_drive_places_once_a_change_no_row_names_is_never_placed() -> None:
     assert (result.requests, result.exceptions) == ((), ())
 
 
-def test_work_drive_places_once_a_sent_job_still_due_is_raised() -> None:
+def hours(count: int) -> datetime:
+    return NOW + timedelta(hours=count)
+
+
+def test_work_drive_places_once_only_the_last_of_three_tries_pins_the_backend() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    tries: list[ModelDelegateSkillRequest] = []
+    for hour in (0, 2, 4):
+        clock[0] = hours(hour)
+        (request,) = place(held, steps(step()), at=clock[0]).requests
+        tries.append(request)
+    assert [r.backend_id for r in tries] == [None, None, "example-pin-only-backend"]
+    assert [r.metadata["attempt"] for r in tries] == ["1", "2", "3"]
+    assert [r.metadata["last_rung"] for r in tries] == ["false", "false", "true"]
+    assert len({r.correlation_id for r in tries}) == 3
+    done = place(held, steps(step()), at=hours(6))
+    assert done.requests == ()
+    assert [e.reason for e in done.exceptions] == ["ended_without_result"]
+
+
+def test_work_drive_places_once_a_try_still_in_its_bound_is_not_repeated() -> None:
     held = queue()
     place(held, steps(step()))
     soon = place(held, steps(step()), at=NOW + timedelta(minutes=5))
-    late = place(held, steps(step()), at=NOW + timedelta(hours=2))
     assert (soon.exceptions, soon.requests) == ((), ())
-    assert [e.reason for e in late.exceptions] == ["ended_without_result"]
-    assert late.requests == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [("harness-unknown", "route_pin_unresolved"), ("", "no_last_try_route")],
+)
+def test_work_drive_places_once_an_unresolved_last_try_backend_is_a_named_refusal(
+    name: str, reason: str
+) -> None:
+    clock = [NOW]
+    held = queue(clock)
+    for hour in (0, 2):
+        clock[0] = hours(hour)
+        place(held, steps(step()), at=clock[0])
+    clock[0] = hours(4)
+    named = steps(step()).model_copy(update={"last_try_backend_id": name})
+    result = place(held, named, at=clock[0])
+    assert result.requests == ()
+    assert [e.reason for e in result.exceptions] == [reason]
+    assert held.row("reading2-alpha-7-a1b2c3d4-v#3") is None
 
 
 def test_work_drive_unread_is_named_unread_queue_sends_nothing() -> None:

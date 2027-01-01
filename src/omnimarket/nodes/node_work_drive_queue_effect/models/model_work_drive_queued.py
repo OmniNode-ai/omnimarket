@@ -37,6 +37,9 @@ class ModelWorkDriveSentJob(BaseModel):
     obligation_id: str
     task_type: str
     correlation_id: UUID
+    attempt: int = Field(ge=1)
+    #: The backend the try pins; empty when the routing record picks.
+    backend_id: str = ""
 
 
 class ModelWorkDriveException(BaseModel):
@@ -81,5 +84,6 @@ class ModelWorkDriveQueueBounds(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ended_after_seconds: int = Field(gt=0)
+    max_tries: int = Field(ge=1)
     refusal_limit: int = Field(gt=0)
     git_timeout_seconds: int = Field(gt=0)

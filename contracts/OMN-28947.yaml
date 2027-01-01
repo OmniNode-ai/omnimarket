@@ -5,7 +5,8 @@ ticket_id: OMN-28947
 title: "Each planner job is sent as one delegation request and the routing record picks model and runner"
 summary: >-
   The planner's queue node sends one delegation request for each due step while the placing switch is on, with its kind of
-  work, inputs, done test and limits. The request pins no backend and no model. A step with no declared kind of work, or
+  work, inputs, done test and limits. A job has three tries: the first two pin no backend and no model, the last pins the backend the
+  settings record names, and a name that is empty or unknown to the routing record is a named refusal. A step with no declared kind of work, or
   whose task class has no route in the delegation routing record, is a named exception and nothing is sent or queued. It
   stores no queue line. AC2 stays open. No second worker has checked a criterion yet.
 delivers: [AC1]

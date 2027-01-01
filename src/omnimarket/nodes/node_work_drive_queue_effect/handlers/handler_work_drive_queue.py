@@ -7,8 +7,9 @@ window's rows name becomes one delegation request with its kind of work, inputs,
 no backend and no model: the delegation routing record picks both. A kind of work the contract does not declare, and a
 task class the routing record answers no route for, are named exceptions; no queue line is stored and no worker is
 started for them. A job is named by its change, head and kind of owner and is recorded as sent on the fill's queue store,
-outside the queue's index, so no placer ever reads it: a job already recorded is never sent again. A change no rule
-places is answered as an exception.
+outside the queue's index, so no placer ever reads it: a try already recorded is never sent again. A step still due
+after a try's bound gets the next try; the last try pins the backend the step list names, and a
+name that is empty or that the routing record does not resolve is an exception. A change no rule places is answered as an exception.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from omnibase_core.models.delegation.model_delegation_routing_order_request impo
 )
 
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.handlers.routing import routing_tiers_path
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
 )
@@ -165,6 +167,36 @@ def _route_refusal(
     return f"route_{answer.refusal.value.lower()}", f"{task_type}: {answer.detail}"
 
 
+def _declared_backend(backend_id: str) -> Collection[str] | None:
+    """The task classes the routing record's backend ``backend_id`` serves, or None when it declares no such backend."""
+    overlay = routing_tiers_path.load_delegation_routing_overlay()
+    backend = overlay.backend_by_id().get(backend_id)
+    return None if backend is None else backend.capabilities
+
+
+def _pin_refusal(
+    read_backend: Callable[[str], Collection[str] | None],
+    backend_id: str,
+    task_type: str,
+) -> tuple[str, str] | None:
+    """The named refusal of a last try whose backend name the routing record does not resolve, else None."""
+    try:
+        served = read_backend(backend_id)
+    except Exception as exc:  # the store raises its own kinds
+        return "route_unread", f"{backend_id}: {type(exc).__name__}: {exc}"
+    if served is None or task_type not in served:
+        return (
+            "route_pin_unresolved",
+            f"the routing record declares no backend {backend_id} for {task_type}",
+        )
+    return None
+
+
+def _try_key(job: str, attempt: int) -> str:
+    """The record name of one try; the first try carries the job's own name."""
+    return job if attempt == 1 else f"{job}#{attempt}"
+
+
 def _delegation_request(
     step: ModelWorkDriveStep,
     kind: ModelWorkDriveJobKind,
@@ -175,6 +207,8 @@ def _delegation_request(
     head: str,
     read_at: str,
     proven: ModelWorkDriveCriteria,
+    attempt: int,
+    backend_id: str,
 ) -> ModelDelegateSkillRequest:
     """One planner job as one delegation request: kind of work, inputs, done test and limits; no backend, no model."""
     red = ", ".join(step.red_contexts) or "unnamed in the reading"
@@ -216,7 +250,8 @@ def _delegation_request(
         wait=False,
         max_tokens=kind.max_tokens,
         requested_timeout_seconds=kind.timeout_seconds,
-        correlation_id=uuid5(NAMESPACE_URL, f"{_NODE}:{job}"),
+        correlation_id=uuid5(NAMESPACE_URL, f"{_NODE}:{_try_key(job, attempt)}"),
+        backend_id=backend_id or None,
         metadata={
             "planner_job": job,
             "obligation_id": step.obligation_id or "",
@@ -224,6 +259,8 @@ def _delegation_request(
             **inputs,
             "done_test": done_test,
             "limits": limits,
+            "attempt": str(attempt),
+            "last_rung": "true" if backend_id else "false",
         },
     )
 
@@ -314,12 +351,14 @@ class HandlerWorkDriveQueue:
         open_criteria: Callable[[], Callable[[str, str, str], ModelWorkDriveCriteria]]
         | None = None,
         read_route: Callable[[str], ModelDelegationRoutingOrderAnswer] = _live_route,
+        read_backend: Callable[[str], Collection[str] | None] = _declared_backend,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._open_queue = open_queue
         self._umbrella_tickets = umbrella_tickets
         self._open_criteria = open_criteria or _criteria_reader
         self._read_route = read_route
+        self._read_backend = read_backend
         self._clock = clock
 
     def handle(
@@ -407,15 +446,35 @@ class HandlerWorkDriveQueue:
             pr = f"{repo}#{step.number}"
             lane_of = _reader_lane if step.owner == "reader" else _writer_lane
             lane = lane_of(repo, step.number, step.head)
-            record = queue.row(lane)
-            if record is not None or lane in documents:
-                if _ended_without_result(record or {}, now, ended_after):
-                    raised.append(
-                        _raised(step, "ended_without_result", f"{lane} is closed")
-                    )
+            records: list[Mapping[str, Any]] = []
+            for number in range(1, bounds.max_tries + 1):
+                found = queue.row(_try_key(lane, number))
+                if found is None:
+                    break
+                records.append(found)
+            # A try still leased was never sent: its lease is taken again once it lapses.
+            attempt = len(records) + 1
+            if records and records[-1].get("state") == "leased":
+                attempt = len(records)
+            elif records or lane in documents:
+                last = records[-1] if records else {}
+                ended = _ended_without_result(last, now, ended_after)
+                if lane in documents or not ended:
+                    if ended:
+                        raised.append(
+                            _raised(step, "ended_without_result", f"{lane} is closed")
+                        )
+                    else:
+                        left("already_sent")
                     continue
-                if lane in documents or (record or {}).get("state") == "done":
-                    left("already_sent")
+                if last.get("state") == "refused" or len(records) == bounds.max_tries:
+                    raised.append(
+                        _raised(
+                            step,
+                            "ended_without_result",
+                            f"{lane} is closed after {len(records)} tries",
+                        )
+                    )
                     continue
             if pr in waiting:
                 left("change_already_queued")
@@ -430,6 +489,19 @@ class HandlerWorkDriveQueue:
             if refusal := refused_routes[kind.task_type]:
                 raised.append(_raised(step, *refusal))
                 continue
+            backend_id = ""
+            if attempt == bounds.max_tries:
+                backend_id = request.last_try_backend_id
+                if not backend_id:
+                    raised.append(
+                        _raised(step, "no_last_try_route", "the record names none")
+                    )
+                    continue
+                if refusal := _pin_refusal(
+                    self._read_backend, backend_id, kind.task_type
+                ):
+                    raised.append(_raised(step, *refusal))
+                    continue
             proven = read_criteria(pr, step.ticket, step.head)
             if not proven.labels:
                 raised.append(
@@ -445,11 +517,14 @@ class HandlerWorkDriveQueue:
                 head=step.head,
                 read_at=request.made_at.astimezone(UTC).strftime(_STAMP),
                 proven=proven,
+                attempt=attempt,
+                backend_id=backend_id,
             )
-            if not queue.lease(lane, _NODE):
+            key = _try_key(lane, attempt)
+            if not queue.lease(key, _NODE):
                 left("already_sent")
                 continue
-            queue.complete(lane, _NODE, f"delegated {job.correlation_id}")
+            queue.complete(key, _NODE, f"delegated {job.correlation_id}")
             requests.append(job)
             waiting.add(pr)
             sent.append(
@@ -463,6 +538,8 @@ class HandlerWorkDriveQueue:
                     obligation_id=step.obligation_id,
                     task_type=job.task_type,
                     correlation_id=job.correlation_id,
+                    attempt=attempt,
+                    backend_id=backend_id,
                 )
             )
         result = answer(sent=tuple(sent), skipped=skipped)

@@ -673,6 +673,7 @@ class HandlerWorkDriveScheduled:
             changes=tuple(listed),
             placing=overlay.placing,
             max_lines_per_pass=overlay.max_lines_per_pass,
+            last_try_backend_id=overlay.last_try_backend_id,
         )
         detail = " ".join(
             (

@@ -27,6 +27,8 @@ class ModelWorkDriveScheduleOverlay(ModelScheduleDeclaration):
     placing: bool = False
     #: The most queue lines one pass may store; the queue's own placer keeps the limits of each host.
     max_lines_per_pass: int = Field(default=0, ge=0)
+    #: The delegation backend the last try of a planner job pins. Empty unless the record names one.
+    last_try_backend_id: str = ""
     #: The variable that names the PR watcher's state file, read as the list of open changes where the host holds one.
     watcher_state_env: str | None = None
     #: A watcher state whose last tick is older than this is unread; declared with the variable that names the file.

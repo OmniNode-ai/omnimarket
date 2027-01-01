@@ -45,3 +45,5 @@ class ModelWorkDriveSteps(BaseModel):
     placing: bool = False
     #: The most queue lines one pass may store, as this pass read it.
     max_lines_per_pass: int = Field(default=0, ge=0)
+    #: The delegation backend a job's last try pins, as the settings record names it; empty refuses the last try.
+    last_try_backend_id: str = ""

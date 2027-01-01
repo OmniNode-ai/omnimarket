@@ -11,8 +11,9 @@ lifecycle: experimental
 
 description: >
   Takes the list of changes with their next step and, while the placing switch the list carries is on, sends one
-  delegation request for each due step, with its kind of work, inputs, done test and limits. The request pins no backend
-  and no model; the delegation routing record picks both. A step with no declared kind of work, or whose task class has
+  delegation request for each due step, with its kind of work, inputs, done test and limits. A job's first tries pin no
+  backend and no model, so the delegation routing record picks both; its last try pins the backend
+  the step list names. A step with no declared kind of work, or whose task class has
   no route, is answered as a named exception. It starts no worker of its own.
 
 handler:
@@ -24,6 +25,9 @@ handler:
 # and the refusal_limit-th refusal of one change goes to the orchestrator.
 work_drive_queue:
   ended_after_seconds: 3600
+  # The tries of one job, each ended_after_seconds apart while its step stays due. The tries before the last pin
+  # nothing; the last pins the backend the step list names, which is how a pin-only backend is reached.
+  max_tries: 3
   refusal_limit: 2
   git_timeout_seconds: 20
 
