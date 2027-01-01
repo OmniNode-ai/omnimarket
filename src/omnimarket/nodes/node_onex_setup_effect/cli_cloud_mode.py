@@ -13,12 +13,16 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
         _Environment,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_cloud_failure_cause import (
+        ModelCloudFailureCause,
     )
 
 __all__ = [
@@ -29,6 +33,7 @@ __all__ = [
     "cloud_failure_line",
     "cloud_failure_turns_off",
     "cloud_key_page",
+    "cloud_run_failure",
     "cloud_runs_dir",
     "next_task_type",
     "run_environment",
@@ -46,6 +51,7 @@ CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
     " did not answer: check ",
     " gave no clear answer, so your task may have started: ",
     " stopped answering, but your task may still finish: ",
+    " did not send its result: get it later with ",
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).
 CLOUD_SIGN_IN_FIRST: Final[str] = "cloud_sign_in_first"
@@ -62,6 +68,7 @@ CLOUD_OWN_WORDS: Final[tuple[str, ...]] = (
     "cloud_no_answer",  # AC7: a gateway that does not answer
     "cloud_no_clear_answer",
     "cloud_stopped_answering",
+    "cloud_ended_no_result",
 )
 _FIRST_MANUAL_TASK_TYPE: Final[str] = "summarization"
 
@@ -262,30 +269,16 @@ def next_task_type(current: str, types: list[str]) -> str:
     return types[(types.index(current) + 1) % len(types)]
 
 
-#: Gateway failure codes the onex TUI says in its own words, and the words key.
-CLOUD_REFUSALS: Final[dict[str, str]] = {
-    "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT": "cloud_no_provider_key",
-}
-
-
-#: Run failure reasons (the text before the first colon) the onex TUI says in
-#: its own words, for a failed run whose code is empty (run 40bb81de, 2026-12-15).
-CLOUD_FAILURE_REASONS: Final[dict[str, str]] = {
-    "provider_key_rejected": "cloud_provider_key_rejected",
-}
-
-
-def cloud_refusal_line(code: object, where: str, reason: object = None) -> str | None:
-    """The onex TUI's own words for a cloud run the gateway refused, by its code,
-    else by the name its failure reason starts with."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
+def cloud_run_failure(
+    document: Mapping[str, object], where: str
+) -> ModelCloudFailureCause:
+    """Why a cloud run failed, as ``onex cloud delegate --json`` told it, and the line that
+    says it: the same in the onex TUI and in the Claude Code hook (OMN-27629 AC7)."""
+    from omnimarket.nodes.node_onex_setup_effect.container.container_cloud_failure_cause import (
+        CLOUD_FAILURE_CAUSE,
     )
 
-    key = CLOUD_REFUSALS.get(str(code)) if code else None
-    if key is None and isinstance(reason, str):
-        key = CLOUD_FAILURE_REASONS.get(reason.split(":", 1)[0].strip())
-    return str(tui_design().words[key]).format(where=where) if key else None
+    return CLOUD_FAILURE_CAUSE.of_document(document, where)
 
 
 def cloud_failure_line(err: str, where: str) -> str | None:
@@ -303,13 +296,6 @@ def cloud_failure_line(err: str, where: str) -> str | None:
     from omnimarket.handlers.gateway_prompt import TOO_LONG
 
     return str(words["cloud_too_long"]) if TOO_LONG in said else None
-
-
-def cloud_reason_turns_off(reason: object) -> bool:
-    """A run the provider refused for the team's key turns Cloud off (C5)."""
-    return isinstance(reason, str) and (
-        reason.split(":", 1)[0].strip() == "provider_key_rejected"
-    )
 
 
 def cloud_failure_turns_off(err: str) -> bool:

@@ -111,12 +111,24 @@ head:
     class Price:
         def total(self, count: int, rate: int) -> int:
             return count * rate
+
+
+    class Rate:
+        def __init__(self, scale: int, offset: int) -> None:
+            self.scale = scale + offset
+
+        def factor(self) -> int:
+            return self.scale
   src/shop/bill.py: |
-    from shop.prices import Price
+    from shop.prices import Price, Rate
 
 
     def bill() -> int:
-        return Price().total(2)
+        return Price().total(2) + plan(Rate(2))
+
+
+    def plan(rates: Rate) -> int:
+        return len(rates)
 
 
     def receipt(numbers: tuple[int, ...]) -> int:
@@ -171,6 +183,14 @@ base:
     class Price:
         def total(self, count: int) -> int:
             return count
+
+
+    class Rate:
+        def __init__(self) -> None:
+            self.scale = 1
+
+        def factor(self) -> int:
+            return self.scale
   src/shop/nodes/node_price_effect/handlers/handler_price.py: |
     from shop.prices import Price
 

@@ -844,7 +844,7 @@ class SignInScreen(Screen[None]):
             self.call_after_refresh(self._begin)
         else:
             app = cast(OnexApp, self.app)
-            self.say(_say(app.gate_notice or "gate_please"), quiet=not app.gate_notice)
+            self.say(app.gate_notice or _say("gate_please"), quiet=not app.gate_notice)
             app.gate_notice = ""
             self._choices(True)
 

@@ -7,9 +7,10 @@ The runtime mints one consumer group per subscribed topic from each node's own c
 names goes stale when a contract version bumps or a writer is folded into the runtime, and the alarm then
 reads groups nobody consumes (OMN-23024: the delegation writer's standalone group had no members for hours
 while the runtime's groups carried the lag). So the watched set is the running image's own answer: the
-overlay names the nodes, the manifest the image serves names the groups. A declared node the manifest does
-not carry, or a manifest that cannot be read, is INDETERMINATE with the reason, never a smaller list: an
-alarm that cannot name its subjects has not read zero lag.
+overlay names the nodes, the manifest the image serves names the groups. A manifest that cannot be read is
+INDETERMINATE with the reason. A declared node the manifest does not carry is named in the reasons and the
+run is never OK, because an alarm that cannot name its subjects has not read zero lag; the other declared
+nodes are still read and can still alarm (OMN-25018: nodes that left the served manifest silenced them all).
 
 The growth rule is the alarm script's, unchanged: a group that grew between two consecutive samples alarms,
 a high flat lag does not. A group that held a committed offset and now holds none has vanished, which alarms.
@@ -140,6 +141,29 @@ def derive_groups(
     Contracts with no subscribe topics, or with ``event_bus.plugin_managed`` (a plugin owns that
     subscription), mint no group. Every declared node must yield at least one group.
     """
+    groups, missing = _derive_present_groups(
+        manifest, env=env, instance=instance, nodes=nodes
+    )
+    if missing:
+        raise ConsumerGroupDerivationError(_missing_text(missing))
+    return groups
+
+
+def _missing_text(missing: Sequence[str]) -> str:
+    return (
+        f"the manifest carries no subscribing contract for {', '.join(missing)}; "
+        "the declared node is not running or no longer subscribes"
+    )
+
+
+def _derive_present_groups(
+    manifest: Mapping[str, Any],
+    *,
+    env: str,
+    instance: str,
+    nodes: Sequence[tuple[str, str]],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The groups of the declared nodes the manifest carries, and the declared nodes it carries none for."""
     contracts = manifest.get("contracts")
     if not isinstance(contracts, list):
         raise ConsumerGroupDerivationError(
@@ -172,12 +196,8 @@ def derive_groups(
             if isinstance(topic, str) and topic
         )
     missing = sorted(f"{p}/{n}" for (p, n), found in groups.items() if not found)
-    if missing:
-        raise ConsumerGroupDerivationError(
-            f"the manifest carries no subscribing contract for {', '.join(missing)}; "
-            "the declared node is not running or no longer subscribes"
-        )
-    return tuple(sorted({g for found in groups.values() for g in found}))
+    present = tuple(sorted({g for found in groups.values() for g in found}))
+    return present, tuple(missing)
 
 
 def _declared_contracts(
@@ -242,7 +262,7 @@ class HandlerBrokerLag:
         except ManifestUnreadableError as exc:
             return self._indeterminate(request, (), (f"derivation:{exc}",), previous)
         try:
-            groups = derive_groups(
+            groups, missing = _derive_present_groups(
                 manifest,
                 env=self._overlay.groups.env,
                 instance=self._overlay.groups.instance,
@@ -250,9 +270,23 @@ class HandlerBrokerLag:
             )
         except ConsumerGroupDerivationError as exc:
             return self._indeterminate(request, (), (f"derivation:{exc}",), previous)
+        if missing:
+            named = f"derivation:{_missing_text(missing)}"
+            if not groups:
+                return self._indeterminate(request, (), (named,), previous)
+            # The nodes that can be named are still read; the run can alarm on them and never reads OK.
+            notes = (*notes, named)
         readings, sample, unreadable = self._read_all(groups, previous, request.fault)
         return self._judge(
-            request, groups, readings, sample, unreadable, previous, drill, notes
+            request,
+            groups,
+            readings,
+            sample,
+            unreadable,
+            previous,
+            drill,
+            notes,
+            partial=bool(missing),
         )
 
     def _manifest_for(
@@ -357,6 +391,8 @@ class HandlerBrokerLag:
         previous: dict[str, int] | None,
         drill: bool,
         notes: tuple[str, ...] = (),
+        *,
+        partial: bool = False,
     ) -> ModelBrokerLagResult:
         if unreadable:
             return self._result(
@@ -428,6 +464,8 @@ class HandlerBrokerLag:
                     f"{reading.group}: held {before}, now never-committed (offsets vanished)"
                 )
         outcome = EnumBrokerLagOutcome.ALARM if alarms else EnumBrokerLagOutcome.OK
+        if partial and not alarms:
+            outcome = EnumBrokerLagOutcome.INDETERMINATE
         return self._result(
             request,
             groups,
