@@ -82,6 +82,27 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
         cwd: .
+  - id: dod-omn28762-ac3-styled-label
+    description: >-
+      A password under a bold, code or list label is withheld, and the label stays as written.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
+        cwd: .
+  - id: dod-omn28762-ac3-secret-word-on-the-line
+    description: >-
+      A 40 or 64 digit hex value is recorded only right behind a name of a commit or digest.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect/test_records_digests_whole.py -q --no-cov --tb=line
+        cwd: .
   - id: dod-omn28762-ac4
     description: The check names what is missing.
     source: manual

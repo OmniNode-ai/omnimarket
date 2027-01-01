@@ -160,6 +160,22 @@ _GIVES = re.compile(
     r"\b(?:use[sd]?|using|set|type[sd]?|enter(?:ed|s)?|try|pick|choose|put)\s{1,4}\Z",
     re.IGNORECASE,
 )
+#: Markdown and HTML marks that style a label or open a list item. The message keeps them; the
+#: label rules read past them. An underscore inside a name (``DB_PASS``) is no mark.
+_STYLE_MARKS = re.compile(
+    r"\*+|`+|~~|</?(?:b|strong|i|em|u|code|kbd)>|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])"
+    r"|(?m:^[ \t]{0,8}[-+\u2022](?=[ \t]))"
+)
+_TO_SPACE = re.compile(r"\S+")
+#: What a label rule can take for a value when a label is styled: a closing or list mark.
+_ONLY_MARKS = re.compile(rf"(?:[\s+\u2022-]|{_STYLE_MARKS.pattern})+")
+#: A dash after a password label that is styled or opens a list item, with one word left on the line.
+_DASH_LABEL = re.compile(
+    r"(?:^[ \t]{0,8}[-*+\u2022][ \t]{1,4}[*_`]{0,3}|[*_`]{1,3})"
+    r"(?:password|passwd|passcode|pwd|pw)[*_`]{0,3}[ \t]{1,4}"
+    r"(?P<dash>[-\u2013\u2014])(?=[ \t]{1,4}\S+[ \t]*$)",
+    re.IGNORECASE | re.MULTILINE,
+)
 # A random string under no name: a long run read as many short fragments, or a long unbroken word of
 # letters and digits. A run that carries a date stamp is a file, lane or image name.
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
@@ -174,6 +190,25 @@ _HASH_NAMED = re.compile(
     re.IGNORECASE,
 )
 _HASH_NAME_CHARS = 16
+#: A bare value of 40 or 64 hex digits may be a commit or a digest, or a key. It is recorded only when the
+#: word right before it is one of these names, alone or as a pair (``base_sha``). In every other place it is
+#: withheld: no list of words that name a secret is ever whole.
+_HARMLESS = (
+    r"(?:head|commit|sha|sha-?1|sha-?256|digest|revision|rev|base|tree|blob|merge|merged"
+    r"|request[ _-]?id)"
+)
+#: The name starts a word of its own: text start, white space or an opening mark stands before it.
+_HARMLESS_NAMED = re.compile(
+    rf"(?:\A|[\s\"'`(\[{{<*/,;|])(?:{_HARMLESS}[_-])?{_HARMLESS}[\"'`*]{{0,3}}[\s=:(\[/]{{0,3}}[\"'`*]{{0,3}}\Z",
+    re.IGNORECASE,
+)
+_NAMED_LENGTHS = (40, 64)
+#: Longer than the longest match above, so a name is never read without what stands before it.
+_HARMLESS_CHARS = 64
+#: A code file with its line numbers (``authorization.py:52-154``) is no named field. The numbers stand
+#: right behind the colon; anything else after a file name is read as its value.
+_LINE_NUMBERS = re.compile(r"\d{1,5}(?:[-\u2013,:]\d{1,5})*[-\u2013.,:;)\]\"'`*]*")
+_CODE_FILE = re.compile(r"\.(?:py|ts|tsx|sql)\Z", re.IGNORECASE)
 _RUN_CHARS = 24
 _FRAGMENT_CHARS = 2.7
 
@@ -258,6 +293,24 @@ def _command_value_bounds(text: str) -> Iterator[tuple[int, int]]:
             yield flag.end(), command.end()
 
 
+def _is_hash(text: str, start: int, length: int) -> bool:
+    """Whether the hex run at ``start`` is a commit or a digest and no key."""
+    if length in _NAMED_LENGTHS:
+        before = text[max(0, start - _HARMLESS_CHARS) : start]
+        return _HARMLESS_NAMED.search(before) is not None
+    before = text[max(0, start - _HASH_NAME_CHARS) : start]
+    return _HASH_NAMED.search(before) is not None
+
+
+def _is_file_line(field: re.Match[str], value: str) -> bool:
+    """A code file with its line numbers (``authorization.py:52``)."""
+    return (
+        field[0].endswith(":")
+        and _CODE_FILE.search(field["name"]) is not None
+        and _LINE_NUMBERS.fullmatch(value) is not None
+    )
+
+
 def _random_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for run in _LONG_RUN.finditer(text):
@@ -279,8 +332,7 @@ def _random_spans(text: str) -> list[tuple[int, int]]:
             if word.isdigit() or word.isalpha():
                 continue
             start, end = run.start() + found.start(), run.start() + found.end()
-            before = text[max(0, start - _HASH_NAME_CHARS) : start]
-            if _HEX_WORD.fullmatch(word) and _HASH_NAMED.search(before):
+            if _HEX_WORD.fullmatch(word) and _is_hash(text, start, len(word)):
                 continue
             spans.append((start, end))
     return spans
@@ -304,15 +356,6 @@ def _collect(text: str) -> list[tuple[int, int]]:
     for match in _USER_FLAG.finditer(text):
         if ":" in match.group(1):
             spans.append(_quoted_span(text, *match.span(1)))
-    for pattern in (_NAMED, _FLAG):
-        for match in pattern.finditer(text):
-            name = match.group("name")
-            short = _is_short_password_name(name)
-            if not (short or is_credential_field_name(name)):
-                continue
-            value = _VALUE.match(text, match.end())
-            if value is not None and not _is_no_login(match, value.group()):
-                spans.append(_quoted_span(text, *value.span()))
     for start, limit in _command_value_bounds(text):
         value = _VALUE.match(text, start)
         if value is None:
@@ -322,8 +365,62 @@ def _collect(text: str) -> list[tuple[int, int]]:
         if limit < end and not text[limit:end].strip(";&|"):
             end = limit
         spans.append(_quoted_span(text, start, end))
-    spans.extend(_said_spans(text))
+    spans.extend(_label_spans(text))
     return spans
+
+
+def _unstyled(text: str) -> str:
+    """``text`` with each style mark made spaces, so what is found still fits the text."""
+    chars = list(text)
+    for found in _DASH_LABEL.finditer(text):
+        chars[found.start("dash")] = ":"
+    return _STYLE_MARKS.sub(lambda m: " " * len(m[0]), "".join(chars))
+
+
+def _label_spans(text: str) -> list[tuple[int, int]]:
+    """Where a named field, a long flag or a sentence gives a password, styled label or not."""
+    spans: list[tuple[int, int]] = []
+    for view in dict.fromkeys((text, _unstyled(text))):
+        for pattern in (_NAMED, _FLAG):
+            for match in pattern.finditer(view):
+                name = match.group("name")
+                short = _is_short_password_name(name)
+                if not (short or is_credential_field_name(name)):
+                    continue
+                value = _VALUE.match(view, match.end())
+                if value is not None and not (
+                    _is_no_login(match, value.group())
+                    or (pattern is _NAMED and _is_file_line(match, value.group()))
+                ):
+                    spans.append(_quoted_span(view, *value.span()))
+        spans.extend(_said_spans(view))
+    return [
+        _whole_value(text, start, end)
+        for start, end in spans
+        if _in_quotes(text, start, end) or not _ONLY_MARKS.fullmatch(text, start, end)
+    ]
+
+
+def _in_quotes(text: str, start: int, end: int) -> bool:
+    """Whether the message itself quotes the span: then even marks alone are a value."""
+    return (
+        start > 0
+        and text[start - 1] in "\"'"
+        and text[end : end + 1] == text[start - 1]
+    )
+
+
+def _whole_value(text: str, start: int, end: int) -> tuple[int, int]:
+    """The span widened to what a style mark cut off: the code span, or the word around the mark."""
+    if text[start - 1 : start] == "`":
+        close = text.find("`", end)
+        if close >= 0 and "\n" not in text[end:close]:
+            return start, close
+    mark = _STYLE_MARKS.match(text, end)
+    if mark and text[mark.end() : mark.end() + 1].isalnum():
+        rest = _TO_SPACE.match(text, end)
+        return start, end + len(rest.group().rstrip("*_`~.,;:!?)\"'")) if rest else end
+    return start, end
 
 
 def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
