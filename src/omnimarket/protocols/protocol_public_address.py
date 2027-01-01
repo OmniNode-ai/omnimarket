@@ -39,15 +39,12 @@ class ProtocolPublicAddress(Protocol):
             AddressNotPublicError: the host, or any one of its addresses, is not public.
             OSError: the name was not found.
         """
-        ...
 
     def is_non_public_host(self, host: str) -> bool:
         """Whether ``host``, as written, is no public address or name. Looks nothing up."""
-        ...
 
     def is_non_public_url(self, url: str) -> bool:
         """The same for the host of ``url``; no host is not public."""
-        ...
 
 
 __all__ = [
