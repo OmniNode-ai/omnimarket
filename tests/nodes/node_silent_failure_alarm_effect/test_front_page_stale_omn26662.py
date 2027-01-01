@@ -59,3 +59,29 @@ def test_a_copy_that_cannot_be_read_raises(tmp_path: Path) -> None:
 
 def test_a_host_that_publishes_no_page_watches_none(tmp_path: Path) -> None:
     assert "front_page" not in AlarmHost(tmp_path).tick().summary
+
+
+def test_lost_delivery_state_does_not_reraise_from_ledger_row(tmp_path: Path) -> None:
+    host = AlarmHost(tmp_path)
+    _publish(host, HOST_NOW)
+    host.tick()
+    for _ in range(4):
+        host.tick()
+    assert len(host.posts("FRONT PAGE STALE")) == 1
+    # Only the ledger's FRICTION row now remembers the alarm.
+    host.options.delivery_state_file.unlink()
+    host.tick()
+    assert len(host.posts("FRONT PAGE STALE")) == 1
+    ledger_rows = [
+        line
+        for line in host.ledger.read_text(encoding="utf-8").splitlines()
+        if "class=front-page-stale" in line
+    ]
+    assert len(ledger_rows) == 1
+
+
+def test_a_timestamp_without_a_zone_is_unreadable(tmp_path: Path) -> None:
+    host = AlarmHost(tmp_path)
+    _copy(host).write_text(json.dumps({"generated_at": "2027-01-01T10:00:00"}))
+    assert "front_page=STALE" in host.tick().summary
+    assert len(host.posts("no readable published copy")) == 1
