@@ -237,6 +237,21 @@ def test_required_checks_only_an_absent_required_check_while_a_run_is_unfinished
     assert required_checks_verdict(runs, _REQUIRED) is None
 
 
+@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting", "pending"])
+def test_required_checks_only_with_no_absent_required_check_an_unfinished_run_reads_green(
+    status,
+) -> None:
+    # Every required check has a green run, so nothing required is still to come
+    # and an unfinished non-required run holds the verdict back no longer.
+    runs = [
+        ("CI Summary", "completed", "success"),
+        ("Tests (Split 1/20)", "completed", "success"),
+        ("repo-evidence / dod-verify", "completed", "success"),
+        ("Enable Auto-Merge", status, ""),
+    ]
+    assert required_checks_verdict(runs, _REQUIRED) is True
+
+
 def test_required_checks_only_an_absent_required_check_never_hides_a_required_red() -> (
     None
 ):
