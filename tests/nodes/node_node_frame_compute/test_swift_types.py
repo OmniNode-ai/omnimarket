@@ -425,6 +425,7 @@ def test_the_contract_names_the_handler_that_runs_in_process() -> None:
 _WORDS = [
     "as",
     "associatedtype",
+    "await",
     "break",
     "case",
     "catch",

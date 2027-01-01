@@ -38,6 +38,7 @@ _KEYWORDS: Final = frozenset(
     [
         "as",
         "associatedtype",
+        "await",
         "break",
         "case",
         "catch",
