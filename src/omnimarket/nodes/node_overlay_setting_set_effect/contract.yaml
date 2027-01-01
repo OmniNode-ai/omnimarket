@@ -2340,6 +2340,30 @@ settable_settings:
     document_model: "omnimarket.nodes.node_item_owner_dispatch_effect.overlay:ModelItemOwnerOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27592: whole settings records of the join refusal step, the J16 join step and the overlay drift read. No required key
+  # has a default, so a set writes the whole document and the model refuses a partial one. The drift record names
+  # commands and the environment of a unit that a lab host runs, so a set of it can change what runs there; no value is a secret.
+  - overlay_id: node_join_refusal_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_join_refusal_effect.overlay:ModelJoinRefusalOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_join_j16_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_join_j16_effect.overlay:ModelJoinJ16Overlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_overlay_drift_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_overlay_drift_effect.overlay:ModelOverlayDriftOverlay"
+    first_document: {}
+    whole_document: true
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
