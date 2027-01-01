@@ -5,14 +5,20 @@ ticket_id: "OMN-28934"
 title: "The host disk orchestrator's settings and its decision policy can be set in the settings store"
 summary: >-
   node_overlay_setting_set_effect gains one whole-document row for node_host_disk_orchestrator and one for
-  node_host_disk_decision_compute, each validated by the node's own model. No value is set by this change. The change
-  delivers the lab test reading of this slice (AC2). The declared overlay with its floor and fill marks (AC1) is not
-  delivered here and stays open.
-delivers: ["AC2"]
+  node_host_disk_decision_compute, each validated by the node's own model; the floor and fill marks come only from the
+  stored policy, and the eviction command has a declared reader (AC1). The orchestrator's scheduled runs are off unless
+  its record turns schedule_enabled on. The tests of this slice are read on a lab host (AC2).
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
 requirements:
+- id: req-omn28934-ac1
+  statement: the eviction subscription, orchestrator and policy are declared, with the marks from the settings store
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: the overlay declares the eviction subscription, orchestrator and policy with floor and
+      fill marks from the settings store -- falsifier: pytest of the overlay finds a value in code or a missing subscription'
 - id: req-omn28934-ac2
   statement: the tests of this slice run on a lab host at the resulting commit
   acceptance:
@@ -37,6 +43,18 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py
       -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn28934-declared-overlay
+  description: The eviction command has a declared reader, both records are whole documents of the store, no floor or
+    fill mark has a value in code, and a record that names no schedule switch starts no scheduled run.
+  source: manual
+  binds_ac:
+  - AC1
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_declared_omn28934.py
+      tests/nodes/node_host_disk_orchestrator/test_schedule_switch_omn28934.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn28934-integration-proof
   description: On a lab host, at the pushed sha, the tests of this slice run through the lab work unit. It binds no
     criterion of its own.
@@ -46,5 +64,7 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
       "$(git rev-parse HEAD)" --lane dod-integration-proof-28934 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
-      run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py -q --no-cov -p no:randomly
+      run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py
+      tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_declared_omn28934.py
+      tests/nodes/node_host_disk_orchestrator/test_schedule_switch_omn28934.py -q --no-cov -p no:randomly
     cwd: .
