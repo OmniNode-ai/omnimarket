@@ -60,7 +60,7 @@ metadata:
   author: OmniNode Team
   license: MIT
   created: '2026-12-31'
-  transport_type: http
+  transport_type: local
   tags:
     - effect
     - embedding

@@ -8,10 +8,12 @@ is driven to show where its request now goes.
 
 from __future__ import annotations
 
+import importlib
 import json
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
@@ -26,7 +28,6 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
-from omnimarket.nodes.node_build_loop_orchestrator import assemble_live
 from omnimarket.nodes.node_demo_fanout_orchestrator.handlers import handler_fanout
 from omnimarket.nodes.node_demo_fanout_orchestrator.models.model_fanout_request import (
     ModelDemoFanoutRequest,
@@ -86,7 +87,18 @@ def test_direct_call_put_back_is_refused(
 
 
 @pytest.fixture
-def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+def assemble_live(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
+    """Import the module under a set folder: it reads OMNI_HOME at import."""
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
+    return importlib.import_module(
+        "omnimarket.nodes.node_build_loop_orchestrator.assemble_live"
+    )
+
+
+@pytest.fixture
+def sent(
+    monkeypatch: pytest.MonkeyPatch, assemble_live: ModuleType
+) -> list[dict[str, Any]]:
     """Capture what the inference effect's handler hands its transport."""
     calls: list[dict[str, Any]] = []
 
@@ -110,7 +122,9 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 async def test_build_loop_classify_goes_through_the_inference_effect(
-    monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+    monkeypatch: pytest.MonkeyPatch,
+    assemble_live: ModuleType,
+    sent: list[dict[str, Any]],
 ) -> None:
     monkeypatch.setattr(assemble_live, "LLM_FAST_URL", "http://inference.invalid:8001")
     monkeypatch.setattr(assemble_live, "LLM_FAST_MODEL_NAME", "fast")
@@ -124,7 +138,9 @@ async def test_build_loop_classify_goes_through_the_inference_effect(
 
 
 async def test_build_loop_codegen_goes_through_the_inference_effect(
-    monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+    monkeypatch: pytest.MonkeyPatch,
+    assemble_live: ModuleType,
+    sent: list[dict[str, Any]],
 ) -> None:
     costs: list[dict[str, object]] = []
     monkeypatch.setattr(
