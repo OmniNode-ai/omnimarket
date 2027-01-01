@@ -612,9 +612,23 @@ class HandlerRsdArmOutcomes:
         claim_ticket: dict[int, str] = {}
         closed: set[int] = set()
         last_row: dict[str, datetime] = {}
+        late_claims: set[int] = set()
+        late_lanes: set[str] = set()  # lanes whose newest CLAIM came after the intake
         for index, row in enumerate(rows):
             tickets = row.tickets()
             lane = row.cells.get("lane", "")
+            if row.kind == "CLAIM" and tickets:
+                if row.at >= cfg.intake_end:
+                    late_claims.add(index)
+                    late_lanes.add(_lane_of(row))
+                else:
+                    late_lanes.discard(_lane_of(row))
+            if index in binding.ends:
+                late = binding.ends[index] in late_claims
+            else:
+                late = _lane_of(row) in late_lanes
+            if late:
+                continue  # a job started after the intake joins no arm, no violation, no hours
             if tickets and any(c in row.cells for c in _RSD_CELLS):
                 found[tickets[0]].rsd_marked = True
             if index in binding.refused:
