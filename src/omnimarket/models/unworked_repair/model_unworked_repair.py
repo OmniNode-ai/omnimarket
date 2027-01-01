@@ -69,6 +69,8 @@ class ModelUnworkedRepairPlanRequest(BaseModel):
     settings: ModelUnworkedRepairSettings
     #: Tickets a CLAIM with no TERMINAL after it names.
     claimed_tickets: tuple[str, ...] = ()
+    #: Tickets the settings store holds back from every new queue line.
+    kept_off_tickets: tuple[str, ...] = ()
     #: Every lane name the queue holds, in any state.
     queued_lanes: tuple[str, ...] = ()
     #: The pull request cells of the lines still waiting to be placed.

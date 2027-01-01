@@ -110,6 +110,9 @@ class HandlerUnworkedRepairLine:
             if ticket in request.claimed_tickets:
                 skipped["claimed"] += 1
                 continue
+            if ticket in request.kept_off_tickets:
+                skipped["kept-off"] += 1
+                continue
             if lane in request.queued_lanes or ref in request.waiting_changes:
                 skipped["queued"] += 1
                 continue

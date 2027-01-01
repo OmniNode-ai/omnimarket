@@ -16,6 +16,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers import (
     handler_floor_backfill as _floor_handler_module,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers import (
+    handler_open_change_backfill as _open_change_module,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -48,8 +51,9 @@ def _kept_off_empty(monkeypatch: pytest.MonkeyPatch) -> None:
         ModelFloorKeptOff,
     )
 
-    monkeypatch.setattr(
-        _floor_handler_module,
-        "load_store_setting",
-        lambda *_args, **_kwargs: ModelFloorKeptOff(),
-    )
+    for reader in (_floor_handler_module, _open_change_module):
+        monkeypatch.setattr(
+            reader,
+            "load_store_setting",
+            lambda *_args, **_kwargs: ModelFloorKeptOff(),
+        )

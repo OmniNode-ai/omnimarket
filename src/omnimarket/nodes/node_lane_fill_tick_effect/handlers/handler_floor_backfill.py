@@ -27,13 +27,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    KEPT_OFF_OVERLAY,
     ModelFloorKeptOff,
     ModelFloorPlan,
     ModelFloorPlanRequest,
     ModelFloorSnapshot,
 )
-
-KEPT_OFF_OVERLAY = "node_lane_fill_tick_effect_kept_off"
 
 _FIX_SITE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?fix-site:[ \t]*`?(?P<site>[^@\s`]+@[^:\s`]+:[^\s`]+)`?[ \t]*$",

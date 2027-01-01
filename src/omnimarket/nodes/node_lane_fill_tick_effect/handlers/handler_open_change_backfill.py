@@ -13,6 +13,9 @@ from __future__ import annotations
 
 from collections import Counter
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.handlers.pr_repair_facts import (
     CLOSED_TICKET_TYPES,
     CRITERION_LINE,
@@ -21,6 +24,10 @@ from omnimarket.handlers.pr_repair_facts import (
     TICKET_PATTERN,
     failing_checks,
     repair_lane_name,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    KEPT_OFF_OVERLAY,
+    ModelFloorKeptOff,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfill import (
     ModelOpenChange,
@@ -32,6 +39,10 @@ _PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 
 
 class HandlerOpenChangeBackfill:
+    def kept_off_tickets(self) -> tuple[str, ...]:
+        """The tickets the stored record holds back; an unread record raises, so no line is made from any ticket."""
+        return tuple(load_store_setting(KEPT_OFF_OVERLAY, ModelFloorKeptOff).tickets)
+
     def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan:
         issues = {str(issue.get("id", "")): issue for issue in request.issues}
         claimed = set(request.claimed_tickets)
@@ -74,6 +85,9 @@ class HandlerOpenChangeBackfill:
             lane = repair_lane_name(repo, number, head)
             if ticket in claimed:
                 skipped["claimed"] += 1
+                continue
+            if ticket in request.kept_off_tickets:
+                skipped["kept-off"] += 1
                 continue
             if lane in queued or ref in waiting_changes or ticket in waiting_tickets:
                 skipped["queued"] += 1

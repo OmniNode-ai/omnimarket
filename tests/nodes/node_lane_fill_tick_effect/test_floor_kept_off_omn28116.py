@@ -4,13 +4,18 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
-from omnimarket.nodes.node_lane_fill_tick_effect.handlers import handler_floor_backfill
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers import (
+    handler_floor_backfill,
+    handler_open_change_backfill,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
     HandlerFloorBackfill,
 )
@@ -21,8 +26,18 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
     ModelFloorSnapshot,
     ModelSiteRepo,
 )
+from tests.nodes.node_lane_fill_tick_effect import (
+    test_open_change_lines_omn28003 as open_change_lines,
+)
+from tests.nodes.node_lane_fill_tick_effect import (
+    test_unworked_repair_lines_omn28126 as unworked_lines,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import _issue
 
 pytestmark = pytest.mark.unit
+
+# The fixture of a clone with an origin/dev.
+home = open_change_lines.home
 
 SITE = "omnimarket@dev:src/omnimarket/__init__.py"
 
@@ -146,3 +161,65 @@ def test_bad_key_is_refused(key: str) -> None:
 def test_empty_reason_is_refused(reason: str) -> None:
     with pytest.raises(ValidationError):
         ModelFloorKeptOff(tickets={"OMN-1": reason})
+
+
+@pytest.mark.parametrize("source", ["red change", "unworked notice"])
+@pytest.mark.parametrize("record", ["listed", "unread", "empty"])
+def test_an_open_change_of_a_kept_ticket_gives_no_line(
+    tmp_path: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    record: str,
+) -> None:
+    """Both sources of the open-change step obey the record; the other ticket keeps its line (``main``, as the CronJob)."""
+
+    def _read(*args: Any, **kwargs: Any) -> ModelFloorKeptOff:
+        assert args[0] == handler_floor_backfill.KEPT_OFF_OVERLAY
+        if record == "unread":
+            raise NodeOverlayError("store down")
+        kept = {"OMN-9001": "held back"} if record == "listed" else {}
+        return ModelFloorKeptOff(tickets=kept)
+
+    for reader in (handler_floor_backfill, handler_open_change_backfill):
+        monkeypatch.setattr(reader, "load_store_setting", _read)
+    notice = source == "unworked notice"
+    heads = [open_change_lines._head(home, f"OMN-900{n}", n + 1) for n in (1, 2)]
+    # Read "pending", the open-change source passes it over: only the notice names it.
+    changes = dict(
+        open_change_lines._change(
+            n, head, ticket=f"OMN-900{n}", cls="pending" if notice else "red"
+        )
+        for n, head in enumerate(heads, start=1)
+    )
+    watcher = tmp_path / "watcher.json"
+    watcher.write_text(
+        json.dumps({"operator": "op-login", "prs": changes}), encoding="utf-8"
+    )
+    lab = unworked_lines._NoticeLab(tmp_path, [_issue(9001), _issue(9002)], running=30)
+    lab.environ = {
+        "OMNI_HOME": str(home),
+        "ONEX_PR_WATCHER_STATE": str(watcher),
+        "ONEX_UMBRELLA_TICKETS": "OMN-17427",
+    }
+    if notice:
+        lab.notices = tuple(
+            unworked_lines._notice(f"omnimarket#{n}", head)
+            for n, head in enumerate(heads, start=1)
+        )
+    assert lab.run() == 0
+    lanes = [f"q-pr-omnimarket-{n}-{head[:8]}" for n, head in enumerate(heads, 1)]
+    wanted = {"listed": lanes[1:], "unread": [], "empty": lanes}[record]
+    floor = lab.kept()["floor"]
+    assert sorted(lab.lanes()) == wanted, floor
+    counted = {k: v for k, v in floor["skipped"].items() if "kept-off" in k}
+    name = "open-unworked-kept-off" if notice else "open-kept-off"
+    assert (
+        counted
+        == {
+            "listed": {name: 1},
+            "unread": {},
+            "empty": {},
+        }[record]
+    )
+    assert any("store down" in line for line in floor["unread"]) is (record == "unread")

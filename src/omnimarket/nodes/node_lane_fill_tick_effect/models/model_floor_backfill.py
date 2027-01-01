@@ -18,7 +18,11 @@ from omnimarket.models.queue_backfill import (
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
+#: The settings record that ``ModelFloorKeptOff`` reads.
+KEPT_OFF_OVERLAY = "node_lane_fill_tick_effect_kept_off"
+
 __all__ = [
+    "KEPT_OFF_OVERLAY",
     "ModelFloorBackfillRequest",
     "ModelFloorBackfillResult",
     "ModelFloorBackfillSettings",
