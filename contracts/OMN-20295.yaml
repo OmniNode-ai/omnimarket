@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-20295
+title: Remove an unused model harness and live-model tests, and plant a call the gate refuses
+summary: 'Removes the model client and smoke runner of the SWE discriminator, which nothing outside their own tests named, and tests that reached a real model, with the lines that named them in the ratchet lists. Adds a planted-call test for the direct-model-call gate.'
+delivers:
+  - AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn20295-direct-model-call-gate
+    statement: A direct model-endpoint call outside the delegation nodes is refused.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the gate refuses a planted direct chat-completions call in each owning repository, through both the pre-commit hook and the required CI job -- falsifier: uv run pytest on the gate's planted-violation fixtures passes with the detector disabled"
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn20295-market-planted
+    description: A planted direct call in this repository's product tree is refused and the clean sample is accepted. The discriminator package as it stands passes the gate with no baseline, which it did not while it held the removed model client. This covers the detector half of AC1 in this repository only, not the hook or CI wiring.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_direct_model_call_planted_omn20295.py -q --no-cov
+        cwd: .
+  - id: dod-omn20295-deploy-modules-absent
+    description: Deploy check. At the checked commit the repository serves the discriminator's grader and neither of the removed modules that sent a request.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/delegation/swe_discriminator?ref=$(git rev-parse HEAD) --jq '.[].name' | awk '/^grader.py$/{g=1} /^(model_client|arm_runner|run_smoke).py$/{f=1} END{exit !(g && !f)}'"
+        cwd: .
+  - id: dod-omn20295-integration-proof
+    description: Run the planted-call test and the remaining discriminator tests at the pushed revision on a lab worker. It has not been run; it stays open until the pull request names its result. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20295 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_direct_model_call_planted_omn20295.py tests/unit/delegation/test_swe_discriminator_classify.py tests/unit/delegation/test_swe_discriminator_arm_grader_corpus.py -q --no-cov'
+        cwd: .

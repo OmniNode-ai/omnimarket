@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
@@ -22,6 +22,7 @@ from omnimarket.inference.openrouter_models import (
     EnumOpenRouterTier,
     get_openrouter_models,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 
 # --- openrouter_models unit tests ---
 
@@ -258,11 +259,14 @@ async def test_bridge_extra_headers_in_actual_request():
     mock_response.json.return_value = {
         "choices": [{"message": {"content": "review result"}}]
     }
+    mock_response.status_code = 200
 
     import httpx
 
-    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-        mock_post.return_value = mock_response
+    with (
+        patch.object(transport, "get_served_model_ids", return_value=None),
+        patch.object(httpx.Client, "post", return_value=mock_response) as mock_post,
+    ):
         result = await bridge.infer(
             model_key="openrouter/test-model:free",
             system_prompt="You are a reviewer.",
@@ -303,11 +307,14 @@ async def test_bridge_extra_headers_cannot_override_reserved_headers():
     mock_response = MagicMock()
     mock_response.raise_for_status = lambda: None
     mock_response.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+    mock_response.status_code = 200
 
     import httpx
 
-    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-        mock_post.return_value = mock_response
+    with (
+        patch.object(transport, "get_served_model_ids", return_value=None),
+        patch.object(httpx.Client, "post", return_value=mock_response) as mock_post,
+    ):
         result = await bridge.infer(
             model_key="openrouter/test-model:free",
             system_prompt="You are a reviewer.",
