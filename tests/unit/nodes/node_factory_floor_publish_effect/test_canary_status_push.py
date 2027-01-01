@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-22924 AC1 and AC2: the publish node's canary step pushes the three-field status file to the canary-status branch, and a failed push is a typed failure.
+"""OMN-22924 AC1 and AC2: the page-status-canary unit pushes the three-field status file to the canary-status branch, and a failed push is a typed failure.
 
 Golden chain: the served page says its age and the alarm heartbeat, the step writes the status file and pushes it, and a reader of the
 remote branch reads the three fields back. Error chain: the push fails and the run, the emission chain and the result carry the typed code.
@@ -10,6 +10,7 @@ Named injected breaks (each shown red in the control tests): ``break_no_push`` (
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,11 @@ from pathlib import Path
 import pytest
 
 from omnimarket.models.floor_17a import ModelCanaryStatus
+from omnimarket.models.host_installer_registry_units import ModelRegistryUnitsRequest
+from omnimarket.nodes.node_floor_simple_effect import runtime_floor_simple as cli
+from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+    HandlerRegistryUnits,
+)
 from omnimarket.nodes.node_lab_state_alarm_effect.handlers.canary_publisher import (
     GitCanaryPublisher,
     RunGit,
@@ -27,6 +33,7 @@ from tests.unit.nodes.node_factory_floor_publish_effect.canary_support import (
     bare_remote,
     canary_block,
     commit_count,
+    overlay_roots,
     read_pushed,
     run_canary_step,
     served_ages,
@@ -204,3 +211,25 @@ def test_control_failed_push_break_swallow_push_error_is_caught(tmp_path: Path) 
         "success",
     ]  # ... and the typed failure never appears
     assert result.canary != "failed_canary_push_failed"
+
+
+def test_failed_push_exits_nonzero_in_the_declared_canary_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    installer = HandlerRegistryUnits()
+    req = ModelRegistryUnitsRequest(
+        unit="page-status-canary",
+        home=str(tmp_path),
+        registry_root=str(tmp_path / "omni"),
+    )
+    argv = installer.tick_arguments(req, installer.units[req.unit])
+    missing = tmp_path / "no-such-remote.git"
+    for key, value in overlay_roots(tmp_path, canary_block(str(missing))).items():
+        monkeypatch.setenv(key, value)
+    tick = cli.HandlerFloorSimpleTick(served_times=lambda: served_ages(5))
+    monkeypatch.setattr(cli, "HandlerFloorSimpleTick", lambda: tick)
+    assert cli.main(argv) == 2
+    assert (
+        json.loads(capsys.readouterr().out)["failure_code"]
+        == "canary_failed_canary_push_failed"
+    )

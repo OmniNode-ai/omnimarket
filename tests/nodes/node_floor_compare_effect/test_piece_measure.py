@@ -43,10 +43,8 @@ from omnimarket.nodes.node_floor_compare_effect.models.model_piece_measure impor
     ModelPieceMeasuresOverlay,
     ModelPieceVerdictRecord,
 )
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    InMemoryLedger,
-)
 from tests.nodes.node_floor_compare_effect.support import RT, build_home, served_floor
+from tests.nodes.node_floor_compare_effect.test_backfill_history import ledger_source
 
 pytestmark = pytest.mark.unit
 
@@ -275,7 +273,7 @@ def test_ledger_patterns_count_capacity_refusals_and_parity_failures(
         {},
         base - timedelta(hours=1),
         base + timedelta(hours=24),
-        InMemoryLedger(rows),
+        ledger_source(rows),
     )
     book.finish()
     got = counts_at(book, RT.history, base + timedelta(hours=23), "ledger")

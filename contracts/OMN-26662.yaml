@@ -102,3 +102,39 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_page_job_tiles_omn26662.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26662-ac1-history-writer-stopped
+  description: 'Two causes of AC1 for the delegation history: its read looked for a database that had moved into the lab cluster, and its settings loader saw no store for a unit that declares none, while the failed step was optional and the old file was served again. The tests fail before the change and pass after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_floor_delegation_history_effect/test_lab_database_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26662-ac1-delegation-cluster-reads
+  description: 'The delegation report and routes looked for a database that had moved into the cluster. Both readers can now query the database through the configured cluster connection. The tests fail before the change and pass after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_delegation_report_cluster_omn26662.py tests/nodes/node_floor_delegation_effect/test_routes_psql_command_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26662-ac1-ledger-reads-by-kind
+  description: 'Process health and comparison spent time reading ledger rows they did not use. Both readers now request only the row kinds they need, and the comparison reads them at once. The tests fail before the change and pass after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_process_health_effect/tests/test_ledger_kinds_omn26662.py tests/nodes/node_floor_compare_effect/test_ledger_kinds_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26662-ac1-separate-publish-units
+  description: 'A refused canary push failed the page run, and building process health exceeded its step timeout. Separate units now push the canary and build the series. The tests fail before the change and pass after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_factory_floor_publish.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

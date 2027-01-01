@@ -43,10 +43,8 @@ class ModelHistoryContractRuntime(_Frozen):
 
 class ModelHistoryDatabase(_Frozen):
     ssh_host_env: str = Field(pattern=SAFE_NAME)
-    compose_project: str = Field(pattern=SAFE_NAME)
-    service: str = Field(pattern=SAFE_NAME)
-    database: str = Field(pattern=SAFE_NAME)
-    db_user: str = Field(pattern=SAFE_NAME)
+    # The psql command for the lab's database, run on the ssh target. Every word is plain: it is spliced into a shell script.
+    psql_command: str = Field(pattern=r"^[\w./=-]+( [\w./=-]+)*$")
 
 
 class ModelReportSource(_Frozen):

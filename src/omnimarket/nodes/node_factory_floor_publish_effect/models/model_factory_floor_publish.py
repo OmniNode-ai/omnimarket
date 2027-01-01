@@ -545,10 +545,7 @@ class ModelFactoryFloorPublishRuntime(BaseModel):
     # The step whose status the record's completeness is judged on: not ok while a declared line is not drawn.
     record_step: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     steps: tuple[ModelPublishStep, ...] = Field(min_length=1)
-    # Steps run after the page and the record are served, in order, never concurrently. The canary status is published
-    # here, from the page as served, so its floor age is the age of the page a reader gets. A required step that fails
-    # raises after the page is served: a failed page upload stops the run before these steps, so the canary status
-    # then ages past its bound and reads as silent, and a failed canary publish is a failed run, never a hidden one.
+    # Steps run in order after the page and record are served. A required failure still raises at this point.
     after_publish_steps: tuple[ModelPublishStep, ...]
     names: ModelPublishNames
     transport: ModelPublishTransport
@@ -658,7 +655,7 @@ class ModelFactoryFloorPublishResult(BaseModel):
     data_sha256: str
     serve_url: str
     steps: tuple[ModelPublishStepResult, ...]
-    # The steps that ran after the page was served (the canary status), in order.
+    # The steps that ran after the page was served, in order.
     after_publish: tuple[ModelPublishStepResult, ...] = ()
     process_health_published: bool
     delegation_published: bool = False

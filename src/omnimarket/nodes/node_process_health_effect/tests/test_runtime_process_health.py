@@ -168,9 +168,11 @@ def test_hold_and_release_rows_of_any_age_are_read_beside_the_window(
     rows = RecordedRows(recorded)
     assert main(["--generated-at", "2026-10-30T12:00:00Z"], rows_reader=rows) == 0
     (_, window_since, _, window_kinds), (_, hold_since, _, hold_kinds) = rows.calls
-    assert window_kinds == ()
+    assert window_kinds == ("FRICTION", "TERMINAL")
     assert hold_kinds == ("HOLD", "RELEASE")
     assert hold_since < window_since
+    # Indentation took 169 MB of a 366 MB series, past the publisher's source limit.
+    assert "\n " not in target.read_text(encoding="utf-8")
     ledger_source = {
         s["name"]: s for s in json.loads(target.read_text(encoding="utf-8"))["sources"]
     }["ledger"]

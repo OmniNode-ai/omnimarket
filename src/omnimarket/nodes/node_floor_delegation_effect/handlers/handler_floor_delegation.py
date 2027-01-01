@@ -19,6 +19,9 @@ from pathlib import Path
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_process_overlay_store,
+)
 from omnimarket.nodes.node_floor_delegation_effect.handlers.adapter_delegation_routes import (
     load_route_reads,
     read_routes,
@@ -72,6 +75,7 @@ def load_runtime(
         environ,
         explicit=overlay,
         file_env=contract.overlay_file_env,
+        store=resolve_process_overlay_store(environ)[0],
     )
     return ModelDelegationRuntime(**contract.model_dump(), **declared.model_dump())
 

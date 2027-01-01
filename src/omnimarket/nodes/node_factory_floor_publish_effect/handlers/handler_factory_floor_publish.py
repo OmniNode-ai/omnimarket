@@ -34,6 +34,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_process_overlay_store,
+)
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.cache_tally_status import (
     cache_tally_status,
 )
@@ -448,6 +451,9 @@ class HandlerFactoryFloorPublish:
             env,
             explicit=request.overlay,
             file_env=rt.overlay_file_env,
+            # The unit declares no store of its own, so a stored limit reached no tick; the overlay roots it does declare
+            # name the lane's store.
+            store=resolve_process_overlay_store(env)[0],
         )
         rt = rt.with_limits(overlay.limits)
         home_value = (request.home or env.get(rt.home_env, "")).strip()
@@ -616,7 +622,7 @@ class HandlerFactoryFloorPublish:
         finally:
             phases["history_prune"] = self._clock() - prune_start
 
-        # The page and the record are served. The canary status is published from them, so its floor age is the page's.
+        # The page and the record are served. Steps that read the page as served run now.
         after: list[ModelPublishStepResult] = []
         after_start = self._clock()
         for after_step in rt.after_publish_steps:

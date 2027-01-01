@@ -172,7 +172,7 @@ class HandlerProcessHealthRun:
         output = resolve_output(runtime_io, request)
         sources = read_sources(config, runtime_io, request, self._rows_reader)
         result = HandlerProcessHealth().handle(build_request(config, sources, request))
-        write_output(output, result.model_dump_json(indent=2) + "\n")
+        write_output(output, result.model_dump_json() + "\n")
         return ModelProcessHealthRunResult(
             output_path=str(output),
             sources=tuple(

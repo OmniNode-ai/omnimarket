@@ -784,9 +784,9 @@ class HandlerFloorSimpleTick:
         started: datetime,
         emitted: Callable[[], int],
     ) -> ModelFloorSimpleTickResult:
-        """Publish the canary status from the page as it is served now; the publish node runs this after the page copy."""
+        """Publish the canary status from the page as it is served now."""
         canary = self._publish_canary(rt, env, alarm_ov, home, step, skip=False)
-        # An alarm overlay that declares no canary block is a host with no hosted canary: the publish step has nothing to
+        # An alarm overlay that declares no canary block is a host with no hosted canary: the canary unit has nothing to
         # publish and says so in its success counters, and the hosted canary reads the silence if one watches this host.
         ok = canary in ("published", "not_configured")
         if ok:

@@ -162,7 +162,9 @@ def test_the_fixture_conforms_to_the_data_lanes_schema_model() -> None:
 def test_golden_every_view_is_drawn_from_the_fixture() -> None:
     doc = _history()
     drawn = _render(doc)["els"]
-    assert drawn["halert"] == ""
+    # A current history shows its own age and no warning.
+    assert drawn["halert"].startswith('<p class="sub">History made ')
+    assert "frozen" not in drawn["halert"]
     # models: one row per model, with engine, host, settings, price, the success over the window and its interval
     for m in doc["models"]:
         assert m["id"] in drawn["models"]
@@ -264,7 +266,9 @@ def test_failing_control_a_history_just_inside_the_limit_is_drawn_so_the_stale_c
     doc = _history()
     doc["generated_at"] = _generated(LIMIT_S - 60)
     drawn = _render(doc)["els"]
-    assert drawn["halert"] == ""
+    # A current history shows its own age and no warning.
+    assert drawn["halert"].startswith('<p class="sub">History made ')
+    assert "frozen" not in drawn["halert"]
     assert _numbers_drawn(drawn) != []
     doc["generated_at"] = _generated(LIMIT_S + 60)
     assert _numbers_drawn(_render(doc)["els"]) == []

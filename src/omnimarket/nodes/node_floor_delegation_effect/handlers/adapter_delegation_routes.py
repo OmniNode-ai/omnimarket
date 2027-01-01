@@ -42,42 +42,34 @@ def _stamp(moment: datetime) -> str:
 
 
 def routes_script(rt: ModelDelegationRuntime) -> str:
-    """The shell script run on the database host: one read only transaction in the postgres container of the compose project."""
+    """The shell script run on the database host: one read only transaction through the declared psql, or the compose project's."""
     src = rt.routes
     if src is None:
         raise ValueError("the overlay declares no routes block")
     hour = "date_trunc('hour', \"timestamp\" AT TIME ZONE 'UTC')"
     local = f"starts_with(backend_id, '{src.local_prefix}')"
     glm = f"starts_with(backend_id, '{src.glm_prefix}')"
-    sql = "\n".join(
-        [
-            "BEGIN READ ONLY;",
-            f"SELECT '{ROUTES_MARKER}';",
-            f"SELECT json_build_object('hour', to_char({hour}, '{_HOUR_FORMAT}'), "
-            f"'local', count(*) FILTER (WHERE {local}), "
-            f"'glm', count(*) FILTER (WHERE {glm}), "
-            f"'other', count(*) FILTER (WHERE NOT {local} AND NOT {glm}), "
-            "'total', count(*))::text "
-            f"FROM {rt.routes_table} "
-            f"WHERE \"timestamp\" >= date_trunc('hour', now()) - interval '{src.window_hours - 1} hours' "
-            f"AND data_source = '{rt.routes_data_source}' "
-            f"GROUP BY {hour} ORDER BY {hour};",
-            "COMMIT;",
-        ]
+    sql = (
+        "BEGIN READ ONLY;\n"
+        f"SELECT '{ROUTES_MARKER}';\n"
+        f"SELECT json_build_object('hour', to_char({hour}, '{_HOUR_FORMAT}'), "
+        f"'local', count(*) FILTER (WHERE {local}), "
+        f"'glm', count(*) FILTER (WHERE {glm}), "
+        f"'other', count(*) FILTER (WHERE NOT {local} AND NOT {glm}), "
+        "'total', count(*))::text "
+        f"FROM {rt.routes_table} "
+        f"WHERE \"timestamp\" >= date_trunc('hour', now()) - interval '{src.window_hours - 1} hours' "
+        f"AND data_source = '{rt.routes_data_source}' "
+        f"GROUP BY {hour} ORDER BY {hour};\n"
+        "COMMIT;"
     )
-    return "\n".join(
-        [
-            "set -eu",
-            "DB=$(docker ps --filter "
-            f"label=com.docker.compose.project={src.compose_project} --filter "
-            f"label=com.docker.compose.service={src.service} "
-            "--filter status=running --format '{{.Names}}' | head -1)",
-            '[ -n "$DB" ]',
-            f"docker exec -i \"$DB\" psql -X -q -v ON_ERROR_STOP=1 -U {src.db_user} -d {src.database} -tA <<'SQL'",
-            sql,
-            "SQL",
-        ]
+    psql = src.psql_command or (
+        "docker exec -i $(docker ps --filter "
+        f"label=com.docker.compose.project={src.compose_project} --filter "
+        f"label=com.docker.compose.service={src.service} --filter status=running "
+        f"--format '{{{{.Names}}}}' | head -1 | grep .) psql -U {src.db_user} -d {src.database}"
     )
+    return f"set -eu\n{psql} -X -q -w -v ON_ERROR_STOP=1 -tA <<'SQL'\n{sql}\nSQL"
 
 
 def parse_hours(stdout: str) -> tuple[tuple[ModelRouteCounts, ...], str]:

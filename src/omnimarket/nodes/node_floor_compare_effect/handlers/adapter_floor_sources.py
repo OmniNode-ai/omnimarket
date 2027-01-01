@@ -21,9 +21,9 @@ import bisect
 import json
 import os
 import re
-import shlex
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,19 +33,14 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 from omnimarket.nodes.node_floor_compare_effect.models.model_floor_compare import (
     ModelHistorySources,
     ModelSnapshot,
 )
 from omnimarket.nodes.node_friction_rollup_compute.handlers import (
     friction_rollup_core as core,
-)
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    CommandLedgerRowSource,
-)
-from omnimarket.nodes.node_reading_writer_effect.protocols import (
-    ModelLedgerQuery,
-    ProtocolLedgerRowSource,
 )
 
 SRC_LEDGER = "ledger"
@@ -89,6 +84,7 @@ class Book:
         default_factory=dict
     )
     tick_sent: list[tuple[float, float]] = field(default_factory=list)
+    friction_read: bool = False
     friction_rows: list[core.LedgerRow] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -137,67 +133,64 @@ def _tail_lines(path: Path, done: Callable[[list[str]], bool]) -> list[str]:
     return []
 
 
-def _windows(
-    since: datetime, until: datetime, hours: int
-) -> Iterator[tuple[datetime, datetime]]:
-    """Consecutive half-open windows of ``hours`` from ``since`` to ``until``, so no bus answer outgrows its row limit."""
-    step = timedelta(hours=hours)
-    low = since
-    while low < until:
-        high = min(low + step, until)
-        yield low, high
-        low = high
-
-
 def load_ledger(
     book: Book,
     hs: ModelHistorySources,
     env: Mapping[str, str],
     since: datetime,
     until: datetime,
-    source: ProtocolLedgerRowSource | None = None,
+    source: Callable[..., tuple[str, ...]] | None = None,
 ) -> None:
-    """Count the ledger's rows from ``since`` to ``until``, read through the bus a window at a time.
-
-    ``source`` is the injected read port; without one the command the contract's variable holds is the route. One read that
-    fails or is truncated leaves a note and every ledger key unread: a short read is never counted as a quiet day.
-    """
-    if source is None:
-        argv = shlex.split(env.get(hs.ledger_read_command_env, ""))
-        if not argv:
-            book.notes.append(
-                f"{hs.ledger_read_command_env} is not set: the ledger counts are unread"
-            )
-            return
-        source = CommandLedgerRowSource(
-            argv, hs.ledger_read_timeout_seconds, hs.ledger_row_limit
+    """Count only keys whose required kinds were read across the whole range."""
+    if source is None and not env.get(hs.ledger_read_command_env):
+        book.notes.append(
+            f"{hs.ledger_read_command_env} is not set: the ledger counts are unread"
         )
+        return
+
+    def read_kind(kind: str) -> tuple[str, ...] | str:
+        try:
+            return (source or read_ledger_rows_range_via_node)(
+                "factory-floor",
+                since,
+                until,
+                kinds=(kind,),
+                timeout_s=hs.ledger_read_timeout_seconds,
+            )
+        except LedgerRowsUnreadableError as exc:
+            return str(exc)
+
+    with ThreadPoolExecutor() as pool:
+        results = pool.map(read_kind, hs.ledger_row_kinds)
     raws: set[str] = set()
-    # The window is half-open; one second more keeps a row stamped exactly at ``until``.
-    for low, high in _windows(
-        since, until + timedelta(seconds=1), hs.ledger_chunk_hours
-    ):
-        for kind in hs.ledger_row_kinds:
-            page = source.read(ModelLedgerQuery(since=low, until=high, row_type=kind))
-            if page.error is not None:
-                book.notes.append(
-                    f"the ledger bus read of {kind} rows failed ({page.error}): its counts are unread"
-                )
-                return
-            raws.update(row.raw for row in page.rows)
-    for key in (
-        "lanes_started",
-        *(f"lanes_ended:{o}" for o in hs.ledger_lane_outcomes),
-    ):
-        book.declare(SRC_LEDGER, key)
+    read: set[str] = set()
+    for kind, result in zip(hs.ledger_row_kinds, results, strict=True):
+        if isinstance(result, str):
+            book.notes.append(
+                f"the ledger read of {kind} rows failed ({result}): the counts that need them are unread"
+            )
+        else:
+            read.add(kind)
+            raws.update(result)
+
+    book.friction_read = "FRICTION" in read
+    if "CLAIM" in read:
+        book.declare(SRC_LEDGER, "lanes_started")
+    if "TERMINAL" in read:
+        for outcome in hs.ledger_lane_outcomes:
+            book.declare(SRC_LEDGER, f"lanes_ended:{outcome}")
     patterns = [
-        (lp.key, set(lp.row_types), re.compile(lp.pattern)) for lp in hs.ledger_patterns
+        (lp.key, set(lp.row_types), re.compile(lp.pattern))
+        for lp in hs.ledger_patterns
+        if read.issuperset(lp.row_types)
     ]
     for key, _types, _rx in patterns:
         book.declare(SRC_LEDGER, key)
     wanted = set(hs.ledger_lane_outcomes)
     ordered = sorted(raws)
     for row in core.parse_markdown_rows("\n".join(ordered), SRC_LEDGER):
+        if row.row_type not in read:
+            continue
         at = row.ts.timestamp()
         book.alive.setdefault(SRC_LEDGER, []).append(at)
         for key, types, rx in patterns:
@@ -480,7 +473,7 @@ def load_book(
     loaders: tuple[str, ...] | None = None,
     *,
     until: datetime | None = None,
-    ledger_source: ProtocolLedgerRowSource | None = None,
+    ledger_source: Callable[..., tuple[str, ...]] | None = None,
 ) -> Book:
     """Read every source from ``since`` on; one that fails leaves a note and its keys out."""
     book = Book()
@@ -597,7 +590,8 @@ def friction_at(
     start = end - hs.window_hours * 3600
     alive = book.alive.get(SRC_LEDGER, [])
     if (
-        not alive
+        not book.friction_read
+        or not alive
         or _count(alive, start, end) < hs.min_alive.get(SRC_LEDGER, 1)
         or alive[0] > start + _COVER_SLACK_S
     ):

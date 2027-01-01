@@ -152,17 +152,6 @@ def test_a_missing_step_limit_refuses_naming_the_key_and_runs_nothing(
     assert ssh.calls == []
 
 
-def test_a_missing_limit_for_an_after_publish_step_refuses_naming_the_key(
-    tmp_path: Path,
-) -> None:
-    ssh = SpySsh()
-    with pytest.raises(
-        PublishLimitMissingError, match=r"limits\.step_timeout_seconds\.floor_canary"
-    ):
-        _handle(tmp_path, ssh, _limits(drop=["floor_canary"]))
-    assert ssh.calls == []
-
-
 def test_an_overlay_without_limits_is_refused_naming_limits() -> None:
     document = _overlay(Path("/tmp/x")).model_dump(mode="json")
     del document["limits"]
@@ -181,8 +170,8 @@ def test_an_overlay_limit_for_a_step_the_contract_no_longer_declares_is_ignored(
     None
 ):
     """Removing a step from the contract never stops the cycle because an old overlay still names it."""
-    rt = load_runtime().with_limits(_limits(steps={"retired_step": 5}))
-    assert "retired_step" not in {s.name for s in rt.steps}
+    rt = load_runtime().with_limits(_limits(steps={"floor_canary": 300}))
+    assert "floor_canary" not in {s.name for s in (*rt.steps, *rt.after_publish_steps)}
     assert sum(rt.declared_longest_path().values()) <= rt.bound()
 
 

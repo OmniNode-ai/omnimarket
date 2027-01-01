@@ -15,7 +15,6 @@ TEST_LIMITS: ModelPublishLimits = ModelPublishLimits.model_validate(
             "hosts": 60,
             "pool": 60,
             "friction": 10,
-            "process_health": 90,
             "runner_fleet": 10,
             "join_j2": 90,
             "join_j5": 90,
@@ -38,7 +37,6 @@ TEST_LIMITS: ModelPublishLimits = ModelPublishLimits.model_validate(
             "factory_floor": 45,
             "floor_simple": 15,
             "floor_compare": 15,
-            "floor_canary": 20,
         },
     }
 )

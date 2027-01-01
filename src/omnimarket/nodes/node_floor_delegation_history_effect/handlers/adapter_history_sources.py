@@ -72,7 +72,7 @@ def _ssh_argv(rt: ModelHistoryRuntime, target: str, remote_command: str) -> list
 
 
 def projection_script(rt: ModelHistoryRuntime) -> str:
-    """The shell script run on the database host: one read only transaction in the postgres container of the compose project."""
+    """The shell script run on the database host: one read only transaction through the declared psql command."""
     db = rt.database
     hours = rt.policy.window_days * 24
     stamp = f"to_char(date_trunc('hour', \"timestamp\" AT TIME ZONE 'UTC'), '{_STAMP_FORMAT}')"
@@ -127,19 +127,8 @@ def projection_script(rt: ModelHistoryRuntime) -> str:
             "COMMIT;",
         ]
     )
-    return "\n".join(
-        [
-            "set -eu",
-            "DB=$(docker ps --filter "
-            f"label=com.docker.compose.project={db.compose_project} --filter "
-            f"label=com.docker.compose.service={db.service} "
-            "--filter status=running --format '{{.Names}}' | head -1)",
-            '[ -n "$DB" ]',
-            f"docker exec -i \"$DB\" psql -X -q -v ON_ERROR_STOP=1 -U {db.db_user} -d {db.database} -tA <<'SQL'",
-            sql,
-            "SQL",
-        ]
-    )
+    command = f"{db.psql_command} -X -q -w -v ON_ERROR_STOP=1 -tA <<'SQL'"
+    return "\n".join(["set -eu", command, sql, "SQL"])
 
 
 def parse_projection(stdout: str) -> ModelProjectionRead:

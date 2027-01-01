@@ -65,6 +65,8 @@ runtime_io:
     reader: "process-health"
     # HOLD and RELEASE rows are read this far back, beside the series window.
     hold_history_days: 365
+    # The only window row kinds the compute reads; HOLD and RELEASE are read by their own history read.
+    series_kinds: [FRICTION, TERMINAL]
     # The rows loader's floor is its own clock minus its store depth; a HOLD history that would start
     # before it starts this much inside it instead, so a report generated earlier than the clock
     # (or a loader that starts a moment later) is never refused range-wider-than-store.

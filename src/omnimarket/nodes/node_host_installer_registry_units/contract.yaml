@@ -933,10 +933,103 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment:
+    environment: &overlay_roots_environment
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
     evidence_file: .local/state/omni/lane-ctx-ledger-dedupe/last-run.json
     state_directory: .onex_state/lane-ctx-ledger-dedupe
+  # Read the served page independently so a refused status push fails only this unit.
+  page-status-canary:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.page-status-canary
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 300
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    run_timeout_s: 60
+    process_type: Standard
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    systemd:
+      label: onex-page-status-canary
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 300
+        run_timeout_s: 60
+        run_at_load: false
+        description: every 300 s
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_floor_simple_effect
+    entry_file: src/omnimarket/nodes/node_floor_simple_effect/__main__.py
+    # In tick_argv, {home} is the registry home passed to the module.
+    tick_argv: ["--home", "{home}", "--publish-canary"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment: *overlay_roots_environment
+    evidence_file: .local/state/omni/page-status-canary/last-run.json
+    state_directory: .onex_state/page-status-canary
+  # The series takes several minutes to build. The publisher reads the latest completed file each tick.
+  process-health:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.process-health
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 900
+      run_at_load: true
+      description: every 900 s and at load
+    registry_project: omnimarket
+    run_timeout_s: 600
+    process_type: Standard
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    systemd:
+      label: onex-process-health
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 900
+        run_timeout_s: 600
+        run_at_load: true
+        description: every 900 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_process_health_effect.runtime_process_health
+    entry_file: src/omnimarket/nodes/node_process_health_effect/runtime_process_health.py
+    # The writer takes its paths from the environment and accepts no standard tick arguments.
+    tick_argv: []
+    environment_inputs:
+      ONEX_LEDGER_BUS_READ_COMMAND: ledger_read_command
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      <<: *overlay_roots_environment
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      LANDING_STATE_DIR: "{home}/.local/state/omni/landing"
+    evidence_file: .local/state/omni/process-health/last-run.json
+    state_directory: .onex_state/process-health-tick
   # The customer plugin (onex@omninode-tools) on a Linux lab host (OMN-26902): once an hour and at load one tick reads the
   # default branch of its marketplace from the registry's omniclaude clone and moves the installed entry to the version that
   # branch declares, with the staged manifest check and the kept previous tree of node_host_drift_plugin_sync_effect. The

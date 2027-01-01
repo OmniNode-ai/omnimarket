@@ -1,9 +1,6 @@
 database:
   ssh_host_env: ONEX_RUNTIME_SSH_HOST
-  compose_project: omnibase-infra
-  service: postgres
-  database: omnidash_analytics
-  db_user: postgres
+  psql_command: sudo -n k3s kubectl -n lab-apps exec -i dev-postgres-0 -- env -u PGPASSWORD psql -U postgres -d omnidash_analytics
 reports:
   sources:
     - {id: hosta, ssh_target: null, root: /registry/hosta-reports}

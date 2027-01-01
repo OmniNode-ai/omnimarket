@@ -300,7 +300,8 @@ function drawHistory(){
   }
   const age = since(hist.generated_at), failed = (hist.sources || []).filter(s => !s.ok).map(s => esc(s.id) + ": " + esc(s.detail));
   a.innerHTML = (hfailure ? `<div class="frozen">The last history refresh failed (${esc(hfailure)}); this is the history from ${ago(age)}.</div>` : age > HIST_MAX_AGE_S ? `<div class="frozen">The history is ${dur(age)} old, the limit is ${dur(HIST_MAX_AGE_S)}. Everything in these views is old.</div>` : "")
-    + (failed.length ? `<div class="frozen">A source of the history could not be read, so a view above is short: ${failed.join("; ")}.</div>` : "");
+    + (age != null && age <= HIST_MAX_AGE_S && !hfailure ? `<p class="sub">History made ${ago(age)} (${esc(hist.generated_at)}).</p>` : "")
+    + (failed.length ? `<div class="frozen">${failed.length} source${failed.length === 1 ? "" : "s"} of the history could not be read; the views below are short of them.<details><summary>Which sources and why</summary><ul>${failed.map(source => `<li>${source}</li>`).join("")}</ul></details></div>` : "");
   if (age == null || age > HIST_MAX_AGE_S) {
     for (const id of ["models", "success", "experiments"]) $(id).innerHTML = `<p class="empty">The history is too old to draw (${esc(dur(age == null ? 0 : age))} old); no number is shown.</p>`;
     for (const id of ["msum", "ssumh", "esum"]) $(id).textContent = "";

@@ -67,7 +67,7 @@ def _request(value: JsonValue, key: str = KEY) -> ModelOverlaySettingSetRequest:
     )
 
 
-@pytest.mark.parametrize(("seconds", "longest"), [(21, 358), (30, 358), (92, 360)])
+@pytest.mark.parametrize(("seconds", "longest"), [(21, 338), (30, 338), (112, 360)])
 async def test_cost_step_resolves_without_changing_hosts_or_other_limits(
     seconds: int, longest: int
 ) -> None:
@@ -103,13 +103,13 @@ async def test_cost_step_resolves_without_changing_hosts_or_other_limits(
 
 
 async def test_cost_limit_uses_the_stored_cycle_bound() -> None:
-    # The same 93 s step rejected at 360 s fits when the publisher is allowed 361 s.
+    # The same 113 s step rejected at 360 s fits when the publisher is allowed 361 s.
     handler, _, _ = build({NODE_NAME: _record(cycle_bound=361)})
-    result = await handler.handle(_request(93))
-    assert result.new_value == 93
+    result = await handler.handle(_request(113))
+    assert result.new_value == 113
 
 
-@pytest.mark.parametrize("value", [0, -1, True, "30", 4.5, None, [], 19, 20, 93, 240])
+@pytest.mark.parametrize("value", [0, -1, True, "30", 4.5, None, [], 19, 20, 113, 240])
 async def test_bad_timeout_publishes_nothing(value: JsonValue) -> None:
     handler, bus, _ = build({NODE_NAME: _record()})
     with pytest.raises(SettingValueInvalidError):

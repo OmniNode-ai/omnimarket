@@ -8258,9 +8258,6 @@ entries:
     content_sha1: b99bdeac65b5bb6b4523cd9fc45884bc80d7d0f9
   - path: src/omnimarket/nodes/node_floor_compare_effect/handlers/adapter_floor_sources.py
     family: O
-    content_sha1: c7f1ae812b9c2e06661734d7ab861536bc0eb434
-  - path: src/omnimarket/nodes/node_floor_compare_effect/handlers/adapter_floor_sources.py
-    family: O
     content_sha1: e226ef45f9b2a9e7208eec2b61c105146835024f
   - path: src/omnimarket/nodes/node_floor_compare_effect/handlers/adapter_piece_measure.py
     family: F

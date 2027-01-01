@@ -9,7 +9,7 @@ A reading that was not made, cannot be parsed or is older than its declared age 
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -29,15 +29,35 @@ class ModelRoutesSource(_Frozen):
     ssh_host_env: str = Field(
         pattern=SAFE_NAME, description="the variable that holds the ssh target"
     )
-    compose_project: str = Field(pattern=SAFE_NAME)
-    service: str = Field(pattern=SAFE_NAME, description="the postgres compose service")
-    database: str = Field(pattern=SAFE_NAME)
-    db_user: str = Field(pattern=SAFE_NAME)
+    psql_command: str | None = Field(default=None, pattern=r"^[\w./=-]+( [\w./=-]+)*$")
+    compose_project: str | None = Field(default=None, pattern=SAFE_NAME)
+    service: str | None = Field(
+        default=None, pattern=SAFE_NAME, description="the postgres compose service"
+    )
+    database: str | None = Field(default=None, pattern=SAFE_NAME)
+    db_user: str | None = Field(default=None, pattern=SAFE_NAME)
+
     local_prefix: str = Field(pattern=SAFE_NAME)
     glm_prefix: str = Field(pattern=SAFE_NAME)
     window_hours: int = Field(
         gt=0, le=168, description="how many hours, the current one included, are read"
     )
+
+    @model_validator(mode="after")
+    def _psql_or_compose(self) -> Self:
+        if self.psql_command is None and not all(
+            value is not None
+            for value in (
+                self.compose_project,
+                self.service,
+                self.database,
+                self.db_user,
+            )
+        ):
+            raise ValueError(
+                "either psql_command is set or compose_project, service, database and db_user are all set"
+            )
+        return self
 
 
 class ModelRouteCounts(_Frozen):
