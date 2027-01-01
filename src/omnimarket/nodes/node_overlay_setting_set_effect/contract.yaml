@@ -1440,6 +1440,7 @@ settable_settings:
     document_model: "omnimarket.nodes.node_factory_floor_publish_effect.models.model_factory_floor_publish:ModelFactoryFloorPublishOverlay"
   # OMN-26662: how the delegation tracker reaches the lab database, which runs in the cluster.
   - overlay_id: node_floor_delegation_effect
+    loader_asserted: false
     key: routes.psql_command
     path: routes/psql_command
     document_model: "omnimarket.nodes.node_floor_delegation_effect.models.model_floor_delegation:ModelDelegationOverlay"
