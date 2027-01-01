@@ -14,6 +14,7 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
+from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -707,3 +708,17 @@ def test_work_drive_next_step_list_puts_a_change_with_no_writer_first() -> None:
         (8, True),
         (7, False),
     ]
+
+
+def test_work_drive_unread_is_named_the_given_latch_hears_the_refusal() -> None:
+    heard: list[Exception] = []
+
+    class Latch(ScheduledOverlayRefusalLatch):
+        def refuse(self, exc: Exception) -> None:
+            heard.append(exc)
+
+    handler = HandlerWorkDriveScheduled(
+        environ={}, refusals=Latch("node_work_drive_scheduled_effect")
+    )
+    assert handler.handle(tick()) is None
+    assert len(heard) == 1

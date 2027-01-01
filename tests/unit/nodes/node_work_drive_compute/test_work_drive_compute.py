@@ -572,3 +572,7 @@ def test_work_drive_state_from_rows_silent_row_after_a_verdict_keeps_it() -> Non
         update={"stamp": "2026-12-31T05:00:00Z"}
     )
     assert ask((WRITTEN, READ, silent)).reader.reason == "read"
+
+
+def test_work_drive_state_from_rows_only_a_verdict_word_is_folded() -> None:
+    assert row("20:00:00", "r01", verdict="Refused-Twice").verdict == "Refused-Twice"
