@@ -46,8 +46,19 @@ handler:
 # command on command_topic is handled by it. The runtime login's broker grants below are this node's own.
 handler_routing:
   routing_strategy: payload_type_match
+  # One entry per subscribed topic: a route takes its category (command or event) from its own topic's name.
   handlers:
-    - handler:
+    - operation: deliver_requested_alarm
+      topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+      handler:
+        name: HandlerLabAlarmDeliverRoute
+        module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route
+      event_model:
+        name: ModelLabAlarmDeliveryRequest
+        module: omnimarket.models.lab_alarm_delivery
+    - operation: deliver_counted_alarm
+      topic: onex.evt.omnimarket.overlay-store-topic-counted.v1
+      handler:
         name: HandlerLabAlarmDeliverRoute
         module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route
       event_model:
