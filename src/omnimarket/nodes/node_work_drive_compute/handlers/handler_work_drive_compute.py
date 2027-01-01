@@ -125,7 +125,8 @@ def reader_needed(
     if writer_row is None:
         return ModelReaderNeeded(
             needed=False,
-            reason="writer_unseen",
+            # A head whose newest verdict refuses it wants a repair whether or not a row names its writer.
+            reason="refused" if head_ends[-1].verdict == "refused" else "writer_unseen",
             head=head,
             writer=None,
             since=None,

@@ -455,6 +455,19 @@ def test_work_drive_next_step_refused_head_wants_a_writer() -> None:
     assert answer.obligation_id != ask((WRITTEN,)).obligation_id
 
 
+def test_work_drive_next_step_refused_head_no_writer_ended_still_wants_a_writer() -> (
+    None
+):
+    """The only end at this head is a refusal: the head needs a repair although no row names who wrote it."""
+    answer = ask((REFUSED,))
+    assert (answer.step.due, answer.step.reason, answer.owner) == (
+        True,
+        "refused",
+        "writer",
+    )
+    assert answer.reader.writer is None
+
+
 def test_work_drive_next_step_refused_head_with_a_live_writer_is_claimed() -> None:
     live = claim("fix-one", "2026-12-31T05:00:00Z", ended=False)
     answer = ask((WRITTEN, REFUSED, live))
