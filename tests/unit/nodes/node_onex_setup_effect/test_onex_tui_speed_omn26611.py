@@ -17,6 +17,7 @@ Failure modes, each with a test that fails without the change:
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -88,15 +89,16 @@ class _Spawns:
     def __init__(self) -> None:
         self.argv: list[tuple[Any, ...]] = []
 
-    async def __call__(self, *args: Any, **_kw: Any) -> Any:
-        self.argv.append(args)
+    def __call__(self, args: Any, *_rest: Any, **_kw: Any) -> None:
+        self.argv.append(tuple(args))
         raise OSError("no program is started in this test")
 
 
 @pytest.fixture
 def spawns(monkeypatch: pytest.MonkeyPatch) -> _Spawns:
     spy = _Spawns()
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    # asyncio starts its programs with it too.
+    monkeypatch.setattr(subprocess.Popen, "__init__", spy)
     return spy
 
 

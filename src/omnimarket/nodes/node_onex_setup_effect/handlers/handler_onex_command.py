@@ -28,7 +28,7 @@ import threading
 import traceback
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextvars import ContextVar
-from typing import Any, TextIO, cast
+from typing import IO, Any, TextIO, cast
 
 import click
 
@@ -57,15 +57,14 @@ SEPARATE_RUNS: ContextVar[bool] = ContextVar("onex_separate_runs", default=False
 
 #: The onex runs in flight. A hangup or terminate ends them with the TUI
 #: (OMN-26620 AC121): each run is its own session, so nothing else would.
-_RUNNING: set[asyncio.subprocess.Process] = set()
-#: The tasks whose onex run is still being started (OMN-26620 AC39): its child
-#: can exist before create_subprocess_exec hands the run back.
-_LAUNCHING: set[asyncio.Task[Any]] = set()
+_RUNNING: set[subprocess.Popen[bytes]] = set()
+#: The runs whose pipes are not connected yet (OMN-26620 AC39).
+_LAUNCHING: set[subprocess.Popen[bytes]] = set()
 
 
 def stop_running() -> None:
     """End every onex run in flight and the processes each started, as Esc does."""
-    for process in list(_RUNNING):
+    for process in [*_LAUNCHING, *_RUNNING]:
         _stop(process)
 
 
@@ -142,7 +141,7 @@ def _exit_code(code: object) -> int:
     return code if isinstance(code, int) else 1
 
 
-def _stop(process: asyncio.subprocess.Process) -> None:
+def _stop(process: subprocess.Popen[bytes]) -> None:
     """End a cancelled onex run and every process it started, so none keeps working.
 
     OMN-23413: killing only the onex process left `onex delegate`'s
@@ -151,7 +150,7 @@ def _stop(process: asyncio.subprocess.Process) -> None:
     own session (start_new_session=True), so its pid is its process group and
     the whole group is ended. Drafted by onex delegate run b201a7e0.
     """
-    if process.returncode is not None:
+    if process.poll() is not None:
         return
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -164,28 +163,17 @@ def _stop(process: asyncio.subprocess.Process) -> None:
 _REAP_SECONDS = 2.0
 
 
-async def _reap(process: asyncio.subprocess.Process) -> None:
-    """Stop a cancelled run and wait until it is reaped and its pipes are closed.
+async def _ended(process: subprocess.Popen[bytes]) -> int:
+    """The exit code of a run, once it has ended."""
+    return await on_daemon_thread(process.wait)
 
-    OMN-26620 AC39: a run killed but not waited for was still a child, and its
-    transport was collected after the loop closed (``Event loop is closed``).
-    A process that left the run's session can hold a pipe open; after
-    ``_REAP_SECONDS`` the transport is closed without it.
-    """
+
+async def _reap(process: subprocess.Popen[bytes]) -> None:
+    """Stop a run that has not ended, and wait until it is reaped (OMN-26620 AC39)."""
     _stop(process)
-
-    async def _drained() -> None:
-        # A full pipe pauses reading, and a paused pipe never sees its end.
-        streams = (process.stdout, process.stderr)
-        await asyncio.gather(*(s.read() for s in streams if s is not None))
-        await process.wait()
-
-    try:
-        await asyncio.wait_for(_drained(), _REAP_SECONDS)
-    except TimeoutError:
-        transport = getattr(process, "_transport", None)
-        if transport is not None:
-            transport.close()
+    if process.returncode is None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(_ended(process), _REAP_SECONDS)
 
 
 async def stop_and_reap_running(owned: Iterable[asyncio.Task[Any]] = ()) -> None:
@@ -197,13 +185,10 @@ async def stop_and_reap_running(owned: Iterable[asyncio.Task[Any]] = ()) -> None
     tasks = list(owned)
     for task in tasks:
         task.cancel()
-    stopped: set[asyncio.subprocess.Process] = set()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _REAP_SECONDS + 1.0
     while loop.time() < deadline:
-        for process in _RUNNING - stopped:
-            _stop(process)
-            stopped.add(process)
+        stop_running()
         if not (_RUNNING or _LAUNCHING or any(not task.done() for task in tasks)):
             return
         await asyncio.sleep(0.02)
@@ -302,6 +287,51 @@ _LONGEST_LINE = 16 * 1024 * 1024
 
 
 @contextlib.asynccontextmanager
+async def _hearing(
+    pipe: IO[bytes] | None, limit: int = 64 * 1024
+) -> AsyncIterator[asyncio.StreamReader]:
+    """What is written to ``pipe``, which is closed after it; nothing without one."""
+    heard = asyncio.StreamReader(limit=limit)
+    if pipe is None:
+        heard.feed_eof()
+        yield heard
+        return
+    with pipe:
+        transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(heard), pipe
+        )
+        try:
+            yield heard
+        finally:
+            transport.close()
+
+
+@contextlib.asynccontextmanager
+async def _giving(pipe: IO[bytes] | None, given: bytes | None) -> AsyncIterator[None]:
+    """Write ``given`` to ``pipe`` and close it, while the run is heard. A run that
+    ends without reading it says why by itself."""
+    if pipe is None or given is None:
+        yield
+        return
+    with pipe:
+        transport, _ = await asyncio.get_running_loop().connect_write_pipe(
+            asyncio.BaseProtocol, pipe
+        )
+        transport.write(given)
+        transport.write_eof()
+        try:
+            yield
+        finally:
+            if transport.get_write_buffer_size():
+                transport.abort()
+
+
+async def _each_line(stream: asyncio.StreamReader, emit: Callable[[str], None]) -> None:
+    async for raw in stream:
+        emit(raw.decode(errors="replace").rstrip("\n"))
+
+
+@contextlib.asynccontextmanager
 async def _listening(
     hear: Callable[[RunProgress], None] | None,
 ) -> AsyncIterator[io.FileIO | None]:
@@ -309,9 +339,8 @@ async def _listening(
     if hear is None:
         yield None
         return
-    told = asyncio.StreamReader(limit=_LONGEST_LINE)
 
-    async def listen() -> None:
+    async def listen(told: asyncio.StreamReader) -> None:
         with contextlib.suppress(ValueError):  # a line longer than the longest
             async for line in told:
                 now = from_line(line)
@@ -319,18 +348,15 @@ async def _listening(
                     hear(now)
 
     ends = os.pipe()
-    with io.FileIO(ends[0]) as ours, io.FileIO(ends[1], "w") as its:
-        transport, _ = await asyncio.get_running_loop().connect_read_pipe(
-            lambda: asyncio.StreamReaderProtocol(told), ours
-        )
-        ear = asyncio.create_task(listen())
-        try:
-            yield its
-            # Its last lines; a program it left behind can hold the pipe open.
-            await asyncio.wait({ear}, timeout=_DRAIN_SECONDS)
-        finally:
-            ear.cancel()
-            transport.close()
+    with io.FileIO(ends[1], "w") as its:
+        async with _hearing(io.FileIO(ends[0]), _LONGEST_LINE) as told:
+            ear = asyncio.create_task(listen(told))
+            try:
+                yield its
+                # Its last lines; a program it left behind can hold the pipe open.
+                await asyncio.wait({ear}, timeout=_DRAIN_SECONDS)
+            finally:
+                ear.cancel()
 
 
 class HandlerOnexCommand:
@@ -389,43 +415,55 @@ class HandlerOnexCommand:
             _route_out()
             _surface_off()
 
-    async def _launch(
+    @contextlib.asynccontextmanager
+    async def _run(
         self,
         argv: tuple[str, ...],
         stdin: str | TaskContext | None,
         stderr: int,
         tells: io.FileIO | None = None,
-    ) -> asyncio.subprocess.Process:
-        """Start one onex run in its own session; it is in ``_RUNNING`` from the
-        moment it is handed back, and its task is in ``_LAUNCHING`` until then.
+    ) -> AsyncIterator[
+        tuple[subprocess.Popen[bytes], asyncio.StreamReader, asyncio.StreamReader]
+    ]:
+        """One onex run in its own session, and what it writes to its two outputs.
+
+        However this is left, also while the pipes are being connected, the run and its
+        process group are ended. That needs the run's number from its first moment:
+        asyncio's own subprocess hands it out only when every pipe is connected, and a
+        cancel before that left a program behind that nobody could end (OMN-26620).
         ``tells`` is the pipe it gets for its steps; it is closed here."""
-        task = asyncio.current_task()
-        if task is not None:
-            _LAUNCHING.add(task)
+        process = subprocess.Popen(
+            [*self._onex, *argv],
+            bufsize=0,
+            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            env=_env()
+            # Esc ends the run's process group, so the run stays in it.
+            | (in_this_process() if argv[:1] == ("delegate",) else {})
+            | ({} if tells is None else {LISTENER: str(tells.fileno())})
+            | ({ON_STDIN: "1"} if isinstance(stdin, TaskContext) else {}),
+            pass_fds=() if tells is None else (tells.fileno(),),
+        )
+        _LAUNCHING.add(process)
+        if tells is not None:
+            tells.close()
         try:
-            process = await asyncio.create_subprocess_exec(
-                *self._onex,
-                *argv,
-                stdin=asyncio.subprocess.DEVNULL
-                if stdin is None
-                else asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=stderr,
-                start_new_session=True,
-                env=_env()
-                # Esc ends the run's process group, so the run stays in it.
-                | (in_this_process() if argv[:1] == ("delegate",) else {})
-                | ({} if tells is None else {LISTENER: str(tells.fileno())})
-                | ({ON_STDIN: "1"} if isinstance(stdin, TaskContext) else {}),
-                pass_fds=() if tells is None else (tells.fileno(),),
-            )
+            async with (
+                _hearing(process.stdout) as out,
+                _hearing(process.stderr) as err,
+                _giving(process.stdin, _input(stdin)),
+            ):
+                _RUNNING.add(process)
+                _LAUNCHING.discard(process)
+                yield process, out, err
         finally:
-            if tells is not None:
-                tells.close()
-            if task is not None:
-                _LAUNCHING.discard(task)
-        _RUNNING.add(process)
-        return process
+            try:
+                await _reap(process)
+            finally:
+                _LAUNCHING.discard(process)
+                _RUNNING.discard(process)
 
     async def stream(
         self,
@@ -439,23 +477,10 @@ class HandlerOnexCommand:
             for line in merged.getvalue().splitlines():
                 emit(line)
             return code
-        process = await self._launch(argv, stdin, asyncio.subprocess.STDOUT)
-        assert process.stdout is not None
-        try:
-            try:
-                if stdin is not None and process.stdin is not None:
-                    process.stdin.write(stdin.encode())
-                    await process.stdin.drain()
-                    process.stdin.close()
-                async for raw in process.stdout:
-                    emit(raw.decode(errors="replace").rstrip("\n"))
-                # A run can close its output and go on: the wait is cancellable too.
-                return await process.wait()
-            except asyncio.CancelledError:
-                await _reap(process)
-                raise
-        finally:
-            _RUNNING.discard(process)
+        async with self._run(argv, stdin, subprocess.STDOUT) as (process, out, _):
+            await _each_line(out, emit)
+            # A run can close its output and go on: the wait is cancellable too.
+            return await _ended(process)
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | TaskContext | None = None
@@ -464,19 +489,13 @@ class HandlerOnexCommand:
             said, complained = io.StringIO(), io.StringIO()
             code = await on_daemon_thread(lambda: self._invoke(argv, said, complained))
             return code, said.getvalue(), complained.getvalue()
-        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE)
-        try:
-            out, err = await process.communicate(_input(stdin))
-        except asyncio.CancelledError:
-            await _reap(process)
-            raise
-        finally:
-            _RUNNING.discard(process)
-        return (
-            await process.wait(),
-            out.decode(errors="replace"),
-            err.decode(errors="replace"),
-        )
+        async with self._run(argv, stdin, subprocess.PIPE) as (process, out, err):
+            answer, error = await asyncio.gather(out.read(), err.read())
+            return (
+                await _ended(process),
+                answer.decode(errors="replace"),
+                error.decode(errors="replace"),
+            )
 
     async def capture_live(
         self,
@@ -487,45 +506,19 @@ class HandlerOnexCommand:
     ) -> tuple[int, str, str]:
         """Like ``capture``, but each stderr line is heard as the command writes it,
         and each step of a task as it takes it."""
-        async with _listening(hear) as tells:
-            return await self._capture_live(argv, emit, stdin, tells)
+        lines: list[str] = []
 
-    async def _capture_live(
-        self,
-        argv: tuple[str, ...],
-        emit: Callable[[str], None],
-        stdin: str | TaskContext | None,
-        tells: io.FileIO | None,
-    ) -> tuple[int, str, str]:
-        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE, tells)
-        assert process.stdout is not None
-        assert process.stderr is not None
-        err_lines: list[str] = []
+        def _line(line: str) -> None:
+            lines.append(line)
+            emit(line)
 
-        async def _read_err() -> None:
-            assert process.stderr is not None
-            async for raw in process.stderr:
-                line = raw.decode(errors="replace").rstrip("\n")
-                err_lines.append(line)
-                emit(line)
-
-        try:
-            try:
-                given = _input(stdin)
-                if given is not None and process.stdin is not None:
-                    # A run that ends without reading it says why by itself.
-                    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                        process.stdin.write(given)
-                        await process.stdin.drain()
-                    process.stdin.close()
-                out_raw, _ = await asyncio.gather(process.stdout.read(), _read_err())
-                code = await process.wait()
-            except asyncio.CancelledError:
-                await _reap(process)
-                raise
-        finally:
-            _RUNNING.discard(process)
-        return (code, out_raw.decode(errors="replace"), "\n".join(err_lines))
+        async with (
+            _listening(hear) as tells,
+            self._run(argv, stdin, subprocess.PIPE, tells) as (process, out, err),
+        ):
+            answer, _ = await asyncio.gather(out.read(), _each_line(err, _line))
+            code = await _ended(process)
+            return code, answer.decode(errors="replace"), "\n".join(lines)
 
     def in_terminal(self, argv: tuple[str, ...]) -> int:
         return subprocess.run([*self._onex, *argv], check=False, env=_env()).returncode

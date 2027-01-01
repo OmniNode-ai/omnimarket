@@ -1474,3 +1474,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_piped_sign_omn26620_a32.py -k named_only_to_a_person -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26620-cancel-during-the-start
+  description: 'AC210: a cancel ends the running task and its whole process group also when onex is still being started, and it comes back in bounded time. Fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC210
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_command_cancel.py -x -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
