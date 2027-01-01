@@ -9,7 +9,8 @@ summary: 'A night on which every rung call was refused ended with exit 0, becaus
   model, and two named ports where nothing listened. That transport is gone: each rung is now reached through
   onex delegate pinned to a backend id read from the delegation routing record, and a rung with no entry is
   recorded unresolved, which the check reports as a gap. Repair: name a backend that answers for each rung in
-  that record, or drop the rung. No host setting or record is changed here.'
+  that record, or drop the rung. No host setting or record is changed here. The planner-200 rung leaves the rung
+  list, since no declared backend serves it.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
