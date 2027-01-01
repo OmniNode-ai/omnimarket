@@ -817,3 +817,21 @@ def test_work_drive_next_step_writer_key_is_only_for_a_due_writer_step() -> None
     answer = ask((failed,))
     assert (answer.step.due, answer.owner) == (False, "writer")
     assert answer.obligation_id == ask((WRITTEN,)).obligation_id
+
+
+def test_work_drive_state_from_rows_end_row_with_no_head_folds_nothing() -> None:
+    headless = row("21:00:00", "r03", lane="read-one", head=None, verdict="refused")
+    reader = ask((WRITTEN, headless)).reader
+    assert (reader.needed, reader.head, reader.writer) == (True, HEAD, "build-one")
+    assert ask((headless,)).reader.reason == "no_head"
+
+
+def test_work_drive_state_from_rows_silent_row_after_a_verdict_keeps_it() -> None:
+    silent = row("20:30:00", "r06", lane="read-two").model_copy(
+        update={"stamp": "2026-12-31T05:00:00Z"}
+    )
+    assert ask((WRITTEN, READ, silent)).reader.reason == "read"
+
+
+def test_work_drive_state_from_rows_only_a_verdict_word_is_folded() -> None:
+    assert row("20:00:00", "r01", verdict="Refused-Twice").verdict == "Refused-Twice"

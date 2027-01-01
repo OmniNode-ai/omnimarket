@@ -245,19 +245,22 @@ def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> Model
     )
 
 
-def _terminal_stamps(rows: Sequence[ModelLedgerEvidenceRow]) -> dict[str, datetime]:
-    terminal_stamp: dict[str, datetime] = {}
+def _terminal_stamps(
+    rows: Sequence[ModelLedgerEvidenceRow],
+) -> dict[str | None, datetime]:
+    terminal_stamp: dict[str | None, datetime] = {}
     for row in rows:
         if row.row_type == "TERMINAL" and row.lane:
-            current = terminal_stamp.get(row.lane)
-            if current is None or row.stamp > current:
-                terminal_stamp[row.lane] = row.stamp
+            terminal_stamp[row.lane] = max(
+                row.stamp, terminal_stamp.get(row.lane, row.stamp)
+            )
     return terminal_stamp
 
 
-def _ended(row: ModelLedgerEvidenceRow, terminal_stamp: dict[str, datetime]) -> bool:
-    if row.row_type != "CLAIM" or not row.lane:
-        return False
+def _ended(
+    row: ModelLedgerEvidenceRow, terminal_stamp: dict[str | None, datetime]
+) -> bool:
+    """Whether the row's lane wrote an end at or after it; the compute asks this of claims only."""
     latest = terminal_stamp.get(row.lane)
     return latest is not None and row.stamp <= latest
 
