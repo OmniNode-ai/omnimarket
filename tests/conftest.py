@@ -226,6 +226,16 @@ def fake_omni_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _new_landing_judgment_time() -> None:
+    """Each test takes its own landing judgment time, at its first builder call."""
+    builders = sys.modules.get(
+        "tests.unit.nodes.node_pr_landing_orchestrator._builders"
+    )
+    if builders is not None:
+        builders._JUDGED_AT.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_github_usage_rows_from_tests(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

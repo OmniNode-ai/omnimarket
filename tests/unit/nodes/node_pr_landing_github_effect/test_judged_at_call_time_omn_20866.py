@@ -62,8 +62,9 @@ async def test_the_default_judgment_time_is_the_time_of_the_call(
     monkeypatch.setattr(_builders, "datetime", clock)
     command = _builders.bound(_command())
     assert command.goal_binding == _builders.bound(_command(), _CALLED).goal_binding
-    # The row built later holds the judgment the command is bound to.
+    # One time for a whole test: a second build and the row built later agree.
     clock.at = _CALLED + timedelta(minutes=1)
+    assert _builders.bound(_command()) == command
     policy = ModelGithubPrStateFact.model_construct(base_ref="dev", base_sha="a" * 40)
     answer = await _builders.pending_command(command)(command, policy)
     assert answer.first is not None

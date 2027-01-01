@@ -321,8 +321,16 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
     return load
 
 
-# The time bound() took for each judgment, so pending_command() states the same.
-_judged_times: dict[str, datetime] = {}
+# One judgment time for each test, cleared by the root conftest. Taken at load
+# it would age past the judgment's limit while a slow run reaches the test.
+_JUDGED_AT: list[datetime] = []
+
+
+def judged_now() -> datetime:
+    """When this test's judgment was made: taken at the first builder call."""
+    if not _JUDGED_AT:
+        _JUDGED_AT.append(datetime.now(UTC))
+    return _JUDGED_AT[0]
 
 
 def _judged(
@@ -349,7 +357,7 @@ def bound(
     if command.operation not in writes or command.head_sha is None:
         return command
     if judged_at is None:
-        judged_at = datetime.now(UTC)
+        judged_at = judged_now()
     # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
         ModelPrLandingGoalBinding,
@@ -365,7 +373,6 @@ def bound(
         pr_number=command.pr_number,
         head_sha=command.head_sha,
     )
-    _judged_times[binding.judgment_id] = judged_at
     return command.model_copy(update={"goal_binding": binding})
 
 
@@ -379,9 +386,7 @@ def pending_command(
     Both reads give the same row: the judgment the command is bound to, in flight.
     """
     if judged_at is None:
-        judged_at = datetime.now(UTC)
-        if expected.goal_binding is not None:
-            judged_at = _judged_times.get(expected.goal_binding.judgment_id, judged_at)
+        judged_at = judged_now()
     # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
         PendingAnswer,
