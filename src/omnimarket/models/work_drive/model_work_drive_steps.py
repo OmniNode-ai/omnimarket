@@ -8,6 +8,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: How the lane of a job this work drive places begins: a second reader's and a writer's.
+READER_LANE_PREFIX = "reading2-"
+WRITER_LANE_PREFIX = "writer2-"
+
 
 class ModelWorkDriveStep(BaseModel):
     """One listed change and its next step."""
@@ -47,3 +51,7 @@ class ModelWorkDriveSteps(BaseModel):
     placing: bool = False
     #: The most queue lines one pass may store, as this pass read it.
     max_lines_per_pass: int = Field(default=0, ge=0)
+    #: The most jobs of this work drive alive at once; None names no limit.
+    max_jobs_alive: int | None = Field(default=None, ge=0)
+    #: The lanes of this work drive whose CLAIM row is open and whose run is not seen dead.
+    live_job_lanes: tuple[str, ...] = ()

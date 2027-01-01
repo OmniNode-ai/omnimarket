@@ -1405,3 +1405,16 @@ def test_work_drive_next_step_id_is_of_the_first_generation() -> None:
     facts = ["example-org/alpha", 7, HEAD, "reader", 0]
     expected = sha256(dumps(facts, separators=(",", ":")).encode()).hexdigest()
     assert steps.changes[0].obligation_id == expected
+
+
+def test_work_drive_next_step_jobs_alive_are_counted_from_open_claim_rows() -> None:
+    lines = [
+        claim("20:30:00", "reading2-alpha-1-abc-v", "ticket=OMN-2"),
+        claim("20:31:00", "writer2-alpha-2-abc", "ticket=OMN-2"),
+        end("alpha#7", stamp="20:40:00", lane="writer2-alpha-2-abc"),
+        claim("20:32:00", "build-two", "ticket=OMN-2"),
+    ]
+    workers = (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),)
+    steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
+    assert steps.live_job_lanes == ("reading2-alpha-1-abc-v",)
+    assert steps.max_jobs_alive == 0

@@ -66,6 +66,10 @@ from omnimarket.models.work_drive.model_work_drive_compute import (
     ModelWorkDriveComputeRequest,
     ModelWorkRow,
 )
+from omnimarket.models.work_drive.model_work_drive_steps import (
+    READER_LANE_PREFIX,
+    WRITER_LANE_PREFIX,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import read_host
 from omnimarket.nodes.node_pr_state_read_effect.freshness_judgement import (
     judge_row_freshness,
@@ -264,6 +268,26 @@ def _ended(
     """Whether the row's lane wrote an end at or after it; the compute asks this of claims only."""
     latest = terminal_stamp.get(row.lane)
     return latest is not None and row.stamp <= latest
+
+
+def _live_job_lanes(
+    rows: Sequence[ModelLedgerEvidenceRow],
+    running: frozenset[str],
+    answered: frozenset[str],
+) -> tuple[str, ...]:
+    """The work drive's own lanes with an open CLAIM; one whose host could not be read still counts."""
+    terminal_stamp = _terminal_stamps(rows)
+    live: set[str] = set()
+    for row in rows:
+        if row.row_type != "CLAIM" or not row.lane or _ended(row, terminal_stamp):
+            continue
+        if not row.lane.startswith((READER_LANE_PREFIX, WRITER_LANE_PREFIX)):
+            continue
+        run = row.cells.get("run")
+        if run and run not in running and row.cells.get("host") in answered:
+            continue
+        live.add(row.lane)
+    return tuple(sorted(live))
 
 
 def _rows_by_change(
@@ -672,6 +696,8 @@ class HandlerWorkDriveScheduled:
             changes=tuple(listed),
             placing=overlay.placing,
             max_lines_per_pass=overlay.max_lines_per_pass,
+            max_jobs_alive=overlay.max_jobs_alive,
+            live_job_lanes=_live_job_lanes(rows, running, answered),
         )
         detail = " ".join(
             (

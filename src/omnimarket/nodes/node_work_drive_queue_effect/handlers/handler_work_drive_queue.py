@@ -21,6 +21,8 @@ import yaml
 
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.work_drive.model_work_drive_steps import (
+    READER_LANE_PREFIX,
+    WRITER_LANE_PREFIX,
     ModelWorkDriveStep,
     ModelWorkDriveSteps,
 )
@@ -96,12 +98,14 @@ def _ended_without_result(
 
 def _reader_lane(repo: str, number: int, head: str) -> str:
     """The second reader's lane of one change and head; the -v ending is what the queue reads as an acceptance line."""
-    return f"reading2-{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}-v"
+    return (
+        f"{READER_LANE_PREFIX}{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}-v"
+    )
 
 
 def _writer_lane(repo: str, number: int, head: str) -> str:
     """The writer's lane of one change and head."""
-    return f"writer2-{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}"
+    return f"{WRITER_LANE_PREFIX}{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}"
 
 
 def _proof_lines(
@@ -306,6 +310,13 @@ class HandlerWorkDriveQueue:
                 cells = documents.get(lane, "").split("\t")
                 if len(cells) > 4:
                     waiting.add(cells[4])
+        # A job is alive while its lane's CLAIM is open, or while its stored line still waits in the queue.
+        alive = set(request.live_job_lanes) | {
+            lane
+            for lane, row in rows.items()
+            if row.get("state") not in _CLOSED
+            and lane.startswith((READER_LANE_PREFIX, WRITER_LANE_PREFIX))
+        }
         now = self._clock()
         bounds = _bounds()
         ended_after = timedelta(seconds=bounds.ended_after_seconds)
@@ -346,6 +357,12 @@ class HandlerWorkDriveQueue:
                 continue
             if pr in waiting:
                 left("change_already_queued")
+                continue
+            if (
+                request.max_jobs_alive is not None
+                and len(alive) + len(stored) >= request.max_jobs_alive
+            ):
+                left("alive_limit")
                 continue
             if len(stored) >= request.max_lines_per_pass:
                 left("pass_limit")

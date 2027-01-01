@@ -436,3 +436,22 @@ def test_work_drive_unread_is_named_contract_that_names_no_criterion(
     )
     result = read_at_head(monkeypatch, tmp_path, named, head or committed)
     assert (result.labels, result.unread) == ((), unread)
+
+
+def test_work_drive_places_once_jobs_alive_are_held_to_the_limit() -> None:
+    request = steps(step(7), step(8), step(9)).model_copy(
+        update={"max_jobs_alive": 3, "live_job_lanes": ("reading2-alpha-1-abc-v",)}
+    )
+    answered = place(queue(), request)
+    assert [line.number for line in answered.stored] == [7, 8]
+    assert answered.skipped == {"alive_limit": 1}
+
+
+def test_work_drive_places_once_a_waiting_line_counts_as_a_job_alive() -> None:
+    held = queue()
+    limit = {"max_jobs_alive": 1}
+    first = place(held, steps(step(7)).model_copy(update=limit))
+    again = place(held, steps(step(8)).model_copy(update=limit))
+    assert [line.number for line in first.stored] == [7]
+    assert again.stored == ()
+    assert again.skipped == {"alive_limit": 1}

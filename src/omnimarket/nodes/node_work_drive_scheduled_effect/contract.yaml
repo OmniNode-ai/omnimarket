@@ -21,7 +21,8 @@ description: >
   step and owner of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes
   nothing; node_work_drive_queue_effect acts on the list.
   A due step is planned only for a change written by an account the overlay names; a left-out repository or change
-  and an accepted head are listed with their reason.
+  and an accepted head are listed with their reason. The list carries the overlay's limit on jobs alive at once
+  and the lanes of its own jobs whose CLAIM is open.
 
 handler:
   module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
