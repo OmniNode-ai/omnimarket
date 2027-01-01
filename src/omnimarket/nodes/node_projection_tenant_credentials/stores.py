@@ -326,30 +326,17 @@ class CredentialSqliteStore(_SqliteBase):
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            written = conn.execute(
-                plan.sqlite_write,
-                {
-                    key: self._encode(key, value)
-                    for key, value in plan.parameters.items()
-                },
-            ).fetchone()
-            if written is not None and plan.sqlite_models_write is not None:
-                models_written = conn.execute(
-                    plan.sqlite_models_write,
-                    {
-                        key: self._encode(key, value)
-                        for key, value in plan.parameters.items()
-                    },
-                ).fetchone()
-                if models_written is None:
+            bound = {
+                key: self._encode(key, value) for key, value in plan.parameters.items()
+            }
+            written = conn.execute(plan.sqlite_write, bound).fetchone()
+            # OMN-26992: a save that came too late for the route (no expected
+            # version) still records its own models, in this transaction.
+            if plan.sqlite_models_write and (written or not plan.expected_version):
+                found = conn.execute(plan.sqlite_models_write, bound).fetchone()
+                if written and not found and plan.require_models_target:
                     raise RuntimeError("credential model target is unavailable")
-            current = conn.execute(
-                plan.sqlite_read,
-                {
-                    key: self._encode(key, value)
-                    for key, value in plan.parameters.items()
-                },
-            ).fetchone()
+            current = conn.execute(plan.sqlite_read, bound).fetchone()
             conn.commit()
             return written is not None, None if current is None else int(current[0])
         except BaseException:
@@ -439,27 +426,21 @@ class CredentialPgStore(_PgBase):
                 self._tenant_scoped(conn, str(plan.row["tenant_id"])),
                 conn.cursor() as cur,
             ):
-                cur.execute(
-                    plan.postgres_write,
-                    {key: self._adapt(value) for key, value in plan.parameters.items()},
-                )
+                bound = {
+                    key: self._adapt(value) for key, value in plan.parameters.items()
+                }
+                cur.execute(plan.postgres_write, bound)
                 written = cur.fetchone()
-                if written is not None and plan.postgres_models_write is not None:
+                if plan.postgres_models_write and (
+                    written or not plan.expected_version
+                ):
                     # OMN-21217: the key's own choices change with its route or
-                    # not at all; raising rolls both back.
-                    cur.execute(
-                        plan.postgres_models_write,
-                        {
-                            key: self._adapt(value)
-                            for key, value in plan.parameters.items()
-                        },
-                    )
-                    if cur.fetchone() is None:
+                    # not at all; raising rolls both back. OMN-26992: a save that
+                    # came too late for the route still records its own.
+                    cur.execute(plan.postgres_models_write, bound)
+                    if written and not cur.fetchone() and plan.require_models_target:
                         raise RuntimeError("credential model target is unavailable")
-                cur.execute(
-                    plan.postgres_read,
-                    {key: self._adapt(value) for key, value in plan.parameters.items()},
-                )
+                cur.execute(plan.postgres_read, bound)
                 current = cur.fetchone()
                 return written is not None, None if current is None else int(current[0])
         finally:

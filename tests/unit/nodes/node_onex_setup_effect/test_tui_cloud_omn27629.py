@@ -18,11 +18,23 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 
+from omnimarket.handlers.routing.customer_key_terminus import (
+    EnumCustomerKeyRefusalReason,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_failure_line,
     next_task_type,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import CloudSetupScreen, OnexTui
+from tests.unit.cli.test_cloud_failure_causes_omn27629 import (
+    KEY_SENTENCES,
+    OWN_SERVER,
+    RAW_TEXT,
+    SENTENCES,
+    UNKNOWN_CAUSE,
+    expected,
+    key_refusal,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _DELEGATED,
     _app,
@@ -141,7 +153,7 @@ async def test_cloud_error_lines_plain_in_the_tui_point_to_settings_not_a_comman
 ):
     said = (
         "DEV needs a cloud key: run onex --dev cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        "and paste one from https://dev.app.omninode.ai/app/api-keys."
     )
     runner = _Runner(
         [], code=1, captured="", errors=f"[DEV] onex is using dev.\nError: {said}\n"
@@ -186,8 +198,8 @@ async def test_cloud_error_lines_plain_in_the_tui_unfinished_run_names_its_recei
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.press("shift+tab")
         await _send(pilot, "hello")
-        text = _log_text(app)
-        assert "The cloud task did not finish (run 7f3c9a11)." in text
+        text = " ".join(_log_text(app).split())
+        assert UNKNOWN_CAUSE.format(run="7f3c9a11") in text
         assert "provider text" not in text
         assert "/tmp/runs" not in text  # a file path is no help in the onex TUI
 
@@ -239,7 +251,7 @@ async def test_cloud_error_lines_plain_in_the_tui_rejected_provider_key_says_the
         text = " ".join(_log_text(app).split())
         assert "The model provider refused your team's provider key on DEV" in text
         assert "Provider keys" in text
-        assert "Send it again in a moment" not in text
+        assert "onex does not know why" not in text
         for raw in ("provider_key_rejected", "tenant", "retry", "/tmp/runs"):
             assert raw not in text
 
@@ -260,7 +272,7 @@ async def test_cloud_error_lines_plain_in_the_tui_unknown_reason_keeps_the_recei
         await pilot.press("shift+tab")
         await _send(pilot, "hello")
         text = " ".join(_log_text(app).split())
-        assert "The cloud task did not finish (run 7f3c9a11)." in text
+        assert UNKNOWN_CAUSE.format(run="7f3c9a11") in text
         assert "provider text" not in text
 
 
@@ -350,7 +362,11 @@ async def test_cloud_setup_sends_the_key_on_stdin_only() -> None:
         assert saved == [True]
 
 
-async def test_cloud_setup_a_refused_key_says_so_and_stays_open() -> None:
+async def test_cloud_setup_a_refused_key_says_so_and_stays_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    monkeypatch.delenv("ONEX_ENVIRONMENTS_FILE", raising=False)
     runner = _Runner([], code=1, captured="", errors="Error: 401 from gateway x\n")
     app = _app(runner)
     async with app.run_test(size=(120, 34)) as pilot:
@@ -361,9 +377,14 @@ async def test_cloud_setup_a_refused_key_says_so_and_stays_open() -> None:
         await pilot.press("enter")
         await pilot.pause(0.3)
         assert isinstance(app.screen, CloudSetupScreen)
-        said = str(app.screen.query_one("#cs-said").render())
+        said = " ".join(str(app.screen.query_one("#cs-said").render()).split())
         assert "That key didn't work" in said
         assert "401" not in said
+        # keys are made on the page that the window's first line names, not on the dashboard
+        about = str(app.screen.query_one("#cs-about").render())
+        assert "https://dev.app.omninode.ai/app/api-keys" in about
+        assert "check it on the page named above" in said
+        assert "dashboard" not in said
 
 
 async def test_cloud_setup_an_empty_key_runs_nothing() -> None:
@@ -476,3 +497,244 @@ async def test_cloud_autotype_ac42_ctrl_t_in_local_leaves_cloud_on_auto() -> Non
         assert any("shift+tab" in s for s in said), said
         await pilot.press("shift+tab")
         assert _status_line(app).startswith("Cloud (DEV) · Auto")
+
+
+# --- Amendment 13 A2 (AC7): a gateway that does not answer, in the TUI ---
+#
+# Failures these catch: "could not start" for a task that may be running; the same words for
+# three different cases; a terminal command in the TUI; Cloud turned off by an outage.
+
+_NO_ANSWERS = [
+    (
+        "DEV did not answer: check your internet connection, then try again.",
+        "DEV did not answer: check your internet connection, then try again.",
+    ),
+    (
+        "DEV gave no clear answer, so your task may have started: look at your dashboard "
+        "before you send it again.",
+        "DEV gave no clear answer, so your task may have started: look at your dashboard "
+        "before you send it again.",
+    ),
+    (
+        "DEV stopped answering, but your task may still finish: get it later with "
+        "onex --dev cloud receipt 7f3c9a11-0000-4000-8000-000000000001.",
+        "DEV stopped answering, but your task may still finish: look for it on your "
+        "dashboard before you send it again.",
+    ),
+    # Amendment 24: the gateway said that the task ended, and its result did not come
+    pytest.param(
+        "Your task has ended, but DEV did not send its result: get it later with "
+        "onex --dev cloud receipt 7f3c9a11-0000-4000-8000-000000000001.",
+        "Your task has ended, but DEV did not send its result: look for it on your "
+        "dashboard.",
+        id="ended_task",
+    ),
+    pytest.param(
+        "Your task has ended, but the gateway at the address you typed (not shown) did "
+        "not send its result: get it later with onex --dev cloud receipt "
+        "7f3c9a11-0000-4000-8000-000000000001 --api-key-file key, and add the same "
+        "--base-url.",
+        "Your task has ended, but DEV did not send its result: look for it on your "
+        "dashboard.",
+        id="ended_task_typed_address",
+    ),
+]
+
+
+@pytest.mark.parametrize(("cli_line", "tui_line"), _NO_ANSWERS)
+async def test_cloud_error_lines_plain_the_tui_says_what_is_known(
+    cli_line: str, tui_line: str
+) -> None:
+    errors = f"submitted delegation 7f3c9a11\nError: {cli_line}\n"
+    app = _app(_Runner([], code=1, captured="", errors=errors))
+    async with app.run_test(size=(200, 40)) as pilot:
+        await pilot.press("shift+tab")
+        await pilot.pause()
+        await _send(pilot, "hello")
+        for _ in range(3):
+            await pilot.pause()
+        shown = " ".join(_log_text(app).split())
+        assert tui_line in shown, shown
+        assert "onex --dev" not in shown
+        assert "cloud receipt" not in shown
+        assert "could not start" not in shown
+        assert _status_line(app).startswith("Cloud (DEV)")  # an outage is not a refusal
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "gateway 502 from provider",
+        "the gateway did not answer",
+        "the model stopped answering after 40 tokens",
+        "[ONEX_CORE_090_NETWORK_ERROR] could not reach the OmniNode gateway",
+    ],
+)
+def test_cloud_error_lines_plain_other_words_are_not_taken_for_an_outage(
+    words: str,
+) -> None:
+    assert cloud_failure_line(f"Error: {words}", "DEV") is None
+
+
+# --- Amendments 14 and 16 (AC7): a cloud task that failed says why, in the TUI ---
+#
+# The failure list and the sentences are in tests/unit/cli/test_cloud_failure_causes_omn27629.py.
+
+
+def _failed_run(**fields: object) -> str:
+    failed = json.loads(_CLOUD) | {
+        "status": "failed",
+        "response": None,
+        "remediation": RAW_TEXT,
+        "failure_code": "ONEX_DELEGATION_PROVIDER_ERROR",
+        "failure_reason": f"something_else: {RAW_TEXT}",
+        "failure_cause": None,
+    }
+    return json.dumps(failed | fields) + "\n"
+
+
+async def _tui_says(document: str) -> tuple[str, str]:
+    """What the onex TUI shows for a failed cloud run, and its status line."""
+    app = _app(_Runner([], code=1, captured=document))
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.press("shift+tab")
+        await _send(pilot, "hello")
+        return " ".join(_log_text(app).split()), _status_line(app)
+
+
+def _assert_nothing_raw(said: str, *more: str) -> None:
+    for raw in ("SYNTHETIC", "something_else", "ONEX_", " --", "/tmp/runs", *more):
+        assert raw not in said
+
+
+@pytest.mark.parametrize("cause", sorted(SENTENCES))
+async def test_cloud_failure_cause_in_the_tui(cause: str) -> None:
+    said, status = await _tui_says(_failed_run(failure_cause=cause))
+    assert expected(cause, "DEV", "7f3c9a11") in said
+    _assert_nothing_raw(said, cause)
+    assert status.startswith("Cloud")  # only a refused provider key turns Cloud off
+
+
+@pytest.mark.parametrize("cause", sorted(KEY_SENTENCES))
+async def test_cloud_failure_cause_in_the_tui_the_provider_key(cause: str) -> None:
+    said, status = await _tui_says(_failed_run(failure_cause=cause))
+    assert KEY_SENTENCES[cause].format(where="DEV") in said
+    assert "send the task again. (run 7f3c9a11)" in said
+    _assert_nothing_raw(said, cause)
+    assert status.startswith("Local" if cause == "provider_auth_failed" else "Cloud")
+
+
+@pytest.mark.parametrize("cause", ["unknown", "a_cause_of_tomorrow", "", 7, [], None])
+async def test_cloud_failure_cause_the_tui_does_not_know(cause: object) -> None:
+    said, status = await _tui_says(_failed_run(failure_cause=cause))
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    _assert_nothing_raw(said, "a_cause_of_tomorrow")
+    assert status.startswith("Cloud")
+
+
+async def test_cloud_failure_cause_the_tui_uses_the_answer_of_the_cli() -> None:
+    """The CLI knows whose key it was; the reason alone would blame the team's."""
+    said, _ = await _tui_says(
+        _failed_run(
+            failure_cause="unknown", failure_reason="PROVIDER_BILLING (HTTP 402)"
+        )
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+
+
+async def test_cloud_failure_cause_of_a_finished_run_without_an_answer() -> None:
+    said, _ = await _tui_says(
+        _failed_run(status="completed", failure_code=None, failure_reason=None)
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        {"failure_reason": "PROVIDER_BILLING (HTTP 402)"},
+        {"failure_reason": "PROVIDER_MODEL_NOT_FOUND (HTTP 404)"},
+        {"failure_code": "ONEX_DELEGATION_PROVIDER_QUOTA_EXHAUSTED"},
+    ],
+)
+async def test_cloud_failure_cause_in_the_tui_an_older_onex_blames_nobody(
+    told: dict[str, str],
+) -> None:
+    said, status = await _tui_says(_failed_run(**told))
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert status.startswith("Cloud")
+
+
+@pytest.mark.parametrize(
+    ("cause", "line"),
+    [
+        ("timeout", SENTENCES["timeout"]),
+        ("unknown", UNKNOWN_CAUSE.replace(" (run {run})", "")),
+    ],
+)
+async def test_cloud_failure_cause_in_the_tui_without_a_run(
+    cause: str, line: str
+) -> None:
+    said, _ = await _tui_says(_failed_run(workflow_id=None, failure_cause=cause))
+    assert line in said
+    assert "(run" not in said
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        EnumCustomerKeyRefusalReason.HOUSE_CREDENTIAL_ON_CUSTOMER_PATH,
+        EnumCustomerKeyRefusalReason.LAB_BACKEND_ON_CUSTOMER_PATH,
+    ],
+)
+async def test_cloud_failure_cause_in_the_tui_a_task_omninode_refused(
+    reason: EnumCustomerKeyRefusalReason,
+) -> None:
+    said, status = await _tui_says(
+        _failed_run(
+            failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+            failure_reason=key_refusal(reason)["failure_reason"],
+        )
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert "provider key" not in said
+    assert status.startswith("Cloud")
+
+
+async def test_cloud_failure_cause_in_the_tui_your_own_server_without_an_answer() -> (
+    None
+):
+    """The CLI gave no cause, so the TUI finds it from the code and the reason."""
+    refused = key_refusal(EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC)
+    said, status = await _tui_says(
+        _failed_run(
+            failure_code="ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+            failure_reason=refused["failure_reason"],
+        )
+    )
+    assert expected(OWN_SERVER, "DEV", "7f3c9a11") in said
+    assert "provider key" not in said
+    assert status.startswith("Cloud")
+
+
+async def test_cloud_failure_cause_in_the_tui_names_no_text_above() -> None:
+    """The TUI does not show the draft of a failed run, so no line may point at it."""
+    said, _ = await _tui_says(
+        _failed_run(failure_cause="timeout", response="SYNTHETIC_DRAFT")
+    )
+    assert SENTENCES["timeout"] in said
+    assert "SYNTHETIC_DRAFT" not in said
+
+
+@pytest.mark.parametrize("cause", ["a_cause_of_tomorrow", 7, ["timeout"]])
+async def test_cloud_failure_cause_in_the_tui_a_newer_onex_is_not_guessed(
+    cause: object,
+) -> None:
+    said, status = await _tui_says(
+        _failed_run(
+            failure_cause=cause,
+            failure_reason="provider_key_rejected: the provider refused the key",
+        )
+    )
+    assert UNKNOWN_CAUSE.format(run="7f3c9a11") in said
+    assert status.startswith("Cloud")

@@ -736,6 +736,23 @@ def test_handover_declared_folder_entry_of_the_contract() -> None:
     assert entry.not_run, "what is left of the folder is said as not run"
 
 
+def test_handover_declared_folder_entry_of_the_deployment_repository() -> None:
+    entry = load_policy().repositories["omnibase_infra"]
+
+    assert entry.tests, "what runs is named"
+    assert entry.not_run, "what is left of the folder is said as not run"
+
+
+@pytest.mark.parametrize("repository", ["omnibase_core", "omnibase_spi"])
+def test_handover_uncompleted_read_has_an_entry_that_says_what_it_leaves_out(
+    repository: str,
+) -> None:
+    entry = load_policy().repositories[repository]
+
+    assert entry.tests, "what runs is named"
+    assert entry.not_run, "what is left out is said as not run"
+
+
 # --- the same red on both trees --------------------------------------------------------------
 
 

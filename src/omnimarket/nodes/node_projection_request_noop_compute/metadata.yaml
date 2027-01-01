@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 #
-# Written by write_node_documents.py from documents_request.json and the generated frame.
+# Written by node_node_frame_compute from the kept layout request of its tests.
 name: node_projection_request_noop_compute
 version: 0.1.0
 description: Whether a delivery that wrote no row did so by design

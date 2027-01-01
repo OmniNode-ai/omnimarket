@@ -365,7 +365,7 @@ class TestTheRealTreeAgainstTheRegeneratedBaseline:
         assert _CONSUMER_FLOW_KEY in capsys.readouterr().err
 
 
-# AC3: the 8 declarable exposures. Every other tracked exposure is the 55-entry
+# AC3: the declarable exposures. Every other tracked exposure is in the
 # measured gap recorded in scripts/validation/projection_cursor_baseline.txt.
 #
 # 7 -> 8 and 62 -> 63 for OMN-18768: node_projection_runner_fleet declares
@@ -475,6 +475,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # projection_cursor`, a BIGSERIAL on its create migration, from its
         # first commit.
         "node_projection_agent_message::agent_message_board#0",
+        # OMN-28279: the ended code jobs list declares `cursor_column:
+        # observed_at`, a member column, from its first commit.
+        "node_projection_delegation_capability_map::delegation_capability_code_jobs#0",
     }
 )
 # 65 as of OMN-18769: runner_fleet_liveness (OMN-18768) and lab_lane_health
@@ -529,12 +532,14 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # same change as the exposure, so the measured backlog is unmoved.
 # 92 as of OMN-28328: criterion_readings declares `cursor_column: correlation_id`
 # in its first commit, so the measured backlog is unmoved.
-_AC3_TOTAL_EXPOSURES = 92
+# 93 as of OMN-28279: delegation.code-jobs.v1 declares `cursor_column:
+# observed_at` in the same change, so the measured backlog is unmoved.
+_AC3_TOTAL_EXPOSURES = 93
 _AC3_MEASURED_GAP = 54
 
 
 class TestAc3DeclarableExposuresAndMeasuredGap:
-    def test_eight_declare_a_member_cursor_and_the_baseline_holds_the_other_55(
+    def test_declared_exposures_match_and_the_baseline_holds_the_rest(
         self, mod
     ) -> None:
         """Walk the real tree with the checker's own scan; no mirror, no mutation."""

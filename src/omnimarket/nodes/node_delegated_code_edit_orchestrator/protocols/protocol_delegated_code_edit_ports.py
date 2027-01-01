@@ -42,6 +42,14 @@ class WorkspacePathError(ValueError):
     """A path resolves outside the worktree, or names nothing readable."""
 
 
+class DiffReadError(RuntimeError):
+    """A git read behind ``diff`` failed; ``partial`` is what the other reads gave."""
+
+    def __init__(self, detail: str, partial: str) -> None:
+        super().__init__(detail)
+        self.partial = partial
+
+
 class ProtocolCodeJobEventPublisher(Protocol):
     """Publishes one code job event on the topic the contract names (OMN-28279)."""
 

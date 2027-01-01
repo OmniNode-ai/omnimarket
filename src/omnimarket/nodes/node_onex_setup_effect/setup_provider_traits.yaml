@@ -39,10 +39,14 @@ picker:
     label: Anthropic
     hint: Create a key at platform.claude.com/settings/keys.
   # docs.z.ai (read 2026-11-26): the provider is Z.AI, GLM its model family; a
-  # Standard API Key is created on its API Keys page.
+  # Standard API Key is created on its API Keys page. OMN-26688 AC14: the kind of the
+  # key decides what it may be used for, not the address, and only z.ai's own console
+  # shows the kind (docs.z.ai/devpack/notice/api-key-management, read 2026-12-30).
   - provider: glm
     label: Z.AI
-    hint: Create a Standard API Key at z.ai/manage-apikey/apikey-list.
+    hint: >-
+      Create a Standard API Key at z.ai/manage-apikey/apikey-list. A Coding Plan key
+      may not be used here: Z.AI allows it only in the coding tools it supports.
   # opencode.ai/docs (read 2026-11-26): pay as you go, per request, from credits;
   # a key is made in the Console at opencode.ai/console (Account, Personal API
   # keys) and shown once; the base URL is opencode.ai/inference with

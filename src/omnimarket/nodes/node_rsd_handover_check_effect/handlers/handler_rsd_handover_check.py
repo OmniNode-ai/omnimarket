@@ -17,7 +17,9 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,6 +41,10 @@ from omnibase_core.models.ticket.model_contract_delivered_by import (
 )
 from pydantic import ValidationError
 
+from omnimarket.delegated_test_loop.must_fail_control import (
+    ModelMustFailRunRequest,
+    ModelMustFailRunResult,
+)
 from omnimarket.handlers.ledger_row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
@@ -91,6 +97,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults 
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
+    ModelRsdBoundaryExample,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdOwedTest,
@@ -107,11 +114,14 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
+    PytestRun,
     Red,
     junit_cases,
+    pytest_run,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.clause_faults import (
     ClauseFaultReading,
+    _Copy,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head import (
     check_criteria_at_head,
@@ -150,6 +160,18 @@ _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
 )
 _BINDS_MODULE = f"{_NODES}node_dod_evidence_binds_check_compute"
+
+# The two late gates (OMN-28852 AC1): the deployment-fact gate against the merge base, and
+# the CI check for handlers nothing imports. Both are reused as they stand; this check only
+# asks them and names their exit. A repository that holds neither says so and is never red
+# for it.
+_FACT_GATE_MODULE = f"{_NODES}node_deployment_fact_gate_effect"
+_FACT_GATE_ENTRY = "src/omnimarket/nodes/node_deployment_fact_gate_effect/__init__.py"
+_UNIMPORTED_SCRIPT = "scripts/ci/check_unimported_handlers.py"
+_FACT_GATE_NAME = "deployment-fact-gate"
+_UNIMPORTED_NAME = "check-unimported-handlers"
+# The environment this check runs the change's tests in, whose own bytes are judged.
+_ENVIRONMENT = ".venv"
 
 
 # Variables a hook exports that would point git at another repository than ``-C`` names.
@@ -460,6 +482,27 @@ def plan_tests(
     )
 
 
+def folder_shards(
+    files: Sequence[str], seconds: Mapping[str, float]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The files of two processes, each sorted: the files of one folder go to one process,
+    the slowest folder first, each to the process with fewer recorded seconds."""
+    folders: dict[str, list[str]] = {}
+    for path in files:
+        folders.setdefault(Path(path).parent.as_posix(), []).append(path)
+    cost = {
+        folder: sum(seconds.get(path, _UNTIMED_S) for path in held)
+        for folder, held in folders.items()
+    }
+    shards: tuple[list[str], list[str]] = ([], [])
+    spent = [0.0, 0.0]
+    for folder in sorted(folders, key=lambda name: (-cost[name], name)):
+        lighter = 1 if spent[1] < spent[0] else 0
+        shards[lighter].extend(folders[folder])
+        spent[lighter] += cost[folder]
+    return tuple(sorted(shards[0])), tuple(sorted(shards[1]))
+
+
 # pytest's summary line: the test's id, which may hold spaces, then " - " and the message.
 _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 _NOT_FOUND = re.compile(r"^ERROR: not found: (.+)$", re.MULTILINE)
@@ -481,8 +524,52 @@ class PartlyDoneError(CannotCheckError):
         self.reds = reds
 
 
+def _run_key(run: PytestRun) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    return run.launcher, tuple(run.arguments)
+
+
 class SplitCommands(BoundedCommands):
-    """Keeps standard error apart, so that a diagnostic is never read as a value."""
+    """Keeps standard error apart, so that a diagnostic is never read as a value.
+
+    An evidence command that selects by name is also asked to write its report, which is kept
+    for the narrowing of its merge base control.
+    """
+
+    def __init__(self, root: Path, budget: DispatchBudget, tail_lines: int) -> None:
+        super().__init__(root, budget, tail_lines)
+        self.head_reports: dict[
+            tuple[tuple[str, ...] | None, tuple[str, ...]], str
+        ] = {}
+
+    def run(
+        self,
+        argv: Sequence[str],
+        label: str,
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> tuple[int, str]:
+        head = None
+        if label.startswith("evidence ") and list(argv[:2]) == ["bash", "-c"]:
+            head = pytest_run(argv[2])
+        # A command with a report of its own is left alone: a pytest its tests start would
+        # inherit the request and could write another run's cases into ours.
+        if head is None or any(
+            a.startswith(("--junitxml", "--junit-xml")) for a in head.arguments
+        ):
+            return super().run(argv, label, cwd=cwd, env=env)
+        with tempfile.TemporaryDirectory(prefix="rsd-head-") as folder:
+            report = Path(folder) / "head.xml"
+            if not any(a.startswith("-k") for a in head.arguments) or (
+                shlex.quote(str(report)) != str(report)
+            ):
+                return super().run(argv, label, cwd=cwd, env=env)
+            asked = f'export PYTEST_ADDOPTS="${{PYTEST_ADDOPTS:-}} --junitxml={report}"'
+            script = ["bash", "-c", f"{asked}\n{argv[2]}"]
+            code, output = super().run(script, label, cwd=cwd, env=env)
+            if code == 0 and report.is_file():
+                self.head_reports[_run_key(head)] = report.read_text(encoding="utf-8")
+        return code, output
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         label = f"git {args[0]}"
@@ -511,6 +598,115 @@ class SplitCommands(BoundedCommands):
             return out.decode("utf-8").strip()
         except UnicodeDecodeError:
             raise CannotCheckError(f"the {label} output is not UTF-8") from None
+
+
+# The options a narrowed run may carry. Any other bare option might take the next word as its
+# value, so a run with one is left as it is.
+_BARE_OPTIONS = frozenset(
+    [
+        "-q",
+        "-qq",
+        "-v",
+        "-vv",
+        "-x",
+        "-s",
+        "-l",
+        "--no-cov",
+        "--exitfirst",
+        "--strict-markers",
+        "--strict-config",
+        "--no-header",
+        "--continue-on-collection-errors",
+    ]
+)
+_VALUED_OPTIONS = frozenset(
+    [
+        "-k",
+        "-m",
+        "-n",
+        "-p",
+        "-o",
+        "-W",
+        "--timeout",
+        "--tb",
+        "--maxfail",
+        "--durations",
+        "--dist",
+    ]
+)
+
+
+def _positionals(arguments: Sequence[str]) -> list[int] | None:
+    """Where the paths stand among the arguments; None when an option is not one known here."""
+    found: list[int] = []
+    value_next = False
+    for index, word in enumerate(arguments):
+        if value_next:
+            value_next = False
+        elif word in _VALUED_OPTIONS:
+            value_next = True
+        elif not word.startswith("-"):
+            found.append(index)
+        elif not (
+            word in _BARE_OPTIONS
+            or (word.startswith("--") and "=" in word)
+            or (word[:2] in _VALUED_OPTIONS and len(word) > 2)
+        ):
+            return None
+    return found
+
+
+def narrow_to_selected(
+    run: PytestRun, head_xml: str, head_tree: Path, tree: Path
+) -> PytestRun:
+    """A ``folder -k expression`` run with each folder replaced by the files in it that the head
+    run's report names, so the same tests run and the other files are not collected.
+
+    The run is returned as it is when that cannot be read for certain: no report, an option not
+    known here, a case that belongs to no file of the paths, or a selected file that ``tree``
+    does not hold.
+    """
+    arguments = run.arguments
+    places = _positionals(arguments)
+    if not head_xml or places is None or not any(a.startswith("-k") for a in arguments):
+        return run
+    modules: dict[str, str] = {}
+    folders: dict[int, str] = {}
+    for index in places:
+        path = Path(arguments[index].partition("::")[0])
+        if path.is_absolute() or ".." in path.parts:
+            return run
+        target = head_tree / path
+        if target.is_dir():
+            folders[index] = path.as_posix()
+            found = [p.relative_to(head_tree) for p in target.rglob("*.py")]
+        else:
+            found = [path]
+        for file in found:
+            name = file.as_posix()
+            modules[name.removesuffix(".py").replace("/", ".")] = name
+    selected: set[str] = set()
+    for case in ET.fromstring(head_xml).iter("testcase"):
+        key = f"{case.get('classname') or case.get('name') or ''}."
+        holding = [module for module in modules if key.startswith(f"{module}.")]
+        if not holding:
+            return run
+        selected.add(modules[max(holding, key=len)])
+    if not folders or not selected or any(not (tree / f).is_file() for f in selected):
+        return run
+    narrowed: list[str] = []
+    named: set[str] = set()  # paths only: an option or its value may be said again
+    for index, word in enumerate(arguments):
+        if index not in places:
+            narrowed.append(word)
+            continue
+        paths = [word]
+        if index in folders:
+            inside = Path(folders[index])
+            paths = sorted(f for f in selected if Path(f).is_relative_to(inside))
+        narrowed += [path for path in paths if path not in named]
+        named.update(paths)
+    return PytestRun(run.launcher, narrowed)
 
 
 def _cases(junit_xml: str, entry: str) -> list[ET.Element]:
@@ -584,6 +780,50 @@ def ordinary_command(command: str) -> str:
     if re.fullmatch(pattern, command):
         return command[len("env PYTHONDONTWRITEBYTECODE=1 ") :]
     return command
+
+
+class _SelectedFileParts(ChangeParts):
+    """The merge base control, over only the files the head run selected from."""
+
+    runner: SplitCommands
+
+    def control_run(
+        self, run: PytestRun, request: ModelMustFailRunRequest
+    ) -> ModelMustFailRunResult:
+        report = self.runner.head_reports.get(_run_key(run), "")
+        narrowed = narrow_to_selected(run, report, self.runner.root, request.repo_dir)
+        if narrowed != run:
+            self.notes.append(
+                "base control collects only the files the head selected from: "
+                + shlex.join(run.arguments)
+            )
+        return super().control_run(narrowed, request)
+
+
+class _SelectedFileCopy(_Copy):
+    """The fault runs, over only the files the clean run selected from."""
+
+    def __init__(self, runner: BoundedCommands) -> None:
+        super().__init__(runner)
+        self._selected: dict[
+            tuple[tuple[tuple[str, ...] | None, tuple[str, ...]], ...], list[PytestRun]
+        ] = {}
+
+    def _run(self, runs: list[PytestRun], limit_s: float) -> tuple[int, str]:
+        # The first runs of an item are its clean ones; a fault run only follows a passed one.
+        key = tuple(map(_run_key, runs))
+        if key in self._selected:
+            return super()._run(self._selected[key], limit_s)
+        code, xml = super()._run(runs, limit_s)
+        if code == 0:
+            self._selected[key] = [
+                narrow_to_selected(run, xml, self._tree, self._tree) for run in runs
+            ]
+        return code, xml
+
+
+class _SelectedFileReading(ClauseFaultReading):
+    copy_type = _SelectedFileCopy
 
 
 class ChangeRuns:
@@ -985,6 +1225,117 @@ class _ReadNotDoneError(_UnreadListError):
     """A read the list needs did not complete: CANNOT-CHECK, not only a note."""
 
 
+def _fact_gate_command(root: Path, base: str) -> list[str] | None:
+    """The deployment-fact gate's own command against one base; None where there is no gate.
+
+    The base is the merge base the check already computed, never the base ref's tip: a
+    gate that compared with the tip would judge commits the change never made.
+    """
+    if not (root / _FACT_GATE_ENTRY).is_file():
+        return None
+    return [
+        "env",
+        f"PYTHONPATH={root / 'src'}",
+        sys.executable,
+        "-m",
+        _FACT_GATE_MODULE,
+        "--base",
+        base,
+        "--repo-root",
+        str(root),
+    ]
+
+
+def _unimported_command(root: Path) -> list[str] | None:
+    """The CI script for handlers nothing imports; None where the repository has no script."""
+    script = root / _UNIMPORTED_SCRIPT
+    if not script.is_file():
+        return None
+    return [sys.executable, str(script)]
+
+
+def _read_boundary_examples(
+    root: Path, named: str
+) -> tuple[ModelRsdBoundaryExample, ...]:
+    """The examples the caller's file holds; an unreadable file ends the check, never guesses."""
+    if not named:
+        return ()
+    path = Path(named)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CannotCheckError(
+            f"the boundary examples file was not read: {type(exc).__name__}: {exc}"
+        ) from exc
+    try:
+        document = json.loads(text)
+        if not isinstance(document, list):
+            raise ValueError("the file does not hold a JSON list")
+        return tuple(ModelRsdBoundaryExample.model_validate(item) for item in document)
+    except (ValueError, ValidationError, TypeError) as exc:
+        raise CannotCheckError(
+            f"the boundary examples file was not read: {exc}"
+        ) from exc
+
+
+def _own_bytes(environment: Path, ceiling: int) -> int:
+    """Disk blocks of the regular files with exactly one link under one environment.
+
+    One walker; it stops as soon as the ceiling is passed, because the answer above the
+    ceiling is already refused and the rest of the tree needs no reading.
+    """
+
+    def refused(exc: OSError) -> None:
+        # A folder that was not read would be counted as owning nothing.
+        raise CannotCheckError(f"the environment's own bytes were not read: {exc}")
+
+    total = 0
+    for folder, _dirs, files in os.walk(environment, onerror=refused):
+        for name in files:
+            try:
+                info = os.lstat(Path(folder) / name)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                total += info.st_blocks * 512
+                if total > ceiling:
+                    return total
+    return total
+
+
+def _criteria_without_example(
+    delivered: Sequence[str], examples: Sequence[ModelRsdBoundaryExample]
+) -> tuple[str, ...]:
+    """Return delivered labels not named by any complete boundary example."""
+    named = {
+        _spell(example.criterion)
+        for example in examples
+        if example.criterion.strip()
+        and example.caller.strip()
+        and example.input.strip()
+        and example.observed_answer.strip()
+    }
+    return tuple(label for label in delivered if _spell(label) not in named)
+
+
+def _judge_gate_runs(
+    runs: Sequence[tuple[str, int, str]],
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Classify gate runs into reds and could-not-run results, preserving order."""
+    reds: list[tuple[str, str]] = []
+    could_not: list[str] = []
+    for name, code, output in runs:
+        if code == 0:
+            continue
+        if code == 1 and "Traceback (most recent call last)" not in output:
+            reds.append((name, output))
+        else:
+            could_not.append(f"the {name} could not run: exited {code}: {output}")
+    return tuple(reds), tuple(could_not)
+
+
 class HandlerRsdHandoverCheck:
     """Refuse an unpushed or dirty tree, then run the change's checks side by side."""
 
@@ -1052,14 +1403,18 @@ class HandlerRsdHandoverCheck:
         if _head_contract(root, contract) is None:
             raise CannotCheckError(f"missing contract {contract}")
         before = _base_contract(request, root, base, contract)
-        # The static checks run first and alone: they take seconds and name a contract fault
+        uncompleted: list[str] = []
+        # The two late gates (OMN-28852 AC1) are asked first and alone, so neither the time
+        # limit nor a contract fault of the checks below keeps them unasked.
+        self._late_gates(runner, base, notes, uncompleted)
+        # The static checks run next, also alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest. The delivers comparison is the first of
         # them, so a contract the change left alone is compared too.
-        uncompleted: list[str] = []
         self._delivers_as_given(
             request, root / contract, contract, notes, unlisted, uncompleted
         )
         self._static_contract_checks(request.ticket, runner, contract, before)
+        self._boundary_examples(request, root, contract, notes)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
         unread: CannotCheckError | None = None
@@ -1083,8 +1438,13 @@ class HandlerRsdHandoverCheck:
                 raise CannotCheckError(
                     f"the environment sync exited {code}: {runner.tail(output)}"
                 )
+        # The environment's own bytes (OMN-28852 AC3) are judged on the environment the
+        # check itself uses, after the sync that fills it.
+        self._environment_own_bytes(request, root, notes)
         with tempfile.TemporaryDirectory(prefix="rsd-handover-") as scratch:
-            parts = ChangeParts(runner, base, checks, Path(scratch).resolve(), notes)
+            parts = _SelectedFileParts(
+                runner, base, checks, Path(scratch).resolve(), notes
+            )
             settings = request.model_dump_json(
                 exclude={
                     "correlation_id",
@@ -1164,9 +1524,12 @@ class HandlerRsdHandoverCheck:
             for name, argv in checks.commands.items()
         ]
         # The tests every change runs hold the slowest files, so they take two processes.
+        first, second = folder_shards(
+            plan.every, recorded_seconds(parts.runner.root, uncompleted)
+        )
         groups: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
-            ("tests of every change, 1", plan.every[::2], ()),
-            ("tests of every change, 2", plan.every[1::2], ()),
+            ("tests of every change, 1", first, ()),
+            ("tests of every change, 2", second, ()),
             *(
                 (f"declared {entry}", files, (entry,))
                 for entry, files in plan.folders.items()
@@ -1178,8 +1541,8 @@ class HandlerRsdHandoverCheck:
         found += [
             (
                 f"{name} ({len(files)})",
-                partial(run.tests, parts, files, required),
-                (name, *files),
+                partial(run.tests, parts, tuple(sorted(files)), required),
+                (name, *sorted(files)),
             )
             for name, files, required in groups
             if files
@@ -1280,13 +1643,18 @@ class HandlerRsdHandoverCheck:
         that did not complete is also named in ``uncompleted``.
         """
         try:
-            given, rows, claim_pr = _given_list(request, notes)
+            given, claim_pr = _given_list(request, notes)
             document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             delivered = _delivered_labels(request, document)
             lane = request.job_record.lane if request.job_record else ""
             extra = tuple(label for label in delivered if label not in given)
             if extra:
-                peers = _peer_holders(rows, extra, lane, request.ticket)
+                rows = _ticket_claims(request)
+                peers = (
+                    ("the CLAIMs of other jobs were not read",)
+                    if rows is None
+                    else _peer_holders(rows, extra, lane, request.ticket)
+                )
                 notes.append(
                     f"also delivers {', '.join(extra)}, not given to this job"
                     + (f"; {', '.join(peers)}" if peers else "")
@@ -1388,6 +1756,152 @@ class HandlerRsdHandoverCheck:
                 f"{rel}:evidence-binds", runner.tail("\n".join(violations))
             )
 
+    def _late_gates(
+        self,
+        runner: BoundedCommands,
+        base: str,
+        notes: list[str],
+        uncompleted: list[str],
+    ) -> None:
+        """Ask the two gates nothing else asked (OMN-28852 AC1); each keeps its own name.
+
+        A red of either is NOT-READY with the gate's name and is never hidden by the other
+        gate's answer; one that could not run is CANNOT-CHECK with its name. A repository
+        that holds no gate or no script says ``not asked`` and is never red for it.
+        """
+        gates: list[tuple[str, list[str]]] = []
+        fact = _fact_gate_command(runner.root, base)
+        if fact is None:
+            notes.append(
+                f"{_FACT_GATE_NAME}: not asked: this repository holds no "
+                f"{_FACT_GATE_ENTRY}"
+            )
+        else:
+            gates.append((_FACT_GATE_NAME, fact))
+        unimported = _unimported_command(runner.root)
+        if unimported is None:
+            notes.append(
+                f"{_UNIMPORTED_NAME}: not asked: this repository holds no "
+                f"{_UNIMPORTED_SCRIPT}"
+            )
+        else:
+            gates.append((_UNIMPORTED_NAME, unimported))
+        runs: list[tuple[str, int, str]] = []
+        try:
+            for name, argv in gates:
+                started = time.monotonic()
+                code, output = runner.run(argv, f"gate {name}")
+                runs.append((name, code, output))
+                said = "green" if code == 0 else f"exited {code}"
+                notes.append(f"{name}: {said} in {time.monotonic() - started:.1f}s")
+        except TimeLimitError:
+            reds, _ = _judge_gate_runs(runs)
+            if reds:
+                notes += [f"red: {name}" for name, _ in reds]
+                raise NotReadyError(
+                    reds[0][0],
+                    "\n".join(runner.tail(tail) for _, tail in reds),
+                ) from None
+            raise
+        reds, _ = _judge_gate_runs(runs)
+        # Every red is named in a note, so the second is never hidden behind the first.
+        notes += [f"red: {name}" for name, _ in reds]
+        if reds:
+            raise NotReadyError(
+                reds[0][0],
+                "\n".join(runner.tail(tail) for _, tail in reds),
+            )
+        # A gate that could not run ends the check as CANNOT-CHECK, after the other parts.
+        # The texts shown stay short: cut each could-not-run output with the tail so
+        # that the whole output has been judged.
+        uncompleted += [
+            f"the {name} could not run: exited {code}: {runner.tail(output)}"
+            for name, code, output in runs
+            if code != 0
+        ]
+
+    def _boundary_examples(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        root: Path,
+        rel: str,
+        notes: list[str],
+    ) -> None:
+        """Name every delivered criterion with no boundary example (OMN-28852 AC2).
+
+        The answer always lists the missing ones, whatever the settings record says; the
+        hand-over is refused only when the record of this node says examples are required.
+        The examples are the writer's record of what ran: this check reads them and never
+        runs one.
+        """
+        try:
+            document = yaml.safe_load((root / rel).read_text(encoding="utf-8")) or {}
+            delivered = _delivered_labels(request, document)
+        except _UnreadListError as exc:
+            if request.boundary_examples_required:
+                raise CannotCheckError(f"boundary examples: {exc}") from exc
+            notes.append(f"boundary examples: {exc}")
+            return
+        examples = _read_boundary_examples(root, request.boundary_examples_file)
+        missing = _criteria_without_example(delivered, examples)
+        if missing:
+            notes.append("boundary examples: missing=" + ",".join(missing))
+        else:
+            notes.append("boundary examples: every delivered criterion has one")
+        notes.append(
+            "boundary examples: "
+            + ("required" if request.boundary_examples_required else "not required")
+        )
+        notes.append(
+            "boundary examples: the writer's record; the check does not run them"
+        )
+        if missing and request.boundary_examples_required:
+            raise NotReadyError(
+                f"boundary-examples:missing={','.join(missing)}",
+                "A delivered criterion needs one boundary example: the criterion, a real "
+                "caller, the input and the observed answer. Write them into the file the "
+                f"caller names ({request.boundary_examples_file or 'none was named'}).",
+            )
+
+    def _environment_own_bytes(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        root: Path,
+        notes: list[str],
+    ) -> None:
+        """Judge the environment's own bytes against the record's ceiling (OMN-28852 AC3).
+
+        Own bytes are the disk blocks of the regular files with exactly one link under the
+        environment this check uses: a linked environment owns nothing of its own. The
+        ceiling comes from the settings record; unset reads as not judged, never as zero.
+        """
+        ceiling = request.environment_own_bytes_ceiling_bytes
+        if ceiling is None:
+            notes.append(
+                "environment own bytes: not judged: the ceiling is not in the settings "
+                "record"
+            )
+            return
+        environment = root / _ENVIRONMENT
+        if not environment.is_dir():
+            notes.append(
+                f"environment own bytes: no environment under {_ENVIRONMENT}: nothing to "
+                "judge"
+            )
+            return
+        size = _own_bytes(environment, ceiling)
+        notes.append(
+            f"environment own bytes: {size} bytes of files with one link "
+            f"(ceiling {ceiling})"
+        )
+        if size > ceiling:
+            raise NotReadyError(
+                "environment-own-bytes",
+                f"the environment under {_ENVIRONMENT} owns {size} bytes of files with "
+                f"one link, above the ceiling {ceiling} of the settings record. Link the "
+                "packages into one environment instead of copying them.",
+            )
+
 
 def _node_command(
     *, request_text: str, argv: Sequence[str], label: str, time_limit_s: float
@@ -1477,7 +1991,7 @@ def _clause_report(
             timeout_seconds=request.ticket_read_timeout_s,
         )
         return (
-            ClauseFaultReading(reader)
+            _SelectedFileReading(reader)
             .report(
                 ModelClauseFaultRequest(
                     correlation_id=request.correlation_id,
@@ -1609,13 +2123,35 @@ def _peer_holders(
     )
 
 
+def _ticket_claims(
+    request: ModelRsdHandoverCheckRequest,
+) -> tuple[ModelWorkLedgerRowRecord, ...] | None:
+    """Every CLAIM of the ticket, to name who holds an extra label; None when not read."""
+    query = ModelWorkLedgerQueryRequest(
+        correlation_id=uuid4(),
+        query=EnumWorkLedgerQueryKind.ROWS,
+        ticket=request.ticket,
+        kinds=("CLAIM",),
+    )
+    try:
+        result, _ = read_job_rows(
+            query,
+            bus_lane=request.ticket_bus_lane,
+            timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
+        )
+    except Exception:  # the holder's name is all this read adds
+        return None
+    return result.rows if result.status == "ok" and not result.error else None
+
+
 def _given_list(
     request: ModelRsdHandoverCheckRequest, notes: list[str]
-) -> tuple[tuple[str, ...], tuple[ModelWorkLedgerRowRecord, ...], str]:
+) -> tuple[tuple[str, ...], str]:
     """The list the job was given (the stored CLAIM's, or the parent's last approval of it),
-    with the rows of the one answer it was read from and the CLAIM's ``pr=`` cell.
+    with the CLAIM's ``pr=`` cell.
 
-    A cut-off answer that holds the job's CLAIM still gives the list.
+    The read asks only for the rows that name the job's lane: a ticket's whole set outgrows one
+    answer. A cut-off answer that holds the job's CLAIM still gives the list.
     """
     record = request.job_record
     if record is None or not record.lane:
@@ -1626,6 +2162,7 @@ def _given_list(
         query=EnumWorkLedgerQueryKind.ROWS,
         ticket=ticket,
         kinds=("CLAIM", "MSG"),
+        term=lane,
     )
     try:
         result, login = read_job_rows(
@@ -1633,12 +2170,13 @@ def _given_list(
             bus_lane=request.ticket_bus_lane,
             timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
         )
-        if result.error or result.status != "ok":
-            raise ValueError("the answer was refused")
     except Exception as exc:
         raise _ReadNotDoneError(
             f"authorised list not read: approvals not read ({type(exc).__name__})"
         ) from exc
+    if result.error or result.status != "ok":
+        why = result.refusal.code if result.refusal else "the answer was refused"
+        raise _ReadNotDoneError(f"authorised list not read: approvals not read ({why})")
     claims = [row for row in result.rows if _is_claim_of(row.raw_row, lane, ticket)]
     if not claims and result.truncated:
         raise _ReadNotDoneError(
@@ -1652,7 +2190,7 @@ def _given_list(
         )
     approval = _last_approval(claim, result.rows, lane, ticket)
     if approval is None:
-        return _labels_of(cell), result.rows, _cell(claim.raw_row, "pr") or ""
+        return _labels_of(cell), _cell(claim.raw_row, "pr") or ""
     writer = _cell(approval.raw_row, "principal")
     on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
     if writer and on_claim_host and not login:
@@ -1668,7 +2206,6 @@ def _given_list(
     notes.append("delivers list taken from the parent lane's last approval")
     return (
         _labels_of(_cell(approval.raw_row, "delivers") or ""),
-        result.rows,
         _cell(claim.raw_row, "pr") or "",
     )
 

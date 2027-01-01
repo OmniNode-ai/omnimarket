@@ -20,7 +20,7 @@ from .handlers import handler_host_reconcile_effect as host_units
 
 def main(argv: list[str] | None = None) -> int:
     return host_units.host_verb(
-        argv, HandlerRegistryUnits().handle, for_host_platform, host_platform()
+        argv, HandlerRegistryUnits, for_host_platform, host_platform()
     )
 
 

@@ -118,8 +118,7 @@ class OverlayBackendIncompleteError(ValueError):
             f"Bifrost delegation overlay {overlay_source} adds backend(s) the "
             f"committed contract does not declare, but not completely: {details}. "
             "An overlay entry that ADDS a backend must validate on its own as a "
-            "complete backend declaration and state every field the routing "
-            "authority would otherwise default — "
+            "complete backend declaration and explicitly state these fields — "
             f"{', '.join(OVERLAY_ADDED_BACKEND_REQUIRED_FIELDS)} (endpoint_url as "
             "a complete URL, or null to disable; secret_ref as a ref string, or null). Complete the entry in "
             f"{overlay_source}, remove it, or declare the backend in "
@@ -128,17 +127,16 @@ class OverlayBackendIncompleteError(ValueError):
 
 
 #: Fields an overlay entry must state explicitly to ADD a backend (OMN-17099).
-#: Every one is a field the routing authority either cannot route without or
-#: would otherwise fill from a model default; an added backend is never
-#: defaulted. ``endpoint_url`` and ``secret_ref`` are required as KEYS: null
-#: explicitly disables the endpoint or declares no credential, respectively.
+#: Both routing paths use the model catalogue when ``max_tokens`` is omitted.
+#: A declared limit still goes through ModelDelegationBackendConfig validation.
+#: The ``endpoint_url`` and ``secret_ref`` keys are required. A null value
+#: disables the endpoint or declares no credential, respectively.
 OVERLAY_ADDED_BACKEND_REQUIRED_FIELDS: tuple[str, ...] = (
     "provider",
     "endpoint_url",
     "model_name",
     "tier",
     "timeout_ms",
-    "max_tokens",
     "secret_ref",
 )
 
@@ -214,9 +212,9 @@ def validate_overlay_added_backends(
     :class:`ModelDelegationBackendConfig` and explicitly states every field in
     :data:`OVERLAY_ADDED_BACKEND_REQUIRED_FIELDS` — a non-empty ``provider``,
     ``model_name`` and ``tier``, an explicit ``endpoint_url`` (a COMPLETE URL,
-    or null for a disabled backend), ``timeout_ms``, ``max_tokens``, and the
-    ``secret_ref`` key (a ref, or null for an explicit none). A missing endpoint
-    key is still refused; a disabled backend still validates every other field.
+    or null for a disabled backend), ``timeout_ms`` and the ``secret_ref`` key
+    (a ref, or null for an explicit none). A disabled backend still validates
+    every other field, including ``max_tokens`` when present.
 
     The OMN-16903 hazard this keeps closed: a hand-written partial row used to
     be appended and then fail whole-config validation with a pydantic

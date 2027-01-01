@@ -25,7 +25,7 @@ UNITS = (
     (
         "omnimarket.nodes.node_pr_landing_snapshot_effect",
         "omnimarket.nodes.node_pr_landing_snapshot_effect.runtime_snapshot",
-        "load_structured_overlay",
+        "HandlerSnapshotOverlayLoad.handle",
     ),
     (
         "omnimarket.nodes.node_pr_landing_watcher_facts_effect",
@@ -72,7 +72,8 @@ def test_golden_probe_does_no_pass(
     loader_calls: list[object] = []
     run_calls: list[object] = []
     monkeypatch.setattr(
-        runtime, loader_name, _refusing(loader_calls, "the probe loaded the overlay")
+        f"{runtime_name}.{loader_name}",
+        _refusing(loader_calls, "the probe loaded the overlay"),
     )
     monkeypatch.setattr(
         runtime, "run_once", _refusing(run_calls, "the probe ran the pass")
@@ -102,7 +103,8 @@ def test_golden_help_does_no_pass(
     loader_calls: list[object] = []
     run_calls: list[object] = []
     monkeypatch.setattr(
-        runtime, loader_name, _refusing(loader_calls, "the help loaded the overlay")
+        f"{runtime_name}.{loader_name}",
+        _refusing(loader_calls, "the help loaded the overlay"),
     )
     monkeypatch.setattr(
         runtime, "run_once", _refusing(run_calls, "the help ran the pass")
@@ -130,8 +132,7 @@ def test_error_unknown_argument_is_refused_before_any_pass(
     loader_calls: list[object] = []
     run_calls: list[object] = []
     monkeypatch.setattr(
-        runtime,
-        loader_name,
+        f"{runtime_name}.{loader_name}",
         _refusing(loader_calls, "an unknown argument loaded the overlay"),
     )
     monkeypatch.setattr(
@@ -166,7 +167,7 @@ def test_control_no_argument_still_runs_the_pass(
         run_calls.append(None)
         return 0, {"status": "ran"}
 
-    monkeypatch.setattr(runtime, loader_name, fake_loader)
+    monkeypatch.setattr(f"{runtime_name}.{loader_name}", fake_loader)
     monkeypatch.setattr(runtime, "run_once", fake_run)
     assert runtime.main([]) == 0
     assert len(run_calls) == 1

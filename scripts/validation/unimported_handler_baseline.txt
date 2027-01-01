@@ -30,7 +30,6 @@ src/omnimarket/nodes/node_evidence_dashboard_effect/handlers/handler_evidence_da
 src/omnimarket/nodes/node_evidence_dashboard_reducer/handlers/handler_evidence_dashboard_reducer.py:HandlerEvidenceDashboardReducer # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_friction_triage_orchestrator/handlers/handler_friction_triage_orchestrator.py:HandlerFrictionTriageOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_generation_consumer/handlers/handler_generation_consumer.py:HandlerGenerationConsumer # Legacy dormant handler; no external Python import yet.
-src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_inference_intent.py:HandlerInferenceIntent # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_integration_sweep_orchestrator/handlers/handler_integration_sweep_orchestrator.py:HandlerIntegrationSweepOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_kafka_topic_emit_probe/handlers/handler_kafka_probe.py:HandlerKafkaProbe # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_knowledge_query_federation_orchestrator/handlers/handler_knowledge_query_federation.py:HandlerKnowledgeQueryFederation # Legacy dormant handler; no external Python import yet.

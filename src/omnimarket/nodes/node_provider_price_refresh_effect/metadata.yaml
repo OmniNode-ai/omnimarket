@@ -1,0 +1,26 @@
+name: node_provider_price_refresh_effect
+version: "1.0.0"
+description: "Every six hours, read the providers' public model lists without a key and keep their prices in one table."
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_provider_price_refresh_effect: "omnimarket.nodes.node_provider_price_refresh_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: database_write
+dependencies:
+  - omnibase_infra
+  - "psycopg2-binary>=2.9"
+  - "pydantic>=2.11.0"
+  - "pyyaml>=6.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "schedule", "delegation", "price", "provider"]
+pack: "delegation"
+display_name: "Provider Price Refresh"
+node_role: "effect"

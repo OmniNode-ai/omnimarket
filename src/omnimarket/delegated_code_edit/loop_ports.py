@@ -50,6 +50,7 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
     recorded_calls_request,
 )
 from omnimarket.handlers import delegate_retry_cause as retry_causes
+from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     DelegatePinViolationError,
@@ -476,47 +477,8 @@ class DelegatedCodeEditPorts:
         target.write_text(content, encoding="utf-8")
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
-        """Tracked changes against HEAD, then each untracked file as an addition.
-
-        Read only: the index is never touched.
-        """
-        root = self._root(request)
-        tracked = subprocess.run(
-            ["git", "-C", str(root), "diff", "--no-color", "HEAD"],
-            capture_output=True,
-            env=_git_env(),
-            text=True,
-            check=False,
-        ).stdout
-        untracked = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-o", "--exclude-standard", "-z"],
-            capture_output=True,
-            env=_git_env(),
-            check=False,
-        ).stdout.split(b"\0")
-        parts = [tracked]
-        for raw in sorted(u for u in untracked if u):
-            rel = raw.decode("utf-8", "replace")
-            # --no-index exits 1 when the files differ, which they always do here.
-            added = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "diff",
-                    "--no-color",
-                    "--no-index",
-                    "--",
-                    "/dev/null",
-                    rel,
-                ],
-                capture_output=True,
-                env=_git_env(),
-                text=True,
-                check=False,
-            ).stdout
-            parts.append(added)
-        return "".join(parts)
+        """Tracked changes against HEAD, then each untracked file as an addition."""
+        return read_worktree_diff(self._root(request), _git_env())
 
     # -- checks ---------------------------------------------------------------
 

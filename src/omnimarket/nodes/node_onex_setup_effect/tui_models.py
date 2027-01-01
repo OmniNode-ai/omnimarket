@@ -343,10 +343,19 @@ class SetupScreen(_TabbedScreen[None]):
         mark = _say("model_glyph")
         return _say("selected", models="  ".join(f"{mark} {n}" for n in names))
 
+    #: The page has said why its provider gets no key window (OMN-26688 AC7). A list
+    #: read that ends later still fills the table, and leaves those words alone.
+    _refused = False
+
+    def _tell(self, text: str) -> None:
+        """What this page says about its source: the key, the address, the list."""
+        if not self._refused:
+            self.query_one("#note", Static).update(text)
+
     def on_mount(self) -> None:
         self.query_one("#found").display = False
         self._show_fields()
-        self.query_one("#note", Static).update(self._source_hint())
+        self._tell(self._source_hint())
         self._schedule_find()
 
     def _provider(self) -> str:
@@ -359,13 +368,6 @@ class SetupScreen(_TabbedScreen[None]):
     def _has_saved_key(self, provider: str) -> bool:
         """A hosted provider of yours: its key is saved, so none is asked for."""
         return _hosted(provider) and provider in self._set_up()
-
-    def _needs_key(self, provider: str) -> bool:
-        return (
-            _hosted(provider)
-            and not self._has_saved_key(provider)
-            and not self._value("key")
-        )
 
     def _source_hint(self) -> str:
         provider = self._provider()
@@ -449,7 +451,7 @@ class SetupScreen(_TabbedScreen[None]):
         # A key belongs to the provider it was typed for: never offer it to the next.
         self.query_one("#key", Input).value = ""
         self._show_fields()
-        self.query_one("#note", Static).update(self._source_hint())
+        self._tell(self._source_hint())
         self._show_rows([])
         self._schedule_find()
 
@@ -487,14 +489,13 @@ class SetupScreen(_TabbedScreen[None]):
         self.run_worker(self._find(), exclusive=True, group="find")
 
     async def _find(self) -> None:
-        note = self.query_one("#note", Static)
         provider = self._provider()
         wanted = self._source()
-        note.update(_say("loading", provider=_label(provider)))
+        self._tell(_say("loading", provider=_label(provider)))
         self._loading = True
         self._reading = wanted
         try:
-            await self._fetch(note, provider, wanted)
+            await self._fetch(provider, wanted)
         except NoMatches:  # the user left this tab while the list was loading
             return
         except Exception as error:  # a listing that raised: say so, calmly
@@ -512,9 +513,7 @@ class SetupScreen(_TabbedScreen[None]):
         saved = await asyncio.to_thread(self._stored_key, provider)
         return saved.get_secret_value() if saved else ""
 
-    async def _fetch(
-        self, note: Static, provider: str, wanted: tuple[str, str]
-    ) -> None:
+    async def _fetch(self, provider: str, wanted: tuple[str, str]) -> None:
         tested = self._tested_catalog
         if _hosted(provider):
             key = await self._key_for(provider)
@@ -522,7 +521,7 @@ class SetupScreen(_TabbedScreen[None]):
                 word = (
                     "saved_key_unread" if self._has_saved_key(provider) else "key_first"
                 )
-                note.update(_say(word, provider=_label(provider)))
+                self._tell(_say(word, provider=_label(provider)))
                 return
             if tested is not None and not isinstance(tested, tuple):
                 listing = tested
@@ -576,10 +575,11 @@ class SetupScreen(_TabbedScreen[None]):
         self._accepted = accepted
         if isinstance(self, ProviderModelsScreen) and not accepted:
             self._show_rows([])
-            self._note(
-                problem or _say("add_unreachable", provider=_label(provider)),
-                "warning",
-            )
+            if not self._refused:
+                self._note(
+                    problem or _say("add_unreachable", provider=_label(provider)),
+                    "warning",
+                )
             return
         table = self.query_one("#found", ModelTable)
         # A late answer for the list already shown keeps the ticks made meanwhile.
@@ -606,7 +606,7 @@ class SetupScreen(_TabbedScreen[None]):
             say = _say("models_found", count=len(entries))
         if isinstance(self, ProviderModelsScreen):
             say = self.header_text()
-        note.update(say)
+        self._tell(say)
         self._show_step()
 
     def _load_index(self) -> ModelsDevIndex:
@@ -648,9 +648,7 @@ class SetupScreen(_TabbedScreen[None]):
             and not key
             and not self._has_saved_key(provider)
         ):
-            self.query_one("#note", Static).update(
-                _say("needs_key", provider=_label(provider))
-            )
+            self._tell(_say("needs_key", provider=_label(provider)))
             return False
         url = None if _hosted(provider) else self._value("url") or None
         # Two servers of one provider are two choices: each keeps its own models.
@@ -951,6 +949,8 @@ class ProviderModelsScreen(SetupScreen):
     def _problem(self, error: BaseException) -> None:
         self._accepted = False
         self._listed = None
+        if self._refused and self._reading:
+            return
         provider = self._provider()
         self._note(
             _say(
@@ -971,6 +971,7 @@ class ProviderModelsScreen(SetupScreen):
         provider = self._provider()
         # The window sends a typed key before Save: refused here (OMN-26688 AC7).
         if words := _lazy(_KEYS).outside_provider_words(provider):
+            self._refused = True
             self._note(words, "warning")
             return
         window = KeyScreen(
