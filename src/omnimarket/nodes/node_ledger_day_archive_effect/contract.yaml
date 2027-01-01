@@ -25,6 +25,7 @@ handler:
   module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_archive
   class: HandlerLedgerDayArchive
   input_model: omnimarket.models.ledger_day_archive.ModelLedgerArchiveRequest
+  output_model: omnimarket.models.ledger_day_archive.ModelLedgerArchiveResult
 
 handler_routing:
   routing_strategy: operation_match
@@ -91,4 +92,4 @@ dod_evidence:
     pass_criteria: "every test passes"
 
 metadata:
-  transport_type: filesystem
+  transport_type: local
