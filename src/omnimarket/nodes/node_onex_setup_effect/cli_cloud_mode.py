@@ -51,6 +51,7 @@ CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
     " did not answer: check ",
     " gave no clear answer, so your task may have started: ",
     " stopped answering, but your task may still finish: ",
+    " did not send its result: get it later with ",
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).
 CLOUD_SIGN_IN_FIRST: Final[str] = "cloud_sign_in_first"
@@ -67,6 +68,7 @@ CLOUD_OWN_WORDS: Final[tuple[str, ...]] = (
     "cloud_no_answer",  # AC7: a gateway that does not answer
     "cloud_no_clear_answer",
     "cloud_stopped_answering",
+    "cloud_ended_no_result",
 )
 _FIRST_MANUAL_TASK_TYPE: Final[str] = "summarization"
 
