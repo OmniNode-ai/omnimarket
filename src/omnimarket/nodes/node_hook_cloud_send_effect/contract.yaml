@@ -19,7 +19,9 @@ description: >
   the settings store, with the token the store's reference names. A record leaves the spool only when the door confirms
   it; a network error, a 5xx or a refused token keeps every record and the sender backs off; a record the door refuses by
   name is parked with the door's reason, still on disk. Each record's value is the spooled hook event, unchanged, keyed
-  by the hook event's own id.
+  by the hook event's own id. The route and the token reference are this machine's own entry of the record's
+  machines map, keyed by host name; a machine with no entry sends nothing, keeps every event on disk and raises an
+  alarm (an ERROR line, the status file, and a non-zero exit of the tick).
 runtime_dispatch:
   # Every 60 s on a developer machine, the host unit of node_host_installer_registry_units runs runtime_hook_cloud_send_tick (OMN-27010).
   host_unit:
@@ -49,6 +51,17 @@ handler:
   module: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send
   class: HandlerHookCloudSend
   input_model: omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay.ModelHookCloudCaptureOverlay
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send:HandlerHookCloudSend
+  handlers:
+    # The sender's tick runs this one first: it picks the machine's own route and token reference (OMN-28969).
+    - operation: hook_cloud_send.machine_settings
+      handler: {name: HandlerHookCloudMachine, module: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_machine}
+      input_model: omnimarket.models.hook_cloud_send.model_hook_cloud_machine.ModelHookCloudMachineRequest
+    - operation: hook_cloud_send.write_status
+      handler: {name: HandlerHookCloudStatus, module: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_status}
+      input_model: omnimarket.models.hook_cloud_send.model_hook_cloud_machine.ModelHookCloudStatusRequest
 secret_dependencies:
   GATEWAY_INGEST_TOKEN:
     required: true
