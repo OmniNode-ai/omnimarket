@@ -83,6 +83,14 @@ settable_settings:
     path: install_hosts
     document_model: "omnimarket.models.overlay_documents.model_host_units_reach_overlay:ModelHostUnitsReachOverlay"
     first_document: {}
+  # OMN-23391: the bus the cost panel's projection is published on. No record means it is not published.
+  - overlay_id: node_floor_cost_throughput_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.floor_projection:ModelFloorProjectionPublishOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28609: the lander's one-target window. No record means the lander writes as it does without the setting.
   - overlay_id: landing_window
     loader_asserted: false

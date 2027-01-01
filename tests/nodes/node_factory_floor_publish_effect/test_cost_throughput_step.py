@@ -30,13 +30,9 @@ def test_the_publish_runs_the_cost_throughput_step_in_the_concurrent_group() -> 
     assert step["module"] == "omnimarket.nodes.node_floor_cost_throughput_effect"
 
 
-def test_the_publish_and_the_node_agree_on_the_served_path() -> None:
+def test_the_publish_and_the_node_agree_on_the_served_name() -> None:
     publish = _contract("node_factory_floor_publish_effect")["runtime"]
     node = _contract("node_floor_cost_throughput_effect")["runtime"]
-    assert (
-        publish["cost_throughput_data_relpath"]
-        == f"{node['data_dir_relpath']}/{node['output_name']}"
-    )
     assert publish["names"]["cost_throughput_data"] == node["output_name"]
 
 

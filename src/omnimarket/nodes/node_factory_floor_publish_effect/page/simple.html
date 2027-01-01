@@ -141,6 +141,7 @@ async function load(){
   });
   const cost = readPanel(COST_DATA).then(panel => {
     if (id !== refreshId) return;
+    if (costUnread(panel)) throw new Error(costUnread(panel));
     if (!validCostPanel(panel)) throw new Error("incomplete or invalid cost record");
     costDoc = panel; costFailure = "";
   }).catch(e => {
@@ -162,6 +163,13 @@ async function load(){
 // The cost-and-throughput panel (OMN-26211). Every number is drawn with the node and the data it came from and the time it was read;
 // a figure with no value says UNREADABLE and why, never 0 and never blank.
 // A partial optional payload must never break the rest of the floor.
+function costUnread(panel){
+  if (!panel || panel.unread) return (panel && panel.unread) || "cost panel unread";
+  if (!panel.projection) return "cost panel has no projection";
+  const p = panel.projection;
+  if (Date.now() - Date.parse(p.as_of) > p.max_age_s * 1000) return "cost panel is stale";
+  return "";
+}
 function validCostPanel(d){
   const figure = f => f && typeof f === "object" && "value" in f;
   return d && d.schema_id === "omnimarket.floor_cost_throughput.v1" &&
