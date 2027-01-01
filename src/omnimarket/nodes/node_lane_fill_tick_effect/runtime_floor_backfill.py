@@ -38,13 +38,15 @@ from omnimarket.models.lab_alarm_delivery import (
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_open_changes_of_ours import (
+    watcher_open_changes_reader,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
     load_baseline,
-    watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,

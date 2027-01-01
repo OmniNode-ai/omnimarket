@@ -29,9 +29,11 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import _reader, _run
 
 pytestmark = pytest.mark.unit
 
@@ -223,9 +225,7 @@ def test_a_criterion_one_lane_cannot_show_still_gets_its_line(
     )
 
 
-def test_a_ticket_with_an_open_change_is_read_after_it_closes(tmp_path: Path) -> None:
-    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
-    store = InMemoryFloorStateStore()
+def _snapshot(tmp_path: Path) -> Path:
     state = tmp_path / "watcher.json"
     state.write_text(
         json.dumps(
@@ -245,11 +245,79 @@ def test_a_ticket_with_an_open_change_is_read_after_it_closes(tmp_path: Path) ->
         ),
         encoding="utf-8",
     )
+    return state
+
+
+def test_a_ticket_with_an_open_change_is_read_after_it_closes(tmp_path: Path) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    state = _snapshot(tmp_path)
     env = {"ONEX_PR_WATCHER_STATE": str(state)}
 
     held = _read(tmp_path, store, env=env)
 
     assert held["stored_names"] == []
+    assert held["deferred"] == ["omnimarket#7 behind omnimarket#9"]
+    after = _read(tmp_path, store)
+    assert after["stored_names"] == ["owed-omnimarket-7"]
+    assert after["deferred"] == []
+
+
+def test_the_load_asks_the_reader_the_recheck_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    made: list[object] = []
+
+    def reader(environ: object) -> Any:
+        made.append(environ)
+        return lambda *_: ()
+
+    monkeypatch.setattr(fill, "watcher_open_changes_reader", reader)
+
+    assert _read(tmp_path, InMemoryFloorStateStore())["stored_names"]
+    assert len(made) == 1, "the load read the snapshot once more by itself"
+
+
+def test_a_settled_merge_is_not_named_as_deferred(tmp_path: Path) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    _read(tmp_path, store)
+
+    again = _read(
+        tmp_path, store, env={"ONEX_PR_WATCHER_STATE": str(_snapshot(tmp_path))}
+    )
+
+    assert again["deferred"] == []
+
+
+def test_a_change_that_opens_while_the_ticket_is_read_defers_the_line(
+    tmp_path: Path,
+) -> None:
+    """The line is neither refused nor settled, so the merge is asked about again after that change (OMN-28116)."""
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    state = _snapshot(tmp_path)
+    opened = state.read_text(encoding="utf-8")
+    state.write_text('{"operator": "op", "prs": {}}', encoding="utf-8")
+    command = _ticket_command(tmp_path)
+    script = tmp_path / "ticket_read.py"
+    script.write_text(
+        f"import pathlib\npathlib.Path({str(state)!r}).write_text({opened!r})\n"
+        + script.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    env = {"ONEX_PR_WATCHER_STATE": str(state), "ONEX_TICKET_READ_COMMAND": command}
+
+    first = fill.queue_owed_criteria(
+        fill.load_queue_config(str(tmp_path)),
+        _queue(store),
+        env,
+        lambda: datetime.now(UTC),
+    )
+
+    assert first["deferred"] == ["omnimarket#7 behind omnimarket#9"]
+    assert first["stored_names"] == first["refused_names"] == []
     assert _read(tmp_path, store)["stored_names"] == ["owed-omnimarket-7"]
 
 
@@ -261,7 +329,7 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
 
     def read(*_args: object) -> dict[str, object]:
         calls.append("owed")
-        return {"stored_names": [], "unread": []}
+        return {"stored_names": [], "unread": [], "deferred": []}
 
     class _StopError(Exception):
         pass
@@ -289,6 +357,63 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
         )
 
     assert calls == ["owed", "lanes"]
+
+
+@pytest.mark.parametrize(
+    ("owed_fails", "deferred"),
+    [
+        (False, ("omnimarket#7 behind omnimarket#9",)),
+        (True, ("pass failed: RuntimeError",)),
+    ],
+)
+def test_the_plan_the_schedule_keeps_names_the_deferred_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    owed_fails: bool,
+    deferred: tuple[str, ...],
+) -> None:
+    """The whole plan step: a successful run keeps only what it prints, so the pair stands in the plan (OMN-28116)."""
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    root = ["--registry-root", str(tmp_path)]
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=4,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    store = InMemoryFloorStateStore()
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    capsys.readouterr()
+    if owed_fails:
+
+        def fails(*_args: object) -> dict[str, object]:
+            raise RuntimeError("a text with a path in it")
+
+        monkeypatch.setattr(fill, "queue_owed_criteria", fails)
+    monkeypatch.setattr(
+        fill,
+        "read_queue_limits",
+        lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=20),
+    )
+    rows = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    environ = {
+        rows["command_env"]: _reader(tmp_path, [], truncated=False),
+        fill.ENV_STEP_KEY: "run-1/plan",
+        "ONEX_TICKET_READ_COMMAND": _ticket_command(tmp_path),
+        "ONEX_PR_WATCHER_STATE": str(_snapshot(tmp_path)),
+    }
+
+    assert _run(["queue-plan", *root], store, environ) == 0
+
+    plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
+    assert plan.owed_criteria_deferred == deferred
+    assert plan.take == ()
+    assert _queue(store).pending() == ()
 
 
 def test_one_plan_step_reads_the_ticket_of_an_owed_line_once(tmp_path: Path) -> None:

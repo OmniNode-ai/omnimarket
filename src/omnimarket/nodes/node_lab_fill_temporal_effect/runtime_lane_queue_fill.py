@@ -93,6 +93,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
     HandlerLanePlacement,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_open_changes_of_ours import (
+    HandlerOpenChangesOfOurs,
+    watcher_open_changes_reader,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
 )
@@ -162,6 +166,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     WATCHER_STATE_ENV,
     ConfigReader,
     HeadDeliversReader,
+    OpenChanges,
     appended_labels,
     base_config_reader,
     base_file_reader,
@@ -174,7 +179,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     pass_umbrella_tickets,
     repo_checks_block,
     saved_patch_refusals,
-    watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
 )
@@ -256,6 +260,7 @@ SETTINGS_KEY = "@placement-settings"
 LOADED_AT_PREFIX = "@loaded-at/"
 #: Key prefix of a job's delivers list, a JSON list of criterion labels.
 DELIVERS_PREFIX = "@delivers/"
+_OPEN_CHANGES = HandlerOpenChangesOfOurs()
 _TICKET_REFUSALS = HandlerQueueTicketRefusals()
 #: The outcome of a job whose delivers list someone tried to change after its CLAIM.
 NEEDS_SPLIT = "needs-split"
@@ -1835,6 +1840,7 @@ def load_text(
     hold_reason: str = "",
     held_until: datetime | None = None,
     read_ticket: TicketReader | None = None,
+    open_changes: OpenChanges | None = None,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
     try:  # Refused before any line is read, so a bad hold writes no refusal row and stores nothing.
@@ -1855,7 +1861,7 @@ def load_text(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
-        open_changes=watcher_open_changes_reader(env),
+        open_changes=open_changes or watcher_open_changes_reader(env),
         **_load_settings(queue),
         base_file=base_file_reader(*at_base),
         public_repos=config["public_repos"],
@@ -1953,34 +1959,41 @@ def queue_owed_criteria(
         budget_seconds=float(owed["budget_seconds"]),
         line_host=str(owed["line_host"]),
     )
+    open_changes = watcher_open_changes_reader(env)
     result = owed_criteria_lines(
         request,
         reader,
         held=lambda ticket: _held_labels(queue, ticket),
-        open_changes=watcher_open_changes_reader(env),
+        open_changes=open_changes,
+    )
+    lines, deferred, open_changes = _OPEN_CHANGES.recheck(
+        request, result, open_changes, env
     )
     answer: dict[str, Any] = {"stored_names": [], "refused_names": []}
-    if result.lines:
+    if lines:
         answer, refused = load_text(
             config,
             queue,
             env,
             now,
-            "".join(f"{each.raw}\n" for each in result.lines),
+            "".join(f"{each.raw}\n" for each in lines),
             read_ticket=reader,
+            open_changes=open_changes,
         )
         for each_refused in refused:
             sys.stderr.write(f"lane-queue OWED-REFUSED {each_refused.reason}\n")
     # A refused line has its own ledger row; it is settled too, so a merge is answered once.
-    for line in result.lines:
+    for line in lines:
         queue.put_document(
             OWED_PREFIX + line.change, f"{line.lane} {','.join(line.missing)}"
         )
     for change in result.nothing_owed:
         queue.put_document(OWED_PREFIX + change, UNHELD)
-    for ticket in result.unread:
-        sys.stderr.write(f"lane-queue OWED-UNREAD {ticket}\n")
-    return {**answer, "unread": list(result.unread)}
+    return {
+        **answer,
+        "unread": list(result.unread),
+        "deferred": deferred,
+    }
 
 
 def queue_owed_readings(
@@ -2272,16 +2285,9 @@ def _answer(
         # Read once, before a line is leased; every line of this pass is judged on it (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
-        try:
-            queue_owed_criteria(config, queue, env, now)
-        except (
-            LaneQueueError,
-            NodeOverlayError,
-            OSError,
-            RuntimeError,
-            ValueError,
-        ) as exc:
-            sys.stderr.write(f"lane-queue OWED-FAILED {type(exc).__name__}: {exc}\n")
+        deferred = _OPEN_CHANGES.deferred_by(
+            lambda: queue_owed_criteria(config, queue, env, now)
+        )
         try:
             readings_unread = tuple(
                 queue_owed_readings(config, queue, env, now, limits_store=limits_store)[
@@ -2351,6 +2357,7 @@ def _answer(
         return plan.model_copy(
             update={
                 "status_rows": batch.drain(),
+                "owed_criteria_deferred": deferred,
                 "owed_readings_unread": readings_unread,
                 "umbrella_tickets": queue.umbrella_tickets,
                 "second_readers": second,

@@ -217,34 +217,6 @@ def controller_kept_out_reader(
     return kept_out
 
 
-def watcher_open_changes_reader(environ: Mapping[str, str]) -> OpenChanges:
-    """``open_changes(ticket, repo)`` from the PR watcher snapshot on this host; no readable snapshot names none."""
-    path = environ.get(WATCHER_STATE_ENV, "").strip()
-    try:
-        state = json.loads(Path(path).read_text()) if path else {}
-        operator = str(state.get("operator") or "")
-        prs = dict(state.get("prs") or {})
-    except (OSError, ValueError, AttributeError, TypeError):
-        return lambda _ticket, _repo: ()
-
-    def open_changes(ticket: str, repo: str) -> tuple[str, ...]:
-        mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", re.IGNORECASE)
-        found: list[str] = []
-        for ref, record in prs.items():
-            facts = (record or {}).get("facts") or {}
-            if (
-                str(facts.get("state") or "").upper() == "OPEN"
-                and operator
-                and facts.get("author") == operator
-                and facts.get("repo") == repo
-                and mark.search(f"{facts.get('title', '')} {facts.get('head_ref', '')}")
-            ):
-                found.append(str(ref))
-        return tuple(sorted(found))
-
-    return open_changes
-
-
 def intake_problems(
     ticket: str,
     pr: str,
@@ -307,10 +279,12 @@ def intake_problems(
         problems.extend(
             _src_frozen_refusals(ticket, repo, brief, frozen_repos or {}, base_file)
         )
-    if pr == "-" and open_changes is not None and repo:
+    # A read-only line opens no change, so it may read a ticket whose change is open.
+    reads_only = _READS_ONLY.search(_unfenced(brief)) is not None
+    if pr == "-" and open_changes is not None and repo and not reads_only:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
-            f"the pr cell is - but {ticket} has the open change {ref} of {repo} by the operator account, and the brief "
+            f"the pr cell is - but {ticket} has the open change {ref} of {repo} by our accounts, and the brief "
             f"names none of continues-pr=, supersedes-pr= or cites-pr= for it, so a lane would build a branch the "
             f"duplicate guard then refuses; fix: put {ref} in the pr cell and add continues-pr={ref}"
             for ref in open_changes(ticket, repo)
@@ -422,6 +396,8 @@ _SITE_LINE = re.compile(
     r"^[ \t]*(?P<kind>fix-site|creates):[ \t]*`?(?P<repo>[^@\s`]+)@(?P<base>[^:\s`]+):(?P<path>[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
+#: The placement guard's own mark of a line that opens no change: the words alone on their line.
+_READS_ONLY = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 #: The one read-only rule: ``kind: analysis`` (or ``lane kind:``) after optional bullets, case ignored.
 _KIND_ANALYSIS = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+analysis\b",

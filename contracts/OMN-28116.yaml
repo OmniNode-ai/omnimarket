@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC61"]
+delivers: ["AC63"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -133,6 +133,11 @@ requirements:
     acceptance:
       - id: "AC61"
         statement: "AC61: isolated: a proven build record can name a hold for a workload with a reason and an end time, and a hold past its end refuses the record -- falsifier: `uv run pytest tests -q -k proven_record_hold_expiry` fails when an expired hold is accepted"
+  - id: "req-omn28116-ac63"
+    statement: "the queue starts no second writer on a ticket that has an open change of ours"
+    acceptance:
+      - id: "AC63"
+        statement: "AC63: isolated: a queue line whose pull request cell is empty is refused while its ticket has an open change in that repository that our write node's bot account or the operator account opened, draft or ready, and the refusal names that change; an open change of another person and a merged one refuse nothing -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_missing_pr_cell.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -476,4 +481,33 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac61 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_record_hold_expiry.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac63-open-changes-of-our-bot"
+    description: >-
+      An open change of a declared write login, draft or ready, refuses a line with an empty pull request cell and the
+      refusal names it; another person's, another bot's and a merged one refuse nothing. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC63"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_missing_pr_cell.py -q"
+        cwd: "."
+  - id: "dod-omn28116-ac63-deploy-head-content"
+    description: >-
+      The head holds the handler that answers which open changes are ours; the merge base does not.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_open_changes_of_ours.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -c 'class HandlerOpenChangesOfOurs' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28116-ac63-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the intake's missing-cell test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac63 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_missing_pr_cell.py -q --no-cov -p no:randomly"
         cwd: "."
