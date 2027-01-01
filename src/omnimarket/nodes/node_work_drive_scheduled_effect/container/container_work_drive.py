@@ -20,6 +20,9 @@ from omnimarket.nodes.node_pr_state_read_effect.handlers.handler_pr_state_page_s
 from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_compute import (
     HandlerWorkDriveCompute,
 )
+from omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue import (
+    HandlerWorkDriveQueue,
+)
 from omnimarket.nodes.node_work_drive_scheduled_effect.protocols.protocol_work_drive_compute import (
     ProtocolWorkDriveCompute,
 )
@@ -29,6 +32,7 @@ HOST_TABLE_ERROR: Final = HostTableError
 HOST_TABLE_SOURCE: Final = load_host_table
 OPEN_CLIENT: Final = open_projection_client
 PAGE_SOURCE: Final = HandlerPrStatePageSource
+QUEUE_NODE: Final = HandlerWorkDriveQueue
 # One instance: the compute keeps nothing between calls.
 WORK_DRIVE_COMPUTE: Final[ProtocolWorkDriveCompute] = HandlerWorkDriveCompute()
 
@@ -38,5 +42,6 @@ __all__ = [
     "HOST_TABLE_SOURCE",
     "OPEN_CLIENT",
     "PAGE_SOURCE",
+    "QUEUE_NODE",
     "WORK_DRIVE_COMPUTE",
 ]

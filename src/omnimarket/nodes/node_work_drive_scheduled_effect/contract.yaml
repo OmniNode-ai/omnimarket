@@ -15,14 +15,20 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  On the runtime's tick, reads the work record's claim, end, hold and release rows of a window, reads the state of each
-  change they name from the pull request state projection, reads which lane runs are alive on the lab hosts over ssh, and publishes one list of changes with the next step and owner
-  of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes nothing.
+  On the runtime's tick, reads the work record's claim, end, hold and release rows of a window, takes the open changes from
+  the PR watcher's state where the overlay names one and else reads each named change from the pull request state
+  projection, reads which lane runs are alive on the lab hosts over ssh, and publishes one list of changes with the next
+  step and owner of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes
+  nothing; node_work_drive_queue_effect acts on the list.
 
 handler:
   module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
   class: HandlerWorkDriveScheduled
   input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+# The tick a pass run by hand hands itself.
+hand_pass:
+  tick_interval_ms: 1000
 
 handler_routing:
   routing_strategy: operation_match

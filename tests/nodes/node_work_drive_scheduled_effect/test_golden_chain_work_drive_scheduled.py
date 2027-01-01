@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -323,7 +324,7 @@ def test_work_drive_next_step_refused_reading_goes_to_the_writer() -> None:
     )
     steps = run(node(InMemoryLedger([end("alpha#7"), refused]), page(change_row(7))))[1]
     assert [(s.reason, s.owner, s.due) for s in steps.changes] == [
-        ("refused", "writer", False)
+        ("refused", "writer", True)
     ]
 
 
@@ -496,3 +497,117 @@ def test_work_drive_unread_is_named_claim_on_an_unread_host() -> None:
         AT,
     )[1]
     assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
+def watcher_file(
+    folder: Path, tick_at: str = "2026-12-30T20:59:00Z", **records: object
+) -> Path:
+    path = folder / "state.json"
+    settings = {"alpha": {"branches": {"dev": {"contexts": ["lint"]}}}}
+    path.write_text(
+        json.dumps({"last_tick": tick_at, "prs": records, "settings": settings}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def watched(
+    number: int,
+    *,
+    red: bool = False,
+    head: str = HEAD,
+    failing: str = "lint",
+    base: str = "dev",
+) -> dict[str, object]:
+    return {
+        "facts": {
+            "state": "OPEN",
+            "draft": True,
+            "base": base,
+            "head_sha": head,
+            "title": "feat(OMN-7): a draft",
+        },
+        "ci": {
+            "sha": head,
+            "verdict": "RED" if red else "GREEN",
+            "red": [failing] if red else [],
+        },
+    }
+
+
+def watcher_node(
+    ledger: InMemoryLedger, path: Path, **overlay_changes: object
+) -> HandlerWorkDriveScheduled:
+    declaration = overlay_declaration().model_copy(
+        update={
+            "watcher_state_env": "WATCHER",
+            "watcher_max_age_seconds": 480,
+            **overlay_changes,
+        }
+    )
+    return HandlerWorkDriveScheduled(
+        gate=ScheduleGate("node_work_drive_scheduled_effect", declaration=declaration),
+        row_source=lambda _route, _environ: ledger,
+        environ={"WATCHER": str(path)},
+        clock=lambda: NOW,
+        read_workers=lambda _environ: (ModelHostRuns(host="h1"),),
+    )
+
+
+def test_work_drive_next_step_watcher_state_is_the_list_of_open_changes(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path, **{"alpha#7": watched(7), "alpha#8": watched(8, red=True)}
+    )
+    event, steps = run(
+        watcher_node(InMemoryLedger([end("alpha#7")]), path, placing=True)
+    )
+    assert "state=watcher" in event.detail
+    found = {s.number: s for s in steps.changes}
+    assert (found[7].reason, found[7].due, found[7].ticket) == (
+        "reader_due",
+        True,
+        "OMN-7",
+    )
+    assert (found[8].reason, found[8].owner, found[8].named_in_rows) == (
+        "check_red",
+        "writer",
+        False,
+    )
+    assert found[8].red_contexts == ("lint",)
+    assert steps.placing is True
+
+
+def test_work_drive_next_step_placing_is_off_unless_the_record_says(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    _, steps = run(watcher_node(InMemoryLedger([end("alpha#7")]), path))
+    assert steps.placing is False
+
+
+@pytest.mark.parametrize("tick_at", ["2026-12-30T20:00:00Z", "not a time"])
+def test_work_drive_unread_is_named_old_watcher_state_ends_the_pass(
+    tmp_path: Path, tick_at: str
+) -> None:
+    path = watcher_file(tmp_path, tick_at, **{"alpha#7": watched(7)})
+    result = watcher_node(InMemoryLedger([end("alpha#7")]), path).handle(tick())
+    assert isinstance(result, ModelScheduleRunEvent)
+    assert (result.outcome, result.detail.startswith("unread:")) == ("failed", True)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        watched(8, red=True, failing="optional advice"),
+        watched(8, red=True, base="a-branch-the-file-never-read"),
+    ],
+)
+def test_work_drive_next_step_only_a_required_red_check_wants_a_writer(
+    tmp_path: Path, record: dict[str, object]
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#8": record})
+    _event, steps = run(watcher_node(InMemoryLedger([]), path))
+    assert steps is not None
+    assert [step for step in steps.changes if step.owner == "writer" and step.due] == []
