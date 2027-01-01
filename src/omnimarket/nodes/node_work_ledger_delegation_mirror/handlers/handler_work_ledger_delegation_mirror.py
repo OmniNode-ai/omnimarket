@@ -29,6 +29,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
     terminal_event_time,
 )
+from omnimarket.models.model_code_job_event import ModelCodeJobTraced
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
     ModelDelegationLedgerReason,
@@ -63,6 +64,9 @@ class HandlerWorkLedgerDelegationMirror:
         command_topic: str,
     ) -> ModelWorkLedgerAppendRequest:
         """Recognize a command refusal before validating ordinary run fields."""
+        if payload.get("kind") == "code_job_traced":
+            traced_payload = {k: v for k, v in payload.items() if k != "_envelope"}
+            return self._code_job_row(ModelCodeJobTraced.model_validate(traced_payload))
         status = payload.get("status")
         if (status == "completed") != completed_topic:
             raise ValueError("delegation terminal status disagrees with topic")
@@ -107,6 +111,85 @@ class HandlerWorkLedgerDelegationMirror:
                 ],
             )
         return self.handle(ModelDelegateSkillTerminalProjection.from_payload(payload))
+
+    def _code_job_row(self, event: ModelCodeJobTraced) -> ModelWorkLedgerAppendRequest:
+        request_id = uuid5(
+            NAMESPACE_URL, "onex:work-ledger:code-job:" + event.correlation_id
+        )
+        lane = event.caller_lane
+        if lane is None or caller_lane_refusal(lane) is not None:
+            lane = "rsd"
+        stamp = event.emitted_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        safe = "-_.:/"
+        cells = [
+            stamp,
+            "STATUS",
+            f"lane={quote(lane, safe=safe)}",
+            "src=rsd",
+            "step=code-edit",
+            f"run={quote(event.correlation_id, safe=safe)}",
+            f"outcome={quote(str(event.status), safe=safe)}",
+            f"end={quote(str(event.end), safe=safe)}",
+            f"parent_tests={quote(event.parent_tests, safe=safe)}",
+            f"attempts={len(event.attempts)}",
+            f"cut_off_calls={event.cut_off_calls}",
+            f"models={self._code_job_models(event)}",
+            f"tokens_in={sum(a.tokens_in for a in event.attempts)}",
+            f"tokens_out={sum(a.tokens_out for a in event.attempts)}",
+            f"attempt_list={self._code_job_attempt_list(event)}",
+            f"checks={self._code_job_checks(event)}",
+            f"req={request_id}",
+            "via=bus:delegation",
+        ]
+        if event.ticket and ticket_id_refusal(event.ticket) is None:
+            cells.append(f"ticket={quote(event.ticket, safe=safe)}")
+        cells.append("RSD step ended")
+        return ModelWorkLedgerAppendRequest(
+            request_id=request_id,
+            rows=" | ".join(cells),
+            requested_by_lane=lane,
+            requesting_host="delegation-bus",
+            requested_at=event.emitted_at,
+        )
+
+    @staticmethod
+    def _code_job_models(event: ModelCodeJobTraced) -> str:
+        seen: list[str] = []
+        for attempt in event.attempts:
+            if attempt.model and attempt.model not in seen:
+                seen.append(attempt.model)
+        if not seen:
+            return "unreported"
+        return ",".join(quote(m, safe="-_.:/") for m in seen)
+
+    @staticmethod
+    def _code_job_attempt_list(event: ModelCodeJobTraced) -> str:
+        if not event.attempts:
+            return "none"
+        entries = []
+        for a in event.attempts:
+            model = quote(a.model, safe="-_.:/") if a.model else "unreported"
+            entries.append(
+                ",".join(
+                    [
+                        str(a.attempt),
+                        quote(a.run_id, safe="-_.:/") or "unreported",
+                        model,
+                        f"{a.tokens_in}/{a.tokens_out}",
+                        quote(a.outcome, safe="-_.:/"),
+                    ]
+                )
+            )
+        return ";".join(entries)
+
+    @staticmethod
+    def _code_job_checks(event: ModelCodeJobTraced) -> str:
+        if not event.checks:
+            return "none"
+        return ",".join(
+            f"{quote(c.name, safe='-_.:/')}:{quote(c.status, safe='-_.:/')}"
+            for c in event.checks
+        )
 
     @staticmethod
     def _refusal_traffic_class(payload: Mapping[str, object]) -> str:

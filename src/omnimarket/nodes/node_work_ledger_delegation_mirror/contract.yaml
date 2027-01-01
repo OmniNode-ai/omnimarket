@@ -30,6 +30,7 @@ description: >
   Other taskless failures retain their class and code on the host's failure
   channel and leave the run's ledger identity available for its own terminal.
   Prompt, response and raw error text are never copied into ledger cells.
+  A traced code job becomes one row with its attempts and checks.
 input_model:
   name: ModelDelegateSkillTerminalProjection
   module: omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection
@@ -56,6 +57,7 @@ runtime_dispatch:
   subscribe_topics:
     - onex.evt.omnimarket.delegate-skill-completed.v1
     - onex.evt.omnimarket.delegate-skill-failed.v1
+    - onex.evt.omnimarket.code-job-traced.v1
 published_events:
   - event_type: ModelWorkLedgerAppendRequest
     topic: onex.cmd.omnimarket.work-ledger-append-requested.v1

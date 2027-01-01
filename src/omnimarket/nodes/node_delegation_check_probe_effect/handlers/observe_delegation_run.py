@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Pure readers of what one customer-local delegation run left behind (OMN-26043).
 
-The egress instrument is ``strace -f -e trace=connect``; the run's evidence is the three files ``onex delegate`` writes
+The egress instrument is ``strace -f -e trace=connect,openat``; the run's evidence is the three files ``onex delegate`` writes
 (``result.txt``, ``receipt.json``, ``run.json``) and the install's own origin records. Everything here takes text or parsed
 JSON and returns facts; nothing opens a socket or a file, so the readers are tested on recorded traces and receipts.
 

@@ -37,6 +37,7 @@ class EnumDelegationHarness(StrEnum):
     CLAUDE_GLM = "claude-glm"
     CLAUDE = "claude"
     LAB_AGENT = "lab-agent"
+    GROK_BUILD = "grok-build"
 
 
 class EnumDelegationBackendSurface(StrEnum):
@@ -358,6 +359,12 @@ class ModelDelegationBackendConfig(BaseModel):
             # Codex runs the account's configured default model; a model pin is
             # never passed to it. Every other harness names its model.
             problems.append("model_name is not declared")
+        if (
+            self.harness is EnumDelegationHarness.GROK_BUILD
+            and not self.explicit_pin_only
+        ):
+            # OMN-28950: ordinary routing never picks it; a request pins it by id.
+            problems.append("a grok-build backend must be explicit_pin_only")
         if problems:
             msg = f"{self.backend_id}: " + "; ".join(problems)
             raise ValueError(msg)

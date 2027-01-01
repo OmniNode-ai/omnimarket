@@ -81,9 +81,6 @@ entries:
   - path: src/omnimarket/nodes/node_alert_channel_liveness_effect/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case
-  - path: src/omnimarket/nodes/node_antipattern_index_effect/contract.yaml
-    rule: scenario_debt
-    text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_antipattern_match_effect/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case
@@ -619,9 +616,6 @@ entries:
     rule: scenario_debt
     text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_delegated_test_control_compute/contract.yaml
-    rule: scenario_debt
-    text: declares no golden case or no error case
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_delegation_acceptance_judge_compute/contract.yaml
@@ -1657,9 +1651,6 @@ entries:
     rule: scenario_debt
     text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_local_review/contract.yaml
-    rule: scenario_debt
-    text: declares no golden case or no error case
-  - path: src/omnimarket/nodes/node_local_supervisor/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_log_persistence_effect/contract.yaml

@@ -200,6 +200,16 @@ requirements:
     acceptance:
       - id: "AC172"
         statement: "AC172: isolated: one cleaner acts by how full the drive is: the owner of a folder is known by its job name or run id, an ended job loses its folders wherever they lie, nothing in use, nothing with uncommitted or unpushed own work and nothing on a keep list is touched, over 70 percent it takes the oldest first until under, and a pass over 75 percent that frees nothing is a failed pass with an alarm -- falsifier: uv run pytest tests -q -k temp_retention_by_fill fails when a full drive pass that frees nothing ends as success"
+  - id: "req-omn28167-drift-brief-from-the-store"
+    statement: "The drift dispatch pass checks its lane brief from the ledger store and outlasts the slot wait."
+    acceptance:
+      - id: "AC182"
+        statement: "AC182: isolated: the drift dispatch pass writes and checks a lane brief from the ledger store, naming no ledger file, and gives the check command more time than it waits for a lab slot -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_brief_check.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-unit-slots-written-and-applied"
+    statement: "A lab host's test places are set through the settings command and applied to idle serves only."
+    acceptance:
+      - id: "AC132"
+        statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
   - id: "req-omn28167-builder-without-record"
     statement: "A dedicated builder without a record is removed once nothing uses it; its state volume is kept and listed."
     acceptance:
@@ -575,6 +585,35 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_temp_retention_by_fill_jobs_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-drift-brief-from-the-store"
+    description: >-
+      The pass's own brief preparer over a scripted command runner: no command names a ledger file, a host with no
+      ledger path prepares a brief, and the check gets the lab-slot wait plus its own run time, inside the pass budget.
+      Three tests of the file fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC182"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_brief_check.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-drift-brief"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's brief preparer sets the lab-slot wait."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_drift_owner_dispatch_effect/adapters/runtime_adapters.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'LANE_BRIEF_LAB_WAIT_S=str(wait)' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-unit-slots-applied"
+    description: >-
+      The setter writes unit_slots and the installer runs over the table it wrote: a planted busy serve, by a child
+      process or by a held mark, is left running with its old number and takes the new one once idle. The file fails at
+      the merge base, where the key is not a declared setting.
+    source: "manual"
+    binds_ac: ["AC132"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-builder-without-record"
     description: >-

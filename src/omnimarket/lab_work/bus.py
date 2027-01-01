@@ -190,7 +190,7 @@ class LabWorkHost:
         self._topics = topics or load_lab_work_topics()
         self._host = work_handler.host_name
         rule = handlers.HandlerNodeLabPlaceAdmission().handle
-        gate = HandlerLabPlaceAdmissionEffect().serving(rule, self._host, max_units)
+        gate = HandlerLabPlaceAdmissionEffect().serving(rule, work_handler, max_units)
         self._bus = gate.judging(self._topics, max_command_age_seconds, now).listen(bus)
         self._max_units = max_units
         self._rank_penalty = rank_penalty
