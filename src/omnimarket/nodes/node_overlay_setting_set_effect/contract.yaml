@@ -358,6 +358,12 @@ settable_settings:
     path: v2_steps
     document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
     first_document: {}
+  - overlay_id: rsd_version
+    loader_asserted: false
+    key: digit_rule
+    path: digit_rule
+    document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
+    first_document: {}
   - overlay_id: node_rsd_handover_check_effect
     loader_asserted: false
     key: document
