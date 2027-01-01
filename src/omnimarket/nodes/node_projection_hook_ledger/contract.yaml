@@ -197,6 +197,16 @@ event_bus:
   dlq_topics:
     - onex.dlq.omnimarket.projection-hook-ledger-malformed.v1
 
+# The broker settings of the dead-letter topic (OMN-24302). It holds the records
+# this writer refused until they are replayed, so it is kept seven days; a
+# provisioning run reads the value from here.
+published_events:
+  - topic: onex.dlq.omnimarket.projection-hook-ledger-malformed.v1
+    description: A hook record this writer refused.
+    topic_config:
+      kafka_config:
+        "retention.ms": "604800000"
+
 # The applied-event is consumed by the observability plane (event ledger,
 # dashboards), not by another omnimarket node. Declaring that here is the
 # sanctioned way to satisfy the contract-topic-graph gate; adding it to that
