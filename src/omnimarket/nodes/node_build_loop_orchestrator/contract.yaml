@@ -216,6 +216,7 @@ timeouts:
   linear_graphql_s: 30
   classify_llm_s: 60
   codegen_llm_s: 120
+  classify_max_tokens: 256 # output budget of one classification, not a time
   git_cleanup_s: 15
   git_pull_s: 30
   git_worktree_add_s: 30
@@ -531,3 +532,6 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.build-loop-orchestrator-start.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_build_loop_orchestrator.assemble_live; a deployment schedule also publishes the start command
+    owner: OmniNode Platform Team

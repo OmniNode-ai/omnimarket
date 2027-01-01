@@ -159,7 +159,7 @@ dependencies:
 
   - name: "embedding_model"
     dependency_type: "service"
-    description: "OpenAI-compatible embedding endpoint (EMBEDDING_MODEL_URL) — same model as node_antipattern_index_effect"
+    description: "OpenAI-compatible embedding endpoint (EMBEDDING_MODEL_URL)"
     required: true
 
   - name: "ProtocolVectorStore"
@@ -187,6 +187,11 @@ descriptor:
   timeout_ms: 45000
   runtime_profiles:
     - effects
+
+# === WHAT STARTS THIS NODE ===
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_semantic_antipattern_validator_orchestrator/contract.yaml
 
 # === EVENT BUS SUBCONTRACT ===
 event_bus:
