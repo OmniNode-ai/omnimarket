@@ -208,12 +208,14 @@ sprint_closer:
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
     required: false
+    runs_while_blank: true
     default: ""
     description: >-
       The PR watcher's state file; unset means .claude_scratch/pr-watcher/state.json under the registry root. A state
       that is absent or older than the scope overlay's bounds is unread, which holds every Done.
   ONEX_SETTINGS_STORE_KIND:
     required: false
+    runs_while_blank: true
     default: ""
     description: >-
       Names the settings store, with that kind's own inputs. The greatest age of the ticket list
@@ -253,6 +255,7 @@ env_dependencies:
     required: false
     default: ""
     description: "Explicit broker bootstrap; empty means the lane's broker."
+    runs_while_blank: true
 
 # The limits of a run (check time, verification time, ticket call time, projection read time, tickets at once, run
 # budget, retry wait, reads per ticket, write reserve) are the settings store's sprint_closer_limits record, read at

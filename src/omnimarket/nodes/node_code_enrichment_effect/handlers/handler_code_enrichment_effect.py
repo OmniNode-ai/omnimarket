@@ -21,14 +21,17 @@ Design invariants (from recovered source + OMN-5664 contract):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
-
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_request import (
     ModelCodeEnrichmentRequest,
@@ -36,6 +39,7 @@ from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_r
 from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_result import (
     ModelCodeEnrichmentResult,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect import HandlerLlmDelegationCall
 from omnimarket.protocols.protocol_code_entity_repository import (
     ProtocolCodeEntityRepository,
 )
@@ -44,6 +48,8 @@ if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
 
 logger = logging.getLogger(__name__)
+
+_PACKAGE = "omnimarket.nodes.node_code_enrichment_effect"
 
 # Topic bindings from contract.yaml event_bus
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
@@ -183,55 +189,53 @@ class HandlerCodeEnrichmentEffect:
         enriched = 0
         failed = 0
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for entity in entities:
-                try:
-                    result = await _enrich_single_entity(
-                        client=client,
-                        primary_endpoint=primary_endpoint,
-                        fallback_endpoint=fallback_endpoint,
-                        entity=entity,
-                    )
-                    if result is not None:
-                        raw_classification = result.get("classification", "other")
-                        raw_confidence = result.get("confidence", 0.0)
+        for entity in entities:
+            try:
+                result = await _enrich_single_entity(
+                    primary_endpoint=primary_endpoint,
+                    fallback_endpoint=fallback_endpoint,
+                    entity=entity,
+                )
+                if result is not None:
+                    raw_classification = result.get("classification", "other")
+                    raw_confidence = result.get("confidence", 0.0)
 
-                        try:
-                            confidence = float(raw_confidence)
-                        except (TypeError, ValueError):
-                            logger.warning(
-                                "LLM returned non-numeric confidence %r for %s — defaulting to 0.0",
-                                raw_confidence,
-                                entity.get("entity_name"),
-                            )
-                            confidence = 0.0
-
-                        if (
-                            raw_classification not in ENRICHMENT_CLASSIFICATIONS
-                            or confidence < confidence_threshold
-                        ):
-                            classification = "other"
-                        else:
-                            classification = raw_classification
-
-                        await repository.update_enrichment(
-                            entity_id=str(entity["id"]),
-                            classification=classification,
-                            llm_description=result.get("description", ""),
-                            architectural_pattern=result.get("pattern", ""),
-                            classification_confidence=confidence,
-                            enrichment_version=enrichment_version,
+                    try:
+                        confidence = float(raw_confidence)
+                    except (TypeError, ValueError):
+                        logger.warning(
+                            "LLM returned non-numeric confidence %r for %s — defaulting to 0.0",
+                            raw_confidence,
+                            entity.get("entity_name"),
                         )
-                        enriched += 1
+                        confidence = 0.0
+
+                    if (
+                        raw_classification not in ENRICHMENT_CLASSIFICATIONS
+                        or confidence < confidence_threshold
+                    ):
+                        classification = "other"
                     else:
-                        failed += 1
-                except Exception:
-                    logger.exception(
-                        "Failed to enrich entity %s (correlation_id=%s)",
-                        entity.get("entity_name"),
-                        correlation_id,
+                        classification = raw_classification
+
+                    await repository.update_enrichment(
+                        entity_id=str(entity["id"]),
+                        classification=classification,
+                        llm_description=result.get("description", ""),
+                        architectural_pattern=result.get("pattern", ""),
+                        classification_confidence=confidence,
+                        enrichment_version=enrichment_version,
                     )
+                    enriched += 1
+                else:
                     failed += 1
+            except Exception:
+                logger.exception(
+                    "Failed to enrich entity %s (correlation_id=%s)",
+                    entity.get("entity_name"),
+                    correlation_id,
+                )
+                failed += 1
 
         logger.info(
             "Enrichment complete: %d enriched, %d failed (correlation_id=%s)",
@@ -250,7 +254,6 @@ class HandlerCodeEnrichmentEffect:
 
 async def _enrich_single_entity(
     *,
-    client: httpx.AsyncClient,
     primary_endpoint: str,
     fallback_endpoint: str,
     entity: dict[str, Any],
@@ -265,7 +268,7 @@ async def _enrich_single_entity(
     )
 
     result, primary_connect_error = await _call_llm(
-        client, primary_endpoint, prompt, entity.get("entity_name", "")
+        primary_endpoint, prompt, entity.get("entity_name", "")
     )
     if result is not None:
         return result
@@ -281,7 +284,7 @@ async def _enrich_single_entity(
             entity.get("entity_name"),
         )
         fallback_result, _ = await _call_llm(
-            client, fallback_endpoint, prompt, entity.get("entity_name", "")
+            fallback_endpoint, prompt, entity.get("entity_name", "")
         )
         return fallback_result
 
@@ -289,38 +292,45 @@ async def _enrich_single_entity(
 
 
 async def _call_llm(
-    client: httpx.AsyncClient,
     endpoint: str,
     prompt: str,
     entity_name: str,
 ) -> tuple[dict[str, Any] | None, bool]:
-    """Call the LLM endpoint and return (result, connect_error_flag).
+    """Send one call through the delegation node; return (result, connect_error_flag).
 
-    connect_error_flag is True only when the primary was unreachable (ConnectError),
+    connect_error_flag is True only when the endpoint gave no HTTP response,
     signalling that a fallback attempt is warranted. Non-connection errors (bad JSON,
     HTTP errors) return False so fallback is not triggered.
     """
-    try:
-        response = await client.post(
-            f"{endpoint}/v1/chat/completions",
-            json={
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 200,
-                "temperature": 0.1,
-            },
+    reply = await asyncio.to_thread(
+        HandlerLlmDelegationCall().complete_chat,
+        base_url=endpoint,
+        # The endpoint's own model list names the model.
+        model_id="",
+        prompt=prompt,
+        task_type="code_enrichment",
+        max_tokens=int(packaged_contract_value(_PACKAGE, "limits", "max_tokens")),
+        temperature=0.1,
+        timeout_seconds=float(
+            packaged_contract_value(_PACKAGE, "limits", "request_timeout_seconds")
+        ),
+    )
+    if not reply.success:
+        logger.warning("LLM enrichment failed at %s for %s", endpoint, entity_name)
+        unreachable = (
+            reply.failure_class is EnumDelegationFailureClass.MODEL_UNAVAILABLE
+            and reply.http_status is None
         )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"].strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        return None, unreachable
+    content = (reply.content or "").strip()
+    if content.startswith("```"):
+        content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    try:
         result: dict[str, Any] = json.loads(content)
-        return result, False
-    except httpx.ConnectError:
-        logger.warning("LLM connection failed at %s for %s", endpoint, entity_name)
-        return None, True
-    except (httpx.HTTPError, json.JSONDecodeError, KeyError, IndexError):
+    except json.JSONDecodeError:
         logger.warning("LLM enrichment failed at %s for %s", endpoint, entity_name)
         return None, False
+    return result, False
 
 
 __all__ = [

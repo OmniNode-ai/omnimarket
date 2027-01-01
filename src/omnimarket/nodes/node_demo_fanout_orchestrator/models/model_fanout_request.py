@@ -27,18 +27,25 @@ class ModelDemoModelConfig(BaseModel):
     model_id: str = Field(
         description="Logical model identifier (e.g. 'qwen3-coder-30b')"
     )
-    endpoint_url: str = Field(description="OpenAI-compatible endpoint base URL")
+    endpoint_url: str = Field(description="Endpoint label; the node calls no URL")
+    backend_id: str | None = Field(
+        default=None,
+        description=(
+            "Delegation backend a live call is pinned to. Unset: the delegation "
+            "routing record's first local backend."
+        ),
+    )
     provider: Literal[
         "openai_compatible",
         "claude_cli",
         "deterministic_fixture",
     ] = Field(
         default="openai_compatible",
-        description="Provider adapter selected by the fan-out runtime.",
+        description="Provider label; every live provider goes through delegation.",
     )
     api_key_env_var: str | None = Field(
         default=None,
-        description="Required environment variable for live OpenAI-compatible calls.",
+        description="Unused: delegation resolves credentials. Kept for callers.",
     )
     max_tokens: int = Field(default=512, ge=1, description="Maximum tokens to generate")
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)

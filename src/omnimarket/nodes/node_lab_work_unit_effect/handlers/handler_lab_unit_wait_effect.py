@@ -84,10 +84,15 @@ class _HeardBus:
 
     def __init__(self, bus: ProtocolLabRunBus) -> None:
         self._bus = require_ungrouped(bus)
+        self.subscribe = self._bus.subscribe
         self.heard = asyncio.Event()
         #: The envelope id of the last command sent, and the topic each command's answer came on.
         self.last_sent = ""
         self.answered_on: dict[str, str] = {}
+
+    @property
+    def lane(self) -> str | None:
+        return getattr(self._bus, "lane", None)
 
     async def subscribe_ungrouped(
         self, topic: str, on_message: Callable[..., Awaitable[None]]
@@ -106,9 +111,6 @@ class _HeardBus:
     ) -> object:
         self.last_sent = _field(value, "envelope_id")
         return await self._bus.publish(topic, key, value, headers)
-
-    async def subscribe(self, *args: Any, **kwargs: Any) -> Any:
-        return await self._bus.subscribe(*args, **kwargs)
 
 
 class HandlerLabUnitWaitEffect:
@@ -158,13 +160,17 @@ class HandlerLabUnitWaitEffect:
         if caller is None or bus is None or self._rule is None or self._place is None:
             raise RuntimeError("the wait needs its bus and what it serves")
         rule, echo, place = self._rule, self._echo, self._place
+        asked = request.wait_asked is not None and request.wait_asked > 0
+        allowed = caller.begin_wait(asked)
+        if asked and not allowed:
+            request = request.model_copy(update={"wait_asked": None})
         placement = place()
         echo(placement.describe())
         seen: tuple[ModelLabUnitReading, ...] = ()
         reason = ""
         ceiling: JsonValue = None
         ceiling_source = EnumLabUnitCeilingSource.ABSENT
-        ceiling_read = False
+        ceiling_read = not allowed
         deadline: float | None = None
         first_refused: float | None = None
         taken: ModelLabWorkUnitReceipt | None = None

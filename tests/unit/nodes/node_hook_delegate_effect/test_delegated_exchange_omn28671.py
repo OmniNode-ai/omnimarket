@@ -33,9 +33,6 @@ from omnimarket.nodes.node_hook_delegate_effect.container import build_prompt_ha
 from omnimarket.nodes.node_hook_delegate_effect.handlers import (
     handler_prompt_delegate as prompt_module,
 )
-from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
-    CloudOutcome,
-)
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
     HandlerPromptDelegate,
 )
@@ -43,6 +40,9 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     EnumDelegateCliState,
     ModelDelegateCliRun,
     ModelPromptDelegateRequest,
+)
+from omnimarket.nodes.node_hook_delegate_effect.models.model_cloud_run_end import (
+    CloudOutcome,
 )
 from omnimarket.projection import sqlite_database
 
