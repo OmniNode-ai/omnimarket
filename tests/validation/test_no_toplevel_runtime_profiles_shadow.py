@@ -128,5 +128,7 @@ def test_lab_alarm_deliver_contract_declares_one_runtime_profile_set() -> None:
     assert "main" in contract["runtime_profiles"]
     assert "effects" in contract["runtime_profiles"]
     command_topic = "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
-    assert contract["event_bus"]["subscribe_topics"] == [command_topic]
+    # The settings store's writer is a reducer and sends no command: its count of the snapshot topic arrives as an event.
+    counted_topic = "onex.evt.omnimarket.overlay-store-topic-counted.v1"
+    assert contract["event_bus"]["subscribe_topics"] == [command_topic, counted_topic]
     assert contract["runtime_dispatch"]["command_topic"] == command_topic

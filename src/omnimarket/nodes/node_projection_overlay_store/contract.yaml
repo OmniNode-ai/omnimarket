@@ -137,7 +137,8 @@ db_io:
       database_ref: application
       schema: omninode_internal
       migration: "0000_create_overlay_store.sql"
-      access: write
+      # OMN-28954: the publish round asks the table which records it holds, so the topology must give a read binding too.
+      access: read_write
       role: overlay_store
     # OMN-26635: written in the same transaction as overlay_store (migration 0003); the runtime role's write grants are migration 0004.
     - name: overlay_store_revision
