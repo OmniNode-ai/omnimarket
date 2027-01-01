@@ -91,3 +91,47 @@ def test_writing_into_a_unit_directory_stays_installer_code(case: str) -> None:
 
     assert found is not None
     assert found.source_class == EnumAutomationLivenessSourceClass.INSTALLER_CODE
+
+
+_READERS = {
+    "local_name_of_another_function": (
+        "handlers/sweep.py",
+        "def unit_files(home, label):\n"
+        '    units = home / ".config/systemd/user"\n'
+        '    return (units / f"{label}.timer").is_file()\n'
+        "\n"
+        "\n"
+        "def record(root, units):\n"
+        '    path = root / str(units.get("state"))\n'
+        '    path.write_text("{}")\n',
+    ),
+    "drop_in_directory_of_a_unit": (
+        "ops/report.sh",
+        "#!/bin/bash\n"
+        'sed -n 1p "$HOME/.config/systemd/user/x.service.d/20-census.conf"\n'
+        'printf "%s" y > "$STATE_FILE"\n',
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_READERS))
+def test_reading_a_unit_path_and_writing_elsewhere_classifies_none(case: str) -> None:
+    path, text = _READERS[case]
+
+    assert classify_source("reg", path, text) is None
+
+
+def test_a_unit_directory_held_on_self_is_seen_by_another_method() -> None:
+    text = (
+        "class Adapter:\n"
+        "    def __init__(self, home):\n"
+        '        self.unit_dir = home / ".config/systemd/user"\n'
+        "\n"
+        "    def install(self):\n"
+        '        (self.unit_dir / "x.timer").write_text("[Timer]")\n'
+    )
+
+    found = classify_source("reg", "handlers/adapter.py", text)
+
+    assert found is not None
+    assert found.source_class == EnumAutomationLivenessSourceClass.INSTALLER_CODE
