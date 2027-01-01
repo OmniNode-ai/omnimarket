@@ -21,7 +21,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
     HandlerQueuePlaces,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    REASON_CHARS,
     judge,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
+    ModelQueuePlacesRequest,
 )
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_runner_refusal_settles_line as host,
@@ -241,3 +245,37 @@ def test_a_held_line_adds_no_place_where_there_is_no_room() -> None:
     }
     lab.now += timedelta(seconds=600)
     assert lab.plan("run-2", room=0).take == ()
+
+
+def test_a_hold_named_after_a_long_run_of_other_refusals_uses_up_no_place() -> None:
+    other = "REFUSED brief field is not readable on this host"
+    output = "\n".join([other] * (REASON_CHARS // len(other) + 1) + [HELD_TICKET])
+    assert output.index(HELD_TICKET) > REASON_CHARS
+    lab = _one_held_one_free()
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        return (3, output) if line.lane == "q-a" else _q_a_is_held(lab)(line)
+
+    assert lab.launch(lab.plan("run-1", room=1), place) == {"q-a": "release"}
+    lab.now += timedelta(seconds=600)
+    plan = lab.plan("run-2", room=1)
+    assert plan.take == ("q-a", "q-c")
+    assert lab.launch(plan, place) == {"q-a": "release", "q-c": "placed"}
+    row = lab.queue.row("q-a") or {}
+    assert (row["state"], row["attempts"]) == ("released", 0)
+    assert row["reason"].startswith(HELD_TICKET)
+
+
+def test_a_held_line_is_sent_in_a_group_of_its_own() -> None:
+    lanes = ("q-a", "q-held", "q-c", "q-d")
+    order = HandlerQueuePlaces().handle(
+        ModelQueuePlacesRequest(
+            waiting=dict.fromkeys(lanes),
+            hosts=dict.fromkeys(lanes, "lab"),
+            pool_host="lab",
+            places=0,
+            extra=frozenset({"q-held"}),
+        )
+    )
+    # The lines before and after it are not started beside it.
+    assert order.groups == (("q-a",), ("q-held",), ("q-c", "q-d"))

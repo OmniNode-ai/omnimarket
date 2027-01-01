@@ -148,15 +148,15 @@ def refusal_text(output: str) -> str:
     A ``NOT-PLACED`` last line says only that the runner did not start the lane; the cause (``pr-head-unreadable``,
     ``repo-unresolved``) is on the runner's lines before it, so those ride in front of it instead of being dropped.
     """
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    lines = list(filter(None, map(str.strip, output.splitlines())))
     refused = [line for line in lines if "REFUSED" in line]
     if refused:
-        return " ".join(refused)
-    last = lines[-1:]
-    if last and last[0].startswith("NOT-PLACED"):
-        causes = [line for line in lines[:-1] if _RUNNER_CAUSE.search(line)]
-        return " ".join([*causes, *last])
-    return " ".join(last)
+        # A held line goes first: only the start of a reason is stored, and the next plan reads the hold there.
+        return " ".join(sorted(refused, key=lambda x: not HELD_REFUSAL.search(x)))
+    last = "".join(lines[-1:])
+    if last.startswith("NOT-PLACED"):
+        return " ".join([*filter(_RUNNER_CAUSE.search, lines[:-1]), last])
+    return last
 
 
 def _asked(refusal: str) -> list[tuple[str, str]]:
