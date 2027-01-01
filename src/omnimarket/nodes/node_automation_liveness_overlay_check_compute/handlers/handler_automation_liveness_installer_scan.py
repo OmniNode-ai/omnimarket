@@ -20,6 +20,7 @@ directories, and templates of code (which an installer renders).
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
@@ -172,9 +173,9 @@ def _mentions(statement: str, names: set[str]) -> bool:
     return any(re.search(rf"\b{re.escape(name)}\b", statement) for name in names)
 
 
-def _unit_path_names(statements: list[str]) -> set[str]:
+def _unit_path_names(statements: list[str], seed: set[str]) -> set[str]:
     """Variables that hold a unit-directory path: assigned from one, or from another such variable."""
-    held: set[str] = set()
+    held = set(seed)
     changed = True
     while changed:
         changed = False
@@ -198,6 +199,67 @@ def _unit_path_names(statements: list[str]) -> set[str]:
     return held
 
 
+def _normalised(text: str) -> str:
+    """The text without its comment lines, with a path built from components joined."""
+    code = "\n".join(line for line in text.splitlines() if not _is_comment(line))
+    return _PATH_COMPONENT_JOIN.sub("/", code)
+
+
+def _function_spans(tree: ast.AST) -> list[tuple[int, int]]:
+    """Line ranges of the outermost functions and methods; a nested one stays inside its parent."""
+    spans: list[tuple[int, int]] = []
+    pending = [tree]
+    while pending:
+        for child in ast.iter_child_nodes(pending.pop()):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                spans.append((child.lineno - 1, child.end_lineno or child.lineno))
+            else:
+                pending.append(child)
+    return spans
+
+
+def _scopes(name: str, text: str) -> tuple[list[str], list[list[str]]]:
+    """The module-level statements, and the statements of each function.
+
+    A local name means nothing outside its function, so Python is read function by function. A
+    file that is not Python, or does not parse, is one scope.
+    """
+    if PurePosixPath(name).suffix == ".py":
+        try:
+            spans = _function_spans(ast.parse(text))
+        except (SyntaxError, ValueError):
+            spans = []
+    else:
+        spans = []
+    lines = text.split("\n")
+    inside = {number for start, end in spans for number in range(start, end)}
+    module = "\n".join(line for i, line in enumerate(lines) if i not in inside)
+    return _statements(_normalised(module)), [
+        _statements(_normalised("\n".join(lines[start:end]))) for start, end in spans
+    ]
+
+
+def _held_by_scope(
+    module: list[str], functions: list[list[str]]
+) -> list[tuple[list[str], set[str]]]:
+    """Each scope with the names that hold a unit path in it.
+
+    Module names and ``self.`` attributes are seen by every function; locals are not.
+    """
+    shared = _unit_path_names(module, set())
+    while True:
+        scoped = [
+            (statements, _unit_path_names(statements, shared))
+            for statements in functions
+        ]
+        attributes = {
+            held for _, names in scoped for held in names if held.startswith("self.")
+        }
+        if attributes <= shared:
+            return [(module, shared), *scoped]
+        shared |= attributes
+
+
 # ``"Library" / "LaunchAgents"``: a path built from components names the same directory as the
 # joined literal does, so the components are joined before the unit directories are looked for.
 _PATH_COMPONENT_JOIN = re.compile(r"""["']\s*/\s*f?["']""")
@@ -206,7 +268,8 @@ _PATH_COMPONENT_JOIN = re.compile(r"""["']\s*/\s*f?["']""")
 _DECLARED_UNIT_FILE = re.compile(
     "(?:"
     + "|".join(runtime_path_list("automation_liveness.unit_directory_patterns"))
-    + r")/[\w.@-]+\.(?:plist|service|timer)\b"
+    # ``x.service.d/`` is a drop-in directory beside a unit, not a unit file.
+    + r")/[\w.@-]+\.(?:plist|service|timer)\b(?!\.d\b)"
 )
 # ``["systemctl", "--user", *args]``: the verb is not a literal, so the call is read as a unit
 # change only where the code also names a unit directory.
@@ -238,12 +301,12 @@ def _writes_units(name: str, text: str) -> bool:
 
     A write verb counts only when its own statement names a unit directory or a variable that was
     assigned from one (a name may be an attribute, and a path built from components is joined).
+    A local of one Python function says nothing about the same name in another.
     Code that declares concrete unit files in a path table and writes anywhere is an installer too:
     the table is what it installs. A handler that holds the directories to read them and writes an unrelated
     file (a brief) installs nothing (OMN-27155).
     """
-    code = "\n".join(line for line in text.splitlines() if not _is_comment(line))
-    code = _PATH_COMPONENT_JOIN.sub("/", code)
+    code = _normalised(text)
     loads = [found.group(0) for found in _LOAD_OR_LINK.finditer(code)]
     if loads and not _only_retires_units(name, code, loads):
         return True
@@ -251,20 +314,24 @@ def _writes_units(name: str, text: str) -> bool:
         return False
     if _SYSTEMCTL_ARGUMENT_LIST.search(code):
         return True
-    statements = _statements(code)
-    held = _unit_path_names(statements)
     shell = PurePosixPath(name).suffix in _SHELL_SUFFIXES
-    writes = [
-        statement
-        for statement in statements
-        if _FILE_WRITE.search(statement)
-        or (shell and _SHELL_REDIRECT.search(statement))
-    ]
-    if writes and _DECLARED_UNIT_FILE.search(_GLOB_TOKEN.sub("", code)):
+
+    def writes(statement: str) -> bool:
+        return bool(
+            _FILE_WRITE.search(statement)
+            or (shell and _SHELL_REDIRECT.search(statement))
+        )
+
+    scopes = _held_by_scope(*_scopes(name, text))
+    if _DECLARED_UNIT_FILE.search(_GLOB_TOKEN.sub("", code)) and any(
+        writes(statement) for statements, _ in scopes for statement in statements
+    ):
         return True
     return any(
-        _names_a_unit_directory(statement) or _mentions(statement, held)
-        for statement in writes
+        writes(statement)
+        and (_names_a_unit_directory(statement) or _mentions(statement, held))
+        for statements, held in scopes
+        for statement in statements
     )
 
 
