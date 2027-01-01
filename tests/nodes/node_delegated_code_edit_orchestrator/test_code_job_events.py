@@ -263,7 +263,9 @@ def test_code_job_cut_off_is_typed_on_the_reply_of_a_timed_out_delegate(
     reply = ports.delegate(_request(), "prompt", {}, 1)
     assert reply.cut_off is True
     # The deployed-lane call and its in-process retry were both cut off.
-    assert reply.cut_off + reply.earlier_cut_off == 2
+    assert reply.retried is not None
+    assert reply.retried.cut_off is True
+    assert reply.retried.retried is None
 
 
 def test_code_job_events_report_the_last_parent_tests_of_a_repaired_split_job() -> None:

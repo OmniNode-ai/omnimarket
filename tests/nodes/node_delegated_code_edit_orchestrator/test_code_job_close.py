@@ -77,7 +77,8 @@ def test_code_job_trace_with_no_reply() -> None:
 
 
 def test_code_job_trace_with_a_cut_off_reply() -> None:
-    reply = ModelTurnReply(run_id="r1", ok=False, cut_off=True, earlier_cut_off=1)
+    first = ModelTurnReply(run_id="r0", ok=False, cut_off=True)
+    reply = ModelTurnReply(run_id="r1", ok=False, cut_off=True).after(first)
     result = HandlerCodeJobClose().handle(
         request(status=EnumCodeEditStatus.CUT_OFF, replies=(reply,))
     )

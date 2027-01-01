@@ -81,6 +81,8 @@ class ModelCodeJobAttempt(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     attempt: int = Field(ge=1)
+    #: Calls with the same turn asked the same question; absent on an older event.
+    turn: int | None = Field(default=None, ge=1)
     run_id: str
     model: str = ""
     tokens_in: int = Field(default=0, ge=0)

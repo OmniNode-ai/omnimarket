@@ -73,7 +73,7 @@ def test_code_job_trace_end_to_end_announcer_bytes_to_ledger_row() -> None:
         "models=served-model",
         "tokens_in=0",
         "tokens_out=0",
-        "attempt_list=1,,unreported,0/0,cut_off;2,run-2,served-model,0/0,answered",
+        "attempt_list=1,unreported,unreported,0/0,cut_off;2,run-2,served-model,0/0,answered",
         "checks=tests:passed,lint:passed",
         "ticket=OMN-9",
     ):

@@ -132,6 +132,7 @@ class HandlerWorkLedgerDelegationMirror:
             f"end={quote(str(event.end), safe=safe)}",
             f"parent_tests={quote(event.parent_tests, safe=safe)}",
             f"attempts={len(event.attempts)}",
+            f"cut_off_calls={event.cut_off_calls}",
             f"models={self._code_job_models(event)}",
             f"tokens_in={sum(a.tokens_in for a in event.attempts)}",
             f"tokens_out={sum(a.tokens_out for a in event.attempts)}",
@@ -172,7 +173,7 @@ class HandlerWorkLedgerDelegationMirror:
                 ",".join(
                     [
                         str(a.attempt),
-                        quote(a.run_id, safe="-_.:/"),
+                        quote(a.run_id, safe="-_.:/") or "unreported",
                         model,
                         f"{a.tokens_in}/{a.tokens_out}",
                         quote(a.outcome, safe="-_.:/"),

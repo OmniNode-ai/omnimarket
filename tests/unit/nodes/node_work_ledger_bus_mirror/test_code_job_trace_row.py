@@ -89,6 +89,7 @@ def test_code_job_trace_row_full() -> None:
         "end=passed",
         "parent_tests=passed",
         "attempts=2",
+        "cut_off_calls=0",
         "models=model-a,model-b",
         "tokens_in=40",
         "tokens_out=60",
@@ -117,6 +118,13 @@ def test_code_job_trace_row_no_attempts_no_checks() -> None:
     assert "tokens_out=0" in cells
     assert "attempt_list=none" in cells
     assert "checks=none" in cells
+
+
+def test_code_job_trace_row_names_a_cut_off_call_without_a_run_id() -> None:
+    lost = ModelCodeJobAttempt(attempt=1, turn=1, run_id="", outcome="cut_off")
+    cells = _row(_payload(attempts=(lost,), cut_off_calls=1)).rows.split(" | ")
+    assert "cut_off_calls=1" in cells
+    assert "attempt_list=1,unreported,unreported,0/0,cut_off" in cells
 
 
 def test_code_job_trace_row_escapes_check_name() -> None:

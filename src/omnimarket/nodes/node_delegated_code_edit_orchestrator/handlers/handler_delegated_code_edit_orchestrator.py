@@ -918,18 +918,13 @@ class HandlerDelegatedCodeEditOrchestrator:
             # Model output the receipt cannot name by its `onex delegate`
             # run is a model call outside the delegation path (AC2 of
             # OMN-20287): it is a failed delegate, never applied.
-            reply = ModelTurnReply(
-                run_id="",
-                ok=False,
-                invalid_reason="the model reply carries no onex delegate run id",
-                tokens_in=reply.tokens_in,
-                tokens_out=reply.tokens_out,
-                model=reply.model,
-                model_revision=reply.model_revision,
-                backend_id=reply.backend_id,
-                cut_off=reply.cut_off,
-                earlier_cut_off=reply.earlier_cut_off,
-                refused_by=reply.refused_by,
+            reply = reply.model_copy(
+                update={
+                    "ok": False,
+                    "actions": (),
+                    "raw_text": "",
+                    "invalid_reason": "the model reply carries no onex delegate run id",
+                }
             )
         state.replies.append(reply)
         record: dict[str, object] = {

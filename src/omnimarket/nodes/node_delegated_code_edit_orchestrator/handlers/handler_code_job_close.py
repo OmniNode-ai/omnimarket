@@ -13,6 +13,7 @@ from omnimarket.models.model_code_job_event import (
     ModelCodeJobEnded,
     ModelCodeJobTraced,
 )
+from omnimarket.models.model_delegated_code_edit import ModelTurnReply
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_code_job_close import (
     ModelCodeJobClose,
     ModelCodeJobClosed,
@@ -38,6 +39,13 @@ class HandlerCodeJobClose:
     def handle(self, request: ModelCodeJobClose) -> ModelCodeJobClosed:
         planned = request.planned
         served = next((r for r in reversed(request.replies) if r.model), None)
+        # Every call in the order it was asked, with the turn whose question it asked.
+        calls: list[tuple[int, ModelTurnReply]] = []
+        for turn, reply in enumerate(request.replies, start=1):
+            asked = [reply]
+            while (earlier := asked[-1].retried) is not None:
+                asked.append(earlier)
+            calls.extend((turn, call) for call in reversed(asked))
         end = {
             EnumCodeEditStatus.ACCEPTED: EnumCodeJobEnd.PASSED,
             EnumCodeEditStatus.CUT_OFF: EnumCodeJobEnd.CUT_OFF,
@@ -62,9 +70,7 @@ class HandlerCodeJobClose:
             "end": end,
             "status": request.status,
             "final_tests": request.final_tests,
-            "cut_off_calls": sum(
-                r.cut_off + r.earlier_cut_off for r in request.replies
-            ),
+            "cut_off_calls": sum(call.cut_off for _, call in calls),
         }
         ended = ModelCodeJobEnded.model_validate(base)
         traced = ModelCodeJobTraced.model_validate(
@@ -76,19 +82,20 @@ class HandlerCodeJobClose:
                 "attempts": tuple(
                     ModelCodeJobAttempt(
                         attempt=index + 1,
-                        run_id=reply.run_id,
-                        model=reply.model,
-                        tokens_in=reply.tokens_in,
-                        tokens_out=reply.tokens_out,
+                        turn=turn,
+                        run_id=call.run_id,
+                        model=call.model,
+                        tokens_in=call.tokens_in,
+                        tokens_out=call.tokens_out,
                         outcome=(
                             "cut_off"
-                            if reply.cut_off
+                            if call.cut_off
                             else "answered"
-                            if reply.ok
+                            if call.ok
                             else "invalid"
                         ),
                     )
-                    for index, reply in enumerate(request.replies)
+                    for index, (turn, call) in enumerate(calls)
                 ),
                 "checks": tuple(
                     ModelCodeJobCheckEnd(

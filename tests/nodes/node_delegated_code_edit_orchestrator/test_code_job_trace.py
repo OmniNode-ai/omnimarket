@@ -93,3 +93,76 @@ def test_code_job_trace_a_fault_in_measuring_keeps_the_result(
     record = ports.receipts[request.correlation_id]["code_job_events"]
     assert str(record["ended"]).startswith("failed: ")
     assert str(record["traced"]).startswith("failed: ")
+
+
+def _earlier(run_id: str, *, cut_off: bool = True) -> ModelTurnReply:
+    return ModelTurnReply(
+        run_id=run_id,
+        ok=False,
+        model="lane-model",
+        tokens_in=11,
+        tokens_out=7,
+        cut_off=cut_off,
+    )
+
+
+def _attempts(publisher: Publisher) -> list[dict[str, object]]:
+    attempts = _traced(publisher)["attempts"]
+    assert isinstance(attempts, list)
+    return attempts
+
+
+def test_code_job_trace_a_repeated_call_is_listed_before_its_answer() -> None:
+    last = answer(1)
+    _, _, publisher, _ = drive([last.after(_earlier("run-cut"))], check_passes=(True,))
+    first, second = _attempts(publisher)
+    assert first == {
+        "attempt": 1,
+        "turn": 1,
+        "run_id": "run-cut",
+        "model": "lane-model",
+        "tokens_in": 11,
+        "tokens_out": 7,
+        "outcome": "cut_off",
+    }
+    assert (second["attempt"], second["turn"]) == (2, 1)
+    assert second["run_id"] == last.run_id
+    assert second["outcome"] == "answered"
+    assert _traced(publisher)["cut_off_calls"] == 1
+
+
+def test_code_job_trace_a_repeated_call_that_was_not_cut_off_is_invalid() -> None:
+    reply = answer(1).after(_earlier("run-bad", cut_off=False))
+    _, _, publisher, _ = drive([reply], check_passes=(True,))
+    assert [a["outcome"] for a in _attempts(publisher)] == ["invalid", "answered"]
+    assert _traced(publisher)["cut_off_calls"] == 0
+
+
+def test_code_job_trace_turns_count_questions() -> None:
+    invalid = ModelTurnReply(run_id="run-1", ok=False, invalid_reason="boom")
+    _, _, publisher, _ = drive(
+        [invalid.after(_earlier("run-cut")), answer(2)], check_passes=(True,)
+    )
+    attempts = _attempts(publisher)
+    assert [a["attempt"] for a in attempts] == [1, 2, 3]
+    assert [a["turn"] for a in attempts] == [1, 1, 2]
+
+
+def test_code_job_trace_a_chain_of_repeats_keeps_every_call() -> None:
+    third = answer(1)
+    reply = third.after(_earlier("run-b").after(_earlier("run-a")))
+    _, _, publisher, _ = drive([reply], check_passes=(True,))
+    assert [a["run_id"] for a in _attempts(publisher)] == [
+        "run-a",
+        "run-b",
+        third.run_id,
+    ]
+    assert _traced(publisher)["cut_off_calls"] == 2
+
+
+def test_code_job_trace_an_answer_without_a_run_id_keeps_its_earlier_call() -> None:
+    nameless = answer(1).model_copy(update={"run_id": ""})
+    _, _, publisher, _ = drive([nameless.after(_earlier("run-cut"))])
+    attempts = _attempts(publisher)
+    assert [a["run_id"] for a in attempts][:2] == ["run-cut", ""]
+    assert [a["outcome"] for a in attempts][:2] == ["cut_off", "invalid"]
