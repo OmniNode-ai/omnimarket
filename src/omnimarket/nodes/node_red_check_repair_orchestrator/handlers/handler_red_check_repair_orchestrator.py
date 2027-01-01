@@ -7,8 +7,6 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid5
 
-from omnibase_core.models.container.model_onex_container import ModelONEXContainer
-
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -29,6 +27,9 @@ from omnimarket.models.red_check_repair.model_red_check_repair_request import (
 from omnimarket.models.red_check_repair.model_red_check_step_command import (
     ModelRedCheckStepCommand,
 )
+from omnimarket.nodes.node_red_check_repair_orchestrator.container.container_red_check_repair import (
+    RED_CHECK_STEPS,
+)
 from omnimarket.nodes.node_red_check_repair_orchestrator.protocols.protocol_red_check_step import (
     ProtocolRedCheckStep,
 )
@@ -37,19 +38,15 @@ from omnimarket.nodes.node_red_check_repair_reducer import (
 )
 from omnimarket.work_ledger_bus.bus import node_contract
 
-RED_CHECK_STEP_SERVICE: type[Any] = ProtocolRedCheckStep
-
 
 class HandlerRedCheckRepairOrchestrator:
     """The reducer holds the state; this only sends the step the contract names for it."""
 
-    def __init__(self, container: ModelONEXContainer) -> None:
-        self._container = container
+    # The local runtime builds handlers with no arguments, so the step port is
+    # what the node's container module binds to the protocol.
+    steps: ProtocolRedCheckStep = RED_CHECK_STEPS
 
     def handle(self, request: ModelRedCheckRepairRequest) -> ModelRedCheckState:
-        steps: ProtocolRedCheckStep = self._container.get_service(
-            RED_CHECK_STEP_SERVICE
-        )
         contract = node_contract("node_red_check_repair_orchestrator")
         reducer = HandlerRedCheckRepairReducer()
         seen: list[ModelRedCheckObservation] = []
@@ -63,7 +60,7 @@ class HandlerRedCheckRepairOrchestrator:
             step = contract["next_actions"][state.state]["step"]
             try:
                 command = self._command(step, request, state, contract)
-                seen.append(steps.handle(command))
+                seen.append(self.steps.handle(command))
             except Exception as exc:
                 if step == "record":
                     raise
@@ -127,4 +124,4 @@ class HandlerRedCheckRepairOrchestrator:
         )
 
 
-__all__ = ["RED_CHECK_STEP_SERVICE", "HandlerRedCheckRepairOrchestrator"]
+__all__ = ["HandlerRedCheckRepairOrchestrator"]

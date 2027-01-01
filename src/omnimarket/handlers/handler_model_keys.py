@@ -68,6 +68,9 @@ from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_r
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result import (
     ModelLocalSecretResult,
 )
+from omnimarket.nodes.node_model_setup_effect.container.container_byok_plan_choice import (
+    BYOK_PLAN_CHOICE,
+)
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     PROVIDERS,
     HandlerModelSetup,
@@ -177,13 +180,10 @@ def resolve_plan(
     """The plan this key registers under, decided BEFORE anything is stored.
 
     Returns ``(plan, model)``. ``model`` is the model detection already resolved for the
-    detected plan from the key's own model list, or ``None`` when detection did not run.
+    detected plan from the key's own model list, or ``None`` when detection found none.
 
-    OMN-20157. ``None`` for a provider that is not offered or has one plan:
-    nothing to choose. Otherwise the named plan, checked against the catalogue, or the
-    plan detection finds. When neither yields one the command stops and stores nothing,
-    because a key filed under the wrong product routes to an endpoint that refuses it
-    and reads as a billing failure.
+    OMN-20157. ``None`` for a provider that is not offered or has one plan. Otherwise
+    what ``HandlerByokPlanChoice`` says; without a plan nothing is stored.
 
     A plan the catalogue declares detection-only (z.ai's Coding Plan) is refused with
     its typed code whether it is named with ``--plan`` (no network is used) or found by
@@ -203,30 +203,33 @@ def resolve_plan(
     routable = byok_routable_plans(provider)
     if routable != declared:  # AC14: a plan that a customer may not use here
         echo(KEY_HINTS[provider])
-    if plan_option is not None:
-        named = plan_option.strip().lower()
+    named = plan_option and plan_option.strip().lower()
+    if named is not None:
         if named not in declared:
             raise ModelKeyRefusedError(
                 f"{provider} has no plan {plan_option!r}. Choose one of: "
                 f"{', '.join(routable)}. Nothing was stored."
             )
         _refuse_plan_not_permitted(provider, named)
-        return named, None
     if len(byok_automatic_plans(provider)) <= 1:
-        return None, None
+        return named, None
+    # OMN-26688 AC14: a named plan says where the key goes, not what kind of key it is.
+    # So the provider is asked then too, and only its clear word for a barred plan stops
+    # the command: --plan stays the way out when the provider does not answer.
     echo(
         f"{provider} has more than one plan ({', '.join(declared)}). Trying your "
-        "key with a one-token request to find which is yours."
+        "key with a one-token request to find what kind of key it is."
     )
     detection = asyncio.run(detect_byok_plan(provider, value))
-    if detection.refused_plan:
-        _refuse_plan_not_permitted(provider, detection.refused_plan)
-    if detection.plan is not None:
-        _refuse_plan_not_permitted(provider, detection.plan)
-        echo(f"Detected plan: {detection.plan}.")
-        if detection.outcome == "no_credit":
+    choice = BYOK_PLAN_CHOICE.choose(named, detection)
+    for shown in choice.to_check:
+        _refuse_plan_not_permitted(provider, shown)
+    if choice.plan is not None:
+        if detection.plan:
+            echo(f"Detected plan: {detection.plan}.")
+        if choice.lacks_credit:
             echo(cli_failure.say("model_no_credit", provider=MODEL_LABELS[provider]))
-        return detection.plan, detection.model
+        return choice.plan, choice.model
     sentence = _UNDECIDED_PLAN.get(detection.outcome, "model_key_plan_unknown")
     raise ModelKeyRefusedError(
         cli_failure.say(sentence, provider=provider, plans=" or --plan ".join(routable))

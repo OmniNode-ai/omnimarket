@@ -8,7 +8,7 @@ import json
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -22,9 +22,6 @@ from omnimarket.models.red_check_repair.model_red_check_repair_request import (
 from omnimarket.nodes.node_red_check_repair_orchestrator import (
     HandlerRedCheckRepairOrchestrator,
 )
-from omnimarket.nodes.node_red_check_repair_step_effect import (
-    HandlerRedCheckRepairStep,
-)
 
 
 class Commands:
@@ -36,11 +33,13 @@ class Commands:
         verdict: str = "ACCEPT",
         unpinned: str = "",
         push_rc: int = 0,
+        changed: tuple[str, ...] = ("src/pkg/x.py",),
     ) -> None:
         self.green_after = green_after
         self.verdict = verdict
         self.unpinned = unpinned
         self.push_rc = push_rc
+        self.changed = changed
         self.calls: list[tuple[str, ...]] = []
         self.edits = 0
 
@@ -66,7 +65,7 @@ class Commands:
             else:
                 self.edits += 1
                 out = json.dumps(
-                    {"status": "accepted", "changed_paths": ["src/pkg/x.py"]}
+                    {"status": "accepted", "changed_paths": list(self.changed)}
                 )
         elif call[1] == "delegate":
             out = f"{self.verdict}\nreason"
@@ -89,10 +88,8 @@ def run(
         sonnet_backend_id="sonnet-rung",
         state_root=str(tmp_path / "state"),
     )
-    container = Mock()
-    container.get_service.return_value = HandlerRedCheckRepairStep()
     with patch.object(subprocess, "run", commands):
-        return HandlerRedCheckRepairOrchestrator(container).handle(request)
+        return HandlerRedCheckRepairOrchestrator().handle(request)
 
 
 def backends(commands: Commands) -> list[str]:

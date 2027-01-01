@@ -31,6 +31,15 @@ descriptor:
   idempotent: false
   timeout_ms: 7200000
   runtime_profiles: []
+dependencies:
+  - name: omnimarket.nodes.node_red_check_repair_reducer
+    dependency_type: internal
+    required: true
+    description: Holds the state of one repair.
+  - name: omnimarket.nodes.node_red_check_repair_step_effect
+    dependency_type: internal
+    required: true
+    description: Bound to the step protocol by this node's container module; executes each step.
 event_bus:
   subscribe_topics: []
   publish_topics: []

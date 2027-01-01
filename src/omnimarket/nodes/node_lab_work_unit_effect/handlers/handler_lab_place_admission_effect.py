@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 
 #: The pseudo tool word of an advertisement that carries the host process's token.
 START_NOW_PREFIX = "start-now:"
+BUS_LANE_PREFIX = "bus-lane:"
 
 _KEPT_AFTER = {
     EnumLabPlaceVerdict.PASS: EnumLabPlaceKept.PASSED,
@@ -69,6 +70,10 @@ class _AdmittingBus:
     ) -> None:
         self._bus = bus
         self._gate = gate
+
+    @property
+    def lane(self) -> str | None:
+        return getattr(self._bus, "lane", None)
 
     async def subscribe(
         self,
@@ -100,7 +105,13 @@ class _AdmittingBus:
             return await self._bus.publish(topic, key, value, headers)
         envelope = json.loads(value)
         payload = envelope["payload"]
-        words = [w for w in payload["tools"] if not w.startswith(START_NOW_PREFIX)]
+        words = [
+            w
+            for w in payload["tools"]
+            if not w.startswith((START_NOW_PREFIX, BUS_LANE_PREFIX))
+        ]
+        if self.lane is not None:
+            words.append(BUS_LANE_PREFIX + self.lane)
         payload["tools"] = sorted([*words, START_NOW_PREFIX + self._gate.token])
         sent = await self._bus.publish(
             topic, key, json.dumps(envelope).encode("utf-8"), headers

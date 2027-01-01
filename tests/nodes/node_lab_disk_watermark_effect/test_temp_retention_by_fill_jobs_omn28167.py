@@ -259,6 +259,103 @@ def test_temp_retention_by_fill_own_work_of_real_repositories(tmp_path: Path) ->
     assert reader.own_work(broken, _settings()) is None
 
 
+def test_temp_retention_by_fill_verdict_with_loose_files_and_no_repo() -> None:
+    assert own_work_verdict(True, (), loose_files=True) is None
+    assert own_work_verdict(True, (), loose_files=False) is False
+    assert own_work_verdict(True, ((True, 0, 0, 0),), loose_files=True) is False
+    assert own_work_verdict(True, ((True, 1, 0, 0),), loose_files=True) is True
+
+
+def test_temp_retention_by_fill_a_file_without_a_repository_is_not_known(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "loose"
+    folder.mkdir()
+    (folder / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
+
+
+def test_temp_retention_by_fill_own_work_of_real_repositories_ignores_loose_files(
+    tmp_path: Path,
+) -> None:
+    pushed = tmp_path / "pushed"
+    _pushed_repo(pushed / "repo", tmp_path / "remotes")
+    (pushed / "beside").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(pushed, _settings()) is False
+    assert own_work_verdict(True, ((True, 0, 0, 0),), loose_files=True) is False
+
+
+def test_temp_retention_by_fill_a_file_two_levels_down_is_not_known(
+    tmp_path: Path,
+) -> None:
+    deep = tmp_path / "loose" / "a" / "b"
+    deep.mkdir(parents=True)
+    (deep / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(tmp_path / "loose", _settings()) is None
+
+
+def test_temp_retention_by_fill_a_link_without_a_repository_is_not_known(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "loose"
+    folder.mkdir()
+    (folder / "target").mkdir()
+    (folder / "only").symlink_to(folder / "target")
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
+
+
+def test_temp_retention_by_fill_only_empty_folders_is_false(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "empty" / "a" / "b").mkdir(parents=True)
+    assert _reader(_Rows()).own_work(tmp_path / "empty", _settings()) is False
+
+
+def test_temp_retention_by_fill_only_a_skipped_folder_is_not_known(
+    tmp_path: Path,
+) -> None:
+    skipped = tmp_path / "loose" / "node_modules"
+    skipped.mkdir(parents=True)
+    (skipped / "only").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(tmp_path / "loose", _settings()) is None
+
+
+def test_temp_retention_by_fill_a_pushed_repo_with_a_loose_file_beside_it(
+    tmp_path: Path,
+) -> None:
+    pushed = tmp_path / "pushed"
+    _pushed_repo(pushed / "repo", tmp_path / "remotes")
+    (pushed / "loose").write_text("x", encoding="utf-8")
+    assert _reader(_Rows()).own_work(pushed, _settings()) is False
+
+
+def test_temp_retention_by_fill_an_ended_job_with_a_file_is_not_removed(
+    tmp_path: Path,
+) -> None:
+    name = "rlane-lane-a-0a1b2c"
+    (tmp_path / name).mkdir()
+    (tmp_path / name / "only").write_text("x", encoding="utf-8")
+    result = _executor(tmp_path, _Rows(terminal=("lane-a",))).handle(
+        _request(_command(name))
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 0
+    assert (tmp_path / name / "only").exists()
+
+
+def test_temp_retention_by_fill_an_ended_job_that_is_empty_is_removed(
+    tmp_path: Path,
+) -> None:
+    name = "rlane-lane-a-0a1b2c"
+    (tmp_path / name).mkdir()
+    result = _executor(tmp_path, _Rows(terminal=("lane-a",))).handle(
+        _request(_command(name))
+    )
+    assert isinstance(result, ModelHostDiskEvictCompleted)
+    assert result.evicted_count == 1
+    assert not (tmp_path / name).exists()
+
+
 def test_temp_retention_by_fill_a_linked_tree_counts_only_its_own_head(
     tmp_path: Path,
 ) -> None:
@@ -369,22 +466,26 @@ def _executor(
 def _folders(root: Path, *names: str) -> None:
     for name in names:
         (root / name).mkdir(parents=True)
-        (root / name / "f").write_text("x", encoding="utf-8")
+
+
+def _empty_folders(root: Path, *names: str) -> None:
+    for name in names:
+        (root / name).mkdir(parents=True)
 
 
 def test_temp_retention_by_fill_practice_mode_removes_nothing(tmp_path: Path) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
     result = _executor(tmp_path).handle(_request(_command("old"), practice=True))
     assert isinstance(result, ModelHostDiskEvictCompleted)
     assert (result.evicted_count, result.bytes_freed) == (1, 0)
-    assert (tmp_path / "old" / "f").exists()
+    assert (tmp_path / "old").exists()
 
 
 def test_temp_retention_by_fill_removes_only_what_passes_every_check(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "runs"
-    _folders(root, "old", "rlane-open-0a1b2c", "held", "read-only/inner")
+    _empty_folders(root, "old", "rlane-open-0a1b2c", "held", "read-only/inner")
     (_pushed_repo(root / "work" / "repo", tmp_path / "remotes") / "new").write_text(
         "n", "utf-8"
     )
@@ -426,7 +527,7 @@ def test_temp_retention_by_fill_removes_only_what_passes_every_check(
 
 
 def test_temp_retention_by_fill_a_command_twice_removes_once(tmp_path: Path) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
     executor = _executor(tmp_path)
     first = executor.handle(_request(_command("old")))
     second = executor.handle(_request(_command("old")))
@@ -485,7 +586,7 @@ def test_temp_retention_by_fill_a_bad_command_is_refused_whole(
 def test_temp_retention_by_fill_a_removal_that_errors_is_a_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _folders(tmp_path, "old")
+    _empty_folders(tmp_path, "old")
 
     def refuse(path: Path) -> None:
         raise PermissionError(path)
@@ -518,7 +619,7 @@ def _overlay(
     tmp_path: Path, *, job_reading: bool = True, volumes: tuple[str, ...] = ("/",)
 ) -> Path:
     runs = tmp_path / "runs"
-    _folders(runs, "rlane-done-0a1b2c", "rlane-open-0a1b2c")
+    _empty_folders(runs, "rlane-done-0a1b2c", "rlane-open-0a1b2c")
     (_pushed_repo(runs / "dirty" / "repo", tmp_path / "remotes") / "new").write_text(
         "n", "utf-8"
     )
@@ -699,7 +800,7 @@ def test_temp_retention_by_fill_a_skipped_folder_name_is_not_searched(
     folder = tmp_path / "lane"
     repo = _pushed_repo(folder / "node_modules" / "repo", tmp_path / "remotes")
     (repo / "new").write_text("n", "utf-8")
-    assert _reader(_Rows()).own_work(folder, _settings()) is False
+    assert _reader(_Rows()).own_work(folder, _settings()) is None
     assert _reader(_Rows()).own_work(folder, _settings(skip_folder_names=())) is True
 
 
@@ -816,7 +917,7 @@ def test_temp_retention_by_fill_half_a_unit_is_never_removed(
 
 
 def test_temp_retention_by_fill_a_whole_unit_is_removed(tmp_path: Path) -> None:
-    _folders(tmp_path, RUN, f"{RUN}.ctx")
+    _empty_folders(tmp_path, RUN, f"{RUN}.ctx")
     result = _executor(tmp_path).handle(_request(_command(RUN, f"{RUN}.ctx")))
     assert isinstance(result, ModelHostDiskEvictCompleted)
     assert (result.evicted_count, result.bytes_freed) == (2, 20)
@@ -865,7 +966,7 @@ def test_temp_retention_by_fill_a_folder_taken_into_use_between_removals_is_kept
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, why: str
 ) -> None:
     root = tmp_path / "runs"
-    _folders(root, "a")
+    _empty_folders(root, "a")
     repo = _pushed_repo(root / "b" / "repo", tmp_path / "remotes")
     held: list[Path] = []
     rows = _Rows()

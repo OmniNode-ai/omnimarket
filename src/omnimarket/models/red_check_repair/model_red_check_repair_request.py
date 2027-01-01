@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelRedCheckRepairRequest(BaseModel):
@@ -26,3 +26,10 @@ class ModelRedCheckRepairRequest(BaseModel):
         ..., min_length=1, description="Route of the Sonnet try through delegation."
     )
     state_root: str = Field(..., min_length=1, description="Private receipt folder.")
+
+    @model_validator(mode="after")
+    def _routes_differ(self) -> ModelRedCheckRepairRequest:
+        """One name for both routes would send the last try to the lab route again."""
+        if self.lab_backend_id.strip() == self.sonnet_backend_id.strip():
+            raise ValueError("lab_backend_id and sonnet_backend_id must differ")
+        return self

@@ -38,18 +38,21 @@ class HandlerDelegateCli:
 
     def run(self, args: list[str], timeout_seconds: float) -> ModelDelegateCliRun:
         onex = self._onex or installed_onex()
-        if onex is None or not onex.is_file():
+        if not (onex and onex.is_file()):
             return ModelDelegateCliRun(state=EnumDelegateCliState.NOT_FOUND)
         try:
             proc = subprocess.run(
                 [str(onex), *args],
                 capture_output=True,
                 text=True,
+                # An unreadable letter must not hide that the command ran (OMN-27629).
+                errors="replace",
                 timeout=timeout_seconds,
-                check=False,
             )
-        except subprocess.TimeoutExpired:
-            return ModelDelegateCliRun(state=EnumDelegateCliState.TIMED_OUT)
+        except subprocess.TimeoutExpired as stopped:
+            return ModelDelegateCliRun(
+                state=EnumDelegateCliState.TIMED_OUT, stopped_stderr=stopped.stderr
+            )
         except (OSError, ValueError):
             # ValueError: a NUL in the prompt cannot be a process argument.
             return ModelDelegateCliRun(state=EnumDelegateCliState.NOT_STARTED)

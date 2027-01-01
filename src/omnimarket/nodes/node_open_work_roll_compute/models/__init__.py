@@ -5,6 +5,7 @@
 from omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll import (
     EnumPrState,
     ModelLaneSighting,
+    ModelOpenRow,
     ModelOpenWorkRollRequest,
     ModelOpenWorkRollResult,
     ModelUnownedRow,
@@ -14,6 +15,7 @@ from omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll im
 __all__ = [
     "EnumPrState",
     "ModelLaneSighting",
+    "ModelOpenRow",
     "ModelOpenWorkRollRequest",
     "ModelOpenWorkRollResult",
     "ModelUnownedRow",

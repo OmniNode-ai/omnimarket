@@ -7,8 +7,9 @@ summary: >-
   A reducer node holds the state of one repair and refuses a step out of order or a try on the wrong route. An
   orchestrator node reads the failure, picks the files, sends one code edit request per try (two on the lab route,
   then one on the named Sonnet route), runs the named test, pushes, asks for one delegated reading and records the
-  outcome. A route that does not resolve ends the run by name. No host run of the workflow has been made. AC2 stays
-  open.
+  outcome. A route that does not resolve ends the run by name, and equal lab and Sonnet route names are refused.
+  The declared on-demand command runs with the step service the node registers. No run on a live red check has been
+  made. AC2 stays open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -151,9 +150,9 @@ class FakeSteps:
 
 
 def run(steps: FakeSteps) -> ModelRedCheckState:
-    container = Mock()
-    container.get_service.return_value = steps
-    return HandlerRedCheckRepairOrchestrator(container).handle(RUN)
+    handler = HandlerRedCheckRepairOrchestrator()
+    handler.steps = steps
+    return handler.handle(RUN)
 
 
 def test_first_lab_try_passes_and_is_pushed_read_and_recorded() -> None:

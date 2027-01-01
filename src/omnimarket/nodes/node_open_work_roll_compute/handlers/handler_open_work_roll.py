@@ -20,6 +20,7 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.item_fold import 
 )
 from omnimarket.nodes.node_open_work_roll_compute.models import (
     EnumPrState,
+    ModelOpenRow,
     ModelOpenWorkRollRequest,
     ModelOpenWorkRollResult,
     ModelUnownedRow,
@@ -86,6 +87,7 @@ class HandlerOpenWorkRoll:
         unowned: list[ModelUnownedRow] = []
         unread: list[ModelUnreadRow] = []
         no_date: list[str] = []
+        open_rows: list[ModelOpenRow] = []
         in_open = False
         columns: dict[str, int] | None = None
         for number, line in enumerate(lines):
@@ -105,6 +107,7 @@ class HandlerOpenWorkRoll:
             ref = cells[0] if cells else ""
             next_cell = cells[columns["next"]] if columns["next"] < len(cells) else ""
             due = _parse_time(next_cell)
+            open_rows.append(self._open_row(cells, columns, now))
             if not due or _CLOSED.search(next_cell):
                 no_date.append(ref)
                 continue
@@ -141,6 +144,7 @@ class HandlerOpenWorkRoll:
         count = f"rolled={len(rolled)} printed={printed} unread={len(unread)}"
         return ModelOpenWorkRollResult(
             table_text="\n".join(lines),
+            open_rows=tuple(open_rows),
             rolled=tuple(rolled),
             unowned=tuple(unowned),
             unread=tuple(unread),
@@ -156,9 +160,38 @@ class HandlerOpenWorkRoll:
             lowered = name.lower()
             if "owner" in lowered:
                 found.setdefault("owner", index)
+            elif "step" in lowered:
+                found.setdefault("step", index)
             elif "next" in lowered or "check" in lowered:
                 found.setdefault("next", index)
-        return found if len(found) == 2 else {}
+            elif "notes" in lowered:
+                found.setdefault("notes", index)
+        # A table whose only next column is "Next step" keeps its time in that column.
+        if "step" in found:
+            found.setdefault("next", found["step"])
+        return found if {"owner", "next"} <= found.keys() else {}
+
+    @staticmethod
+    def _open_row(
+        cells: list[str], columns: dict[str, int], now: datetime
+    ) -> ModelOpenRow:
+        def cell(index: int) -> str:
+            return cells[index] if index < len(cells) else ""
+
+        owner_cell = cell(columns["owner"])
+        park = (
+            _parse_time(owner_cell)
+            if owner_cell.lower().startswith("operator")
+            else None
+        )
+        step = cell(columns.get("step", columns.get("notes", len(cells))))
+        return ModelOpenRow(
+            row_ref=cells[0] if cells else "",
+            owner_cell=owner_cell,
+            next_step=_CHECKED.sub("", step).strip(),
+            closed=_CLOSED.search(cell(columns["next"])) is not None,
+            parked=park is not None and park > now,
+        )
 
     def _read_owners(
         self,
