@@ -15,8 +15,9 @@ runtime_profiles: [effects]
 description: >-
   Gives a ticket, session or request its variant of a stored experiment, the same for the same id, or the consumer's
   baseline when the experiment is off, paused, ended, out of scope, or its record is missing, invalid, unanswered or
-  stale. Every request is answered by one result holding the one trace of the assignment; a defect also publishes a
-  lab alarm delivery request.
+  stale. Every request is answered by one result holding the one trace of the assignment. It also publishes a lab
+  alarm delivery request: an alarm for a defect, else the OK that ends the episode. A job that keeps its start record
+  publishes none.
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]

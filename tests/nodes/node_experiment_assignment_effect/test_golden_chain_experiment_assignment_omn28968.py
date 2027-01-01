@@ -175,6 +175,12 @@ def assert_baseline(
     assert result.exposure.reference == "op.base"
 
 
+def assert_ok(alarm: ModelLabAlarmDeliveryRequest | None) -> None:
+    assert alarm is not None
+    assert alarm.outcome is EnumDeliveryCondition.OK
+    assert not alarm.alarms
+
+
 def assert_alarm(alarm: ModelLabAlarmDeliveryRequest | None) -> None:
     assert alarm is not None
     assert alarm.outcome is EnumDeliveryCondition.ALARM
@@ -327,7 +333,7 @@ async def test_work_outside_the_scope_gets_the_baseline_without_alarm() -> None:
     for changes in ({"scope": "code"}, {"subject_kind": "session"}):
         result, alarm = lab.assign("T-1", **changes)
         assert_baseline(result, EnumAssignmentReason.OUT_OF_SCOPE)
-        assert alarm is None
+        assert_ok(alarm)
     inside, _ = lab.assign("T-1", scope="docs")
     assert inside.exposure.reason is EnumAssignmentReason.ASSIGNED
 
@@ -346,7 +352,7 @@ async def test_switched_off_reaches_the_next_job_on_a_warm_reader(
     await lab.set("trial", record(revision=2, state=state))
     after, alarm = lab.assign("T-2")
     assert_baseline(after, reason)
-    assert alarm is None
+    assert_ok(alarm)
 
 
 @pytest.mark.parametrize(
@@ -538,7 +544,7 @@ async def test_before_the_start_is_the_baseline() -> None:
     lab.now = START - timedelta(seconds=1)
     result, alarm = lab.assign("T-1")
     assert_baseline(result, EnumAssignmentReason.NOT_STARTED)
-    assert alarm is None
+    assert_ok(alarm)
 
 
 @pytest.mark.parametrize(
@@ -555,7 +561,7 @@ def test_a_stale_copy_is_the_baseline_with_an_alarm(age_s: int, stale: bool) -> 
         assert events[0].exposure.reason is EnumAssignmentReason.ASSIGNED
 
 
-def test_the_alarm_is_delivered_and_a_healthy_read_ends_its_episode() -> None:
+def _delivery() -> tuple[HandlerLabAlarmDeliver, InMemoryAlarmChannel]:
     overlay = ModelDeliveryOverlay.model_validate(
         yaml.safe_load(
             (SRC / "node_lab_alarm_deliver_effect/overlay.example.yaml").read_text()
@@ -569,6 +575,11 @@ def test_the_alarm_is_delivered_and_a_healthy_read_ends_its_episode() -> None:
         state=state,
         clock=lambda: NOW,
     )
+    return deliver, channel
+
+
+def test_the_alarm_is_delivered_and_a_healthy_read_ends_its_episode() -> None:
+    deliver, channel = _delivery()
     held: dict[str, Any] = {"record": {}}
     node = Node(_store_holding(held), lambda: NOW)
     missing = node.handle(request("T-1"))[1]
@@ -580,6 +591,54 @@ def test_the_alarm_is_delivered_and_a_healthy_read_ends_its_episode() -> None:
     del held["record"]["trial"]
     deliver.handle(node.handle(request("T-4"))[1])
     assert len(channel.posts) == 2
+
+
+@pytest.mark.parametrize("state", ["off", "paused"])
+def test_a_switched_off_record_ends_the_missing_record_episode(state: str) -> None:
+    deliver, channel = _delivery()
+    held: dict[str, Any] = {"record": {}}
+    node = Node(_store_holding(held), lambda: NOW)
+    deliver.handle(node.handle(request("T-1"))[1])
+    held["record"]["trial"] = record(state=state)
+    [_, ok] = node.handle(request("T-2"))
+    assert_ok(ok)
+    deliver.handle(ok)
+    del held["record"]["trial"]
+    deliver.handle(node.handle(request("T-3"))[1])
+    assert len(channel.posts) == 2
+
+
+async def test_an_ended_experiment_then_set_off_sends_one_ok() -> None:
+    lab = Lab()
+    await lab.set("trial", record())
+    lab.now = END + timedelta(seconds=1)
+    _, ended = lab.assign("T-1")
+    assert_alarm(ended)
+    await lab.set("trial", record(revision=2, state="off"))
+    result, alarm = lab.assign("T-2")
+    assert_baseline(result, EnumAssignmentReason.OFF)
+    assert_ok(alarm)
+
+
+async def test_two_different_assignments_never_share_an_exposure_id() -> None:
+    lab = Lab()
+    await lab.set("trial", record(shares=(100, 0)))
+    first, _ = lab.assign("T-9")
+    repeat, _ = lab.assign("T-9")
+    assert repeat.exposure.exposure_id == first.exposure.exposure_id
+    history = [
+        *record(shares=(100, 0))["share_history"],
+        {"revision": 2, "in_force_from": NOW.isoformat(), "shares": {"a": 0, "b": 100}},
+    ]
+    await lab.set("trial", record(revision=2, shares=(0, 100), history=history))
+    second, _ = lab.assign("T-9")
+    await lab.set(
+        "trial", record(revision=3, state="off", shares=(0, 100), history=history)
+    )
+    baseline, _ = lab.assign("T-9")
+    assert (first.exposure.variant, second.exposure.variant) == ("a", "b")
+    ids = {r.exposure.exposure_id for r in (first, second, baseline)}
+    assert len(ids) == 3
 
 
 def test_the_contract_publishes_the_trace_and_the_alarm() -> None:

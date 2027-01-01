@@ -121,10 +121,17 @@ class HandlerExperimentAssignment:
         return [result] if result.alarm is None else [result, result.alarm]
 
     @staticmethod
-    def _digest(request: ModelExperimentAssignmentRequest) -> str:
-        """The same for the same experiment and subject, so a duplicate or late trace counts once."""
+    def _digest(
+        request: ModelExperimentAssignmentRequest, *assigned: str | None
+    ) -> str:
+        """The digest of the experiment and subject, followed by whatever of the assignment is given."""
         payload = json.dumps(
-            [request.experiment, request.subject_kind.value, request.subject_id],
+            [
+                request.experiment,
+                request.subject_kind.value,
+                request.subject_id,
+                *assigned,
+            ],
             separators=(",", ":"),
         )
         return hashlib.sha256(payload.encode()).hexdigest()
@@ -146,17 +153,15 @@ class HandlerExperimentAssignment:
     @staticmethod
     def _alarm(
         request: ModelExperimentAssignmentRequest, reason: EnumAssignmentReason
-    ) -> ModelLabAlarmDeliveryRequest | None:
-        """An ALARM for a defect, an OK that ends this experiment's episode for an assignment, else nothing."""
+    ) -> ModelLabAlarmDeliveryRequest:
+        """An ALARM for a defect, else the OK that ends this experiment's open episode."""
         condition = f"experiment_record_{request.experiment}"
-        if reason is EnumAssignmentReason.ASSIGNED:
+        if reason not in _ALARM_REASONS:
             return ModelLabAlarmDeliveryRequest(
                 correlation_id=request.correlation_id,
                 condition=condition,
                 outcome=EnumDeliveryCondition.OK,
             )
-        if reason not in _ALARM_REASONS:
-            return None
         return ModelLabAlarmDeliveryRequest(
             correlation_id=request.correlation_id,
             condition=condition,
@@ -180,17 +185,22 @@ class HandlerExperimentAssignment:
         variant: ModelExperimentVariant | None = None,
     ) -> ModelExperimentAssignmentResult:
         """One exposure; with no ``variant`` it is the baseline."""
+        name = None if variant is None else variant.name
+        reference = (
+            request.baseline_reference
+            if variant is None
+            else variant.operation or variant.routing_entry or ""
+        )
         return ModelExperimentAssignmentResult(
             correlation_id=request.correlation_id,
             exposure=ModelExperimentExposure(
-                exposure_id=self._digest(request),
+                # A duplicate or late trace repeats the id; another variant or reference does not.
+                exposure_id=self._digest(request, name, reference),
                 experiment=request.experiment,
                 subject_kind=request.subject_kind,
                 subject_id=request.subject_id,
-                variant=None if variant is None else variant.name,
-                reference=request.baseline_reference
-                if variant is None
-                else variant.operation or variant.routing_entry or "",
+                variant=name,
+                reference=reference,
                 revision=revision,
                 reason=reason,
                 assigned_at=now,

@@ -53,7 +53,11 @@ class ModelExperimentRecordReading(_Frozen):
 
 
 class ModelExperimentExposure(_Frozen):
-    """The one trace of one subject's assignment; ``exposure_id`` is the same for a duplicate or a late copy."""
+    """The one trace of one subject's assignment.
+
+    ``exposure_id`` is a digest of the experiment, subject, variant and reference: a duplicate or a late copy has the
+    same one, and two different assignments of a subject do not.
+    """
 
     exposure_id: str = Field(min_length=1)
     experiment: ExperimentName
@@ -87,5 +91,6 @@ class ModelExperimentAssignmentRequest(_Frozen):
 class ModelExperimentAssignmentResult(_Frozen):
     correlation_id: str
     exposure: ModelExperimentExposure
-    # The delivery request to publish: an ALARM, or the OK that ends this experiment's open episode; None for neither.
+    # The delivery request to publish: an ALARM, or the OK that ends this experiment's open episode; None for a job
+    # that keeps its start record.
     alarm: ModelLabAlarmDeliveryRequest | None = None
