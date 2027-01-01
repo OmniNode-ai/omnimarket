@@ -1,0 +1,93 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_ledger_day_archive_effect
+contract_name: node_ledger_day_archive_effect
+node_name: node_ledger_day_archive_effect
+node_type: EFFECT_GENERIC
+# Run by an operator through its entry point. Nothing publishes a start command
+# for it yet, so event_bus stays empty.
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Copies one UTC day and topic of event_ledger, read on a read-only session,
+  into a Parquet file (zstd) with each row's ledger place, encrypted before it
+  reaches any copy. Each copy is read back, decrypted and compared with the
+  source rows by count and sha256, and the source is read again; only then is
+  the file listed, by a manifest beside it. A day younger than the settings
+  record's keep_days, an absent record or a plaintext cipher writes nothing.
+  The node holds no statement that removes or changes a row.
+
+handler:
+  module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_archive
+  class: HandlerLedgerDayArchive
+  input_model: omnimarket.models.ledger_day_archive.ModelLedgerArchiveRequest
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: ledger_day_archive
+      handler:
+        name: HandlerLedgerDayArchive
+        module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_archive
+      handler_module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_archive
+      event_model: omnimarket.models.ledger_day_archive.ModelLedgerArchiveRequest
+    - operation: ledger_day_parquet
+      handler:
+        name: HandlerLedgerDayParquet
+        module: omnimarket.handlers.handler_ledger_day_parquet
+      handler_module: omnimarket.handlers.handler_ledger_day_parquet
+      event_model: omnimarket.models.ledger_day_archive.ModelLedgerDayRows
+    - operation: ledger_day_rows
+      handler:
+        name: HandlerLedgerDayRows
+        module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_rows
+      handler_module: omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_rows
+      event_model: omnimarket.models.ledger_day_archive.ModelLedgerDayRead
+
+input_model:
+  name: ModelLedgerArchiveRequest
+  module: omnimarket.models.ledger_day_archive
+
+output_model:
+  name: ModelLedgerArchiveResult
+  module: omnimarket.models.ledger_day_archive
+
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs the node with a request file; it subscribes to no topic."
+  substitute_proof:
+    how: "The test of the node at the change's exact head on a lab host, including the reader's SQL on a throwaway database."
+    host_classes: [lab]
+
+# No runtime profile runs it; the request names the copies and the key.
+dependency_ownership:
+  cipher: The handler builds the age cipher from the existing key the request names.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 3600000
+  runtime_profiles: []
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: An operator runs the node with a request file; there is no bus command topic.
+  on_demand:
+    command: uv run onex node node_ledger_day_archive_effect --input <request.json>
+    owner: OmniNode Platform Team
+
+dod_evidence:
+  PYTEST:
+    description: "The node's own tests."
+    command: "uv run pytest tests/nodes/node_ledger_day_archive_effect -q"
+    pass_criteria: "every test passes"
+
+metadata:
+  transport_type: filesystem

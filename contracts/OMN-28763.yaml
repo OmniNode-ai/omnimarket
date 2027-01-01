@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28763
+title: "Ledger days are written to checked, encrypted Parquet files and searched there"
+summary: >-
+  Two nodes: one copies a day and topic of the event ledger to encrypted Parquet files and lists a
+  file only after every copy reads back equal; one searches the listed files. No stored row is
+  removed and nothing is uploaded; no delete step is built. This change delivers AC10; every other
+  criterion stays open.
+delivers: [AC10]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28763-ledger-day-archive
+    statement: Old ledger days can be copied to checked encrypted files and searched there.
+    acceptance:
+      - id: AC10
+        statement: "AC10: isolated: copied ledger rows are written as encrypted Parquet files of one table, day and topic with each row's ledger place, a file is listed only after its row count and hash equal those of the source rows, a search node finds a row in the files without loading them into a database, and no source row is removed while the delete setting is off"
+evidence_requirements:
+  - kind: tests
+    description: Run the archive and search tests.
+    command: uv run --frozen pytest tests/nodes/node_ledger_day_archive_effect tests/nodes/node_ledger_archive_search_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28763-day-archive
+    description: Listed only after every copy reads back equal; rows found in the files; no source row removed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ledger_day_archive_effect tests/nodes/node_ledger_archive_search_effect -q --no-cov
+        cwd: .
+  - id: dod-omn28763-archive-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's
+      reader holds its one read of the ledger.
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_ledger_day_archive_effect/handlers/handler_ledger_day_rows.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'conn.set_session(readonly=True)' > /dev/null"
+        cwd: .
+  - id: dod-omn28763-archive-integration-proof
+    description: Run the archive and search tests at the pushed revision on a lab worker.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28763 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ledger_day_archive_effect tests/nodes/node_ledger_archive_search_effect -q --no-cov'
+        cwd: .

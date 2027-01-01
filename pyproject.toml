@@ -325,6 +325,7 @@ dependencies = [
     # OMN-19998: tests/nodes/scratch_identity_postgres.py starts a private cluster from initdb and pg_ctl; lab hosts
     # carry neither, and the pixeltable-pgserver wheel bundles both (no system install, no root).
     "pixeltable-pgserver>=0.4.0",
+    "pyarrow>=21.0.0,<26.0.0",
 ]
 
 [project.optional-dependencies]
@@ -1192,6 +1193,8 @@ node_lane_work_worker_brief_write_effect = "omnimarket.nodes.node_lane_work_work
 node_launch_validity_compute = "omnimarket.nodes.node_launch_validity_compute"
 node_lease_receipt_reducer = "omnimarket.nodes.node_lease_receipt_reducer"
 node_ledger_append_effect = "omnimarket.nodes.node_ledger_append_effect"
+node_ledger_archive_search_effect = "omnimarket.nodes.node_ledger_archive_search_effect"
+node_ledger_day_archive_effect = "omnimarket.nodes.node_ledger_day_archive_effect"
 node_ledger_hash_compute = "omnimarket.nodes.node_ledger_hash_compute"
 node_ledger_hold_verdict_effect = "omnimarket.nodes.node_ledger_hold_verdict_effect"
 node_ledger_orchestrator = "omnimarket.nodes.node_ledger_orchestrator"
@@ -2741,6 +2744,11 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# pyarrow ships no type information (OMN-28763).
+module = ["pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
