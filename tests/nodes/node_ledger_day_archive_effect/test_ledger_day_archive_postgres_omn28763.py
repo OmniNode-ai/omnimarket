@@ -67,6 +67,19 @@ def test_a_day_read_from_the_table_is_listed_found_and_left_in_place(
             cur.execute(f"CREATE SCHEMA {schema}")
             cur.execute(f"SET search_path TO {schema}")
             cur.execute(_DDL)
+            cur.execute(
+                "INSERT INTO event_ledger (topic, partition, kafka_offset,"
+                " event_value, onex_headers, envelope_id, ledger_written_at)"
+                " VALUES (%s, 0, %s, %s, %s, %s, %s)",
+                (
+                    "onex.evt.other.thing.v1",
+                    99,
+                    psycopg2.Binary(b'{"n":99}'),
+                    json.dumps({}),
+                    str(uuid4()),
+                    "2026-12-01T12:00:00+00:00",
+                ),
+            )
             for offset, written, envelope_id in rows:
                 cur.execute(
                     "INSERT INTO event_ledger (topic, partition, kafka_offset,"
@@ -105,7 +118,7 @@ def test_a_day_read_from_the_table_is_listed_found_and_left_in_place(
         assert row.event_value == b'{"n":1}\x00'
         with admin.cursor() as cur:
             cur.execute("SELECT count(*) FROM event_ledger")
-            assert cur.fetchone() == (4,)
+            assert cur.fetchone() == (5,)
     finally:
         with admin.cursor() as cur:
             cur.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")

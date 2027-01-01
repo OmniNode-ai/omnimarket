@@ -5,17 +5,27 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+import sys
 from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.handler_ledger_day_parquet import HandlerLedgerDayParquet
 from omnimarket.models.ledger_day_archive import (
     EnumLedgerArchiveVerdict,
     ModelLedgerArchiveRequest,
     ModelLedgerArchiveRow,
     ModelLedgerArchiveSearchRequest,
+    ModelLedgerDayParquet,
     ModelLedgerDayRead,
     ModelLedgerDayRows,
+)
+from omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_archive import (
+    HandlerLedgerDayArchive,
+)
+from omnimarket.nodes.node_ledger_day_archive_effect.handlers.handler_ledger_day_rows import (
+    HandlerLedgerDayRows,
 )
 from omnimarket.topic_archive.live import (
     AgeArchiveCipher,
@@ -286,7 +296,6 @@ def test_a_manifest_differing_only_in_listed_at_is_a_mismatch(
     tmp_path: Path,
 ) -> None:
     """Manifests that differ in any field, even listed_at, are manifests_differ."""
-    import json
 
     sinks = [LocalDirArchiveSink(tmp_path / "a"), LocalDirArchiveSink(tmp_path / "b")]
     cipher = _cipher()
@@ -299,3 +308,199 @@ def test_a_manifest_differing_only_in_listed_at_is_a_mismatch(
     again = _archive(_Source([_row(1), _row(2)]), sinks, cipher)
     assert again.verdict is EnumLedgerArchiveVerdict.MISMATCH
     assert again.reason == "manifests_differ"
+
+
+@pytest.mark.parametrize("field", list(ModelLedgerArchiveRow.model_fields))
+def test_changing_any_field_changes_the_content_hash(field: str) -> None:
+
+    base = ModelLedgerArchiveRow(
+        topic=_TOPIC,
+        partition=1,
+        kafka_offset=7,
+        ledger_entry_id="entry-7",
+        event_key=b"key",
+        event_value=b"value",
+        onex_headers='{"a": 1}',
+        envelope_id="env-7",
+        correlation_id="corr-7",
+        event_type="thing",
+        source="test",
+        event_timestamp=dt.datetime(2026, 12, 1, 1, tzinfo=dt.UTC),
+        ledger_written_at=dt.datetime(2026, 12, 1, 2, tzinfo=dt.UTC),
+    )
+    assert all(
+        getattr(base, name) is not None for name in ModelLedgerArchiveRow.model_fields
+    )
+    alternatives = {
+        "topic": "onex.evt.other.thing.v1",
+        "partition": 2,
+        "kafka_offset": 8,
+        "ledger_entry_id": "entry-other",
+        "event_key": b"other-key",
+        "event_value": b"other-value",
+        "onex_headers": '{"a": 2}',
+        "envelope_id": "env-other",
+        "correlation_id": "corr-other",
+        "event_type": "other",
+        "source": "other",
+        "event_timestamp": dt.datetime(2026, 12, 1, 3, tzinfo=dt.UTC),
+        "ledger_written_at": dt.datetime(2026, 12, 1, 4, tzinfo=dt.UTC),
+    }
+    handler = HandlerLedgerDayParquet()
+    original = handler.handle(ModelLedgerDayRows(rows=[base])).content_sha256
+    changed = handler.handle(
+        ModelLedgerDayRows(rows=[base.model_copy(update={field: alternatives[field]})])
+    ).content_sha256
+    assert changed != original
+
+
+def test_a_source_returning_another_topic_is_refused(tmp_path: Path) -> None:
+    class _Unfiltered:
+        def handle(self, request: ModelLedgerDayRead) -> ModelLedgerDayRows:
+            return ModelLedgerDayRows(
+                rows=[_row(1).model_copy(update={"topic": "onex.evt.other.thing.v1"})]
+            )
+
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    result = _archive(_Unfiltered(), [sink], _cipher())
+    assert result.verdict is EnumLedgerArchiveVerdict.REFUSED
+    assert result.reason == "rows_outside_the_day_or_one_place_twice"
+    assert sink.list_names("") == []
+
+
+def test_no_sinks_is_refused(tmp_path: Path) -> None:
+    result = _archive(_Source([_row(1)]), [], _cipher())
+    assert result.verdict is EnumLedgerArchiveVerdict.REFUSED
+    assert result.reason == "no_sinks"
+
+
+def test_keep_days_true_is_refused(tmp_path: Path) -> None:
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    result = _archive(_Source([_row(1)]), [sink], _cipher(), {"keep_days": True})
+    assert result.verdict is EnumLedgerArchiveVerdict.REFUSED
+    assert result.reason == "keep_days"
+    assert sink.list_names("") == []
+
+
+def test_keep_days_28_is_listed_at_boundary(tmp_path: Path) -> None:
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    result = _archive(_Source([_row(1)]), [sink], _cipher(), {"keep_days": 28})
+    assert result.verdict is EnumLedgerArchiveVerdict.LISTED
+
+
+def test_no_copies_or_key_is_refused(tmp_path: Path) -> None:
+    result = HandlerLedgerDayArchive().handle(
+        ModelLedgerArchiveRequest(
+            topic=_TOPIC, day=_DAY, copy_dirs=[tmp_path / "a"], age_recipient=""
+        )
+    )
+    assert result.verdict is EnumLedgerArchiveVerdict.REFUSED
+    assert result.reason == "no_copies_or_key"
+
+
+def test_tampered_manifest_rows_is_existing_manifest(tmp_path: Path) -> None:
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    cipher = _cipher()
+    first = _archive(_Source([_row(1), _row(2)]), [sink], cipher)
+    assert first.file is not None
+    manifest_name = first.file.object_name + ".manifest.json"
+    manifest = json.loads(sink.get(manifest_name).decode("utf-8"))
+    manifest["rows"] = manifest["rows"] + 1
+    sink.put(manifest_name, json.dumps(manifest).encode("utf-8"))
+    again = _archive(_Source([_row(1), _row(2)]), [sink], cipher)
+    assert again.verdict is EnumLedgerArchiveVerdict.MISMATCH
+    assert again.reason == "existing_manifest"
+
+
+class _ConstantDigestParquet(HandlerLedgerDayParquet):
+    def __init__(self, drop_first: bool = False) -> None:
+        self._calls = 0
+        self._drop_first = drop_first
+
+    def handle(self, request: ModelLedgerDayRows) -> ModelLedgerDayParquet:
+        self._calls += 1
+        rows = request.rows
+        if self._drop_first and self._calls == 1 and rows:
+            rows = rows[:-1]
+        genuine = super().handle(ModelLedgerDayRows(rows=rows))
+        return ModelLedgerDayParquet(data=genuine.data, content_sha256="0" * 64)
+
+
+def test_row_count_checked_even_when_hashes_agree(tmp_path: Path) -> None:
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    handler = archive_container(
+        source=_Source([_row(1), _row(2)]),
+        sinks=[sink],
+        cipher=_cipher(),
+        limit_record=lambda _id: _RECORD,
+        clock=lambda: _NOW,
+        parquet=_ConstantDigestParquet(drop_first=True),
+    )
+    result = handler.handle(ModelLedgerArchiveRequest(topic=_TOPIC, day=_DAY))
+    assert result.verdict is EnumLedgerArchiveVerdict.MISMATCH
+    assert result.reason == "parquet_rows"
+
+
+def test_source_growing_on_second_read_is_source_changed(tmp_path: Path) -> None:
+    class _GrowingOnce(_Source):
+        def __init__(self, rows: list[ModelLedgerArchiveRow]) -> None:
+            super().__init__(rows)
+            self._reads = 0
+
+        def handle(self, request: ModelLedgerDayRead) -> ModelLedgerDayRows:
+            self._reads += 1
+            rows = [r for r in self.rows if r.topic == request.topic]
+            if self._reads > 1:
+                rows = [*rows, _row(3)]
+            return ModelLedgerDayRows(rows=rows)
+
+    sink = LocalDirArchiveSink(tmp_path / "a")
+    handler = archive_container(
+        source=_GrowingOnce([_row(1), _row(2)]),
+        sinks=[sink],
+        cipher=_cipher(),
+        limit_record=lambda _id: _RECORD,
+        clock=lambda: _NOW,
+        parquet=_ConstantDigestParquet(),
+    )
+    result = handler.handle(ModelLedgerArchiveRequest(topic=_TOPIC, day=_DAY))
+    assert result.verdict is EnumLedgerArchiveVerdict.MISMATCH
+    assert result.reason == "source_changed"
+    assert not [n for n in sink.list_names("") if n.endswith(".manifest.json")]
+
+
+def test_day_rows_reader_uses_readonly_session(monkeypatch) -> None:
+    recorded: dict = {}
+
+    class _Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, *args, **kwargs):
+            pass
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def set_session(self, **kwargs):
+            recorded.update(kwargs)
+
+        def cursor(self):
+            return _Cursor()
+
+        def close(self):
+            pass
+
+    class _Fake:
+        @staticmethod
+        def connect(_dsn):
+            return _Conn()
+
+    monkeypatch.setitem(sys.modules, "psycopg2", _Fake())
+    result = HandlerLedgerDayRows().handle(ModelLedgerDayRead(topic=_TOPIC, day=_DAY))
+    assert result.rows == []
+    assert recorded == {"readonly": True}
