@@ -39,12 +39,6 @@ entries:
     target: google.genai
     ticket: OMN-20295
     expires: '2026-12-31'
-  - path: experiments/adk_eval/track_a_adk/tests/integration/test_agent.py
-    kind: sdk_import
-    symbol: <module>
-    target: google.genai
-    ticket: OMN-20295
-    expires: '2026-12-31'
   - path: scripts/ci/record_delegation_ladder_fixtures.py
     kind: http
     symbol: _complete
@@ -61,36 +55,6 @@ entries:
     kind: http
     symbol: OpenAIChatTransport.complete
     target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/delegation/swe_discriminator/arm_runner.py
-    kind: call_via
-    symbol: run_arm
-    target: src/omnimarket/delegation/swe_discriminator/model_client.py::chat
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/delegation/swe_discriminator/arm_runner.py
-    kind: call_via
-    symbol: run_arm
-    target: src/omnimarket/delegation/swe_discriminator/model_client.py::chat
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/delegation/swe_discriminator/arm_runner.py
-    kind: call_via
-    symbol: run_arm
-    target: src/omnimarket/delegation/swe_discriminator/model_client.py::chat
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    kind: http
-    symbol: chat
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/delegation/swe_discriminator/run_smoke.py
-    kind: call_via
-    symbol: _run_phase
-    target: src/omnimarket/delegation/swe_discriminator/arm_runner.py::run_arm
     ticket: OMN-20295
     expires: '2026-12-31'
   - path: src/omnimarket/inference/adapter_inference_bridge.py
@@ -141,21 +105,9 @@ entries:
     target: http
     ticket: OMN-20295
     expires: '2026-12-31'
-  - path: src/omnimarket/nodes/node_code_embedding_effect/tests/test_handler_code_embedding_effect.py
-    kind: http
-    symbol: test_integration_real_embedding_probe
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
   - path: src/omnimarket/nodes/node_code_enrichment_effect/handlers/handler_code_enrichment_effect.py
     kind: http
     symbol: _call_llm
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/nodes/node_code_enrichment_effect/tests/test_handler_code_enrichment_effect.py
-    kind: http
-    symbol: test_integration_real_llm_probe
     target: http
     ticket: OMN-20295
     expires: '2026-12-31'
@@ -229,18 +181,6 @@ entries:
     kind: http
     symbol: test_stub_round_trip
     target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: tests/unit/delegation/test_delegation_graded_ladder_benchmark.py
-    kind: call_via
-    symbol: test_live_recorder_captures_at_least_one_rung
-    target: scripts/ci/record_delegation_ladder_fixtures.py::main
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: tests/unit/delegation/test_swe_discriminator_classify.py
-    kind: call_via
-    symbol: test_chat_handles_non_mapping_choice_without_raising
-    target: src/omnimarket/delegation/swe_discriminator/model_client.py::chat
     ticket: OMN-20295
     expires: '2026-12-31'
   - path: tests/unit/nodes/node_overnight/test_dispatch_items_executor.py

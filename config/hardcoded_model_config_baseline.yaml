@@ -3720,30 +3720,12 @@ entries:
   - path: src/omnimarket/delegation/swe_discriminator/grader.py
     family: O
     content_sha1: 3515cbb10440d5bed6486474c24f655ec181a386
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: F
-    content_sha1: fe88eb254ac5f97199fdd9d7dabec9aaf70b32d5
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: 24a12a5863eb9f5ee366939e08dc7605b3fd39f9
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: a92ce493f1f5d92e292f0df0544c069a80ddcb80
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: aec0a615486756b601f02c075f1bdd0dda59cc9b
   - path: src/omnimarket/delegation/swe_discriminator/models.py
     family: O
     content_sha1: 39f65cbc7d9a356c1a4f732de9d76f28c7893928
   - path: src/omnimarket/delegation/swe_discriminator/models.py
     family: O
     content_sha1: 6b4cd18a2edd3a198ac7acbfec1dadf2552eda91
-  - path: src/omnimarket/delegation/swe_discriminator/run_smoke.py
-    family: M
-    content_sha1: 05bee1737a262268320b62632fe0e276fb3f2b72
-  - path: src/omnimarket/delegation/swe_discriminator/run_smoke.py
-    family: M
-    content_sha1: e216e7674ba59315b7f1320fd777588da8251370
   - path: src/omnimarket/enums/enum_agent_message_platform.py
     family: N
     content_sha1: 21ec371f3088f6ca94f531cbd84dc90246bef7a1
@@ -27810,12 +27792,6 @@ entries:
   - path: tests/unit/delegation/test_step_by_step_directive_reaches_the_model_omn19400.py
     family: M
     content_sha1: 8949df3e857744ed973b2a98c37cdbca68aef7d8
-  - path: tests/unit/delegation/test_swe_discriminator_model_client_smoke.py
-    family: M
-    content_sha1: 6e530664471ea9769abc5f64d0b9a87034ba15bf
-  - path: tests/unit/delegation/test_swe_discriminator_model_client_smoke.py
-    family: M
-    content_sha1: f73d03d739f81e8669530d40f655f6dece734ba6
   - path: tests/unit/delegation/test_terminal_budget_source_omn21344.py
     family: M
     content_sha1: 07e5c33334192c032b9a68e60a8b6732e9ad5a4c

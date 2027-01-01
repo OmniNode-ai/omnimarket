@@ -334,33 +334,3 @@ async def test_invalid_batch_size_rejected_by_model() -> None:
 # =============================================================================
 # Integration stubs — require .201 to be reachable
 # =============================================================================
-
-
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_integration_real_llm_probe() -> None:
-    """Probe the real LLM endpoint. Skipped unless LLM_CODER_URL is set and reachable."""
-    import os
-
-    endpoint = os.environ.get("LLM_CODER_URL")
-    if not endpoint:
-        pytest.skip("LLM_CODER_URL not set — skipping integration probe")
-
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        try:
-            resp = await client.post(
-                f"{endpoint}/v1/chat/completions",
-                json={
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": 'Reply with: {"classification": "handler", "confidence": 1.0, "description": "test", "pattern": "test"}',
-                        }
-                    ],
-                    "max_tokens": 50,
-                    "temperature": 0.0,
-                },
-            )
-            assert resp.status_code == 200
-        except Exception as exc:
-            pytest.skip(f"LLM endpoint unreachable: {exc}")

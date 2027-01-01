@@ -2653,7 +2653,6 @@ ignore = [
 "scripts/hooks/prepush_override_grant.py" = ["T201", "RUF100", "SIM105"]
 # CLI entrypoint for the SWE-discriminator smoke battery (OMN-13988) — prints
 # progress/results to stdout like the sibling recorder scripts.
-"src/omnimarket/delegation/swe_discriminator/run_smoke.py" = ["T201"]
 # The operator-supervision hook entry prints its verdict to stdout and stderr: a hook's only
 # channel to the Claude Code client.
 "src/omnimarket/nodes/node_operator_access_mode_effect/runtime_operator_hook_cli.py" = ["T201"]
