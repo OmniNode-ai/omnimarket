@@ -17,6 +17,9 @@ class ModelServeUnitsRequest(BaseModel):
     ``dry-run`` and ``status`` read and print both sizes, ``install`` grows, ``uninstall`` is refused. It needs no
     ``serve_root``, ``registry_root`` or ``home``; the serve units need all three.
 
+    ``unit: serve-drop-ins`` retires lane-worktree drop-ins of the declared units and restarts idle ones, writing no unit,
+    environment file or work root, so the work root volume bar does not apply to it. It needs only ``home``.
+
     ``host_name`` is a row of the lab_hosts overlay. ``serve_root`` is the registry root whose omnimarket venv runs the
     serve (``OMNIBASE_PATH`` in the unit's environment) and ``registry_root`` the registry root the lanes and the clone
     sync work under; ``platform`` is ``launchd`` for a macOS host (property lists in the home's LaunchAgents, the serve
@@ -26,7 +29,9 @@ class ModelServeUnitsRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    unit: Literal["lab-work-serve-systemd", "system-volume"] = "lab-work-serve-systemd"
+    unit: Literal["lab-work-serve-systemd", "system-volume", "serve-drop-ins"] = (
+        "lab-work-serve-systemd"
+    )
     mode: Literal["dry-run", "install", "status", "uninstall"] = "dry-run"
     platform: Literal["systemd", "launchd"] = "systemd"
     host_name: str
@@ -46,6 +51,8 @@ class ModelServeUnitsRequest(BaseModel):
             ]
             if missing:
                 raise ValueError(f"unit {self.unit} needs {', '.join(missing)}")
+        if self.unit == "serve-drop-ins" and not self.home:
+            raise ValueError(f"unit {self.unit} needs home")
         return self
 
 

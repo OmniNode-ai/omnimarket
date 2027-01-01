@@ -188,6 +188,8 @@ class HandlerServeUnits:
         try:
             if request.unit == "system-volume":
                 return self._system_volume(request)
+            if request.unit == "serve-drop-ins":
+                return self._serve_drop_ins(request)
             declared = self._overlay()
             if request.platform == "launchd" and request.mode in (
                 "status",
@@ -749,6 +751,68 @@ class HandlerServeUnits:
                 stale.append((path, root))
         return stale
 
+    def _retire_drop_ins(self, stale: list[tuple[Path, str]]) -> str:
+        """Rename each stale drop-in beside itself, so systemd stops reading it and a person can restore it."""
+        out = ""
+        for drop_in, root in stale:
+            new_path = drop_in.with_name(f"{drop_in.name}.retired-{int(self._clock())}")
+            drop_in.rename(new_path)
+            out += f"retired drop-in: {drop_in} (took code from {root}; kept as {new_path.name})\n"
+        return out
+
+    def _serve_drop_ins(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
+        """Retire lane-worktree drop-ins only: no unit, environment file or work root is written (OMN-24239)."""
+        if request.platform == "launchd":
+            raise RefusalError(
+                65, "serve-drop-ins-systemd-only", "serve-drop-ins is systemd only"
+            )
+        if request.mode == "uninstall":
+            raise RefusalError(
+                65,
+                "serve-drop-ins-never-restores",
+                "a retired drop-in is kept beside the unit; restore it by hand",
+            )
+        declared = self._overlay()
+        held: list[str] = []
+        lines: list[str] = []
+        changed = False
+        for _role, entry in self._declared_units(declared):
+            stale = self._stale_drop_ins(request, entry)
+            if not stale:
+                continue
+            if request.mode == "status":
+                for drop_in, root in stale:
+                    lines.append(
+                        f"lane-worktree drop-in: {drop_in} (takes code from {root})\n"
+                    )
+            elif request.mode == "dry-run":
+                for drop_in, root in stale:
+                    lines.append(
+                        f"would retire drop-in: {drop_in} (takes code from {root})\n"
+                    )
+                changed = True
+            else:
+                was_active = self._is_active(entry)
+                if was_active and self._work_units(entry):
+                    held.append(
+                        f"held: {entry.name} runs lab work units and a drop-in takes code from a lane worktree; install again when idle\n"
+                    )
+                    continue
+                lines.append(self._retire_drop_ins(stale))
+                changed = True
+                self._checked(["systemctl", "--user", "daemon-reload"])
+                if was_active:
+                    self._checked(["systemctl", "--user", "restart", entry.name])
+        stdout = "".join([*held, *lines]) or "no change\n"
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success",
+            reason="serve-restart-held" if held else "",
+            stdout=stdout,
+            changed=changed,
+        )
+
     def _write(
         self,
         request: ModelServeUnitsRequest,
@@ -798,14 +862,8 @@ class HandlerServeUnits:
                     f"held: {entry.name} runs lab work units and {why}; install again when idle\n"
                 )
                 continue
-            retired: list[Path] = []
-            for drop_in, root in stale:
-                new_path = drop_in.with_name(
-                    f"{drop_in.name}.retired-{int(self._clock())}"
-                )
-                drop_in.rename(new_path)
-                retired.append(new_path)
-                out += f"retired drop-in: {drop_in} (took code from {root}; kept as {new_path.name})\n"
+            out += self._retire_drop_ins(stale)
+            retired = bool(stale)
             if retired:
                 changed = True
             if env_differs:

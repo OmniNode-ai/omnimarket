@@ -9,6 +9,9 @@ check kept its ``unit-root`` item open.
 Seam: the host drift check judges a unit's code roots from ``WorkingDirectory``, ``Environment=PYTHONPATH`` and the
 ``Exec*`` program and ``--repo-root``/``--project``/``--directory`` arguments, and calls a root a lane worktree when a
 path segment is ``omni_worktrees``. ``CHECKER_ROOT_FORMS`` spells those forms here; the installer retires every one.
+
+``unit: serve-drop-ins`` does only the retiring. Install refuses a work root volume above 85 percent used, which on such
+a host left the drop-in in place although retiring it writes nothing to that volume.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.work_root_volume_bar import ModelVolumeReading
 from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
     SERVE_UNIT,
     Host,
@@ -143,3 +147,99 @@ def test_uninstalled_host_dry_run_is_unchanged_without_a_drop_in(
     result = host.handler().handle(host.request(mode="dry-run"))
     assert result.changed is False
     assert result.stdout == "".join(result.environments.values())
+
+
+def _full_volume(path: Path) -> ModelVolumeReading:
+    """A volume above the installer's 85 percent work root bar."""
+    return ModelVolumeReading(path=str(path), used_bytes=88, available_bytes=12)
+
+
+def test_full_volume_refuses_install_but_serve_drop_ins_retires(tmp_path: Path) -> None:
+    host = _installed_and_running(tmp_path)
+    path = _drop_in(host, ROLLBACK)
+    refused = host.handler(volume=_full_volume).handle(host.request(mode="install"))
+    assert refused.status == "refused"
+    assert refused.reason == "work-root-volume-over-bar"
+    assert path.read_text() == ROLLBACK
+    unit_file = host.home / ".config/systemd/user" / SERVE_UNIT
+    env_files = sorted((host.home / ".config/app").iterdir())
+    before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in [unit_file, *env_files]]
+    host.commands.clear()
+    result = host.handler(volume=_full_volume).handle(
+        host.request(unit="serve-drop-ins", mode="install")
+    )
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    assert not path.exists()
+    assert [p.read_text() for p in _retired(path)] == [ROLLBACK]
+    assert _restarted(host) == [SERVE_UNIT]
+    systemctl = [c[2:] for c in host.commands if c[:2] == ["systemctl", "--user"]]
+    assert systemctl.index(["daemon-reload"]) < systemctl.index(["restart", SERVE_UNIT])
+    assert [
+        (p.read_bytes(), p.stat().st_mtime_ns) for p in [unit_file, *env_files]
+    ] == before
+
+
+def test_serve_drop_ins_holds_busy_unit_then_retires_when_idle(tmp_path: Path) -> None:
+    host = _installed_and_running(tmp_path)
+    path = _drop_in(host, ROLLBACK)
+    host.children = 1
+    held = host.handler().handle(host.request(unit="serve-drop-ins", mode="install"))
+    assert held.status == "success", held.stderr
+    assert held.reason == "serve-restart-held"
+    assert f"held: {SERVE_UNIT}" in held.stdout
+    assert path.read_text() == ROLLBACK
+    assert SERVE_UNIT not in _restarted(host)
+    host.children = 0
+    host.commands.clear()
+    done = host.handler().handle(host.request(unit="serve-drop-ins", mode="install"))
+    assert done.reason == ""
+    assert not path.exists()
+    assert _restarted(host) == [SERVE_UNIT]
+
+
+def test_serve_drop_ins_dry_run_and_status_write_nothing(tmp_path: Path) -> None:
+    host = _installed_and_running(tmp_path)
+    path = _drop_in(host, ROLLBACK)
+    host.commands.clear()
+    dry = host.handler().handle(host.request(unit="serve-drop-ins", mode="dry-run"))
+    assert dry.changed is True
+    assert f"would retire drop-in: {path}" in dry.stdout
+    assert LANE_SRC in dry.stdout
+    status = host.handler().handle(host.request(unit="serve-drop-ins", mode="status"))
+    assert status.changed is False
+    assert (
+        f"lane-worktree drop-in: {path} (takes code from {LANE_SRC})" in status.stdout
+    )
+    assert path.read_text() == ROLLBACK
+    assert not _retired(path)
+    assert not [c for c in host.commands if "restart" in c or "daemon-reload" in c]
+
+
+def test_serve_drop_ins_retires_for_inactive_unit_without_restart(
+    tmp_path: Path,
+) -> None:
+    host = _installed_and_running(tmp_path)
+    host.active = "inactive\n"
+    path = _drop_in(host, ROLLBACK)
+    host.commands.clear()
+    result = host.handler().handle(host.request(unit="serve-drop-ins", mode="install"))
+    assert result.status == "success", result.stderr
+    assert not path.exists()
+    assert _retired(path)
+    assert not _restarted(host)
+
+
+def test_serve_drop_ins_refuses_launchd_and_uninstall(tmp_path: Path) -> None:
+    host = _installed_and_running(tmp_path)
+    _drop_in(host, ROLLBACK)
+    launchd = host.handler().handle(
+        host.request(unit="serve-drop-ins", mode="install", platform="launchd")
+    )
+    assert launchd.status == "refused"
+    assert launchd.reason == "serve-drop-ins-systemd-only"
+    uninstall = host.handler().handle(
+        host.request(unit="serve-drop-ins", mode="uninstall")
+    )
+    assert uninstall.status == "refused"
+    assert uninstall.reason == "serve-drop-ins-never-restores"
