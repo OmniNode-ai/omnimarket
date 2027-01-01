@@ -14,6 +14,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnimarket.handlers.scm.scm_contract_git import LocalCloneContractGit
 from omnimarket.models.red_check_repair.model_red_check_observation import (
     ModelRedCheckObservation,
 )
@@ -28,20 +29,20 @@ _PATH = re.compile(r"[A-Za-z0-9_./-]+\.py")
 class HandlerRedCheckRepairStep:
     """One command in, one observation out."""
 
-    def handle(self, command: ModelRedCheckStepCommand) -> ModelRedCheckObservation:
-        if command.step == "read_failure":
-            return self._named_test(command, "failure_absent", "failure_read")
-        if command.step == "run_test":
-            return self._named_test(command, "test_passed", "test_failed")
-        if command.step == "pick_files":
-            return self._pick_files(command)
-        if command.step == "send_code_edit":
-            return self._code_edit(command)
-        if command.step == "push_draft":
-            return self._push(command)
-        if command.step == "send_reading":
-            return self._reading(command)
-        return self._record(command)
+    def handle(self, request: ModelRedCheckStepCommand) -> ModelRedCheckObservation:
+        if request.step == "read_failure":
+            return self._named_test(request, "failure_absent", "failure_read")
+        if request.step == "run_test":
+            return self._named_test(request, "test_passed", "test_failed")
+        if request.step == "pick_files":
+            return self._pick_files(request)
+        if request.step == "send_code_edit":
+            return self._code_edit(request)
+        if request.step == "push_draft":
+            return self._push(request)
+        if request.step == "send_reading":
+            return self._reading(request)
+        return self._record(request)
 
     def _seen(self, kind: str, **fields: object) -> ModelRedCheckObservation:
         return ModelRedCheckObservation.model_validate({"kind": kind, **fields})
@@ -139,8 +140,16 @@ class HandlerRedCheckRepairStep:
             paths = command.state.changed_paths
             self._checked(("git", "add", "--", *paths), run.worktree)
             self._checked(("git", "commit", "-m", message), run.worktree)
-            target = f"HEAD:refs/heads/{run.branch}"
-            self._checked(("git", "push", "origin", target), run.worktree)
+            limit = self._limit("command_seconds")
+            git = LocalCloneContractGit(
+                Path(run.worktree).parent,
+                read_timeout_s=limit,
+                commit_timeout_s=limit,
+                push_timeout_s=limit,
+            )
+            outcome, detail = git.push(Path(run.worktree), run.branch, len(paths))
+            if outcome != "healed":
+                return self._seen("push_failed", detail=detail)
             head = self._checked(("git", "rev-parse", "HEAD"), run.worktree).strip()
         except RuntimeError as exc:
             return self._seen("push_failed", detail=str(exc))

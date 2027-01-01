@@ -9,7 +9,7 @@ summary: >-
   then one on the named Sonnet route), runs the named test, pushes, asks for one delegated reading and records the
   outcome. A route that does not resolve ends the run by name, and equal lab and Sonnet route names are refused.
   The declared on-demand command runs with the step service the node registers. No run on a live red check has been
-  made. AC2 stays open.
+  made. The lab run criterion moved to a child ticket and is not delivered here.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
@@ -20,8 +20,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: isolated: a workflow generated from a contract holds state in a reducer node, decides the next step by rules, sends the model step as one delegation request, goes to Sonnet through delegation after two failed tries and records the outcome"
-      - id: AC2
-        statement: "AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run and its output is read back"
 evidence_requirements:
   - kind: tests
     description: Run the workflow's tests.

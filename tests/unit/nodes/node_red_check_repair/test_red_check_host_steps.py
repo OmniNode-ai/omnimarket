@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+import omnimarket.nodes.node_red_check_repair_step_effect.handlers.handler_red_check_repair_step as step_module
 from omnimarket.models.red_check_repair.model_red_check_reducer import (
     ModelRedCheckState,
 )
@@ -71,6 +72,11 @@ class Commands:
             out = f"{self.verdict}\nreason"
         return subprocess.CompletedProcess(list(argv), rc, out, err)
 
+    def fake_push(self, tree: Path, head_ref: str, count: int) -> tuple[str, str]:
+        argv = ("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{head_ref}")
+        self.calls.append(argv)
+        return ("refused", "rejected") if self.push_rc else ("healed", "pushed")
+
 
 def run(
     tmp_path: Path, commands: Commands, branch: str = "omn-1-x"
@@ -88,7 +94,12 @@ def run(
         sonnet_backend_id="sonnet-rung",
         state_root=str(tmp_path / "state"),
     )
-    with patch.object(subprocess, "run", commands):
+    with (
+        patch.object(subprocess, "run", commands),
+        patch.object(
+            step_module.LocalCloneContractGit, "push", side_effect=commands.fake_push
+        ),
+    ):
         return HandlerRedCheckRepairOrchestrator().handle(request)
 
 
@@ -102,7 +113,13 @@ def test_a_repaired_red_is_pushed_read_once_and_recorded(tmp_path: Path) -> None
     assert state.outcome == "repaired"
     assert state.writable == ("src/pkg/x.py",)
     assert state.context == ("tests/test_x.py",)
-    assert ("git", "push", "origin", "HEAD:refs/heads/omn-1-x") in commands.calls
+    assert (
+        "git",
+        "push",
+        "--quiet",
+        "origin",
+        "HEAD:refs/heads/omn-1-x",
+    ) in commands.calls
     assert sum("delegate" in c for c in commands.calls) == 1
     record = tmp_path / "state" / "22222222-2222-2222-2222-222222222222.outcome.json"
     assert json.loads(record.read_text())["outcome"] == "repaired"
