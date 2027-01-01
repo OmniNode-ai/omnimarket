@@ -33,20 +33,52 @@ _SUPPORTED_FENCE_LANG_TAGS: frozenset[str] = (
 )
 
 
+_CLOSED_BY: dict[str, str] = {"{": "}", "(": ")", "[": "]"}
+
+
+def _without_text_and_comments(entry: ModelCodeLanguageEntry, body: str) -> str:
+    """The body with every string as an empty one and every comment as a space."""
+    kept: list[str] = []
+    position = 0
+    while (
+        match := re.compile(entry.text_and_comments).search(body, position)
+    ) is not None:
+        kept.append(body[position : match.start()])
+        kept.append(" " if match.group(0).startswith(("//", "/*")) else '""')
+        position = match.end()
+        if entry.nested_comments and match.group(0).startswith("/*"):
+            position = _end_of_nested_comment(body, match.start())
+    return "".join([*kept, body[position:]])
+
+
+def _end_of_nested_comment(body: str, start: int) -> int:
+    """Where a block comment ends when every comment inside it has ended too."""
+    depth = 0
+    for mark in re.compile(r"/\*|\*/").finditer(body, start):
+        depth += 1 if mark.group(0) == "/*" else -1
+        if depth == 0:
+            return mark.end()
+    return len(body)
+
+
+def _brackets_close_in_order(text: str) -> bool:
+    """Whether every bracket is closed by its own kind, innermost first."""
+    waiting: list[str] = []
+    for mark in text:
+        if mark in _CLOSED_BY:
+            waiting.append(_CLOSED_BY[mark])
+        elif mark in _CLOSED_BY.values() and (not waiting or waiting.pop() != mark):
+            return False
+    return not waiting
+
+
 def _declaration_rule(entry: ModelCodeLanguageEntry, body: str) -> bool:
     """Whether a body declares code in the entry's language."""
-
-    def _replace(match: re.Match[str]) -> str:
-        return " " if match.group(0).startswith("/") else '""'
-
-    cleaned = re.sub(entry.text_and_comments, _replace, body)
-    for opening, closing in (("{", "}"), ("(", ")"), ("[", "]")):
-        if cleaned.count(opening) != cleaned.count(closing):
-            return False
-    # A run of blanks means what one blank means to every declaration, and the
-    # patterns backtrack over long runs: one runaway answer would stall the gate.
-    cleaned = re.sub(r"\n(?: ?\n)+", "\n", re.sub(r"[^\S\n]+", " ", cleaned))
-    return any(
+    cleaned = _without_text_and_comments(entry, body)
+    # The patterns backtrack over long runs of blanks: one runaway answer would
+    # stall the gate. An empty line stays one, because it ends a declaration.
+    cleaned = re.sub(r"\n(?: ?\n)+", "\n\n", re.sub(r"[^\S\n]+", " ", cleaned))
+    return _brackets_close_in_order(cleaned) and any(
         re.search(declaration, cleaned, re.MULTILINE)
         for declaration in entry.declarations
     )

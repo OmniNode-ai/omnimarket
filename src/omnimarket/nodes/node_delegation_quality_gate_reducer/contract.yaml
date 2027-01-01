@@ -858,50 +858,56 @@ code_languages:
   - name: swift
     tags: [swift]
     text_and_comments: '"""(?s:.*?)(?:"""|\Z)|"(?:\\.|[^"\\\n])*"|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: true
     declarations:
       - '^[ \t]*(?:(?:public|private|internal|fileprivate|open|static|class|final|override|mutating|lazy|indirect|@\w+)[ \t]+)*func[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]*\([^{};]*\)(?:\s*async)?(?:\s*(?:re)?throws)?(?:\s*->\s*[\w.<>\[\]?:&|, ()\t*''!-]+)?\s*\{'
       - '^[ \t]*(?:(?:public|private|internal|fileprivate|open|static|class|final|override|mutating|lazy|indirect|@\w+)[ \t]+)*(?:struct|class|enum|protocol|extension|actor)[ \t]+[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?(?:\s*:\s*[\w.<>\[\]?:&|, ()\t*''!-]+)?\s*\{'
-      - '^[ \t]*(?:(?:public|private|internal|fileprivate|open|static|class|final|override|mutating|lazy|indirect|@\w+)[ \t]+)*(?:let|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n{}]+)?=(?!=)[ \t]*\S'
+      - '^[ \t]*(?:(?:public|private|internal|fileprivate|open|static|class|final|override|mutating|lazy|indirect|@\w+)[ \t]+)*(?:let|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n{}]+)?=(?!=)[ \t]*(?:(?:try[?!]?|await|unsafe|consume|copy)[ \t]+)*(?:(?:if|switch)\b[^\n{(]*\n?[^\n{(]*[{(]|(?![A-Za-z_]\w*,[ \t]*[A-Za-z_]\w*\b[ \t]*(?:,|[A-Za-z_]))(?![A-Za-z_]\w*[ \t]+(?!(?:as|is|in)\b)[A-Za-z_])(?![^\n]*'')\S)'
       - '^[ \t]*(?:(?:public|private|internal|fileprivate|open|static|class|final|override|mutating|lazy|indirect|@\w+)[ \t]+)*var[ \t]+[A-Za-z_]\w*[ \t]*:[\w.<>\[\]?:&|, ()\t*''!-]+\{'
   - name: typescript
     tags: [typescript, ts, tsx]
-    text_and_comments: '"(?:\\.|[^"\\\n])*"|''(?:\\.|[^''\\\n])*''|`[^`]*`|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    text_and_comments: '"(?:\\.|[^"\\\n])*"|''(?:\\.|[^''\\\n])*''|`(?:\\(?s:.)|[^`\\])*`|(?<=[=(,:\[!&|?;])[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: false
     declarations:
       - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*function\*?[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]*\([^{};]*\)(?:\s*:\s*[\w.<>\[\]?:&|, ()\t*''!-]+)?\s*\{'
       - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:class|interface)[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?(?:\s+extends\s+[\w.<>\[\]?:&|, ()\t*''!-]+)?(?:\s+implements\s+[\w.<>\[\]?:&|, ()\t*''!-]+)?\s*\{'
       - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:enum|namespace)[ \t]+[A-Za-z_]\w*\s*\{'
-      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*type[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]*=[ \t]*\S'
-      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:const|let|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*\S'
+      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*type[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]*=[ \t]*(?:(?:keyof|typeof|readonly|unique|new|abstract)[ \t]+)*(?![A-Za-z_]\w*[ \t]+(?!(?:extends|is)\b)[A-Za-z_])\S'
+      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:const|let|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*(?:(?:await|new|typeof|void|yield|async|delete)[ \t]+)*(?:(?:function|class)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+(?!(?:as|satisfies|in|instanceof)\b)[A-Za-z_])\S)'
   - name: javascript
     tags: [javascript, js, jsx]
-    text_and_comments: '"(?:\\.|[^"\\\n])*"|''(?:\\.|[^''\\\n])*''|`[^`]*`|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    text_and_comments: '"(?:\\.|[^"\\\n])*"|''(?:\\.|[^''\\\n])*''|`(?:\\(?s:.)|[^`\\])*`|(?<=[=(,:\[!&|?;])[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[a-z]*|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: false
     declarations:
       - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*function\*?[ \t]+[A-Za-z_]\w*[ \t]*\([^{};]*\)\s*\{'
       - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*class[ \t]+[A-Za-z_]\w*(?:\s+extends\s+[\w.]+)?\s*\{'
-      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:const|let|var)[ \t]+[A-Za-z_]\w*[ \t]*=(?!=)[ \t]*\S'
+      - '^[ \t]*(?:(?:export|default|async|declare|abstract)[ \t]+)*(?:const|let|var)[ \t]+[A-Za-z_]\w*[ \t]*=(?!=)[ \t]*(?:(?:await|new|typeof|void|yield|async|delete)[ \t]+)*(?:(?:function|class)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+(?!(?:in|instanceof)\b)[A-Za-z_])\S)'
   - name: go
     tags: [go, golang]
     text_and_comments: '"(?:\\.|[^"\\\n])*"|`[^`]*`|''(?:\\.|[^''\\\n])''|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: false
     declarations:
       - '^func[ \t]+(?:\([^(){}\n]*\)[ \t]*)?[A-Za-z_]\w*[ \t]*(?:\[[^\]\n]*\])?\([^{};]*\)[ \t]*(?:[\w.*\[\]]+|\([^{};]*\))?[ \t]*\{'
       - '^type[ \t]+[A-Za-z_]\w*[ \t]+(?:struct|interface)[ \t]*\{'
-      - '^(?:var|const)[ \t]+[A-Za-z_]\w*(?:[ \t]+[\w.*\[\]]+)?[ \t]*=[ \t]*\S'
+      - '^(?:var|const)[ \t]+[A-Za-z_]\w*(?:[ \t]+[\w.*\[\]]+)?[ \t]*=[ \t]*(?:(?:func|struct|interface)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+[A-Za-z_])\S)'
   - name: rust
     tags: [rust, rs]
-    text_and_comments: '"(?:\\(?s:.)|[^"\\])*"|''(?:\\.|[^''\\\n])''|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    text_and_comments: '(?<![A-Za-z0-9_])b?r(?P<marks>#*)"(?s:.*?)(?:"(?P=marks)|\Z)|"(?:\\(?s:.)|[^"\\])*"|''(?:\\.|[^''\\\n])''|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: true
     declarations:
       - '^[ \t]*(?:(?:pub(?:\([a-z]+\))?|async|const|unsafe)[ \t]+)*fn[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]*\([^{};]*\)(?:\s*->\s*[\w.<>\[\]?:&|, ()\t*''!-]+)?(?:\s*where\s+[\w.<>\[\]?:&|, ()\t*''!-]+)?\s*\{'
       - '^[ \t]*(?:(?:pub(?:\([a-z]+\))?|async|const|unsafe)[ \t]+)*(?:struct|enum|trait|union|mod)[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?\s*\{'
       - '^[ \t]*impl(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?(?:[ \t]+for[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?)?\s*\{'
-      - '^[ \t]*(?:(?:pub(?:\([a-z]+\))?|async|const|unsafe)[ \t]+)*(?:let|const|static)[ \t]+(?:mut[ \t]+)?[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*\S'
+      - '^[ \t]*(?:(?:pub(?:\([a-z]+\))?|async|const|unsafe)[ \t]+)*(?:let|const|static)[ \t]+(?:mut[ \t]+)?[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*(?:(?:async|move|const)[ \t]+)*(?:(?:if|match|unsafe|loop|while|for)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+(?!(?:as)\b)[A-Za-z_])\S)'
   - name: kotlin
     tags: [kotlin, kt]
     text_and_comments: '"""(?s:.*?)(?:"""|\Z)|"(?:\\.|[^"\\\n])*"|''(?:\\.|[^''\\\n])''|/\*(?s:.*?)(?:\*/|\Z)|//[^\n]*'
+    nested_comments: true
     declarations:
-      - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*fun[ \t]+(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*[ \t]*\([^{};]*\)(?:\s*:\s*[\w.<>?, ]+)?\s*(?:\{|=[ \t]*\S)'
+      - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*fun[ \t]+(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*[ \t]*\([^{};]*\)(?:\s*:\s*[\w.<>?, ]+)?\s*(?:\{|=[ \t]*(?:(?:throw)[ \t]+)*(?:(?:if|when|try|object|run)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+(?!(?:as|is|in|to|until|downTo|step|shl|shr|ushr|and|or|xor|zip|union|intersect)\b)[A-Za-z_])\S))'
       - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*(?:class|interface|object)[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?(?:\s*\([^{};]*\))?(?:\s*:\s*[\w.<>?, ()]+)?\s*\{'
       - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*data[ \t]+class[ \t]+[A-Za-z_]\w*(?:\s*<[^<>{};]*(?:<[^<>{};]*>[^<>{};]*)*>)?\s*\([^{};]*\)'
-      - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*(?:val|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*\S'
+      - '^[ \t]*(?:(?:public|private|internal|protected|open|override|suspend|inline|data|sealed|abstract|enum|const|lateinit)[ \t]+)*(?:val|var)[ \t]+[A-Za-z_]\w*[ \t]*(?::[^=\n]+)?=(?!=)[ \t]*(?:(?:throw)[ \t]+)*(?:(?:if|when|try|object|run)\b[^\n]*[{(]|(?![A-Za-z_]\w*[ \t]+(?!(?:as|is|in|to|until|downTo|step|shl|shr|ushr|and|or|xor|zip|union|intersect)\b)[A-Za-z_])\S)'
 
 # OMN-19260: a failed record is delivered again. The reason names what removes the double.
 failed_delivery:

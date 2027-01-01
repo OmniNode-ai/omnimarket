@@ -29,6 +29,13 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 
 NO_CODE: tuple[tuple[str, str], ...] = (
+    ("rust", 'r#"Example "\nfn demo() {}\n"#'),
+    ("rust", 'br##"Example "#\nfn demo() {}\n"##'),
+    ("javascript", "`Example \\`\nfunction demo() {}\n`"),
+    ("typescript", "`Example \\`\nfunction demo() {}\n`"),
+    ("swift", "let go = if you feel ready\n/* example\nabc */\n(see note)"),
+    ("swift", "let go = if you feel ready\n\n(see note)"),
+    ("swift", "let go = release, relax, or stop holding on."),
     ("swift", "class sizes vary; this is ordinary prose."),
     ("swift", "func means function; this is ordinary prose."),
     ("swift", "This is compatible with existing tests."),
@@ -57,9 +64,36 @@ NO_CODE: tuple[tuple[str, str], ...] = (
     ("rust", "fn is short for function {x}"),
     ("kotlin", "fun times ahead {x}"),
     ("kotlin", "class act (really)"),
+    ("swift", "/* outer /* inner */\nfunc f() {}\n*/"),
+    ("rust", "/* outer /* inner */\nfn f() {}\n*/"),
+    ("kotlin", "/* outer /* inner */\nfun f() {}\n*/"),
+    ("swift", "/* outer /* inner */\nfunc f() {}"),
+    ("swift", "let go = to release one's grip."),
+    ("swift", "let go = to release a grip"),
+    ("swift", "let go = try to release a grip"),
+    ("swift", "let go = one's grip"),
+    ("typescript", "let go = to release a grip"),
+    ("typescript", "type = kind of thing"),
+    ("typescript", "type A = kind of thing"),
+    ("javascript", "let go = to release a grip"),
+    ("go", "var x = the value of x"),
+    ("rust", "let go = to release a grip"),
+    ("kotlin", "val x = the value of x"),
+    ("kotlin", "fun f() = the value of x"),
+    ("swift", "func f() { [ } ]"),
+    ("swift", "func f() {} ) ("),
+    ("go", "func f() { ( } )"),
 )
 
 CODE: tuple[tuple[str, str], ...] = (
+    ("swift", "let count = if true\n{ 1 } else { 0 }"),
+    ("swift", "let first = one, second = two"),
+    ("javascript", "const close = /[)]/; const open = /[(]/;"),
+    ("javascript", "const close=/[)]/g"),
+    ("typescript", "const slash = /\\/[}]/g;\nfunction f(): number { return 4 / 2; }"),
+    ("javascript", "const half = total / 2; const other = (a) / b;"),
+    ("javascript", "const t = `a \\` }`;\nfunction f() { return t; }"),
+    ("rust", 'fn f() -> &\'static str { r#"a " } b"# }'),
     ("swift", "func add(_ a: Int, _ b: Int) -> Int {\n  return a + b\n}"),
     ("swift", "func f() {}"),
     ("swift", "let x = 1"),
@@ -96,6 +130,30 @@ CODE: tuple[tuple[str, str], ...] = (
     ("kotlin", "data class P(val x: Int)"),
     ("javascript", "class A extends B {}"),
     ("javascript", "const f = (x) => x + 1;"),
+    ("swift", "/* a\nfunc g() {}\n*/\nfunc f() {}"),
+    ("swift", "/* outer /* inner */ still outer */\nfunc f() {}"),
+    ("rust", "/* outer /* inner */ still outer */\nfn f() {}"),
+    ("typescript", "/* outer /* inner */\nfunction f() {}"),
+    ("go", "/* outer /* inner */\nfunc f() {}"),
+    ("swift", "let x = try await load(1)"),
+    ("swift", "let x = value as Int"),
+    ("swift", "let x = if a { 1 } else { 2 }"),
+    ("swift", "let done = finished"),
+    ("typescript", "const x = await load(1);"),
+    ("typescript", "const x = value as string;"),
+    ("typescript", "const f = async function (a: number) { return a; };"),
+    ("typescript", "const m = new Map<string, number>();"),
+    ("typescript", "type K = keyof typeof table;"),
+    ("typescript", "type A = B extends string ? 1 : 2;"),
+    ("javascript", "const has = key in table;"),
+    ("go", "var f = func(a int) int { return a }"),
+    ("rust", "let x = value as u32;"),
+    ("rust", "let x = match a { _ => 1 };"),
+    ("rust", "let f = move |a| a + 1;"),
+    ("rust", "let f = async move { 1 };"),
+    ("kotlin", "val p = a to b"),
+    ("kotlin", "val x = if (a) 1 else 2"),
+    ("kotlin", "val x = object : Runner { }"),
 )
 
 
@@ -131,6 +189,19 @@ def test_answer_language_without_parser_code_is_present(
     )
     assert reading.presence == "present"
     assert reading.language == language
+
+
+def test_answer_language_without_parser_untagged_block_is_not_read_as_python() -> None:
+    """Prose tagged as Swift stays prose when an untagged assignment stands beside it."""
+    reading = CODE_ARTIFACT_PRESENCE.handle(
+        ModelCodeArtifactPresenceRequest(
+            languages=CODE_LANGUAGES,
+            content=_answer("swift", "This is prose.") + _answer("", "x = 1"),
+            task_prompt="Write a Swift function.",
+        )
+    )
+    assert reading.presence == "absent"
+    assert reading.language is None
 
 
 _CORRELATION_ID = UUID("28877000-0000-4000-8000-000000000001")

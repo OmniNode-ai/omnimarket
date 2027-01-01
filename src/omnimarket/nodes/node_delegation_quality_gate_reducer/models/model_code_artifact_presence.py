@@ -17,6 +17,8 @@ class ModelCodeLanguageEntry(BaseModel):
     name: str
     tags: tuple[str, ...]
     text_and_comments: str
+    #: Whether a block comment may hold another one.
+    nested_comments: bool
     declarations: tuple[str, ...]
 
     @field_validator("tags", "declarations")
