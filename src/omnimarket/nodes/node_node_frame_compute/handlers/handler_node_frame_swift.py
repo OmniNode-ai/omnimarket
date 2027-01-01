@@ -388,6 +388,8 @@ class HandlerNodeFrameSwift:
         foreign: dict[str, str] = {}
         known: set[str] = set()
         parts: list[str] = []
+        records: list[ModelFrameRecord] = []
+        enums: list[ModelFrameEnum] = []
         for node in tree.body[1 if ast.get_docstring(tree) else 0 :]:
             if isinstance(node, ast.Import | ast.ImportFrom):
                 foreign.update(foreign_names(node))
@@ -412,11 +414,13 @@ class HandlerNodeFrameSwift:
                     return _refused(
                         ModelFrameRefusal(method=node.name, reason=_NOT_AN_ENUM)
                     )
+                enums.append(enum)
                 written = swift_enum_text(enum)
             else:
                 record, refusal = read_record(node, frozenset(known), foreign, means)
                 if refusal is not None or record is None:
                     return _refused(refusal or ModelFrameRefusal(reason=_ONLY))
+                records.append(record)
                 written = swift_record_text(record, frozenset(known))
             if isinstance(written, ModelFrameRefusal):
                 return _refused(written)
@@ -424,4 +428,8 @@ class HandlerNodeFrameSwift:
             known.add(node.name)
         if not parts:
             return _refused(ModelFrameRefusal(reason="no record and no enum"))
-        return ModelNodeFrameSwiftResult(swift_source="\n".join((_HEAD, *parts)))
+        return ModelNodeFrameSwiftResult(
+            swift_source="\n".join((_HEAD, *parts)),
+            records=tuple(records),
+            enums=tuple(enums),
+        )

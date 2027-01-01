@@ -7,6 +7,8 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute import (
+    ModelFrameEnum,
+    ModelFrameRecord,
     ModelFrameRefusal,
 )
 
@@ -22,9 +24,11 @@ class ModelNodeFrameSwiftRequest(BaseModel):
 
 
 class ModelNodeFrameSwiftResult(BaseModel):
-    """The Swift text of every declared type, or the refusal and no text."""
+    """The Swift text of every declared type with what was read for it, or the refusal and no text."""
 
     model_config = _STRICT
 
     swift_source: str = ""
+    records: tuple[ModelFrameRecord, ...] = ()
+    enums: tuple[ModelFrameEnum, ...] = ()
     refusals: tuple[ModelFrameRefusal, ...] = ()
