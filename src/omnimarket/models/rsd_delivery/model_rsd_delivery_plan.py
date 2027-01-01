@@ -37,7 +37,10 @@ class ModelRepairPolicy(BaseModel):
     limit_field: Literal["repair_limit"]
     limit_source: str
     limit_unit: str
+    history_field: Literal["repair_history"]
+    unknown_history_reason: Literal["history_unknown"]
     at_limit: ModelDeliveryAction
+    at_unknown_history: ModelDeliveryAction
 
 
 class ModelRsdDeliveryPlan(BaseModel):

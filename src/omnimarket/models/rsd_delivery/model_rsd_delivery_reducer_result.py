@@ -30,7 +30,7 @@ class ModelRsdDeliveryReducerResult(BaseModel):
     job_id: str | None
     state: str
     terminal: bool
-    repairs: int
+    repairs: int | None
     failed_check: str | None
     observed_at: AwareDatetime | None
     reason: str

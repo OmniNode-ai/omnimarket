@@ -78,7 +78,11 @@ def check_plan(plan: ModelRsdDeliveryPlan) -> None:
     if not policy.priority or len(set(policy.priority)) != len(policy.priority):
         raise ValueError("invalid priority order")
     owners = {action.owner for action in plan.next_actions.values()}
-    if plan.repair_policy.at_limit.owner not in owners:
+    policy_actions = (
+        plan.repair_policy.at_limit,
+        plan.repair_policy.at_unknown_history,
+    )
+    if any(action.owner not in owners for action in policy_actions):
         raise ValueError("the repair policy needs a known owner at the limit")
 
 
@@ -227,17 +231,19 @@ class HandlerRsdDeliveryOrchestrator:
         result = reduce_delivery(request.delivery)
         action = None
         key = None
+        reason = result.reason
         if not result.terminal:
             template = plan.next_actions[result.state]
-            if (
-                result.state == "repair_needed"
-                and result.repairs >= request.delivery.repair_limit
-            ):
-                template = plan.repair_policy.at_limit
+            if result.state == "repair_needed":
+                if result.repairs is None:
+                    template = plan.repair_policy.at_unknown_history
+                    reason = plan.repair_policy.unknown_history_reason
+                elif result.repairs >= request.delivery.repair_limit:
+                    template = plan.repair_policy.at_limit
             action = template.model_copy(update={"owner": owners[template.owner]})
             key = action_key(result, action, request.delivery.command_prefix)
         return ModelRsdDeliveryOrchestratorResult(
-            **result.model_dump(),
+            **{**result.model_dump(), "reason": reason},
             next_action=action,
             action_key=key,
             work_decision=choose_work(
