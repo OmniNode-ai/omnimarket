@@ -16,7 +16,7 @@ requirements:
     statement: Code in a language without a parser counts as code only when a declaration really stands there.
     acceptance:
       - id: AC3
-        statement: "AC3: a coding answer in Swift, TypeScript, JavaScript, Go, Rust or Kotlin counts as code only when one of its declarations stands outside comments and strings with balanced brackets, prose, a lone comment and a cut-off declaration in such a block stay refused, and only the checks that need Python (does it compile, does it follow Python conventions) are not evaluated for it; this replaces the wording of AC1 that the code artifact check itself is not evaluated"
+        statement: "AC3: isolated: a coding answer in Swift, TypeScript, JavaScript, Go, Rust or Kotlin counts as code only when one of its declarations stands outside comments and strings with balanced brackets, prose, a lone comment and a cut-off declaration in such a block stay refused, and only the checks that need Python (does it compile, does it follow Python conventions) are not evaluated for it; this replaces the wording of AC1 that the code artifact check itself is not evaluated -- falsifier: `uv run pytest tests/unit/delegation -q -k answer_language_without_parser` turns red when prose in a Swift block passes or a one-line Swift function is refused"
 evidence_requirements:
   - kind: tests
     description: Run the answer-language tests.
