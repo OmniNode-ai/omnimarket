@@ -64,6 +64,10 @@ from omnimarket.nodes.node_work_drive_scheduled_effect.models import (
     ModelWorkDriveSteps,
 )
 from tests.node_overlay_support import install_lab_host_table
+from tests.nodes.node_work_drive_queue_effect.test_golden_chain_work_drive_queue import (
+    place,
+    queue,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -1117,6 +1121,66 @@ def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
     assert len(queue_node.handed) == handed
 
 
+def test_work_drive_unread_is_named_hand_pass_fails_without_a_list(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = FailingPage([end("alpha#7")], "TERMINAL")
+    event = node(ledger, page(change_row(7))).handle(tick())
+    assert isinstance(event, ModelScheduleRunEvent)
+    monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: event)
+
+    assert handler_work_drive_scheduled._run_by_hand([]) == 1
+    assert capsys.readouterr().out == f"no list: {event.detail}\n"
+
+
+def test_work_drive_places_once_oldest_due_change_gets_the_only_slot(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        tick_at=NOW.isoformat(),
+        branch=None,
+        **{"alpha#7": watched(7), "beta#8": watched(8)},
+    )
+    ledger = InMemoryLedger([end("alpha#7"), end("beta#8", stamp="20:00:00")])
+    _, steps = run(
+        watcher_node(ledger, path, placing=True, max_lines_per_pass=1, max_jobs_alive=2)
+    )
+    # Give the queue the newer change first, regardless of the scheduler's order.
+    by_name = tuple(sorted(steps.changes, key=lambda step: step.repository))
+    result = place(queue(), steps.model_copy(update={"changes": by_name}))
+
+    assert [(line.repository, line.number) for line in result.stored] == [
+        ("example-org/beta", 8)
+    ]
+    assert result.skipped == {"pass_limit": 1}
+
+
+def test_work_drive_places_once_unrelated_waiting_lane_leaves_a_slot(
+    tmp_path: Path,
+) -> None:
+    held = queue()
+    held.enqueue_documents(
+        {"other": "other\tOMN-9\talpha\tlab\talpha#9\tbrief\tsonnet"}
+    )
+    path = watcher_file(
+        tmp_path, tick_at=NOW.isoformat(), branch=None, **{"alpha#7": watched(7)}
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            placing=True,
+            max_lines_per_pass=1,
+            max_jobs_alive=1,
+        )
+    )
+    result = place(held, steps)
+    assert result.skipped == {}
+    assert [line.number for line in result.stored] == [7]
+    assert set(held.pending()) == {"other", result.stored[0].lane}
+
+
 def claim(stamp: str, lane: str, *cells: str) -> str:
     running = ("host=h1", "run=rlane-read-one-1")
     return line(stamp, "CLAIM", lane, *(cells or ("ticket=OMN-1",)), *running)
@@ -1378,6 +1442,49 @@ def test_work_drive_next_step_accepted_head_of_the_record_counts_as_decided(
     assert (step.reason, step.owner, step.due) == expected
     # A head that moved past the accepted one is listed with both.
     assert (step.head, step.accepted_head) == (HEAD, named)
+
+
+def test_work_drive_next_step_full_repository_name_matches_the_change(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path, tick_at=NOW.isoformat(), branch=None, **{"alpha#7": watched(7)}
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            left_out_changes=frozenset({"example-org/alpha#7"}),
+        )
+    )
+    (step,) = steps.changes
+    assert (step.reason, step.owner, step.due) == (
+        "left_out_by_decision",
+        "nobody",
+        False,
+    )
+
+
+def test_work_drive_state_from_rows_acceptance_is_scoped_to_one_change(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        tick_at=NOW.isoformat(),
+        branch=None,
+        **{"alpha#7": watched(7), "alpha#8": watched(8)},
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7"), end("alpha#8")]),
+            path,
+            accepted_heads=(f"alpha#7@{HEAD}",),
+        )
+    )
+    assert {s.number: (s.accepted_head, s.reason, s.due) for s in steps.changes} == {
+        7: (HEAD, "accepted_by_record", False),
+        8: (None, "reader_due", True),
+    }
 
 
 def test_work_drive_state_from_rows_pr_cell_with_a_space_names_both_changes() -> None:
