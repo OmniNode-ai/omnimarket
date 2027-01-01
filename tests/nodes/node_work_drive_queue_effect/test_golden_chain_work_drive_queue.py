@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,8 +21,14 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ModelLineRefusal,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
     _line,
+)
+from omnimarket.nodes.node_work_drive_queue_effect.handlers import (
+    handler_work_drive_queue,
 )
 from omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue import (
     HandlerWorkDriveQueue,
@@ -248,3 +256,183 @@ def test_work_drive_places_once_no_delivered_criterion_is_an_exception() -> None
     ).handle(steps(step()))
     assert [e.reason for e in result.exceptions] == ["no_delivered_criterion"]
     assert held.documents() == {}
+
+
+@pytest.mark.parametrize("closed_as", ["done", "refused"])
+def test_work_drive_places_once_a_closed_line_is_not_waiting(closed_as: str) -> None:
+    held = queue()
+    (first,) = place(held, steps(step())).stored
+    assert held.lease(first.lane, "placer")
+    if closed_as == "done":
+        assert held.complete(first.lane, "placer")
+    else:
+        assert held.refuse(first.lane, "placer", "no host")
+    result = place(held, steps(step(head="b" * 40)))
+    assert [line.head for line in result.stored] == ["b" * 40]
+    assert result.skipped == {}
+
+
+def test_work_drive_places_once_a_refused_line_still_due_is_raised_at_once() -> None:
+    held = queue()
+    (line,) = place(held, steps(step())).stored
+    assert held.lease(line.lane, "placer")
+    assert held.refuse(line.lane, "placer", "no host")
+    result = place(held, steps(step()))
+    assert result.stored == ()
+    assert [e.reason for e in result.exceptions] == ["ended_without_result"]
+
+
+def test_work_drive_places_once_a_line_the_intake_refuses_is_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refusal = ModelLineRefusal(lane="lane", ticket="OMN-7", reason="no Read at line")
+    monkeypatch.setattr(
+        handler_work_drive_queue,
+        "SPLIT_LINES",
+        lambda _text, **_kwargs: ({}, (refusal,)),
+    )
+    held = queue()
+    result = place(held, steps(step()))
+    assert result.stored == ()
+    assert [(e.reason, e.detail) for e in result.exceptions] == [
+        ("intake_refused", "no Read at line")
+    ]
+    assert held.documents() == {}
+
+
+def test_work_drive_places_once_two_due_steps_of_one_change_give_one_line() -> None:
+    held = queue()
+    result = place(held, steps(step(), step(head="b" * 40)))
+    assert [line.head for line in result.stored] == [HEAD]
+    assert result.skipped == {"change_already_queued": 1}
+
+
+@pytest.mark.parametrize("missing", [{"head": None}, {"obligation_id": None}])
+def test_work_drive_places_once_a_due_step_with_no_head_is_raised(
+    missing: dict[str, Any],
+) -> None:
+    held = queue()
+    result = place(held, steps(step(**missing)))
+    assert result.stored == ()
+    assert [e.reason for e in result.exceptions] == ["no_head"]
+    assert held.documents() == {}
+
+
+def test_work_drive_places_once_refusals_do_not_stop_a_reader() -> None:
+    (line,) = place(queue(), steps(step(refusals=5))).stored
+    assert line.lane.startswith("reading2-")
+
+
+class ReopenedQueue(HandlerFloorFillWorkQueue):
+    """A queue whose line was placed once and is waiting again."""
+
+    def rows(self) -> dict[str, Any]:
+        return {
+            lane: {"state": "held", "placed_at": NOW.isoformat()}
+            for lane in self.documents()
+        }
+
+
+def test_work_drive_places_once_a_line_waiting_again_is_not_ended() -> None:
+    held = ReopenedQueue(
+        store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
+    )
+    place(held, steps(step()))
+    late = place(held, steps(step()), at=NOW + timedelta(hours=2))
+    assert (late.exceptions, late.skipped) == ((), {"already_stored": 1})
+
+
+CONTRACT_TEXT = """\
+requirements:
+  - acceptance:
+      - id: ac1
+        statement: one line is stored
+      - id: AC2
+        statement: a second line is not stored
+"""
+
+
+def criteria_clone(root: Path, text: str) -> str:
+    """A clone of repository alpha under ``root`` holding the ticket contract; the head it was committed at."""
+    clone = root / "alpha"
+    (clone / "contracts").mkdir(parents=True)
+    (clone / "contracts" / "OMN-7.yaml").write_text(text, encoding="utf-8")
+    git = [
+        "git",
+        "-C",
+        str(clone),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "contracts"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "contract"], check=True)
+    shown = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    )
+    return shown.stdout.strip()
+
+
+def read_at_head(
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    named: ModelWorkDriveCriteria,
+    head: str,
+) -> ModelWorkDriveCriteria:
+    monkeypatch.setattr(
+        handler_work_drive_queue,
+        "HEAD_DELIVERS_SOURCE",
+        lambda *_args: lambda _pr, _ticket: named,
+    )
+    read = handler_work_drive_queue._criteria_reader({"OMNI_HOME": str(root)})
+    return read("alpha#7", "OMN-7", head)
+
+
+@pytest.mark.parametrize(
+    ("labels", "found"),
+    [
+        (("AC1",), ("one line is stored",)),
+        (("AC2", "AC1"), ("a second line is not stored", "one line is stored")),
+    ],
+)
+def test_work_drive_places_once_only_the_delivered_criteria_are_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    labels: tuple[str, ...],
+    found: tuple[str, ...],
+) -> None:
+    head = criteria_clone(tmp_path, CONTRACT_TEXT)
+    named = ModelWorkDriveCriteria(labels=labels)
+    result = read_at_head(monkeypatch, tmp_path, named, head)
+    assert (result.labels, result.criteria) == (labels, found)
+
+
+@pytest.mark.parametrize(
+    ("text", "labels", "head", "unread"),
+    [
+        (CONTRACT_TEXT, ("AC9",), None, "the contract states no criterion"),
+        (CONTRACT_TEXT, ("AC1",), "f" * 40, "contract CalledProcessError"),
+        ("- a list\n", ("AC1",), None, "contract AttributeError"),
+        (CONTRACT_TEXT, (), None, "no contract at the head"),
+    ],
+)
+def test_work_drive_unread_is_named_contract_that_names_no_criterion(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    text: str,
+    labels: tuple[str, ...],
+    head: str | None,
+    unread: str,
+) -> None:
+    committed = criteria_clone(tmp_path, text)
+    named = ModelWorkDriveCriteria(
+        labels=labels, unread="" if labels else "no contract at the head"
+    )
+    result = read_at_head(monkeypatch, tmp_path, named, head or committed)
+    assert (result.labels, result.unread) == ((), unread)
