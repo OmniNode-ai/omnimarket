@@ -261,7 +261,7 @@ def test_ledger_line_citation_is_owned_and_source_created() -> None:
 def test_node_db_table_census_requires_exact_typed_locations() -> None:
     generator = _load_generator()
 
-    declarations, _ = generator._load_contracts()
+    declarations = generator._load_contracts()
 
     assert declarations
     for rows in declarations.values():

@@ -93,7 +93,9 @@ async def _migrate(dsn: str, node: str, *, skip: str = "", only: str = "") -> No
         for step in steps:
             if (skip and step.name.startswith(skip)) or not step.name.startswith(only):
                 continue
-            await conn.execute(step.read_text(encoding="utf-8"))
+            sql = step.read_text(encoding="utf-8")
+            # A throwaway database has no traffic, and one file is one transaction.
+            await conn.execute(sql.replace(" INDEX CONCURRENTLY", " INDEX"))
     finally:
         await conn.close()
 
@@ -101,7 +103,9 @@ async def _migrate(dsn: str, node: str, *, skip: str = "", only: str = "") -> No
 async def _replay(
     monkeypatch: pytest.MonkeyPatch, dsn: str
 ) -> ModelQuarantineReplayReport:
-    def load(spec: Mapping[str, Any]) -> ContractProjection:
+    def load(spec: Mapping[str, Any]) -> Any:
+        if spec.get("boundary"):  # no record here reaches this writer
+            return object()
         projection = ContractProjection(spec)
         writer = projection._writer
         monkeypatch.setattr(writer, "_db", AsyncpgAdapter(dsn))

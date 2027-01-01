@@ -22,7 +22,9 @@ description: >
   quarantine topic instead and replays each record into the projection that
   refused it: it only counts unless write is set, it reports the rows each
   projection holds under the records' keys before and after, and it counts and
-  names every record it cannot read or has no writer for.
+  names every record it cannot read or has no writer for. A delegation
+  terminal is written by the delegation writer, and one whose row and drawdown
+  are already held is left as it is.
 
 lab_proof_surface:
   runs_by: command
@@ -73,7 +75,9 @@ config:
       # node: the projection that writes the topic; its contract names the fold,
       # the writer and the tables. key: the columns (and SQL types) that identify
       # one record in count_tables; request_field and row_field say where the
-      # fold takes the event and returns the row.
+      # fold takes the event and returns the row. boundary: a class of this
+      # node that stands in for that contract-driven one, for a writer whose
+      # fold is not pure over the event.
       onex.evt.omnimarket.dod-verify-completed.v1:
         node: node_projection_dod_verdict
         request_field: event
@@ -85,6 +89,14 @@ config:
         key: {call_id: text}
         tenant_field: tenant_id
         count_tables: [usage_by_model_day_calls]
+      onex.evt.omnibase-infra.delegation-completed.v1:
+        node: node_projection_delegation
+        boundary: omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_delegation.DelegationQuarantineProjection
+        count_tables: [delegation_events, delegation_budget_applied_events]
+      onex.evt.omnibase-infra.delegation-failed.v1:
+        node: node_projection_delegation
+        boundary: omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_delegation.DelegationQuarantineProjection
+        count_tables: [delegation_events, delegation_budget_applied_events]
     quarantine_batch_size: 200
     quarantine_named_limit: 500
     quarantine_reason_limit: 300

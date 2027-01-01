@@ -29,9 +29,6 @@ class _RedriveWriter(DelegationProjectionRunner):
     async def open_databases(self) -> None:
         await self._connect_standalone_databases()
 
-    async def close_databases(self) -> None:
-        await self._close_standalone_databases()
-
 
 class DelegationRedriveBoundary:
     def __init__(self, runner: DelegationProjectionRunner | None = None) -> None:
@@ -46,6 +43,10 @@ class DelegationRedriveBoundary:
             await runner.open_databases()
             self._runner = runner
         return self._runner
+
+    async def writer(self) -> DelegationProjectionRunner:
+        """The delegation writer, its database open."""
+        return await self._connected()
 
     async def tenant_is_registered(self, tenant_identity: str | None) -> bool:
         runner = await self._connected()
@@ -63,5 +64,6 @@ class DelegationRedriveBoundary:
 
     async def close(self) -> None:
         if isinstance(self._runner, _RedriveWriter) and self._owns_runner:
-            await self._runner.close_databases()
+            # The runner's own shutdown also stops the producer it published with.
+            await self._runner.shutdown()
             self._runner = None

@@ -39,6 +39,14 @@ def _symbol(module: str, name: str) -> Any:
     return getattr(importlib.import_module(module), name)
 
 
+def load_projection(spec: Mapping[str, Any]) -> Any:
+    """The boundary ``spec`` names, or else the contract-driven one."""
+    named = spec.get("boundary")
+    if named:
+        return _symbol(*str(named).rsplit(".", 1))(spec)
+    return ContractProjection(spec)
+
+
 class ContractProjection:
     """One projection writer, described by ``spec`` and its node's contract."""
 
