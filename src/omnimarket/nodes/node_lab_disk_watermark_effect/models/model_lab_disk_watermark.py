@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -105,6 +106,34 @@ class ModelHostDiskEvictInput(_Frozen):
     #: The folder each class's entries lie in, from the host row of the reader's settings.
     roots: dict[DiskClassName, NonEmptyStr]
     job_reading: ModelJobReadingSettings
+    #: Where one record per removal or would-removal is appended before it (OMN-28939). Unset: none is written.
+    records_file: NonEmptyStr | None = None
+
+
+class ModelHostDiskRemovalRecord(_Frozen):
+    """One folder removed, or that would be removed in practice mode, written before the removal (OMN-28939)."""
+
+    host_name: NonEmptyStr
+    drive: NonEmptyStr
+    class_name: DiskClassName
+    path: NonEmptyStr
+    bytes: int = Field(ge=0)
+    reason: NonEmptyStr
+    #: The job id read from the folder name; empty when the name carries none.
+    owner: str
+    practice_mode: bool
+    recorded_at: datetime
+    run_id: NonEmptyStr
+    idempotency_key: NonEmptyStr
+
+
+class ModelWatermarkHostEvict(_Frozen):
+    """How this host serves the evict command (OMN-28939)."""
+
+    #: The file removal records are appended to, as an absolute path.
+    records_file: NonEmptyStr
+    #: The host's practice switch: on, nothing is removed whatever a command says.
+    practice: bool = True
 
 
 class ModelHostDiskReadingSettings(_Frozen):
@@ -166,6 +195,10 @@ class ModelWatermarkHost(_Frozen):
     sudden_drop: ModelSuddenDrop | None = None
     #: Set on the one host that writes the lab's daily disk verdict.
     day_verdict: ModelDayVerdictSettings | None = None
+    #: The machine's own host name, where it is not the row's name; the evict serve process finds its row by it.
+    machine_name: NonEmptyStr | None = None
+    #: Unset: the served evict command stays on practice and no removal record is written.
+    evict: ModelWatermarkHostEvict | None = None
 
 
 class ModelLabDiskWatermarkOverlay(_Frozen):
