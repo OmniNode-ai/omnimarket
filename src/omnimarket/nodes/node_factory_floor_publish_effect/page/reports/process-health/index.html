@@ -453,6 +453,9 @@ async function readHealth(){
     if(r.status===404)throw new Error("the series is not published");
     if(!r.ok)throw new Error("HTTP "+r.status);
     let h=await r.json();
+    // OMN-23391: the series is a projection with its own time; past its limit it is unread.
+    if(h?.unread)throw new Error(h.unread);
+    if(h?.max_age_s && Date.now()-Date.parse(h.generated_at)>h.max_age_s*1000)throw new Error("the series is older than its limit");
     if(h?.detail_file){
       if(!/^[a-z0-9-]+\.json\.gz$/.test(h.detail_file))throw new Error("invalid detail file");
       if(health?.generated_at===h.generated_at && health?.range_overlay)return health;

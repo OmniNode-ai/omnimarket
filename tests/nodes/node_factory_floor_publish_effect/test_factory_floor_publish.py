@@ -13,7 +13,7 @@ import subprocess
 import textwrap
 import threading
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,6 +36,8 @@ from omnimarket.nodes.node_factory_floor_publish_effect.runtime_factory_floor_pu
     main,
 )
 from tests.nodes.node_factory_floor_publish_effect.limits_support import TEST_LIMITS
+from tests.nodes.node_floor_simple_effect.support import NOW as PROJECTION_NOW
+from tests.nodes.node_floor_simple_effect.support import put_projection
 
 pytestmark = pytest.mark.unit
 
@@ -204,6 +206,8 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
         "onex.theme.dark.css",
         "onex.theme.light.css",
         "onex.theme.warm.css",
+        # With no projection the served series is replaced by a document that says it is unread.
+        "process-health.json",
         "publish-status.json",
     ]
     assert [p.name for p in (site / "floor").iterdir()] == ["index.html"]
@@ -237,6 +241,7 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
         "compare.html",
         "delegation.html",
         "publish-status.json",
+        "process-health.json",
         "factory-floor.json",
     )
     # The snapshot goes first and the live record last of the copies; the listing for pruning follows, and the final
@@ -244,6 +249,7 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
     assert [
         c[0][-1].count("factory-floor.json") > 0 for c in ssh.calls if c[0][0] == "ssh"
     ] == [
+        False,
         False,
         False,
         False,
@@ -665,9 +671,9 @@ def test_process_health_is_published_beside_the_record_when_it_is_a_series(
     tmp_path: Path,
 ) -> None:
     request = _request(tmp_path)
-    health = Path(request.home or "") / load_runtime().process_health_relpath
-    health.parent.mkdir(parents=True)
-    health.write_text(json.dumps(HEALTH), encoding="utf-8")
+    home = Path(request.home or "")
+    put_projection(home, "process_health", HEALTH)
+    request = request.model_copy(update={"now": PROJECTION_NOW})
     runner = LocalSsh()
     result = HandlerFactoryFloorPublish(runner).handle(request, environ={})
     assert result.process_health_published is True
@@ -689,10 +695,12 @@ def test_process_health_is_published_beside_the_record_when_it_is_a_series(
     )
     status = json.loads((tmp_path / "site/publish-status.json").read_text())
     assert status["process_health"] == "published"
-    health.write_text('{"generated_at": "x"}', encoding="utf-8")
-    again = HandlerFactoryFloorPublish(LocalSsh()).handle(request, environ={})
+    put_projection(home, "process_health", {"generated_at": "x"})
+    later = request.model_copy(update={"now": PROJECTION_NOW + timedelta(seconds=1)})
+    again = HandlerFactoryFloorPublish(LocalSsh()).handle(later, environ={})
     assert again.process_health_published is False
-    assert "process-health.json" not in again.published
+    served = json.loads((tmp_path / "site/process-health.json").read_text())
+    assert served == {"schema_version": 1, "unread": "not a process-health series"}
 
 
 def test_declared_lines_come_from_the_effects_overlay_and_are_published_in_the_status(

@@ -366,6 +366,8 @@ const SITE = "../";
 const DATA_FILE = "factory-floor.json";
 const STATUS_FILE = "publish-status.json";
 const HEALTH_FILE = "process-health.json";
+// OMN-23391: a series that says it is unread, or is older than its own limit, is drawn as unread.
+const readHealthDoc = (h) => !h || h.unread || (h.max_age_s && Date.now() - Date.parse(h.generated_at) > h.max_age_s * 1000) ? null : h;
 const DELEGATION_FILE = "delegation.json";
 const POLL_MS = 60000;
 const STALE_MIN = 90; // Independent report sources retain their own threshold.
@@ -1160,7 +1162,7 @@ async function load(){
       if (id !== readId) return;
       if (field === "delegation") view.delegationError = result.error;
       else if (!result.data) return;
-      view[field] = field === "status" ? readPublisher(result.data) : result.data;
+      view[field] = field === "status" ? readPublisher(result.data) : field === "health" ? readHealthDoc(result.data) : result.data;
       try { render({...view}); }
       catch { view[field] = null; render({...view}); }
     }

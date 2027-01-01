@@ -252,6 +252,26 @@ inputs:
     replacement: {node: node_process_health_effect, topic: onex.snapshot.projection.process-health.v1, status: new}
     ticket: NEED-CHILD-TICKET:floor-process-health-projection
     notes: The series is written to .onex_state/process-health/process-health.json and published; the sources move one at a time under this row.
+  - id: process_health_series
+    order: 19
+    class: file
+    where: .onex_state/process-health/process-health.json (the file the publisher read until this row moved); now the process_health entry of .onex_state/floor-projection/projection-reads.json
+    read_by: [node_factory_floor_publish_effect]
+    steps: [floor_projections, publish]
+    producer: node_process_health_effect, which publishes the series with its own time after it writes it
+    replacement: {node: node_process_health_effect, topic: onex.snapshot.projection.process-health.v1, status: new}
+    ticket: OMN-28981
+    notes: A series older than its bound is served as unread, never as the last numbers. The reader's overlay entry (process_health, max_age_s 1800) is added after the reader reads its topics by position; until then the series is served as unread.
+  - id: process_health_range_detail
+    order: 19
+    class: file
+    where: .onex_state/process-health/process-health.json (range_overlay, served as process-health-detail.json.gz)
+    read_by: [node_factory_floor_publish_effect]
+    steps: [publish]
+    producer: node_process_health_effect
+    replacement: {node: node_process_health_effect, topic: onex.snapshot.projection.process-health.v1, status: new}
+    ticket: OMN-28981
+    notes: Still a file read. The range observations are far over a broker record, so the projection does not carry them; they are attached only when the file is the same build as the publication.
   - id: mvp_launch_inputs
     order: 20
     class: file

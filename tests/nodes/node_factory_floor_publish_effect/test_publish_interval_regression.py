@@ -9,6 +9,7 @@ import json
 import plistlib
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ from tests.nodes.node_factory_floor_publish_effect.test_factory_floor_publish im
     LocalSsh,
     _request,
 )
+from tests.nodes.node_floor_simple_effect.support import put_projection
 
 
 def large_series(home: Path) -> dict[str, Any]:
@@ -88,6 +90,14 @@ def large_series(home: Path) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2))
     assert path.stat().st_size > MAX_DATA_BYTES
+    # The publisher serves the series from its projection; the file adds only the same build's range detail.
+    put_projection(
+        home,
+        "process_health",
+        {k: v for k, v in document.items() if k != "range_overlay"},
+        as_of=datetime.fromisoformat(str(document["generated_at"])),
+        max_age_s=10**9,
+    )
     return document
 
 
