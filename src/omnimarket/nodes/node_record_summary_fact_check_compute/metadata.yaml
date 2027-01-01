@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_record_summary_fact_check_compute
+version: 1.0.0
+description: Check a record summary against its record with typed fact tuples; an unevaluated mandatory check is a refusal.
+pack: distributed_validation
+node_role: compute
+display_name: Record Summary Fact Check Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_record_summary_fact_check_compute: omnimarket.nodes.node_record_summary_fact_check_compute
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- record-summary

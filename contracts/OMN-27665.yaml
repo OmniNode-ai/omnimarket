@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27665"
+title: "A pure typed fact check refuses a record summary that drops, changes or swaps a critical fact, with extractor recall measured per kind"
+summary: >-
+  A pure compute node, node_record_summary_fact_check_compute, matches entity, attribute, value and polarity tuples between a record and its summary and refuses a dropped, changed or swapped critical fact. AC7 is the integrated lab replay and is not delivered here.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27665-typed-fact-check"
+    statement: >-
+      A summary that drops, changes or swaps a critical fact of its record is refused by a pure node.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: Single-fact mutations are all caught on 50 hand-labelled held-out records and on the stored pilot summaries -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q builds one correct summary and one mutant per critical fact and per mutation type (deleted, changed, entity swap, attribute swap, same-line swap, cross-repository swap, same-time different-date) and fails when a correct summary is refused or a mutant passes"
+      - id: "AC2"
+        statement: "AC2: Extractor recall and precision are measured per kind and per field with the upper bound printed -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q fails when a critical field has recall under 1.0, any other field under 0.95, or a critical field with fewer than 59 instances is not marked unvalidated"
+      - id: "AC3"
+        statement: "AC3: The labels are independent and every verdict carries the rules hash -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q fails when a label file labeller id or model family equals the rules author, and when a verdict with a stale rules hash is accepted"
+      - id: "AC4"
+        statement: "AC4: An unevaluated mandatory check is a refusal -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q feeds evaluated=False from claims_grounded and expects verdict unevaluated, never pass"
+      - id: "AC5"
+        statement: "AC5: The node is pure and replay-deterministic -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q runs the same input 100 times for byte-identical output and fails on any import of subprocess, socket, requests, os.system or file open in the handler module"
+      - id: "AC6"
+        statement: "AC6: The ten pilot defect shapes are refused or listed as blind spots, at most 2 blind spots, and the four health claims are never blind spots -- falsifier: uv run pytest tests/nodes/node_record_summary_fact_check_compute -q has one named test per shape and fails when a shape expected to be refused passes"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27665-ac1"
+    description: "AC1 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_mutations.py -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-ac2"
+    description: "AC2 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_extractor_measure.py -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-ac3"
+    description: "AC3 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_fact_check_contract.py -k 'label or rules_hash or stale' -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-ac4"
+    description: "AC4 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_fact_check_contract.py -k 'unevaluated or mandatory or not_applicable' -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-ac5"
+    description: "AC5 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_fact_check_contract.py -k 'hundred or import' -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-ac6"
+    description: "AC6 proven by the focused tests of the node."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute/test_pilot_defect_shapes.py -q -p no:cacheprovider --no-cov"
+        cwd: "."
+  - id: "dod-omn27665-integration-proof"
+    description: "On a lab host, at the pushed sha, the node's test directory runs through the lab work unit. It binds no acceptance criterion; AC7, the offline replay of the stored pilot summaries, stays integrated and is not claimed."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27665 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_record_summary_fact_check_compute -q --no-cov -n 0 -p no:randomly'
