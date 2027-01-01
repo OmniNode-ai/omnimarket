@@ -297,3 +297,12 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_goal_at_write_omn_20866.py -q -k 'goal_at_write_a_refusal_gives_no_hold_facts or goal_at_write_an_unread_age_limit or goal_at_write_the_row_is_the_last_thing_read'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC9"]
+  - id: "dod-omn20866-ac9-judgment-stamped-per-test"
+    description: "AC9, test coverage only: the effect tests stamp their goal judgment when the test starts, so the age limit of 900 s does not refuse a healthy command in a suite that reaches them later. The new test fails when a judgment still carries its import time. No product code changes."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_judgment_stamped_per_test_omn20866.py tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py -q --no-cov"
+        cwd: "."
+    binds_ac: ["AC9"]

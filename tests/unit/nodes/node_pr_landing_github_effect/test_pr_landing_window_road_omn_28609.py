@@ -114,7 +114,7 @@ def document(
 
 
 ACTIVE = document()
-#: One judgment for the whole module: the command is bound to exactly it.
+#: One judgment for each test, stamped as it starts: the command is bound to it.
 JUDGED_AT = datetime.now(UTC)
 JUDGED_ID = uuid4()
 

@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+import pytest
 from pydantic import BaseModel
 
 from omnimarket.events.pr_arm_gate import (
@@ -321,9 +324,17 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
     return load
 
 
-# When the judgment of a hand-built command was made: within its age limit for
-# a test that runs the effect on the real clock.
+# When the judgment of a hand-built command was made. A test that runs the effect
+# on the real clock stamps it again as it starts (``judged_now``): the import time
+# is older than the goal's age limit once a suite has run that long.
 JUDGED_AT = datetime.now(UTC)
+
+
+def judged_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the default judgment time of this test the time the test starts."""
+    monkeypatch.setattr(
+        sys.modules[__name__], "JUDGED_AT", datetime.fromtimestamp(time.time(), UTC)
+    )
 
 
 def _judged(
@@ -340,7 +351,7 @@ def _judged(
 
 
 def bound(
-    command: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    command: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> ModelPrLandingGithubRequest:
     """A hand-built command as a dispatch makes it: bound to an admitting judgment."""
     writes = (
@@ -359,7 +370,7 @@ def bound(
 
     binding = ModelPrLandingGoalBinding(
         generation=1,
-        judgment_id=judgment_identity(_judged(command, judged_at)),
+        judgment_id=judgment_identity(_judged(command, judged_at or JUDGED_AT)),
         repository=command.repository,
         pr_number=command.pr_number,
         head_sha=command.head_sha,
@@ -368,7 +379,7 @@ def bound(
 
 
 def pending_command(
-    expected: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+    expected: ModelPrLandingGithubRequest, judged_at: datetime | None = None
 ) -> Callable[
     [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[PendingAnswer]
 ]:
@@ -414,7 +425,7 @@ def pending_command(
             row=ModelPrLandingWorkflowRow(
                 repository=command.repository,
                 pr_number=command.pr_number,
-                goal=_judged(command, judged_at),
+                goal=_judged(command, judged_at or JUDGED_AT),
                 effect_in_flight=flight,
                 updated_at=JUDGED_AT,
             ),
