@@ -12,7 +12,10 @@ from omnimarket.handlers.handler_host_profile import (
     liveness_row,
     prepush_target_files,
 )
-from omnimarket.handlers.handler_host_shell import HandlerHostShell
+from omnimarket.handlers.handler_host_shell import (
+    UNIT_INVENTORY_UNAVAILABLE,
+    HandlerHostShell,
+)
 from omnimarket.models.model_host_profile import (
     EnumDriftKind,
     ModelDriftFinding,
@@ -170,17 +173,17 @@ class HandlerHostDriftCheck:
                             subject=f"{limit.unit} {name}: live {live.get(name, 'unread')}, declared {value}",
                         )
                     )
-        if not seen.errors:
-            declared_units = set(derived.systemd_units)
+        declared_units = set(derived.systemd_units)
+        if not any(error.endswith(UNIT_INVENTORY_UNAVAILABLE) for error in seen.errors):
             for name in derived.systemd_units:
                 if name not in seen.units:
                     findings.append(
                         ModelDriftFinding(kind=EnumDriftKind.MISSING_UNIT, subject=name)
                     )
-            for name in sorted(set(seen.units) - declared_units):
-                findings.append(
-                    ModelDriftFinding(kind=EnumDriftKind.UNDECLARED_UNIT, subject=name)
-                )
+        for name in sorted(set(seen.units) - declared_units):
+            findings.append(
+                ModelDriftFinding(kind=EnumDriftKind.UNDECLARED_UNIT, subject=name)
+            )
 
         return ModelHostDriftCheckResult(
             host=profile.host,

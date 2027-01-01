@@ -4,6 +4,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from omnimarket.handlers.handler_host_profile import (
     HandlerHostProfileCompute,
     liveness_rows_text,
@@ -256,3 +258,51 @@ def test_profile_without_overlay_clone_measures_nothing() -> None:
     profile = load_host("host-a")
     assert "origin/main" not in measure_script(profile)
     assert not parse_measurement(profile, "").overlay_clone_measured
+
+
+def unit_drift_seen(
+    profile: ModelHostProfile, *error_lines: str
+) -> ModelHostMeasurement:
+    """A matching host that lost its declared unit, gained a stray one and could not read a source."""
+    unread = parse_measurement(profile, "".join(f"E\t{line}\n" for line in error_lines))
+    return matching(profile).model_copy(
+        update={"units": ("onex-stray.service",), "errors": unread.errors}
+    )
+
+
+def unit_drift_profile() -> ModelHostProfile:
+    return overlay_profile().model_copy(
+        update={"systemd_units": ("onex-declared.service",)}
+    )
+
+
+@pytest.mark.parametrize(
+    "unread",
+    ["overlay clone unreadable", "onex-x.slice declared limits unreadable"],
+)
+def test_host_drift_check_unread_other_source_still_compares_units(
+    unread: str,
+) -> None:
+    profile = unit_drift_profile()
+    result = check(profile, unit_drift_seen(profile, unread))
+    assert not result.ok
+    found = kinds(result)
+    assert (EnumDriftKind.MEASUREMENT_UNAVAILABLE, unread) in found
+    assert (EnumDriftKind.MISSING_UNIT, "onex-declared.service") in found
+    assert (EnumDriftKind.UNDECLARED_UNIT, "onex-stray.service") in found
+
+
+@pytest.mark.parametrize("scope", ["--user", "--system"])
+def test_host_drift_check_unread_unit_scope_reports_the_units_that_were_read(
+    scope: str,
+) -> None:
+    profile = unit_drift_profile()
+    unread = f"{scope} unit inventory unavailable"
+    assert unread in measure_script(profile)
+    result = check(profile, unit_drift_seen(profile, unread))
+    assert not result.ok
+    found = kinds(result)
+    assert (EnumDriftKind.MEASUREMENT_UNAVAILABLE, unread) in found
+    assert (EnumDriftKind.UNDECLARED_UNIT, "onex-stray.service") in found
+    # The declared unit may sit in the unread scope, so it is not called missing.
+    assert EnumDriftKind.MISSING_UNIT not in {kind for kind, _ in found}

@@ -7,7 +7,7 @@ summary: >-
   unit tests run on the hosted runner, and the installed unit on each lab host is read by the local Done gate.
 is_seam_ticket: false
 delivers:
-- AC1
+- AC3
 interface_change: true
 interfaces_touched:
 - events
@@ -19,6 +19,11 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: omnimarket pull request 5664 carries this ticket''s contract, merges green, and the sweep unit is installed through onex-host-install on every lab host including h101 and h106 -- falsifier: systemctl status onex-lane-closeout-sweep on each lab host and the unit''s last run exit code'
+- id: req-omn23404-unit-drift-unread-source
+  statement: The host drift check compares the units it read when another source is unread and reports the unread source beside them.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the host drift check compares the systemd units it read when another source is unread, and reports the unread source beside them; with a unit inventory scope unread it reports the undeclared units read and calls no declared unit missing -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect/test_host_drift_check.py exits non-zero'
 evidence_requirements:
 - kind: tests
   description: The sweep tests (fill-launched, landing and remote-lane fixtures, dirty salvage, kept-and-retried, orphan, live process, the named record-write break), the lane closeout salvage tests and the unit declaration tests.
@@ -102,4 +107,18 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect/test_receipt_reap.py -q --no-cov -m "not kafka"
+    cwd: .
+- id: dod-omn23404-unit-drift-unread-source
+  description: >-
+    The host drift check compares the systemd units it read when another source is unread, and reports the unread source beside
+    the unit findings. When a unit inventory scope is unread it reports the undeclared units that were read and does not call a
+    declared unit missing. The tests named unread_other_source and unread_unit_scope in
+    tests/unit/nodes/node_host_drift_check_effect/test_host_drift_check.py fail at the merge base, where any unread source
+    skips the unit comparison, and pass with the change.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect/test_host_drift_check.py -q --no-cov -m "not kafka"
     cwd: .
