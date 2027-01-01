@@ -43,6 +43,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -n 0 -p no:randomly -k rsd_arm_outcomes_intake_end
         cwd: .
+  - id: dod-omn28873-version2-after-intake
+    description: >-
+      A version 2 job that starts at or after the end of the intake removes no recorded ticket from the comparison, a
+      version 2 job that starts before it still excludes its ticket, and a recorded job closed after its lane name is
+      reused keeps its hours.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -n 0 -p no:randomly -k "intake_end_a_later_version_2_job or intake_end_an_earlier_version_2_job or intake_end_a_recorded_job_closed_after"
+        cwd: .
   - id: dod-omn28873-integration-proof
     description: Run the three touched nodes' test folders at the pushed revision on a lab worker. It binds no criterion.
     source: manual
