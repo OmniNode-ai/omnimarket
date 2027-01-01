@@ -70,16 +70,11 @@ class HandlerFloorBackfill:
                     for issue in request.snapshot.issues
                     if str(issue.get("statusType", "")) not in _CLOSED_TYPES
                 )
-                return ModelFloorPlan(
-                    passes_under=passes,
-                    facts=None,
-                    skipped={"kept-off-unread": 1},
-                    tickets_unread=open_count,
-                    alarm_detail=detail,
+                skipped, tickets_unread = {"kept-off-unread": 1}, open_count
+            else:
+                facts, skipped, tickets_unread = self._facts(
+                    request, request.snapshot, kept_off
                 )
-            facts, skipped, tickets_unread = self._facts(
-                request, request.snapshot, kept_off
-            )
         if passes >= request.alarm_after_passes and not request.alarm_delivered:
             detail = (
                 f"the lab fill ended {passes} passes under its floor: count={reading.count} "

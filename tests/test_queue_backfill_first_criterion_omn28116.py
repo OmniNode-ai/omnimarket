@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.models.queue_backfill import criteria_fingerprint
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
@@ -123,3 +124,39 @@ def test_first_provable_criterion_skips_integrated_and_unprovable() -> None:
     assert first_lines == [
         "First: AC3. Its check must be red before the change and green after it: it does not work"
     ]
+
+
+@pytest.mark.parametrize("needs_split", [True, False])
+def test_an_answered_tracker_row_stays_open_while_its_last_job_needs_a_split(
+    needs_split: bool,
+) -> None:
+    criteria = ["AC1: real thing falsifier: it does not work"]
+    result = run(
+        tracker_rows=[
+            {
+                "row_id": "r1",
+                "label": "STALLED",
+                "prs_terminal": True,
+                "reading_answer": "done",
+                "ticket": {
+                    **ticket("OMN-1", criteria),
+                    "ended_jobs": [
+                        {
+                            "lane": "q-tracker-omn-1",
+                            "ended_at": "2026-01-01T00:00:00Z",
+                            "changed_nothing": False,
+                            "needs_split": needs_split,
+                            "criteria_fingerprint": criteria_fingerprint(criteria),
+                        }
+                    ],
+                },
+            }
+        ]
+    )
+    assert result.lines == []
+    assert [s.reason for s in result.skipped] == (
+        ["needs-split"] if needs_split else []
+    )
+    assert result.printed_lines == (
+        [] if needs_split else ["CLOSE-ROW r1 OMN-1 read-answered"]
+    )

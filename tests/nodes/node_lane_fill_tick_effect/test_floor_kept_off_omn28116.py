@@ -100,6 +100,25 @@ def test_unread_record_derives_no_line_and_counts_open_tickets(
     assert plan.facts is None
     assert plan.skipped == {"kept-off-unread": 1}
     assert plan.tickets_unread == 2
+    assert plan.alarm_detail == ""
+
+
+@pytest.mark.parametrize("unread", [False, True])
+def test_the_alarm_under_the_floor_is_sent_with_and_without_the_record(
+    monkeypatch: pytest.MonkeyPatch, unread: bool
+) -> None:
+    def _read(*args: Any, **kwargs: Any) -> ModelFloorKeptOff:
+        if unread:
+            raise NodeOverlayError("store down")
+        return ModelFloorKeptOff()
+
+    monkeypatch.setattr(handler_floor_backfill, "load_store_setting", _read)
+    due = request([issue("OMN-1", "2026-01-01")]).model_copy(
+        update={"alarm_after_passes": 1}
+    )
+    plan = HandlerFloorBackfill().handle(due)
+    assert (plan.facts is None) is unread
+    assert plan.alarm_detail.startswith("the lab fill ended 1 passes under its floor")
 
 
 def test_store_not_asked_at_or_over_floor(monkeypatch: pytest.MonkeyPatch) -> None:
