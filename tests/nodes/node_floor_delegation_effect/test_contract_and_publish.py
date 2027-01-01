@@ -66,7 +66,7 @@ def test_the_tracker_files_are_named_beside_the_other_pages() -> None:
     assert rt.names.delegation_tracker_page == "delegation.html"
     assert rt.names.delegation_tracker_data == "delegation-tracker.json"
     assert rt.names.delegation_tracker_data != rt.names.delegation
-    assert rt.delegation_tracker_data_relpath == RT.output_relpath
+    assert rt.delegation_tracker_projection.projection_id == "delegation_tracker"
     assert (NODE_DIR / rt.delegation_tracker_page_relpath).is_file()
 
 

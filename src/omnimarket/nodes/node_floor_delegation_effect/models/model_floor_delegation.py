@@ -86,6 +86,16 @@ class ModelOperatorAnswer(_Frozen):
     ruling: str = Field(min_length=1)
 
 
+class ModelTrackerPublication(_Frozen):
+    """Where and how the tracker is published as a bus projection (OMN-23391)."""
+
+    overlay_id: str = Field(min_length=1)
+    file_env: str = Field(min_length=1)
+    topic: str = Field(min_length=1)
+    timeout_seconds: float = Field(gt=0)
+    envelope_headroom_bytes: int = Field(ge=0)
+
+
 class ModelDelegationContractRuntime(_Frozen):
     """The ``runtime`` block of contract.yaml: where the sources are and how long each may take."""
 
@@ -98,6 +108,7 @@ class ModelDelegationContractRuntime(_Frozen):
     ticket_mirror_relpath: str = Field(min_length=1)
     scenario_reads_relpath: str = Field(min_length=1)
     output_relpath: str = Field(min_length=1)
+    publish: ModelTrackerPublication
     scenario_event: str = Field(min_length=1)
     scenario_run_limit: int = Field(gt=0)
     scenario_read_timeout_seconds: int = Field(gt=0)
@@ -346,3 +357,7 @@ class ModelFloorDelegationResult(_Frozen):
     wrote: str = ""
     detail: str = ""
     shippable: bool | None = None
+    projection: str = Field(
+        default="",
+        description="What happened to the projection publication; empty when the stage wrote no tracker.",
+    )

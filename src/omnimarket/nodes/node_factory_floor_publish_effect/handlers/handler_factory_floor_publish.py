@@ -30,6 +30,10 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.floor_projection import (
+    load_bundle,
+    projection_payload,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -500,7 +504,7 @@ class HandlerFactoryFloorPublish:
                 str(rt.delegation_history_max_age_seconds).encode(),
             )
         )
-        tracker_data = self._read_simple(home / rt.delegation_tracker_data_relpath)
+        tracker_data, tracker_status = self._tracker_document(home, rt, now)
         history_data = self._read_simple(home / rt.delegation_history_data_relpath)
         cost_data = self._read_simple(home / rt.cost_throughput_data_relpath)
         floor_page = (NODE_DIR / rt.floor_page_relpath).read_bytes()
@@ -540,7 +544,7 @@ class HandlerFactoryFloorPublish:
             "cache_tally": cache_tally_status(home, now),
             "simple_floor": "published" if simple_data is not None else "absent",
             "floor_compare": "published" if compare_data is not None else "absent",
-            "delegation_tracker": "published" if tracker_data is not None else "absent",
+            "delegation_tracker": tracker_status,
             "delegation_history": "published" if history_data is not None else "absent",
             "process_health": "published" if health is not None else "absent",
             "process_health_reason": health_payload.reason,
@@ -568,8 +572,7 @@ class HandlerFactoryFloorPublish:
             files.append((rt.names.simple_data, simple_data))
         if compare_data is not None:
             files.append((rt.names.compare_data, compare_data))
-        if tracker_data is not None:
-            files.append((rt.names.delegation_tracker_data, tracker_data))
+        files.append((rt.names.delegation_tracker_data, tracker_data))
         if history_data is not None:
             files.append((rt.names.delegation_history_data, history_data))
         if cost_data is not None:
@@ -713,8 +716,11 @@ class HandlerFactoryFloorPublish:
         shows when the refusals began. Nothing here raises: a host that stores nothing must not lose its files
         (OMN-23969).
         """
-        tracker = self._read_simple(home / rt.delegation_tracker_data_relpath)
-        if tracker is not None:
+        # Only when the reader took the projection: a bundle that does not hold it says nothing about the tracker (OMN-23391).
+        cfg = rt.delegation_tracker_projection
+        bundle = load_bundle(home / cfg.bundle_relpath)
+        if bundle is not None and cfg.projection_id in bundle.entries:
+            tracker, _ = self._tracker_document(home, rt, now)
             with contextlib.suppress(PublishRefusedError):
                 self._copy(rt, overlay, rt.names.delegation_tracker_data, tracker)
         history = self._read_simple(home / rt.delegation_history_data_relpath)
@@ -1048,6 +1054,31 @@ class HandlerFactoryFloorPublish:
                 f"the factory floor record {path} lacks generated_at or lines; refusing to publish it"
             )
         return data
+
+    @staticmethod
+    def _tracker_document(
+        home: Path, rt: ModelFactoryFloorPublishRuntime, now: datetime
+    ) -> tuple[bytes, str]:
+        """The delegation tracker the page draws, from its bus projection, and its status (OMN-23391).
+
+        A projection that cannot be read, is older than its bound or is not a tracker is served as an unread document, so
+        the serving host never keeps showing the last tracker. No file of the delegation node is read.
+        """
+        cfg = rt.delegation_tracker_projection
+        reading = projection_payload(
+            load_bundle(home / cfg.bundle_relpath), cfg.projection_id, now
+        )
+        reason = reading.reason
+        if reading.payload is not None:
+            if reading.payload.get("schema_id") == cfg.schema_id:
+                return json.dumps(reading.payload, indent=1).encode(), "published"
+            reason = "the projection is not a delegation tracker"
+        unread = {
+            "unread": True,
+            "reason": reason,
+            "as_of": None if reading.as_of is None else reading.as_of.isoformat(),
+        }
+        return json.dumps(unread).encode(), f"unread: {reason}"
 
     @staticmethod
     def _read_simple(path: Path) -> bytes | None:

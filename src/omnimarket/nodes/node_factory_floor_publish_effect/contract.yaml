@@ -151,7 +151,13 @@ runtime:
   # writes (relative to the registry home). The name delegation.json is the lab projection windows' (names.delegation), so the
   # tracker's data is delegation-tracker.json.
   delegation_tracker_page_relpath: page/delegation.html
-  delegation_tracker_data_relpath: .claude_scratch/factory-floor/delegation-tracker.json
+  # OMN-23391: the tracker the page draws is the delegation_tracker bus projection, as the projection reader's bundle holds
+  # it; no file of the delegation node is read. A projection that is absent, older than its bound or not a tracker is served
+  # as unread.
+  delegation_tracker_projection:
+    projection_id: delegation_tracker
+    bundle_relpath: .onex_state/floor-projection/projection-reads.json
+    schema_id: omnimarket.floor_delegation.v1
   # The delegation history (models, success series, experiments) the Delegation tab draws, written by node_floor_delegation_history_effect.
   delegation_history_data_relpath: .claude_scratch/factory-floor/delegation-history.json
   # The cost-and-throughput panel the simple page draws, written by node_floor_cost_throughput_effect (OMN-26211).
