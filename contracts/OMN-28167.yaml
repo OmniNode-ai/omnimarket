@@ -575,7 +575,8 @@ dod_evidence:
     description: >-
       The unit runner with real git: a mirror marked shallow or holding a commit without its parents is completed before
       the command runs; one that cannot be completed refuses the unit by name; a whole mirror is not fetched. The file
-      fails at the merge base.
+      fails at the merge base. This item alone binds AC180; the deploy-head command probe for the
+      same change binds no criterion.
     source: "manual"
     binds_ac: ["AC180"]
     checks:
@@ -585,7 +586,6 @@ dod_evidence:
   - id: "dod-omn28167-deploy-head-mirror-history"
     description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's unit handler carries the completion step."
     source: "manual"
-    binds_ac: ["AC180"]
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_lab_work_unit_effect.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'def hold_commit(' > /dev/null"
