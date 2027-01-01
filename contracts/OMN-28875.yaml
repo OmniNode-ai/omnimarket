@@ -9,6 +9,31 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28875-trace-event:
+      - label: AC1
+        criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+    dod-omn28875-ledger-row:
+      - label: AC2
+        criterion_hash: "sha256:ad0234926c3594b5a160830985da5710329e2f2ae433cbd66c4aa1917c16bfa7"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+    dod-omn28875-sender-receiver-together:
+      - label: AC1
+        criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
+      - label: AC2
+        criterion_hash: "sha256:ad0234926c3594b5a160830985da5710329e2f2ae433cbd66c4aa1917c16bfa7"
+        proposed_by: lane=q-rsd-tracepush3-1956
+        accepted_by: lane=q-rsd-traceread5-2250
+        accepted_at: "2027-01-01T04:57:00Z"
 requirements:
   - id: req-code-job-trace-row
     statement: One traced event per code job, and one ledger row from it.
