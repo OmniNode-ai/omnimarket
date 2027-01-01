@@ -37,6 +37,9 @@ class DelegatePinUnresolvedError(ValueError):
 class DelegatePinViolationError(RuntimeError):
     """A turn was answered by a backend or host other than the pinned one (OMN-20514)."""
 
+    #: The call that left the pin, with the one it repeated, so the job's trace keeps both (OMN-28875).
+    reply: ModelTurnReply | None = None
+
 
 class ResumeRefusedError(RuntimeError):
     """A prior loop cannot safely resume from its receipt."""

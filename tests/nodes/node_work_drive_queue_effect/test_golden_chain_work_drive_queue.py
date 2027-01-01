@@ -18,6 +18,7 @@ from omnibase_core.models.delegation.model_delegation_routing_order_answer impor
     ModelDelegationRoutingOrderAnswer,
 )
 
+from omnimarket.handlers.chain_scenarios import support
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -621,3 +622,32 @@ def test_work_drive_unread_is_named_contract_that_names_no_criterion(
     )
     result = read_at_head(monkeypatch, tmp_path, named, head or committed)
     assert (result.labels, result.unread) == ((), unread)
+
+
+async def published_by_one_pass(placing: bool) -> list[str]:
+    """The topics the runtime adapter publishes on the bus for one pass of the declared golden case."""
+    contract = Path(handler_work_drive_queue.__file__).parents[1] / "contract.yaml"
+    node = support.load_node(contract)
+    (case,) = (c for c in node.scenario.cases if c.case_name.startswith("golden_"))
+    payload = {**case.input.payload, "placing": placing}
+    sent = case.input.model_copy(update={"payload": payload})
+    run = await node.run(case.model_copy(update={"input": sent}))
+    assert (run.handler_error, run.timed_out) == (None, False)
+    return [event.topic for event in run.events]
+
+
+async def test_work_drive_places_once_a_pass_publishes_the_command_then_its_answer() -> (
+    None
+):
+    assert await published_by_one_pass(placing=True) == [
+        "onex.cmd.omnimarket.delegate-skill.v1",
+        "onex.evt.omnimarket.work-drive-queued.v1",
+    ]
+
+
+async def test_work_drive_places_once_a_pass_with_the_switch_off_publishes_no_command() -> (
+    None
+):
+    assert await published_by_one_pass(placing=False) == [
+        "onex.evt.omnimarket.work-drive-queued.v1"
+    ]

@@ -10,6 +10,9 @@ declared writable paths, runs only declared checks, and ends accepted when
 every check passes.
 """
 
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_code_job_close import (
+    HandlerCodeJobClose,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
     HandlerDelegateAnswer,
 )
@@ -69,6 +72,7 @@ __all__ = [
     "DiffReadError",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
+    "HandlerCodeJobClose",
     "HandlerDelegateAnswer",
     "HandlerDelegatePin",
     "HandlerDelegatedCodeEditOrchestrator",
