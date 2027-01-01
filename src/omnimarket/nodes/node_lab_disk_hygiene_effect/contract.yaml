@@ -32,6 +32,8 @@ builder_leftover:
   idle_age_hours: 24
   size_read_timeout_seconds: 120
   state_dir: /var/lib/buildkit
+dependency_ownership:
+  engine: "The host tick, runtime_lab_disk_hygiene_tick, passes the Docker engine node's handler and constructs this handler in process."
 descriptor:
   node_archetype: effect
   purity: effectful
