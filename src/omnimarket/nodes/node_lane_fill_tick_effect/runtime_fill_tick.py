@@ -651,9 +651,10 @@ def main(
         queue = HandlerFloorFillWorkQueue(
             store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
         )
-        # Read both the queue and resident runner limits before leasing any work.
-        config = with_store_limits(config, env, limits_store)
+        # Read both before leasing any work, the pod's runner budget first: without it the pod can place no line,
+        # whatever the queue's records hold, so a pass that can read neither names this one.
         memory = pass_memory_settings(limits_store)
+        config = with_store_limits(config, env, limits_store)
         batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
@@ -674,6 +675,7 @@ def main(
         )
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
+        bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes
@@ -720,9 +722,7 @@ def main(
             ),
             launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
             now=clock(),
-            lookback_seconds=ModelLaneQueueBounds.model_validate(
-                config["bounds"]
-            ).claim_lookback_seconds,
+            room_limits=bounds,
             clock=clock,
             last_start=last_start,
             keep_floor=carry_umbrella_tickets(
@@ -748,7 +748,6 @@ def main(
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
-            lease_factor=budget.lease_factor,
             read_p0=lambda: p0_waiting(queue),
             read_previous=lambda: previous_pass(queue),
             keep_previous=lambda mark: keep_pass(queue, mark),

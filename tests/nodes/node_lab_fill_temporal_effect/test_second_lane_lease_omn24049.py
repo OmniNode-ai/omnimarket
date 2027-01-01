@@ -33,6 +33,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
     _reader,
@@ -89,16 +90,13 @@ def _plan_of(
         room=6,
         claimed=set(),
         now=T0,
-        bounds=lane_queue.ModelLaneQueueBounds(
-            shortfall_percent=25,
-            max_parallel=2,
-            max_attempts=3,
-            max_stop_answers_in_a_row=3,
-            pool_host="lab",
-            settle_seconds=900,
-            claim_grace_seconds=900,
-            claim_lookback_seconds=10800,
-            max_restarts=1,
+        bounds=lane_queue.ModelLaneQueueBounds.model_validate(
+            {
+                **QUEUE_ROOM_LIMITS,
+                "pool_host": "lab",
+                "max_parallel": 2,
+                "max_attempts": 3,
+            }
         ),
         busy_tickets=busy_tickets,
         **kwargs,
@@ -379,7 +377,9 @@ def test_a_claim_that_names_no_place_is_kept_with_empty_cells_and_no_remote_lane
     tmp_path: Path,
 ) -> None:
     config = {
-        **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"],
+        **runtime_lane_queue_fill.with_store_limits(
+            runtime_lane_queue_fill.load_queue_config(str(tmp_path)), {}
+        )["lane_rows"],
         "window_seconds": 3600,
     }
     # A lane of this machine writes neither host= nor run=, and the marker of a remote lane is not in its row.
@@ -402,7 +402,9 @@ def test_an_hour_kept_before_the_pull_request_was_read_is_read_again(
 ) -> None:
     """Dev keeps each closed hour in layout 10, whose claims carry host, run and ticket only."""
     config = {
-        **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"],
+        **runtime_lane_queue_fill.with_store_limits(
+            runtime_lane_queue_fill.load_queue_config(str(tmp_path)), {}
+        )["lane_rows"],
         "window_seconds": 3600,
     }
     until = T0 + timedelta(hours=1, minutes=30)
@@ -492,7 +494,9 @@ class _RowsPass(_Pass):
 
     def __init__(self, tmp_path: Path, queue_text: str) -> None:
         super().__init__(tmp_path, queue_text)
-        config = runtime_lane_queue_fill.load_queue_config(str(self.state))
+        config = runtime_lane_queue_fill.with_store_limits(
+            runtime_lane_queue_fill.load_queue_config(str(self.state)), {}
+        )
         self.rows_config = config["lane_rows"]
 
     def _read_lanes(

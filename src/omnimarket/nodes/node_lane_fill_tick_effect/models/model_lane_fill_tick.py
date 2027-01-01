@@ -64,8 +64,6 @@ class ModelPassBudget(BaseModel):
     margin_s: int = Field(ge=0)
     #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
     closing_s: int = Field(ge=0)
-    #: Lines leased for each lane of room, since a refused line places nothing.
-    lease_factor: int = Field(ge=1)
 
     @model_validator(mode="after")
     def _a_placement_fits(self) -> ModelPassBudget:

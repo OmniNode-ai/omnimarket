@@ -34,6 +34,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     ModelQueueLow,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import (
     T0 as FLOOR_T0,
 )
@@ -182,10 +183,14 @@ def test_queue_low_time_goes_beside_the_two_bounds_and_nothing_else_does(
     monkeypatch: pytest.MonkeyPatch, held: int | None
 ) -> None:
     _limits(monkeypatch, held)
-    config = {"limits_overlay": "lane_queue_limits", "bounds": {"kept": 1}}
+    config = runtime_lane_queue_fill.load_queue_config(".")
     assert runtime_lane_queue_fill.with_store_limits(config, {}) == {
-        "limits_overlay": "lane_queue_limits",
-        "bounds": {"kept": 1, "max_parallel": 1},
+        **config,
+        "bounds": {**config["bounds"], **QUEUE_ROOM_LIMITS, "max_parallel": 1},
+        "lane_rows": {
+            **config["lane_rows"],
+            "running_life_seconds": QUEUE_ROOM_LIMITS["running_life_seconds"],
+        },
         "lane_bounds": {
             "min_lanes": None,
             "max_lanes": None,

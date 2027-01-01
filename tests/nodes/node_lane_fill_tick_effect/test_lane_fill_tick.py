@@ -414,7 +414,6 @@ def test_the_contract_declares_the_pass_budget() -> None:
         "placement_s",
         "margin_s",
         "closing_s",
-        "lease_factor",
     }
     assert budget["placement_s"] + budget["margin_s"] < budget["deadline_s"]
 

@@ -31,7 +31,7 @@ from omnimarket.nodes.node_runtime_resources_render_compute import runtime_rende
 from omnimarket.nodes.node_runtime_resources_render_compute.handlers.handler_runtime_resources_render import (
     HandlerRuntimeResourcesRender,
 )
-from tests.helpers.operating_limits import LimitsStore
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS, LimitsStore
 from tests.nodes.node_lane_fill_tick_effect.test_fill_tick_rows_limit_fence_omn19998 import (
     _line,
     _Pass,
@@ -226,7 +226,10 @@ def test_fill_pod_limits_from_store_bounds_placement(
     limits = {**POD_LIMITS, **changed}
     # Runner residency spans waves, even when only two placements can start together.
     store = _store(
-        _row(memory), lane_queue_limits={"max_parallel": 2}, fill_pod_limits=limits
+        _row(memory),
+        lane_queue_limits={"max_parallel": 2},
+        lane_queue_room_limits=QUEUE_ROOM_LIMITS,
+        fill_pod_limits=limits,
     )
     # Use the rendered container limit as the cgroup ceiling. Of 400 MiB, 144 MiB is inactive file cache.
     rendered = _fill_tick_limit_memory(store)
@@ -287,6 +290,7 @@ def test_fill_pod_limits_from_store_refuses_before_leasing(
 ) -> None:
     monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-28829")
     records = {} if document is None else {"fill_pod_limits": document}
+    # No queue room record either: a pass that can read neither names the pod's budget.
     store = _store(_row("5Gi"), lane_queue_limits={"max_parallel": 5}, **records)
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(store) == 69

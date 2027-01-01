@@ -34,6 +34,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     intake_problems,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 from tests.nodes.node_lab_fill_temporal_effect.recorded_exit3_lines import RECORDED
 
 pytestmark = pytest.mark.unit
@@ -182,16 +183,8 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
         **good,
     }
     queue.enqueue_documents(stored)
-    bounds = lane_queue.ModelLaneQueueBounds(
-        shortfall_percent=25,
-        max_parallel=1,
-        max_attempts=3,
-        max_stop_answers_in_a_row=3,
-        pool_host="lab",
-        settle_seconds=900,
-        claim_grace_seconds=900,
-        claim_lookback_seconds=10800,
-        max_restarts=1,
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+        {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1, "max_attempts": 3}
     )
     plan = lane_queue.plan_tick(
         queue,
@@ -290,16 +283,8 @@ def test_stored_line_without_proves_is_refused() -> None:
     )
     good = lane_queue.read_lines(_fit_line("q-fitted-0001c", "proves: AC1"))
     queue.enqueue_documents({"q-nofit-0001c": _fit_line("q-nofit-0001c"), **good})
-    bounds = lane_queue.ModelLaneQueueBounds(
-        shortfall_percent=25,
-        max_parallel=1,
-        max_attempts=3,
-        max_stop_answers_in_a_row=3,
-        pool_host="lab",
-        settle_seconds=900,
-        claim_grace_seconds=900,
-        claim_lookback_seconds=10800,
-        max_restarts=1,
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+        {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 1, "max_attempts": 3}
     )
     plan = lane_queue.plan_tick(
         queue,

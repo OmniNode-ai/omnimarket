@@ -26,6 +26,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -36,16 +37,8 @@ QUEUE = (
     "q-b\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue b\\nticket-criteria: OMN-2\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 )
 
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    shortfall_percent=25,
-    max_parallel=2,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 
 

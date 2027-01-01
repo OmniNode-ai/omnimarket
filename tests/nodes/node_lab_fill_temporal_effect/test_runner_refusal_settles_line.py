@@ -28,21 +28,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 22, 0, 50, tzinfo=UTC)
 QUEUE = "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nkind: analysis\tsonnet\n"
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 MINT = (
     "status=mint-refused | host=none | exit=2 | run=rlane-q-a-4901c5 | receipt=/r.json | detached lane q-a ended "
@@ -56,7 +49,7 @@ FAULT = "status=prerequisite-unavailable | host=none | exit=70 | detached lane q
 
 
 def _lanes(tmp_path: Path, at: datetime, cells: str) -> fill.ModelLaneRows:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     row = {
         "row_type": "STATUS",
         "row_lane": "q-a",

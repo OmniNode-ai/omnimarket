@@ -42,7 +42,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
 )
-from tests.helpers.operating_limits import FILL_POD_LIMITS
+from tests.helpers.operating_limits import FILL_POD_LIMITS, QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -54,9 +54,14 @@ def _line(lane: str, ticket: int) -> str:
     return f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t-\tfix {lane}{FIT.format(n=ticket)}\tsonnet\n"
 
 
-def _limits(document: Mapping[str, JsonType] | None) -> InMemoryOverlayStore:
+def _limits(
+    document: Mapping[str, JsonType] | None,
+    *,
+    room: Mapping[str, object] | None = QUEUE_ROOM_LIMITS,
+) -> InMemoryOverlayStore:
     store = InMemoryOverlayStore()
     for overlay, record in (
+        ("lane_queue_room_limits", room),
         ("lane_queue_limits", document),
         ("fill_pod_limits", FILL_POD_LIMITS),
     ):
@@ -221,10 +226,13 @@ def test_an_unanswered_store_is_a_named_refusal(tmp_path: Path) -> None:
 
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_Down()) == 69
-    assert lab.kept()["refusal"]["detail"].startswith(
-        "NodeOverlayStoreUnansweredError:"
-    )
+    # The pod's runner budget is the first read, so its refusal carries the reason: the store did not answer.
+    detail = lab.kept()["refusal"]["detail"]
+    assert detail.startswith("LimitsUnreadError: LIMITS_UNREAD: record=fill_pod_limits")
+    assert "the settings store did not answer" in detail
+    assert "NodeOverlayStoreUnansweredError" in detail
     assert lab.sent == []
+    assert lab.queue.row("q-1") is None
 
 
 def test_the_contract_holds_no_value_for_the_parallel_limit(tmp_path: Path) -> None:

@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from datetime import datetime
-from typing import Any
+from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
@@ -15,9 +16,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     NO_TICKET,
+    ModelLaneQueueBounds,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
+    ModelLaneQueueRoomLimits,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlaces,
@@ -27,6 +30,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_pla
     ProtocolHoldingLine,
     ProtocolQueueRows,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 #: The row's reason of a line a plan did not lease because another lane or line holds its ticket or pull request.
 HELD_TICKET = "not taken: another lane or line holds its ticket"
@@ -201,22 +207,55 @@ class HandlerQueuePlaces:
             return f"not taken: no room left (room {room})"
         return f"{HELD_PR if second else HELD_TICKET}, or took its lease"
 
+    def claim_window(
+        self, bounds: ModelLaneQueueBounds, now: datetime
+    ) -> tuple[datetime, datetime]:
+        """The ledger stretch a pass reads; its end is ahead of ``now`` for a host whose clock runs fast."""
+        until = now + timedelta(seconds=bounds.clock_skew_seconds)
+        return until - timedelta(seconds=bounds.claim_lookback_seconds), until
+
     def with_limits(
-        self, config: Mapping[str, Any], limits: ModelLaneQueueLimits
+        self,
+        config: Mapping[str, Any],
+        environ: Mapping[str, str],
+        store: ProtocolOverlayStore | None,
+        read_placement: Callable[
+            [str, Mapping[str, str], ProtocolOverlayStore | None], ModelLaneQueueLimits
+        ],
+        *,
+        placing: bool,
     ) -> dict[str, Any]:
-        """``config`` with the stored limits: the plan's and launch's in its bounds, the fill-tick's beside them."""
-        return {
+        """Use the same claim lifetime in the ledger read and the plan for this pass."""
+        limits = (
+            read_placement(str(config["limits_overlay"]), environ, store)
+            if placing
+            else None
+        )
+        room = read_limits(
+            str(config["room_limits_overlay"]),
+            ModelLaneQueueRoomLimits,
+            store=store,
+            own_reader=True,
+        )
+        bounds = {**config["bounds"], **room.model_dump()}
+        loaded = {
             **config,
-            "bounds": {
-                **config["bounds"],
-                **limits.model_dump(
-                    include={"max_parallel", "ordinary_places"}, exclude_none=True
-                ),
+            "bounds": bounds,
+            "lane_rows": {
+                **config["lane_rows"],
+                "running_life_seconds": room.running_life_seconds,
             },
-            "lane_bounds": limits.model_dump(
-                include={"min_lanes", "max_lanes", "queue_low_seconds"}
-            ),
         }
+        if limits is not None:
+            bounds.update(
+                limits.model_dump(
+                    include={"max_parallel", "ordinary_places"}, exclude_none=True
+                )
+            )
+            loaded["lane_bounds"] = limits.model_dump(
+                include={"min_lanes", "max_lanes", "queue_low_seconds"}
+            )
+        return loaded
 
 
 __all__ = ["HELD_PR", "HELD_TICKET", "HandlerQueuePlaces"]

@@ -394,6 +394,14 @@ settable_settings:
     document_model: "omnimarket.models.model_code_job:ModelCodeAnswerLimits"
     first_document: {}
     whole_document: true
+  # The room policy is a single record. A reader must never see half a change.
+  - overlay_id: lane_queue_room_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueRoomLimits"
+    first_document: {}
+    whole_document: true
   # OMN-19998: the lane queue fill's operating limits. The store holds the only value; the fill refuses with no record.
   - overlay_id: lane_queue_limits
     loader_asserted: false

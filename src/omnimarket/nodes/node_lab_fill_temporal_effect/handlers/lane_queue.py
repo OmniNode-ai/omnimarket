@@ -83,6 +83,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     public_lab_refusals,
     read_at,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueRoomLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlacesRequest,
 )
@@ -225,30 +228,14 @@ class ModelLaneQueueLaunch(BaseModel):
     p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
 
 
-class ModelLaneQueueBounds(BaseModel):
-    """The contract's bounds of the two steps."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class ModelLaneQueueBounds(ModelLaneQueueRoomLimits):
+    """The stored room limits, placement settings and pool name for this pass."""
 
     #: Placements run side by side. The contract holds no value: a step that places reads it from the settings store
     #: (``ModelLaneQueueLimits``), and a launch with none refuses.
     max_parallel: int | None = Field(default=None, ge=1)
-    max_attempts: int = Field(ge=1)
-    #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
-    max_stop_answers_in_a_row: int = Field(ge=1)
     #: A line's host cell that pins no host: the runner places it on any host with a free slot.
     pool_host: str = Field(min_length=1)
-    #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
-    shortfall_percent: int = Field(ge=1, le=100)
-    #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
-    settle_seconds: int = Field(ge=1)
-    #: A placed line with no CLAIM after this long never started; older than ``claim_lookback_seconds`` it is not judged.
-    claim_grace_seconds: int = Field(ge=1)
-    claim_lookback_seconds: int = Field(ge=1)
-    max_restarts: int = Field(ge=0)
-    #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
-    max_host_state_ends: int = Field(default=6, ge=1)
-    host_state_delay_seconds: int = Field(default=1800, ge=1)
     #: Ordinary lines allowed alongside P0 on independent pinned hosts. From the store.
     ordinary_places: int | None = Field(default=None, ge=0)
 

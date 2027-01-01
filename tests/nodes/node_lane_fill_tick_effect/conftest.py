@@ -9,10 +9,12 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers import operating_limits
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from tests.helpers.operating_limits import LimitsStore
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +27,8 @@ def _umbrella_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     """A test that gives no settings store gets a stored limit; one that gives a store reads it."""
+    room_store = LimitsStore()
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: room_store)
     real = runtime_lane_queue_fill.read_queue_limits
 
     def read(

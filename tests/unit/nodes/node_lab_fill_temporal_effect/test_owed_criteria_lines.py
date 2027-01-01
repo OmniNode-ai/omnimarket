@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers import operating_limits
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -32,6 +33,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
@@ -270,6 +272,7 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
         calls.append("lanes")
         raise _StopError
 
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: LimitsStore())
     monkeypatch.setattr(fill, "queue_owed_criteria", read)
     monkeypatch.setattr(fill, "placement_settings", lambda _queue: object())
     monkeypatch.setattr(fill, "lane_rows", stop)

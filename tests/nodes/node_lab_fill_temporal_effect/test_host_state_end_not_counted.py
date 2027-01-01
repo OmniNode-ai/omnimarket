@@ -25,23 +25,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.helpers.operating_limits import QUEUE_ROOM_LIMITS
 
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 QUEUE = "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nkind: analysis\tsonnet\n"
 STATUS = "watcher-state-unavailable"
-BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_parallel=2,
-    max_attempts=3,
-    max_stop_answers_in_a_row=3,
-    pool_host="lab",
-    shortfall_percent=25,
-    settle_seconds=900,
-    claim_grace_seconds=900,
-    claim_lookback_seconds=10800,
-    max_restarts=1,
-    host_state_delay_seconds=1800,
+BOUNDS = lane_queue.ModelLaneQueueBounds.model_validate(
+    {**QUEUE_ROOM_LIMITS, "pool_host": "lab", "max_parallel": 2, "max_attempts": 3}
 )
 
 
@@ -184,7 +176,7 @@ def _status(at: datetime, cells: str) -> dict[str, str]:
 
 def test_host_state_recorded_rows(tmp_path: Path) -> None:
     """The two exit 75 STATUS rows a lane wrote with no CLAIM (lane name scrubbed), read the way the plan reads them."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = fill.with_store_limits(fill.load_queue_config(str(tmp_path)), {})["lane_rows"]
     until = T0 + timedelta(seconds=1900)
     rows = [
         _status(

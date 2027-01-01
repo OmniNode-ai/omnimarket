@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One no-host or host-fault answer does not stop a launch run; only the contract's count of them in a row does (OMN-28116)."""
+"""A launch stops at the stored count of consecutive no-host or host-fault answers."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import Any
 
 import pytest
-import yaml
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
@@ -39,21 +36,11 @@ LINE_REFUSED = (3, "REFUSED the line's own brief")
 
 
 def _bounds() -> lane_queue.ModelLaneQueueBounds:
-    """The queue contract's own bounds, one worker so the answers arrive in queue order."""
-    contract = yaml.safe_load(
-        (Path(fill.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
+    """The stored bounds, with one worker so the answers arrive in queue order."""
+    config = fill.with_store_limits(fill.load_queue_config("."), {})
+    return lane_queue.ModelLaneQueueBounds.model_validate(
+        {**config["bounds"], "max_parallel": 1}
     )
-
-    def found(node: Any) -> dict[str, Any] | None:
-        if not isinstance(node, dict):
-            return None
-        if "max_attempts" in node.get("bounds", {}):
-            return dict(node["bounds"])
-        return next((hit for child in node.values() if (hit := found(child))), None)
-
-    bounds = found(contract)
-    assert bounds is not None
-    return lane_queue.ModelLaneQueueBounds.model_validate({**bounds, "max_parallel": 1})
 
 
 def _run(
