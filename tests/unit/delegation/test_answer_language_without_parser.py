@@ -194,17 +194,106 @@ def test_answer_language_without_parser_code_is_present(
     assert reading.language == language
 
 
-def test_answer_language_without_parser_untagged_block_is_not_read_as_python() -> None:
+@pytest.mark.parametrize(
+    "prompt",
+    ["Write a Swift function.", "Write it in Swift.", "Write a small pure Swift type."],
+)
+def test_answer_language_without_parser_untagged_block_is_not_read_as_python(
+    prompt: str,
+) -> None:
     """Prose tagged as Swift stays prose when an untagged assignment stands beside it."""
     reading = CODE_ARTIFACT_PRESENCE.handle(
         ModelCodeArtifactPresenceRequest(
             languages=CODE_LANGUAGES,
             content=_answer("swift", "This is prose.") + _answer("", "x = 1"),
-            task_prompt="Write a Swift function.",
+            task_prompt=prompt,
         )
     )
     assert reading.presence == "absent"
     assert reading.language is None
+
+
+_PYTHON = "def parse(value: str) -> int:\n    return int(value)"
+_ONLY_CALLS: tuple[tuple[str, str], ...] = (
+    ("javascript", "parse('1');"),
+    ("typescript", "parse('1');"),
+    ("go", "parse(1)"),
+    ("swift", "This is prose."),
+)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Write the function.",
+        "Write a Python function.",
+        "Write the cargo list.",
+        "Please go on and write it.",
+        "Let it go and give a swift reply.",
+        "Write it in good order, in swiftness and in javascripted steps.",
+        "Write a helper in Python and call it from JavaScript, Go and Swift.",
+        "Please go on and write def parse(value: str) -> int:",
+    ],
+)
+@pytest.mark.parametrize("tag", ["", "merp", "python", "python311"])
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize(("language", "body"), _ONLY_CALLS)
+def test_answer_language_without_parser_block_beside_a_call_still_counts(
+    prompt: str, tag: str, first: bool, language: str, body: str
+) -> None:
+    """A Python answer stays one when a block that only calls it stands beside it."""
+    blocks = [_answer(tag, _PYTHON), _answer(language, body)]
+    reading = CODE_ARTIFACT_PRESENCE.handle(
+        ModelCodeArtifactPresenceRequest(
+            languages=CODE_LANGUAGES,
+            content="".join(blocks if first else reversed(blocks)),
+            task_prompt=prompt,
+        )
+    )
+    assert reading.presence == "present"
+    assert reading.language is None
+
+
+@pytest.mark.parametrize("fence", [True, False])
+@pytest.mark.parametrize("beside", [True, False])
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Write the YAML that describes def build(target):",
+        "Write the YAML for the stub a.pyi",
+        "Write the YAML that python2 reads",
+    ],
+)
+def test_answer_language_without_parser_yaml_stays_yaml_for_such_prompts(
+    prompt: str, beside: bool, fence: bool
+) -> None:
+    """A signature, a stub name or an old version in the prompt does not turn YAML into Python."""
+    body = "count: 1\nsteps:\n  - 1\n  - 2"
+    answer = _answer("", body) if fence or beside else body
+    result = _gate(prompt, answer + (_answer("go", "build(1)") if beside else ""))
+    assert result.passed, result.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Implement def parse(value: str) -> int:",
+        "Write the stub parse.pyi",
+        "Write it for python2",
+        "Write it for python3.12",
+    ],
+)
+def test_answer_language_without_parser_python_prompt_takes_no_other_language(
+    prompt: str,
+) -> None:
+    reading = CODE_ARTIFACT_PRESENCE.handle(
+        ModelCodeArtifactPresenceRequest(
+            languages=CODE_LANGUAGES,
+            content=_answer("javascript", "function parse(value) { return 1; }"),
+            task_prompt=prompt,
+        )
+    )
+    assert reading.presence == "absent"
 
 
 _CORRELATION_ID = UUID("28877000-0000-4000-8000-000000000001")

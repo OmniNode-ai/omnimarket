@@ -19,7 +19,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _strip_markdown_code_fence,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artifact_language import (
-    _PROMPT_PYTHON_RE,
     prompt_requested_artifact_language,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_code_artifact_presence import (
@@ -32,6 +31,18 @@ _SUPPORTED_FENCE_LANG_TAGS: frozenset[str] = (
     _PYTHON_FENCE_LANG_TAGS | _YAML_FENCE_LANG_TAGS | _JSON_FENCE_LANG_TAGS
 )
 
+#: A prompt that asks for Python also by a signature, a stub file or a version. Only the table of languages
+#: without a parser reads this; what language an untagged answer has is still asked of the prompt as before.
+_ASKS_FOR_PYTHON_RE = re.compile(
+    r"\bpython[\d.]*\b|\bpytest\b|\.pyi?\b|\bdef\s+[A-Za-z_]\w*\s*\(", re.IGNORECASE
+)
+
+#: What a prompt calls the thing it asks for. A language is asked for as "in Go" or as "a small Go function";
+#: the same letters elsewhere ("go on", "a swift reply") are an ordinary word.
+_ASKED_THING = (
+    r"(?:function|method|class|struct|module|program|script|snippet|code|type|interface|"
+    r"protocol|implementation|helper|package|file)s?"
+)
 
 _CLOSED_BY: dict[str, str] = {"{": "}", "(": ")", "[": "]"}
 
@@ -133,23 +144,43 @@ class HandlerCodeArtifactPresence:
         task_prompt: str | None,
         by_tag: dict[str, ModelCodeLanguageEntry],
     ) -> ModelCodeArtifactPresence:
-        """Evaluate only parsed-language and table-tagged blocks."""
-        prompt_allows_table = (
-            not (task_prompt and _PROMPT_PYTHON_RE.search(task_prompt))
-            and prompt_requested_artifact_language(task_prompt) is None
+        """Evaluate the blocks of an answer that has a table-tagged one.
+
+        A block of no table language is read as it is without the table. One that names no
+        language with a parser counts for nothing when the prompt asks for the language of a
+        table block beside it.
+        """
+        requested = prompt_requested_artifact_language(task_prompt)
+        prompt_allows_table = requested is None and not (
+            task_prompt and _ASKS_FOR_PYTHON_RE.search(task_prompt)
+        )
+        names = {
+            name
+            for language, _ in tagged_blocks
+            if language in by_tag
+            for name in (by_tag[language].name, *by_tag[language].tags)
+        }
+        asks_for_table_language = prompt_allows_table and any(
+            re.search(
+                rf"\bin\s+{re.escape(name)}(?!\w)|\b(?:an?|the|some)\s+(?:[\w-]+\s+){{0,2}}"
+                rf"{re.escape(name)}\s+{_ASKED_THING}\b",
+                task_prompt or "",
+                re.IGNORECASE,
+            )
+            for name in names
         )
         for language, body in tagged_blocks:
-            if not language:
-                continue
             if language in by_tag:
                 entry = by_tag[language]
                 if prompt_allows_table and _declaration_rule(entry, body):
                     return ModelCodeArtifactPresence(
                         presence="present", language=entry.name
                     )
-                continue
-            if language in _SUPPORTED_FENCE_LANG_TAGS and _block_is_code_artifact(
-                body, language=language, task_prompt=task_prompt
+            elif (
+                language in _SUPPORTED_FENCE_LANG_TAGS - {""}
+                or not asks_for_table_language
+            ) and _block_is_code_artifact(
+                body, language=language or requested or "", task_prompt=task_prompt
             ):
                 return ModelCodeArtifactPresence(presence="present")
         return ModelCodeArtifactPresence(presence="absent")
