@@ -69,6 +69,43 @@ class HandlerFloorBackfill:
             alarm_detail=detail,
         )
 
+    def _ordered_open(
+        self,
+        request: ModelFloorPlanRequest,
+        snapshot: ModelFloorSnapshot,
+        index: SiteIndex,
+    ) -> tuple[list[tuple[Mapping[str, Any], bool]], int]:
+        """Each open ticket in reading order, and how many stay unread: all of them when time ends before the order is whole."""
+        ordered = [
+            issue
+            for issue in sorted(snapshot.issues, key=_order, reverse=True)
+            if str(issue.get("statusType", "")) not in _CLOSED_TYPES
+        ]
+        result: list[tuple[Mapping[str, Any], bool]] = []
+        start = 0
+        while start < len(ordered):
+            end = start + 1
+            rank = _TYPE_RANK.get(str(ordered[start].get("statusType", "")), 0)
+            while (
+                end < len(ordered)
+                and _TYPE_RANK.get(str(ordered[end].get("statusType", "")), 0) == rank
+            ):
+                end += 1
+            unmerged: list[tuple[Mapping[str, Any], bool]] = []
+            merged: list[tuple[Mapping[str, Any], bool]] = []
+            for issue in ordered[start:end]:
+                if request.out_of_time and request.out_of_time():
+                    return [], len(ordered)
+                entry = (issue, index.merged_change(str(issue.get("id", ""))))
+                (merged if entry[1] else unmerged).append(entry)
+            for i in range(max(len(unmerged), len(merged))):
+                if i < len(unmerged):
+                    result.append(unmerged[i])
+                if i < len(merged):
+                    result.append(merged[i])
+            start = end
+        return result, 0
+
     def _facts(
         self, request: ModelFloorPlanRequest, snapshot: ModelFloorSnapshot
     ) -> tuple[ModelQueueBackfillRequest, dict[str, int], int]:
@@ -80,13 +117,8 @@ class HandlerFloorBackfill:
             for repo in request.repos
             for path in repo.baseline
         }
-        open_issues = [
-            issue
-            for issue in sorted(snapshot.issues, key=_order, reverse=True)
-            if str(issue.get("statusType", "")) not in _CLOSED_TYPES
-        ]
-        tickets_unread = 0
-        for position, issue in enumerate(open_issues):
+        open_issues, tickets_unread = self._ordered_open(request, snapshot, index)
+        for position, (issue, merged_change) in enumerate(open_issues):
             # The best ticket is first, so what was read before the deadline is what is worth storing.
             if request.out_of_time and request.out_of_time():
                 tickets_unread = len(open_issues) - position
@@ -127,7 +159,7 @@ class HandlerFloorBackfill:
                     umbrella=bool(issue.get("children")),
                     repo=site.partition("@")[0],
                     fix_site=site,
-                    merged_change=index.merged_change(ticket),
+                    merged_change=merged_change,
                     criteria=criteria,
                     unprovable=unprovable,
                     ended_jobs=list(request.ended_jobs.get(ticket, ())),

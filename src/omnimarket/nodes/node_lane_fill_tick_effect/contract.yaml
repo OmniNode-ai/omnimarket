@@ -51,6 +51,10 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_fill_lane_plan
       class: HandlerFillLanePlan
+  ended_job:
+    handler:
+      module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_ended_job
+      class: HandlerEndedJob
 
 # HandlerLaneFillTick takes the queue, the lane reader, the settings reader, the placer factory and the clock as
 # constructor parameters, so the pass runs through the node's own CLI (runtime_fill_tick), not handler_routing.

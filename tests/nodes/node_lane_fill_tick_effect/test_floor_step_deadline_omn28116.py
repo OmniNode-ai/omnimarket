@@ -54,14 +54,15 @@ class _TimedLab(_Lab):
         self.left_s = left_s
         self.started = tmp_path / "started"
         self.started.write_text(f"{int(T0.timestamp()) - (JOB_S - left_s)}\n")
-        real = SiteIndex.merged_change
+        # Each ticket's own derivation asks this once; the merge question is asked for all of them before, in ~2 ms.
+        real = SiteIndex.absent_at_base
 
-        def timed(index: SiteIndex, ticket: str) -> bool:
+        def timed(index: SiteIndex, declared: str) -> bool:
             self.elapsed += 1.0
             self.looked_up += 1
-            return real(index, ticket)
+            return real(index, declared)
 
-        monkeypatch.setattr(SiteIndex, "merged_change", timed)
+        monkeypatch.setattr(SiteIndex, "absent_at_base", timed)
 
     def clock(self) -> datetime:
         return T0 + timedelta(seconds=self.elapsed)

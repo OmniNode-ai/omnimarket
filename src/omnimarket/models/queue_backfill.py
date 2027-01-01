@@ -44,6 +44,7 @@ class ModelEndedJob(BaseModel):
     changed_nothing: bool
     #: ``criteria_fingerprint`` of the text it read; empty when that is not known.
     criteria_fingerprint: str = ""
+    needs_split: bool = False
 
 
 class ModelTicketFact(BaseModel):

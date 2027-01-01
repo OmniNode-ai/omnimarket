@@ -82,7 +82,7 @@ _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The registry root that holds the clones a site is derived from.
 CLONES_ENV = "OMNI_HOME"
 #: The backfill's skips that the pass names line by line (OMN-28285).
-_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
+_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria", "needs-split"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 

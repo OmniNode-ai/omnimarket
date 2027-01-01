@@ -111,6 +111,22 @@ def _reading_brief(
 
 
 class HandlerQueueBackfill:
+    def _needs_split(self, fact: ModelTicketFact, lane: str) -> bool:
+        """The newest ended job under ``lane`` needs a split on this criterion text."""
+        newest = sorted(
+            (j for j in fact.ended_jobs if j.lane == lane),
+            key=lambda j: j.ended_at,
+            reverse=True,
+        )
+        if not newest:
+            return False
+        now = criteria_fingerprint(fact.criteria)
+        return (
+            bool(now)
+            and newest[0].needs_split
+            and newest[0].criteria_fingerprint == now
+        )
+
     def handle(self, request: ModelQueueBackfillRequest) -> ModelQueueBackfillResult:
         lines: list[ModelQueueLine] = []
         skipped: list[ModelSkipped] = []
@@ -129,6 +145,8 @@ class HandlerQueueBackfill:
                 reason = "umbrella"
             elif fact.id in claimed:
                 reason = "live-claim"
+            elif self._needs_split(fact, lane):
+                reason = "needs-split"
             elif _unchanged(fact, lane):
                 reason = "two-unchanged-jobs"
             elif fact.id in queued:
@@ -211,7 +229,13 @@ class HandlerQueueBackfill:
                 continue
             # A claimed or queued ticket is reported as such, whatever its fact holds.
             hold = "live-claim" if row.ticket.id in claimed else None
-            if hold is None and _unchanged(row.ticket, _lane("tracker", row.ticket.id)):
+            if hold is None and self._needs_split(
+                row.ticket, _lane("tracker", row.ticket.id)
+            ):
+                hold = "needs-split"
+            elif hold is None and _unchanged(
+                row.ticket, _lane("tracker", row.ticket.id)
+            ):
                 hold = "two-unchanged-jobs"
             hold = hold or ("already-queued" if row.ticket.id in queued else None)
             if hold is not None:

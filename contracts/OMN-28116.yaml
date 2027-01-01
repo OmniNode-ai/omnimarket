@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC63"]
+delivers: ["AC63", "AC64", "AC65"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -138,6 +138,16 @@ requirements:
     acceptance:
       - id: "AC63"
         statement: "AC63: isolated: a queue line whose pull request cell is empty is refused while its ticket has an open change in that repository that our write node's bot account or the operator account opened, draft or ready, and the refusal names that change; an open change of another person and a merged one refuse nothing -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_missing_pr_cell.py -q` fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac64"
+    statement: "a job that ended needs-split is not started again on the same text"
+    acceptance:
+      - id: "AC64"
+        statement: "AC64: isolated: no new line is made for a ticket whose newest job under that line name ended needs-split while its criteria read as they did at that job, and a changed criterion, a newer job that changed something, two claims in the rows, a claim that is no time or later than the end, or a load of the line while the job ran makes the line again -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_ended_needs_split_omn28116.py -q` fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac65"
+    statement: "the newest unfinished tickets are read first, and a half order is never used"
+    acceptance:
+      - id: "AC65"
+        statement: "AC65: isolated: the step that makes new lines reads started tickets before the others and within each group takes one ticket without a merged change, then one with a merged change, the newest of each first, and when its time ends before that order is whole it reads no ticket and counts all of them as unread -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_order_omn28116.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -510,4 +520,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac63 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_missing_pr_cell.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac64-needs-split"
+    description: >-
+      A needs-split end with the same criteria gives no new line; a changed text, another claim or a load while the job ran
+      gives one. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC64"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_ended_needs_split_omn28116.py -q"
+        cwd: "."
+  - id: "dod-omn28116-ac65-reading-order"
+    description: >-
+      Started first, tickets with and without a merged change take turns, and a time that ends early reads none. The file fails
+      at the merge base.
+    source: "manual"
+    binds_ac: ["AC65"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_order_omn28116.py -q"
         cwd: "."

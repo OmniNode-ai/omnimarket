@@ -33,11 +33,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     _brief_of,
     _cells,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_ended_job import (
+    HandlerEndedJob,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_ended_job import (
+    ModelEndedJobRows,
+)
 
 #: The queue document that keeps, per line name, ``[stamp, fingerprint]`` of each load by the floor step.
 READ_PREFIX = "@criteria-read/"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
-_NONE = frozenset({"", "none", "-"})
+_ENDED_JOB_HANDLER = HandlerEndedJob()
 
 #: ``(since, seconds left) -> raw TERMINAL rows``.
 JobHistoryReader = Callable[[datetime, float], Sequence[str]]
@@ -102,27 +108,19 @@ def record_read(
 
 
 def _read_fingerprint(
-    queue: HandlerFloorFillWorkQueue, lane: str, ticket: str, ended_at: str
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    ticket: str,
+    ended_at: str,
+    loaded: str,
+    kept: Sequence[Sequence[str]],
 ) -> str:
-    loaded = queue.document(LOADED_AT_PREFIX + lane) or ""
-    kept = json.loads(queue.document(READ_PREFIX + lane) or "[]")
     before = [(at, fingerprint) for at, fingerprint in kept if at <= ended_at]
     at, fingerprint = max(before, default=("", ""))
     # A load newer than the record and older than the job is the text the job read.
     if loaded and at < loaded <= ended_at:
         return criteria_fingerprint(quoted_criteria(ticket, _brief_of(queue, lane)))
     return str(fingerprint)
-
-
-def _changed_nothing(rows: Sequence[Mapping[str, str]]) -> bool:
-    if any(row.get("rsd-check") == "NO-CHANGE" for row in rows):
-        return True
-    return not any(
-        row.get("outcome") == "handed-off"
-        or any(row.get(key, "").lower() not in _NONE for key in ("pr", "head"))
-        or row.get("handed_to", "").lower() not in _NONE
-        for row in rows
-    )
 
 
 def ended_jobs(
@@ -132,7 +130,7 @@ def ended_jobs(
     rows: defaultdict[tuple[str, str], list[tuple[datetime, dict[str, str]]]]
     rows = defaultdict(list)
     for line in lines:
-        cells = _cells({"raw_row": line})
+        cells = {**_cells({"raw_row": line}), "raw_row": line}
         try:
             at = datetime.strptime(line.split(" | ", 1)[0].strip(), _STAMP)
         except ValueError:
@@ -149,15 +147,26 @@ def ended_jobs(
                 jobs[-1].append((at, cells))
             else:
                 jobs.append([(at, cells)])
+        # Read once: the interval check and the text of a job come from the same history.
+        loaded = queue.document(LOADED_AT_PREFIX + lane) or ""
+        kept = json.loads(queue.document(READ_PREFIX + lane) or "[]")
         for job in jobs[-2:]:
             ended_at = job[-1][0].strftime(_STAMP)
+            reading = _ENDED_JOB_HANDLER.handle(
+                ModelEndedJobRows(
+                    rows=tuple(cells for _, cells in job),
+                    loads=tuple((at, text) for at, text in kept),
+                    newest_load=loaded,
+                )
+            )
             found[ticket].append(
                 ModelEndedJob(
                     lane=lane,
                     ended_at=ended_at,
-                    changed_nothing=_changed_nothing([cells for _, cells in job]),
+                    changed_nothing=reading.changed_nothing,
+                    needs_split=reading.needs_split,
                     criteria_fingerprint=_read_fingerprint(
-                        queue, lane, ticket, ended_at
+                        queue, lane, ticket, ended_at, loaded, kept
                     ),
                 )
             )
