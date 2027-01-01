@@ -188,6 +188,11 @@ descriptor:
   runtime_profiles:
     - effects
 
+# === WHAT STARTS THIS NODE ===
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_semantic_antipattern_validator_orchestrator/contract.yaml
+
 # === EVENT BUS SUBCONTRACT ===
 event_bus:
   version:
