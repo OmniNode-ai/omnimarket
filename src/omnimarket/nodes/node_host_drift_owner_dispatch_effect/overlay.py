@@ -110,8 +110,8 @@ class ModelBriefSettings(_Frozen):
     #: The plugin root is this many parent directories above the remote-lane runner script file (the unit names the
     #: runner): 4 for ``<root>/skills/remote-lane/scripts/onex_remote_lane.py``.
     runner_root_levels: int = Field(ge=1)
-    #: The environment variable that holds the ledger file path the lane-brief reads and the check re-reads.
-    ledger_env: str = Field(min_length=1)
+    #: Read by nothing, kept so a deployed overlay that names it still loads.
+    ledger_env: str = ""
     #: The lane the fix lane reports to, and the landing lane, ruling lane and ruling stamp section 3a cites.
     parent: str = Field(min_length=1)
     landing_lane: str = Field(min_length=1)
@@ -126,7 +126,8 @@ class ModelBriefSettings(_Frozen):
     route_dims: str = Field(pattern=r"^(?:[A-Z]\d){7}$")
     #: Where the check runs (the lane-brief ``--where`` value).
     check_where: str = Field(min_length=1)
-    #: Each lane-brief command is given this long.
+    #: Each lane-brief command is given this long. The lab check may wait this long for a free lab slot and is
+    #: given this long again on top for its own run.
     command_timeout_seconds: float = Field(gt=0)
     #: A regeneration of the 3a block after a ledger row landed between the read and the check.
     regenerate_attempts: int = Field(ge=1)
