@@ -620,12 +620,27 @@ class HandlerHostGpuWatch:
             except (json.JSONDecodeError, OSError):
                 alarm_state_data = {}
 
+        # An alarm whose raise has not got out stays pending after its subject stops being current
+        pending = {
+            subject: entry
+            for subject, entry in alarm_state_data.items()
+            if subject not in current_subjects and not entry.get("delivered", False)
+        }
+        if pending:
+            alarm_state = "alarm"
+        details = {
+            subject: f"Xid 79 on {request.host} pci={event.pci} at={event.at}"
+            for subject, event in current_subjects.items()
+        }
+        for subject, entry in pending.items():
+            details[subject] = str(entry.get("detail") or f"Xid 79 on {subject}")
+
         now_ts = self._io.now().timestamp()
         first_failure = ""
         new_alarm_data: dict[str, dict[str, object]] = {}
 
-        # Raise alarms for current subjects
-        for subject, event in current_subjects.items():
+        # Raise alarms for current and pending subjects
+        for subject, detail in details.items():
             existing = alarm_state_data.get(subject)
             should_raise = False
             if existing is None:
@@ -645,20 +660,20 @@ class HandlerHostGpuWatch:
                     should_raise = True
 
             if should_raise and self._io.alarm:
-                detail = f"Xid 79 on {request.host} pci={event.pci} at={event.at}"
                 failure = self._io.alarm.raised(subject, detail)
                 if failure and not first_failure:
                     first_failure = failure
                 new_alarm_data[subject] = {
                     "delivered": failure == "",
                     "attempted_at": self._io.now().isoformat(),
+                    "detail": detail,
                 }
             elif existing:
                 new_alarm_data[subject] = existing
 
-        # Clear alarms for subjects no longer current
+        # Clear delivered alarms for subjects no longer current; a pending one waits for a later sample
         for subject in list(alarm_state_data.keys()):
-            if subject not in current_subjects and self._io.alarm:
+            if subject not in details and self._io.alarm:
                 detail = f"Xid 79 cleared for {subject}"
                 failure = self._io.alarm.cleared(subject, detail)
                 if failure and not first_failure:

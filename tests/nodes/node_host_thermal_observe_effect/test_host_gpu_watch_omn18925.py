@@ -293,6 +293,63 @@ def test_an_xid_79_of_an_earlier_boot_is_raised_once_and_cleared_on_the_next_sam
     assert alarm.clears == ["lab-a:0000:03:00.0"]
 
 
+def test_an_undelivered_earlier_boot_alarm_is_retried_before_it_is_cleared(
+    host: Host, tmp_path: Path
+) -> None:
+    alarm, clock = Alarm(), Clock()
+    alarm.failure = "channel refused"
+    host.journal = [xid_line("0000:03:00", 79, 100, boot="a" * 32)]
+    handler = watch(host, alarm, clock)
+
+    first = handler.handle(request(tmp_path))
+    clock.step()
+    second = handler.handle(request(tmp_path))
+    clock.step(60)
+    third = handler.handle(request(tmp_path))
+    alarm.failure = ""
+    clock.step(60)
+    fourth = handler.handle(request(tmp_path))
+    clock.step()
+    fifth = handler.handle(request(tmp_path))
+
+    assert first.alarm_failure == "channel refused"
+    assert (first.alarm, second.alarm, third.alarm, fourth.alarm) == (
+        "alarm",
+        "alarm",
+        "alarm",
+        "alarm",
+    )
+    assert len(alarm.raises) == 3
+    assert alarm.raises[0][1] == alarm.raises[1][1] == alarm.raises[2][1]
+    assert fifth.alarm == "ok"
+    assert alarm.clears == ["lab-a:0000:03:00.0"]
+
+
+def test_an_undelivered_alarm_is_retried_after_a_reboot_before_it_is_cleared(
+    host: Host, tmp_path: Path
+) -> None:
+    alarm, clock = Alarm(), Clock()
+    alarm.failure = "channel refused"
+    host.journal = [xid_line("0000:03:00", 79, 100)]
+    handler = watch(host, alarm, clock)
+
+    first = handler.handle(request(tmp_path))
+    (host.proc / "sys/kernel/random/boot_id").write_text("b" * 32 + "\n")
+    host.journal = []
+    clock.step(60)
+    alarm.failure = ""
+    second = handler.handle(request(tmp_path))
+    clock.step()
+    third = handler.handle(request(tmp_path))
+
+    assert first.alarm_failure == "channel refused"
+    assert second.alarm == "alarm"
+    assert len(alarm.raises) == 2
+    assert alarm.raises[0][1] == alarm.raises[1][1]
+    assert third.alarm == "ok"
+    assert alarm.clears == ["lab-a:0000:03:00.0"]
+
+
 def test_the_alarm_clears_after_the_host_has_booted_again(
     host: Host, tmp_path: Path
 ) -> None:

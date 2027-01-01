@@ -153,6 +153,7 @@ host_units_reconcile:
       - temporal-worker-systemd
       - agent-message-relay-systemd
       - test-selector-collect-serve-systemd
+      - host-gpu-watch-systemd
     ordered_steps:
       # Landing and review gate units, on both schedulers: a stale one is reported and never installed (OMN-28581).
       - landing-bus-tick-pass-systemd
