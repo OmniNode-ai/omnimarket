@@ -244,6 +244,18 @@ async def test_trial_stop_switch_rest_and_rerun(
     assert len(published) == 600
 
 
+async def test_oldest_first_is_by_event_time_not_source_offset(tmp_path: Path) -> None:
+    # source offsets run against the event times, so only the time sort passes
+    values = []
+    for n, source_offset in ((9, 1), (2, 500), (5, 250)):
+        letter = json.loads(_letter(n))
+        letter["source_offset"] = source_offset
+        values.append(json.dumps(letter).encode())
+    table = _Table()
+    await _handler(_Reader(values), table).handle(_write(tmp_path))
+    assert table.order == [BASE + timedelta(seconds=n) for n in (2, 5, 9)]
+
+
 async def test_rows_keep_the_topic_tenant_and_the_event_time(tmp_path: Path) -> None:
     table = _Table()
     await _handler(_Reader([_letter(7)]), table).handle(_write(tmp_path))
