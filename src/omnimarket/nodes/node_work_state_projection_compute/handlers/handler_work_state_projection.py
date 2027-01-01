@@ -473,6 +473,18 @@ class HandlerWorkStateProjection:
             criterion, parts, blocking = read_criterion(d)
             left: str | None = None
             live_lane: str | None = None
+            # A commitment's check closes it, not a PR, and its ticket may be an umbrella:
+            # only PRs a lane attributed to the item count, not any PR citing the ticket.
+            open_prs = open_pr_of_ticket.get(d.ticket, []) if d.ticket else []
+            if d.kind is EnumWorkItemKind.COMMITMENT and d.ticket:
+                named: set[str] = set()
+                for ln in attributed:
+                    named |= ln.aliases
+                    for row in ln.after:
+                        for cell_key, cell_value in _cells_of(row):
+                            if cell_key == "pr" and _PR_REF.match(cell_value):
+                                named.add(normalize_ref(cell_value, rules))
+                open_prs = [p for p in open_prs if p in named]
             if d.done:
                 state, reason = EnumWorkItemState.DONE, d.done_reason
             elif live:
@@ -502,12 +514,8 @@ class HandlerWorkStateProjection:
                         EnumWorkItemState.IN_PROGRESS,
                         f"with landing; controller {decision}",
                     )
-            elif (
-                d.ticket
-                and d.kind is not EnumWorkItemKind.RED_CHECK
-                and open_pr_of_ticket.get(d.ticket)
-            ):
-                prs = ", ".join(open_pr_of_ticket[d.ticket])
+            elif d.ticket and d.kind is not EnumWorkItemKind.RED_CHECK and open_prs:
+                prs = ", ".join(open_prs)
                 state, reason = (
                     EnumWorkItemState.IN_PROGRESS,
                     f"open pull request {prs}",

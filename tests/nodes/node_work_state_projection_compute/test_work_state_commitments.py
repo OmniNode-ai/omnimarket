@@ -24,6 +24,7 @@ from omnimarket.models.work_state_projection import (
     EnumWorkItemKind,
     EnumWorkItemState,
     ModelCommitmentSource,
+    ModelPullRequestSource,
     ModelTicketSource,
     ModelWorkScope,
     ModelWorkStateRequest,
@@ -283,3 +284,62 @@ def test_an_unreadable_commitment_source_is_carried_as_unread_not_empty(
     )
     assert any(u.startswith("ledger:") for u in request.unread)
     assert request.commitments == ()
+
+
+def _open_pr(number: int) -> ModelPullRequestSource:
+    return ModelPullRequestSource(
+        repo="omnimarket", number=number, ticket="HOST-9", state="OPEN"
+    )
+
+
+def test_an_open_pr_of_the_ticket_that_no_lane_of_the_commitment_names_does_not_hide_it(
+    rules, now
+) -> None:
+    """A commitment often cites an umbrella ticket, which always has some open pull request."""
+    result = _project(
+        now=now,
+        rules=rules,
+        scope=ModelWorkScope(),
+        commitments=[_commitment(now, ticket="HOST-9")],
+        pull_requests=[_open_pr(9)],
+    )
+    item = _item(result, KEY)
+    assert item.state is EnumWorkItemState.AVAILABLE
+    assert item in result.ready()
+
+
+@pytest.mark.parametrize(
+    ("claim_cells", "status_cells"),
+    [
+        (("owns=omnimarket#9",), ()),
+        ((), ("pr=omnimarket#9",)),
+        ((), ("pr=OmniNode-ai/omnimarket#9",)),
+    ],
+)
+def test_the_open_pr_a_lane_of_the_commitment_names_keeps_it_in_progress(
+    rules, now, row, claim_cells, status_cells
+) -> None:
+    """A lane that finished with its pull request still open: the ask is not dispatched a second time."""
+    rows = [
+        row(
+            "CLAIM",
+            "lane=host-bringup-2",
+            f"commitment={CID}",
+            *claim_cells,
+            minutes_ago=90,
+        ),
+        row("STATUS", "lane=host-bringup-2", *status_cells, minutes_ago=60),
+        row("TERMINAL", "lane=host-bringup-2", "outcome=done", minutes_ago=30),
+    ]
+    result = _project(
+        now=now,
+        rules=rules,
+        scope=ModelWorkScope(),
+        commitments=[_commitment(now, ticket="HOST-9")],
+        pull_requests=[_open_pr(9), _open_pr(10)],
+        ledger_rows=rows,
+    )
+    item = _item(result, KEY)
+    assert item.state is EnumWorkItemState.IN_PROGRESS
+    assert item.reason == "open pull request pr:omnimarket#9"
+    assert item not in result.ready()
