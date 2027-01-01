@@ -481,7 +481,8 @@ dod_evidence:
     description: >-
       A scheduled run held by a branch pin moves each older factory or runtime CronJob image in the namespaces the deploy
       login is asked about to the proven build, image only and forward only, applies nothing to the pinned namespace, and
-      says why when it moves nothing. lab-landing and lab-factory are not moved. The file fails at the merge base.
+      says why when it moves nothing. lab-landing and lab-factory are not moved, and neither is a CronJob listed
+      as_declared, lab-checks/topic-provision-apply among them. The file fails at the merge base.
     source: "manual"
     binds_ac: ["AC12"]
     execution_scope: "hosted_and_local"

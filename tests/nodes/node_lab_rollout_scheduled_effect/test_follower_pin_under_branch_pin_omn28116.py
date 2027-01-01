@@ -53,6 +53,8 @@ JOBS: dict[str, dict[str, dict[str, str]]] = {
         "already-newer": {"check": f"{FACTORY}:{LATER}"},
         "already-proven": {"check": f"{FACTORY}:{PROVEN}"},
         "reconcile": {"reconcile": "alpine/k8s:1.31.4"},
+        # Older than the proven build, and listed as_declared: it changes broker topics and is moved by hand.
+        "topic-provision-apply": {"check": f"{RUNTIME}:{STALE}"},
     },
     # Outside the namespaces the deploy login is asked about: left alone.
     "lab-landing": {"landing-tick": {"tick": f"{RUNTIME}:{STALE}"}},
@@ -179,3 +181,12 @@ def test_follower_pin_move_refused_for_one_job_fails_the_run_and_moves_the_rest(
     ]
     assert outcome == "failed"
     assert "lab-mac-jobs/fill-tick" in detail
+
+
+def test_follower_pin_under_a_branch_pin_leaves_the_topic_apply_job() -> None:
+    runner = JobRunner()
+    outcome, detail = _run(runner)
+    assert ("lab-checks", "cronjob/reading-hourly") in [m[:2] for m in runner.moved]
+    assert "cronjob/topic-provision-apply" not in [m[1] for m in runner.moved]
+    assert "topic-provision-apply" not in detail
+    assert outcome == "completed"

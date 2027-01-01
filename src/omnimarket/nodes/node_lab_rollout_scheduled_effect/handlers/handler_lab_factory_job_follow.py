@@ -5,7 +5,7 @@
 A roll's apply carries ``--factory-image``, and a run held by a branch pin applies nothing, so without this the CronJobs
 keep their images for as long as the pin lasts. The move changes the image only and never goes backwards. It covers the
 namespaces the deploy credential is asked about (``config.lab_factory_image.apply_namespaces``) and leaves every
-CronJob listed ``as_declared``, which keeps the images its directory declares.
+CronJob listed ``as_declared``, which keeps the image it has.
 """
 
 from __future__ import annotations

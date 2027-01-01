@@ -188,8 +188,9 @@ config:
   lab_factory_image:
     repository_name: omninode-factory
     apply_namespaces: [lab-checks, lab-mac-jobs]
-    # CronJobs the apply's tracked list marks as-declared; a move under a branch pin leaves them (OMN-28116).
-    as_declared: [lab-mac-jobs/landing-metrics]
+    # CronJobs a move under a branch pin leaves (OMN-28116): one the apply's tracked list marks as-declared, which keeps
+    # the image its directory declares, and one that changes broker topics, which is moved by hand.
+    as_declared: [lab-mac-jobs/landing-metrics, lab-checks/topic-provision-apply]
   # A scheduled roll that brings new schema steps waits for the day's restored database backup (OMN-27589). A schema source
   # is one image of the roll: it brings none when its layers, or the files under paths between the two revisions it was
   # built from, did not change. A source that cannot be compared counts as bringing new steps. A source with no
