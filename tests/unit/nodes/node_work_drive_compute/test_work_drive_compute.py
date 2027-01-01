@@ -848,3 +848,26 @@ def test_work_drive_state_from_rows_of_one_time_are_ordered_by_row_id() -> None:
     refused = row("21:00:00", "r07", lane="read-two", verdict="refused")
     assert ask((WRITTEN, accepted, refused)).reader.reason == "refused"
     assert ask((WRITTEN, refused, accepted)).reader.reason == "refused"
+
+
+@pytest.mark.parametrize(
+    ("heads", "expected"),
+    [
+        ((NEXT_HEAD, HEAD), "accepted_by_record"),
+        ((HEAD, NEXT_HEAD), "reader_due"),
+    ],
+)
+def test_work_drive_next_step_last_accepted_head_of_the_record_counts(
+    heads: tuple[str, str], expected: str
+) -> None:
+    request = ModelWorkDriveComputeRequest(
+        rows=(WRITTEN,),
+        ended_with_draft=DRAFT_WORDS,
+        now=now(),
+        repository="example-repo",
+        number=41,
+        generation=0,
+        accepted_heads=tuple(f"example-repo#41@{head}" for head in heads),
+    )
+    answer = HandlerWorkDriveCompute().handle(request).answer
+    assert (answer.step.reason, answer.accepted_head) == (expected, heads[-1])

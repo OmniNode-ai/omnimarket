@@ -15,10 +15,11 @@ from uuid import UUID
 import pytest
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import ValidationError
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
-from omnimarket.models.lane_settlement import ModelHostRuns
+from omnimarket.models.lane_settlement import ModelHostRuns, ModelLaneHost
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -52,6 +53,9 @@ from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_comput
 from omnimarket.nodes.node_work_drive_scheduled_effect.handlers import (
     handler_work_drive_scheduled,
 )
+from omnimarket.nodes.node_work_drive_scheduled_effect.handlers import (
+    handler_work_drive_scheduled as scheduled_handler,
+)
 from omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled import (
     HandlerWorkDriveScheduled,
 )
@@ -59,6 +63,7 @@ from omnimarket.nodes.node_work_drive_scheduled_effect.models import (
     ModelWorkDriveScheduleOverlay,
     ModelWorkDriveSteps,
 )
+from tests.node_overlay_support import install_lab_host_table
 
 pytestmark = pytest.mark.unit
 
@@ -1481,3 +1486,63 @@ def test_work_drive_state_from_rows_claim_with_a_pr_cell_stays_off_the_tickets_o
         7: ("reader_due", True),
         8: ("claimed", False),
     }
+
+
+def test_work_drive_next_step_scheduled_pass_reads_the_lab_hosts_but_the_local_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = install_lab_host_table(
+        monkeypatch,
+        tmp_path,
+        [
+            {"name": "h1", "target": "192.0.2.1", "fallback_targets": ["192.0.2.2"]},
+            {"name": "here", "target": "192.0.2.3", "local": True},
+            {
+                "name": "off",
+                "target": "192.0.2.4",
+                "available": False,
+                "unavailable_reason": "out of service",
+            },
+        ],
+    )
+    asked: list[ModelLaneHost] = []
+
+    def answer_of(row: ModelLaneHost, *_: object) -> ModelHostRuns:
+        asked.append(row)
+        return ModelHostRuns(host=row.name, live=("rlane-live",))
+
+    monkeypatch.setattr(scheduled_handler, "read_host", answer_of)
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "reading2-live",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-live",
+    )
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        row_source=lambda _route, _environ: InMemoryLedger([end("alpha#7"), claim]),
+        page_source=lambda _client: Source(page(change_row(7))),
+        open_client=lambda _url: Client(),
+        address={"projection_api_url": "projection.invalid"},
+        environ={"ONEX_LAB_RUN_HOSTS": str(table)},
+        clock=lambda: NOW,
+    )
+    steps = run(handler)[1]
+    assert [(row.name, row.targets) for row in asked] == [
+        ("h1", ("192.0.2.1", "192.0.2.2"))
+    ]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
+    assert steps.live_job_lanes == ("reading2-live",)
+
+
+def test_work_drive_unread_is_named_record_with_a_watcher_needs_its_age() -> None:
+    record = overlay_declaration().model_dump()
+    record["watcher_state_env"] = "WATCHER"
+    with pytest.raises(ValidationError, match="needs watcher_max_age_seconds"):
+        ModelWorkDriveScheduleOverlay.model_validate(record)
+    record["watcher_max_age_seconds"] = 480
+    assert ModelWorkDriveScheduleOverlay.model_validate(record).watcher_state_env
