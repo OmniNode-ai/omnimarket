@@ -49,6 +49,13 @@ event_bus:
   - onex.cmd.omnimarket.remote-lane-close-requested.v1
   publish_topics:
   - onex.evt.omnimarket.remote-lane-close-decided.v1
+# Built in process by container/container_declaration_line.py. The closer calls it for
+# the declaration lines of a final report. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  declaration_line:
+    handler:
+      module: "omnimarket.nodes.node_lane_declaration_line_compute.handlers.handler_lane_declaration_line_compute"
+      class: "HandlerLaneDeclarationLineCompute"
 terminal_event: onex.evt.omnimarket.remote-lane-close-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.remote-lane-close-requested.v1
@@ -62,6 +69,7 @@ metadata:
   transport_type: kafka
 lifecycle: experimental
 config:
+  declaration_markers: [LANE_RESULT, TERMINAL]
   # OMN-23417: the binding of a lane's needs= cell. A deployment overlay (overlay.yaml under a root named in
   # ONEX_SKILL_OVERLAY_ROOTS) may narrow it; the actions are the model enum's values and nothing else.
   needs:

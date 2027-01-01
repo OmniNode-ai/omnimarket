@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
+from omnimarket.enums.enum_declaration_reading import EnumDeclarationReading
+from omnimarket.models.model_declaration_line import (
+    ModelDeclarationAnswer,
+    ModelLaneDeclarationLineComputeRequest,
+)
 from omnimarket.models.remote_lane_close import (
     FAILED_OUTCOME,
     LANE_OUTCOMES,
@@ -24,7 +29,12 @@ from omnimarket.models.remote_lane_close import (
     ModelRemoteLaneResult,
     ModelRemoteLaneResultRequest,
 )
+from omnimarket.nodes.node_remote_lane_close_compute.container.container_declaration_line import (
+    DECLARATION_LINE,
+    DECLARATION_MARKERS,
+)
 from omnimarket.nodes.node_remote_lane_close_compute.overlay import load_needs_policy
+from omnimarket.protocols.protocol_declaration_line import ProtocolDeclarationLine
 
 from .delegation_observed import (
     NOT_OBSERVED_PROBLEM,
@@ -49,9 +59,11 @@ DELEGATION_REASON_RE = re.compile(
 DELEGATION_KEYS = frozenset(
     {"delegated", "runs", "codex", "lab", "glm", "jev", "reason", "delegation_reason"}
 )
-DECLARATION_RE = re.compile(r"^(?:LANE_RESULT|TERMINAL)(?:\s|$)")
-OUTCOME_CELL_RE = re.compile(r"(?:^|[\s|])outcome=([^\s|]+)")
-WITHDRAWN_BY_CELL_RE = re.compile(r"(?:^|[\s|])withdrawn-by=([^\s|]+)")
+DECLARATION_RE = re.compile(
+    r"^(?:"
+    + "|".join(re.escape(marker) for marker in DECLARATION_MARKERS)
+    + r")(?:\s|$)"
+)
 MESSAGE_STAMP_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?:-[A-Za-z0-9][A-Za-z0-9_.:-]*)?"
 )
@@ -115,53 +127,38 @@ def _declared(value: object) -> str:
     return value if isinstance(value, str) and value in LANE_OUTCOMES else "unknown"
 
 
-def final_lane_outcome(final_message: str | None) -> str:
-    """The outcome the final report declares; prose and quoted examples declare none."""
-    report = DELEGATION_LINE_RE.split(final_message or "", maxsplit=1)[0].strip()
-    try:
-        data = json.loads(report, object_pairs_hook=_unique_object)
-    except (ValueError, TypeError):
-        data = None
-    if isinstance(data, dict):
-        return _declared(data.get("outcome"))
-    declarations: list[str] = []
-    fence: str | None = None
-    for raw in report.splitlines():
-        line = raw.strip()
-        if line.startswith(("```", "~~~")):
-            marker = line[:3]
-            if fence is None:
-                fence = marker
-            elif fence == marker:
-                fence = None
-            continue
-        if fence is not None:
-            continue
-        if DECLARATION_RE.match(line):
-            values = OUTCOME_CELL_RE.findall(line)
-            value = values[0].rstrip(".,;") if len(values) == 1 else "unknown"
-            declarations.append(_declared(value))
-        elif line.startswith("{"):
-            try:
-                obj = json.loads(line, object_pairs_hook=_unique_object)
-            except (ValueError, TypeError):
-                declarations.append("unknown")
-                continue
-            declarations.append(
-                _declared(obj.get("outcome") if isinstance(obj, dict) else None)
-            )
-    distinct = set(declarations)
-    return distinct.pop() if len(distinct) == 1 else "unknown"
+class _JsonLine(NamedTuple):
+    """One unfenced line that starts with a brace, as the closing readers take it."""
+
+    parsed: bool
+    outcome: str | None
+    citation: str | None
 
 
-def final_lane_withdrawn_by(final_message: str | None) -> str | None:
-    """Copy an unambiguous citation from the same unfenced declarations as the outcome.
+class _ReportReading(NamedTuple):
+    """One classification of a whole final report (OMN-28838).
 
-    A missing, unsafe or contradictory citation stays absent; S8 then sees the
-    withdrawn outcome without authority instead of losing the stop as unknown.
+    The walk -- the first DELEGATION boundary, fences, the whole-report JSON object --
+    stays with this caller; every unfenced line that begins with a declaration marker is
+    classified exactly once by the injected decision, and both closing readers read this
+    one result instead of walking the report again.
     """
-    if final_lane_outcome(final_message) != "withdrawn":
-        return None
+
+    json_report: bool
+    json_outcome: str | None
+    json_citation: str | None
+    answers: tuple[ModelDeclarationAnswer, ...]
+    json_lines: tuple[_JsonLine, ...]
+
+
+def read_declarations(
+    final_message: str | None, reader: ProtocolDeclarationLine = DECLARATION_LINE
+) -> _ReportReading:
+    """Classify every unfenced declaration line of the report once (OMN-28838).
+
+    ``none`` contributes neither vote nor citation; ``malformed`` forces ``unknown``; only
+    ``declared`` votes, and a declared withdrawal carries its citation candidates.
+    """
     report = DELEGATION_LINE_RE.split(final_message or "", maxsplit=1)[0].strip()
     try:
         data = json.loads(report, object_pairs_hook=_unique_object)
@@ -169,12 +166,16 @@ def final_lane_withdrawn_by(final_message: str | None) -> str | None:
         data = None
     if isinstance(data, dict):
         citation = data.get("withdrawn-by")
-        return (
-            citation
-            if isinstance(citation, str) and MESSAGE_STAMP_RE.fullmatch(citation)
-            else None
+        outcome = data.get("outcome")
+        return _ReportReading(
+            True,
+            outcome if isinstance(outcome, str) else None,
+            citation if isinstance(citation, str) else None,
+            (),
+            (),
         )
-    citations: list[str | None] = []
+    answers: list[ModelDeclarationAnswer] = []
+    json_lines: list[_JsonLine] = []
     fence: str | None = None
     for raw in report.splitlines():
         line = raw.strip()
@@ -188,15 +189,95 @@ def final_lane_withdrawn_by(final_message: str | None) -> str | None:
         if fence is not None:
             continue
         if DECLARATION_RE.match(line):
-            found = WITHDRAWN_BY_CELL_RE.findall(line)
-            citations.append(found[0].rstrip(".,;") if len(found) == 1 else None)
+            answers.append(
+                reader.handle(
+                    ModelLaneDeclarationLineComputeRequest(
+                        line=line,
+                        markers=DECLARATION_MARKERS,
+                        outcome_vocabulary=LANE_OUTCOMES,
+                    )
+                ).read_declaration
+            )
         elif line.startswith("{"):
             try:
                 obj = json.loads(line, object_pairs_hook=_unique_object)
             except (ValueError, TypeError):
-                return None
-            cited = obj.get("withdrawn-by") if isinstance(obj, dict) else None
-            citations.append(cited if isinstance(cited, str) else None)
+                json_lines.append(_JsonLine(False, None, None))
+                continue
+            if isinstance(obj, dict):
+                cited = obj.get("withdrawn-by")
+                outcome = obj.get("outcome")
+                json_lines.append(
+                    _JsonLine(
+                        True,
+                        outcome if isinstance(outcome, str) else None,
+                        cited if isinstance(cited, str) else None,
+                    )
+                )
+            else:
+                json_lines.append(_JsonLine(True, None, None))
+    return _ReportReading(False, None, None, tuple(answers), tuple(json_lines))
+
+
+def final_lane_outcome(
+    final_message: str | None, reader: ProtocolDeclarationLine = DECLARATION_LINE
+) -> str:
+    """The outcome the final report declares; prose and quoted examples declare none."""
+    return _outcome_of(read_declarations(final_message, reader))
+
+
+def _outcome_of(reading: _ReportReading) -> str:
+    if reading.json_report:
+        return _declared(reading.json_outcome)
+    declarations: list[str] = []
+    for answer in reading.answers:
+        if answer.reading is EnumDeclarationReading.NONE:
+            continue
+        if answer.reading is EnumDeclarationReading.MALFORMED:
+            declarations.append("unknown")
+            continue
+        declarations.append(_declared(answer.outcome))
+    declarations.extend(_declared(entry.outcome) for entry in reading.json_lines)
+    distinct = set(declarations)
+    return distinct.pop() if len(distinct) == 1 else "unknown"
+
+
+def final_lane_withdrawn_by(
+    final_message: str | None, reader: ProtocolDeclarationLine = DECLARATION_LINE
+) -> str | None:
+    """Copy an unambiguous citation from the same unfenced declarations as the outcome.
+
+    A missing, unsafe or contradictory citation stays absent; S8 then sees the
+    withdrawn outcome without authority instead of losing the stop as unknown.
+    """
+    return _withdrawn_by_of(read_declarations(final_message, reader))
+
+
+def _withdrawn_by_of(reading: _ReportReading) -> str | None:
+    if _outcome_of(reading) != "withdrawn":
+        return None
+    if reading.json_report:
+        citation = reading.json_citation
+        return (
+            citation
+            if isinstance(citation, str) and MESSAGE_STAMP_RE.fullmatch(citation)
+            else None
+        )
+    citations: list[str | None] = []
+    for answer in reading.answers:
+        if answer.reading is not EnumDeclarationReading.DECLARED:
+            continue
+        if _declared(answer.outcome) != "withdrawn":
+            continue
+        citations.append(
+            answer.citation_candidates[0].rstrip(".,;")
+            if len(answer.citation_candidates) == 1
+            else None
+        )
+    for entry in reading.json_lines:
+        if not entry.parsed:
+            return None
+        citations.append(entry.citation)
     distinct = set(citations)
     if len(distinct) != 1:
         return None
@@ -217,13 +298,19 @@ def waiting_on_background(final_message: str | None) -> bool:
 class HandlerRemoteLaneResult:
     """Decide how a finished remote lane closes from its exit code and final message."""
 
-    def __init__(self, needs_policy: ModelRemoteLaneNeedsPolicy | None = None) -> None:
+    def __init__(
+        self,
+        needs_policy: ModelRemoteLaneNeedsPolicy | None = None,
+        declaration_reader: ProtocolDeclarationLine = DECLARATION_LINE,
+    ) -> None:
         self._needs_policy = needs_policy or load_needs_policy()
+        self._declaration_reader = declaration_reader
 
     def handle(self, request: ModelRemoteLaneResultRequest) -> ModelRemoteLaneResult:
         message = request.final_message
         problem = delegation_problem(message, request.delegation_reasons)
-        declared = final_lane_outcome(message)
+        reading = read_declarations(message, self._declaration_reader)
+        declared = _outcome_of(reading)
         if request.engine_exit_code != 0:
             outcome = FAILED_OUTCOME
         elif problem is not None:
@@ -246,7 +333,7 @@ class HandlerRemoteLaneResult:
         usage = receipt_usage(
             request.engine, request.engine_output, request.brief, request.wall_seconds
         )
-        withdrawn_by = final_lane_withdrawn_by(message)
+        withdrawn_by = _withdrawn_by_of(reading)
         ledger_cells = {
             key: value
             for key in ("contract_id", "attempt_id")
