@@ -40,13 +40,13 @@ PIN_PAIRS: tuple[tuple[str, str, str], ...] = (
     (
         "no-noncanonical-lifecycle-classes",
         "https://github.com/OmniNode-ai/omnibase_core",
-        "github.com/OmniNode-ai/omnibase_core",
+        "/omnibase_core",
     ),
 )
 
 _CI_PIN_RE = re.compile(
-    r"omnibase-core\s*@\s*git\+https://github\.com/OmniNode-ai/omnibase_core"
-    r"@([0-9a-f]{40})"
+    r"omnibase-core\s*@\s*git\+(?:https://github\.com/OmniNode-ai|\$\{\{ github\.server_url \}\}/\$\{\{ github\.repository_owner \}\})"
+    r"/omnibase_core@([0-9a-f]{40})"
 )
 
 
