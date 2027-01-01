@@ -75,3 +75,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_running_snapshot.py tests/nodes/node_merged_running_count_effect/test_snapshot_cli.py tests/nodes/node_factory_floor_publish_effect/test_process_health_source.py tests/nodes/node_factory_floor_publish_effect/test_publisher_notice.py tests/nodes/node_overlay_setting_set_effect/test_factory_floor_cost_setting.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26662-ac1-front-page-step-reads-in-batches
+  description: 'One cause of AC1: the front page step read one ledger window after another and passed its cycle deadline on a Linux lab host. The test fails before the change, where a read waits alone, and passes after it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_ledger_batch_read_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
