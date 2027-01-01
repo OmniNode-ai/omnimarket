@@ -9,7 +9,10 @@ summary: >
   null and one that may be left out stay apart, and a form outside the table is
   refused by name. The frame_swift_protocol handler writes a contract with one
   operation as a Swift protocol whose mark changes with every change another side
-  can see.
+  can see. A union is read only over the base RootModel by its exact name.
+  Limit: the keys and tags of a union member are covered only in the spelling
+  its record declares; how the Swift reader treats another spelling is outside
+  this change.
 delivers: ["AC3", "AC4"]
 is_seam_ticket: false
 interface_change: true

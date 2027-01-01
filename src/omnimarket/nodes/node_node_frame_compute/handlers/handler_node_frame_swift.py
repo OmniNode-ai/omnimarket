@@ -573,6 +573,12 @@ def _own(
     )
 
 
+def _is_root_model(base: ast.expr) -> bool:
+    """Whether a base is the name RootModel itself, with or without its one subscript."""
+    head = base.value if isinstance(base, ast.Subscript) else base
+    return isinstance(head, ast.Name) and head.id == "RootModel"
+
+
 def _is_closed(node: ast.ClassDef) -> bool:
     """Whether a class says anything about fields it does not declare."""
     return any(
@@ -764,7 +770,7 @@ class HandlerNodeFrameSwift:
                 enums.append(enum)
                 written = swift_enum_text(enum)
                 known.add(node.name)
-            elif node.bases and ast.unparse(node.bases[0]).startswith("RootModel"):
+            elif node.bases and _is_root_model(node.bases[0]):
                 if not _own(
                     frozenset({"Annotated", "Field", "RootModel"}), imports, declared
                 ):

@@ -311,6 +311,24 @@ def test_a_union_of_another_form_is_refused(new: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "base", ["RootModelBox", "RootModel_", "RootModel.Box", "RootModel[str].Box"]
+)
+def test_a_base_whose_name_only_starts_with_root_model_is_no_union(base: str) -> None:
+    source = _MODELS.replace("    RootModel[", f"    {base}[")
+    assert source != _MODELS
+    result = _write(source)
+    assert result.swift_source == ""
+    assert result.unions == ()
+    assert [refusal.method for refusal in result.refusals] == ["ModelParcelEnd"]
+    assert result.refusals[0].reason != types._UNION_FORM
+    protocol = _protocol(
+        source + "\n\nclass ModelMove(BaseModel):\n    parcel_id: str\n"
+    )
+    assert protocol.protocol_source == ""
+    assert protocol.shape == ""
+
+
+@pytest.mark.parametrize(
     "source",
     [
         _MODELS.replace('    """One end."""\n', "    pass\n"),
