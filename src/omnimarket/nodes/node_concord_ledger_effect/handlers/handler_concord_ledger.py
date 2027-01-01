@@ -1032,8 +1032,8 @@ class HandlerConcordLedger:
             else:
                 due = (
                     last.tzinfo is None
-                    or last > request.now
-                    or request.now - last
+                    # A request is stamped before the lock, so the mark may be a moment newer than it.
+                    or abs(request.now - last)
                     >= timedelta(seconds=settings.check_min_age_seconds / 2)
                 )
             if not due:

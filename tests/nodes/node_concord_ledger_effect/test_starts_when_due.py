@@ -196,6 +196,35 @@ async def test_mark_in_future_runs(tmp_path: Path) -> None:
     assert opener.calls == 2
 
 
+@pytest.mark.parametrize("later", [timedelta(microseconds=2), timedelta(seconds=149)])
+async def test_start_stamped_just_before_the_mark_is_not_due(
+    tmp_path: Path, later: timedelta
+) -> None:
+    """The time is stamped before the lock: the later stamp may take the lock first."""
+    concord, _ledger, opener, handler = _setup(tmp_path)
+    first = await handler.handle(
+        _request(EnumConcordLedgerMode.RECORD_WHEN_DUE, concord, tmp_path, NOW + later)
+    )
+    second = await handler.handle(
+        _request(EnumConcordLedgerMode.RECORD_WHEN_DUE, concord, tmp_path, NOW)
+    )
+    assert not first.not_due
+    assert second.status == "ok"
+    assert second.not_due
+    assert opener.calls == 1
+    assert _mark(tmp_path).read_text(encoding="utf-8") == (NOW + later).isoformat()
+
+
+async def test_mark_half_the_age_ahead_runs(tmp_path: Path) -> None:
+    concord, _ledger, opener, handler = _setup(tmp_path)
+    for now in (NOW + timedelta(seconds=150), NOW):
+        result = await handler.handle(
+            _request(EnumConcordLedgerMode.RECORD_WHEN_DUE, concord, tmp_path, now)
+        )
+        assert not result.not_due
+    assert opener.calls == 2
+
+
 async def test_start_while_lock_held_not_due_and_opens_nothing(tmp_path: Path) -> None:
     concord, _ledger, opener, handler = _setup(tmp_path)
     folder = _mark_folder(tmp_path)
