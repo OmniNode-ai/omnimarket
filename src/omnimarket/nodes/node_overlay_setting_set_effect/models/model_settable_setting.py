@@ -54,6 +54,11 @@ class ModelSettableSetting(BaseModel):
     # the age bound does not apply (the store's revision check still refuses a write built on a replaced record). Every row of one
     # overlay id carries the same value.
     loader_asserted: bool = True
+    # OMN-28968: the value is an entry with its own revision. A set carries the held entry's value of this key plus one
+    # (1 for a new entry), so a writer that read an older entry is refused even after the document is read again; the
+    # entry is never removed. ``entry_history_key`` names a list in the entry that a set may only append to.
+    entry_revision_key: str | None = None
+    entry_history_key: str | None = None
 
     @model_validator(mode="after")
     def _placeholders_agree(self) -> ModelSettableSetting:

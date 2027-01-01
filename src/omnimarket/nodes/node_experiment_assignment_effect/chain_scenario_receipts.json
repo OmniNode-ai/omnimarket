@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_experiment_assignment_effect",
+  "receipts": [
+    {
+      "case_name": "golden_started_job_keeps_its_variant",
+      "case_hash": "e040f7d25954d44f05a0037f088c00c1a58e08e8b6f2a4b915433cb43163e25a",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_started_job_keeps_its_variant",
+      "case_hash": "e040f7d25954d44f05a0037f088c00c1a58e08e8b6f2a4b915433cb43163e25a",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_no_subject_id_alarms",
+      "case_hash": "44d5bbab50f1de0b3b3de72c19ce625b954975cc4535486080ce070295777b08",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_no_subject_id_alarms",
+      "case_hash": "44d5bbab50f1de0b3b3de72c19ce625b954975cc4535486080ce070295777b08",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

@@ -346,6 +346,16 @@ settable_settings:
     document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
   # OMN-28204: the RSD version split and its version 2 steps, and the settings of the check a version 2 job runs before its
   # hand-over. Each node's contract holds the defaults, so a document names only what it replaces; the switch is set on its own.
+  # OMN-28968: one experiment per name, so a new name needs no merge. The whole entry is written; its own revision rises
+  # by one on each change, the share history only grows, and an entry is switched off, never removed.
+  - overlay_id: experiment_records
+    loader_asserted: false
+    key: record.{name}
+    path: record/{name}
+    document_model: "omnimarket.models.experiment.model_experiment_settings:ModelExperimentsDocument"
+    first_document: {record: {}}
+    entry_revision_key: revision
+    entry_history_key: share_history
   - overlay_id: rsd_version
     loader_asserted: false
     key: split_enabled
