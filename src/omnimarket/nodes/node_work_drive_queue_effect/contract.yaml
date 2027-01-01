@@ -10,9 +10,10 @@ node_type: effect
 lifecycle: experimental
 
 description: >
-  Takes the list of changes with their next step and, while the placing switch the list carries is on, stores one line on
-  the fill's work queue for each due step, named by its change, head and kind, so the same step is never stored twice. The
-  fill places the lines under its own limits. A change no rule places is answered as an exception. It starts no worker.
+  Takes the list of changes with their next step and, while the placing switch the list carries is on, sends one
+  delegation request for each due step, with its kind of work, inputs, done test and limits. The request pins no backend
+  and no model; the delegation routing record picks both. A step with no declared kind of work, or whose task class has
+  no route, is answered as a named exception. It starts no worker of its own.
 
 handler:
   module: omnimarket.nodes.node_work_drive_queue_effect.handlers.handler_work_drive_queue
@@ -25,6 +26,28 @@ work_drive_queue:
   ended_after_seconds: 3600
   refusal_limit: 2
   git_timeout_seconds: 20
+
+# The kinds of work a due step can be, keyed by its reason word. No entry names a model or a runner: the delegation
+# routing record does. A due step whose reason has no entry here is an exception and nothing is sent.
+work_drive_jobs:
+  reader_due:
+    kind_of_work: second_reading
+    task_type: code_review
+    done_test: "A verdict, accepted or refused, on head {head} for each delivered criterion ({labels}) of {ticket}."
+    max_tokens: 8192
+    timeout_seconds: 300
+  refused:
+    kind_of_work: repair_after_refusal
+    task_type: code_generation
+    done_test: "At head {head} the refused ground stands; at the new head of {pr} it does not."
+    max_tokens: 8192
+    timeout_seconds: 300
+  check_red:
+    kind_of_work: repair_red_check
+    task_type: code_generation
+    done_test: "The named required check is red at head {head} and green at the new head of {pr}."
+    max_tokens: 8192
+    timeout_seconds: 300
 
 handler_routing:
   routing_strategy: payload_type_match
@@ -43,7 +66,7 @@ input_model:
 output_model:
   name: ModelWorkDriveQueued
   module: omnimarket.nodes.node_work_drive_queue_effect.models.model_work_drive_queued
-  description: The lines stored, the steps left and why, and the changes no rule places.
+  description: The delegation requests sent, the steps left and why, and the changes no rule places.
 
 descriptor:
   node_archetype: effect
@@ -52,8 +75,8 @@ descriptor:
   timeout_ms: 120000
   runtime_profiles: [effects]
   side_effects:
-    - reads the fill's work queue and the ticket contract at a change's head
-    - stores one line on the fill's work queue for each due step while the switch is on
+    - reads the fill's work queue, the delegation routing record and the ticket contract at a change's head
+    - records each sent job on the queue store, outside the queue's index, and publishes one delegation request for it
 
 terminal_event: onex.evt.omnimarket.work-drive-queued.v1
 
@@ -62,11 +85,15 @@ event_bus:
     - "onex.evt.omnimarket.work-drive-steps.v1"
   publish_topics:
     - "onex.evt.omnimarket.work-drive-queued.v1"
+    - "onex.cmd.omnimarket.delegate-skill.v1"
 
 published_events:
   - event_type: ModelWorkDriveQueued
     topic: onex.evt.omnimarket.work-drive-queued.v1
-    description: "What one pass stored on the queue, what it left and what it raised."
+    description: "What one pass sent to delegation, what it left and what it raised."
+  - event_type: ModelDelegateSkillRequest
+    topic: onex.cmd.omnimarket.delegate-skill.v1
+    description: "One planner job as one delegation request."
 
 externally_consumed_topics:
   - onex.evt.omnimarket.work-drive-queued.v1
@@ -78,6 +105,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-steps.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-drive-queued.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegate-skill.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegate-skill.v1, operation: DESCRIBE}
 
 metadata:
   ticket: OMN-28857
@@ -109,13 +138,18 @@ chain_scenarios:
       attribute: _open_criteria
       role: DEPENDENCY
       in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_criteria
+    - name: route
+      target: ATTRIBUTE
+      attribute: _read_route
+      role: DEPENDENCY
+      in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_route
     - name: clock
       target: ATTRIBUTE
       attribute: _clock
       role: DEPENDENCY
       in_memory_factory: omnimarket.nodes.node_work_drive_queue_effect.tests.test_chain_doubles:work_drive_clock
   cases:
-    - case_name: golden_a_due_reader_is_stored_as_one_line
+    - case_name: golden_a_due_reader_is_sent_as_one_delegation_request
       kind: GOLDEN
       input:
         topic: onex.evt.omnimarket.work-drive-steps.v1
@@ -137,11 +171,13 @@ chain_scenarios:
               writer: build-one
               ticket: OMN-7
       expected_events:
+        - topic: onex.cmd.omnimarket.delegate-skill.v1
+          fields: {task_type: code_review, correlation_id: e08ad862-ed05-5505-8f20-a6cd56e3147e}
         - topic: onex.evt.omnimarket.work-drive-queued.v1
           fields: {placing: true, unread: ""}
       oracle:
         basis: STATED_BY_PERSON
-        statement: The switch is on and one change waits for a reader, so one line is stored.
+        statement: The switch is on and one change waits for a reader, so one delegation request is sent.
       breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
     - case_name: error_the_queue_cannot_be_read
       kind: ERROR
@@ -177,5 +213,5 @@ chain_scenarios:
           fields: {unread: "unread: RuntimeError"}
       oracle:
         basis: STATED_BY_PERSON
-        statement: A queue that cannot be read stores nothing and the pass says unread.
+        statement: A queue that cannot be read sends nothing and the pass says unread.
       breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

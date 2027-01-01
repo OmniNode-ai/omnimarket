@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any, Protocol
 
 
@@ -13,4 +12,8 @@ class ProtocolWorkQueue(Protocol):
 
     def documents(self) -> dict[str, str]: ...
 
-    def enqueue_documents(self, documents: Mapping[str, str]) -> int: ...
+    def row(self, item: str) -> dict[str, Any] | None: ...
+
+    def lease(self, item: str, placer: str) -> bool: ...
+
+    def complete(self, item: str, placer: str, reason: str = "") -> bool: ...

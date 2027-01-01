@@ -835,3 +835,16 @@ def test_work_drive_state_from_rows_silent_row_after_a_verdict_keeps_it() -> Non
 
 def test_work_drive_state_from_rows_only_a_verdict_word_is_folded() -> None:
     assert row("20:00:00", "r01", verdict="Refused-Twice").verdict == "Refused-Twice"
+
+
+def test_work_drive_state_from_rows_are_ordered_by_time_before_row_id() -> None:
+    earlier = row("20:30:00", "r99", lane="read-one", verdict="accepted")
+    later = row("21:00:00", "r00", lane="read-two", verdict="refused")
+    assert ask((WRITTEN, earlier, later)).reader.reason == "refused"
+
+
+def test_work_drive_state_from_rows_of_one_time_are_ordered_by_row_id() -> None:
+    accepted = row("21:00:00", "r06", lane="read-one", verdict="accepted")
+    refused = row("21:00:00", "r07", lane="read-two", verdict="refused")
+    assert ask((WRITTEN, accepted, refused)).reader.reason == "refused"
+    assert ask((WRITTEN, refused, accepted)).reader.reason == "refused"

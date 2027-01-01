@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from json import dumps
 from pathlib import Path
 from uuid import UUID
 
@@ -16,6 +18,9 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
 from omnimarket.models.lane_settlement import ModelHostRuns
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
@@ -1057,6 +1062,22 @@ def test_work_drive_next_step_only_an_end_row_counts_as_a_refusal() -> None:
     assert [s.refusals for s in steps.changes] == [0]
 
 
+class RecordingBus:
+    """A bus that keeps what was published, opened as the hand pass opens one."""
+
+    def __init__(self) -> None:
+        self.published: list[tuple[str, bytes]] = []
+
+    async def __aenter__(self) -> RecordingBus:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def publish(self, topic: str, _key: bytes | None, value: bytes) -> None:
+        self.published.append((topic, value))
+
+
 class Recorded:
     """A queue node that keeps what it was handed."""
 
@@ -1081,7 +1102,7 @@ class Recorded:
     [
         ([], 0, ["alpha#7", "alpha#8"]),
         (["--due-only"], 0, ["alpha#7"]),
-        (["--place"], 1, ["alpha#7", "alpha#8"]),
+        (["--place", "--bus-lane", "dev"], 1, ["alpha#7", "alpha#8"]),
     ],
 )
 def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
@@ -1101,10 +1122,47 @@ def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
     queue_node = Recorded()
     monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: made)
     monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", lambda: queue_node)
+    monkeypatch.setattr(
+        handler_work_drive_scheduled, "OPEN_BUS", lambda _lane: RecordingBus()
+    )
     assert handler_work_drive_scheduled._run_by_hand(argv) == 0
     printed = capsys.readouterr().out.splitlines()
     assert [text.split()[0] for text in printed if text.startswith("alpha#")] == listed
     assert len(queue_node.handed) == handed
+
+
+def test_work_drive_places_once_a_hand_pass_publishes_each_delegation_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7))))
+    request = ModelDelegateSkillRequest(
+        prompt="job", task_type="code_review", source="claude-code", wait=False
+    )
+
+    class Sends:
+        def handle(self, steps: ModelWorkDriveSteps) -> tuple[object, ...]:
+            return (request, steps)
+
+    bus = RecordingBus()
+    monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: made)
+    monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", Sends)
+    monkeypatch.setattr(handler_work_drive_scheduled, "OPEN_BUS", lambda _lane: bus)
+    argv = ["--place", "--bus-lane", "dev"]
+    assert handler_work_drive_scheduled._run_by_hand(argv) == 0
+    ((topic, value),) = bus.published
+    assert topic == "onex.cmd.omnimarket.delegate-skill.v1"
+    assert json.loads(value)["payload"]["task_type"] == "code_review"
+
+
+def test_work_drive_places_once_a_hand_pass_with_no_bus_lane_places_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never() -> None:
+        raise AssertionError("the queue node was built with no bus to publish on")
+
+    monkeypatch.setattr(handler_work_drive_scheduled, "QUEUE_NODE", never)
+    assert handler_work_drive_scheduled._run_by_hand(["--place"]) == 1
+    assert "--bus-lane" in capsys.readouterr().out
 
 
 def claim(stamp: str, lane: str, *cells: str) -> str:
@@ -1287,3 +1345,35 @@ def test_work_drive_unread_is_named_the_given_latch_hears_the_refusal() -> None:
     )
     assert handler.handle(tick()) is None
     assert len(heard) == 1
+
+
+def test_work_drive_state_from_rows_pr_cell_with_a_space_names_both_changes() -> None:
+    seen = page(change_row(7), change_row(3, "example-org/beta"))
+    steps = run(node(InMemoryLedger([end("alpha#7, beta#3")]), seen))[1]
+    assert sorted((s.repository, s.number, s.reason) for s in steps.changes) == [
+        ("example-org/alpha", 7, "reader_due"),
+        ("example-org/beta", 3, "reader_due"),
+    ]
+
+
+def test_work_drive_unread_is_named_ledger_route_not_bound() -> None:
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        environ={},
+        clock=lambda: NOW,
+    )
+    result = handler.handle(tick())
+    assert isinstance(result, ModelScheduleRunEvent)
+    assert (result.outcome, result.detail) == (
+        "failed",
+        "unread: the ledger route is not bound",
+    )
+
+
+def test_work_drive_next_step_id_is_of_the_first_generation() -> None:
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7))))[1]
+    facts = ["example-org/alpha", 7, HEAD, "reader", 0]
+    expected = sha256(dumps(facts, separators=(",", ":")).encode()).hexdigest()
+    assert steps.changes[0].obligation_id == expected
