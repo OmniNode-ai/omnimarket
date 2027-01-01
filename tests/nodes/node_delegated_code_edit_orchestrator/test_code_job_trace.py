@@ -4,14 +4,27 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from omnimarket.nodes.node_delegated_code_edit_orchestrator import ModelTurnReply
+from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
+    DelegatePinViolationError,
+    ModelDelegatePin,
+    ModelTurnReply,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers import (
     code_job_events,
 )
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    left_the_pin,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
+    DelegateRun,
+)
 from tests.nodes.node_delegated_code_edit_orchestrator.test_code_job_events import (
     TRACED,
+    Ports,
     Publisher,
     answer,
     cut,
@@ -166,3 +179,66 @@ def test_code_job_trace_an_answer_without_a_run_id_keeps_its_earlier_call() -> N
     attempts = _attempts(publisher)
     assert [a["run_id"] for a in attempts][:2] == ["run-cut", ""]
     assert [a["outcome"] for a in attempts][:2] == ["cut_off", "invalid"]
+
+
+def _leave_the_pin(
+    monkeypatch: pytest.MonkeyPatch, reply: ModelTurnReply | None
+) -> tuple[object, Publisher]:
+    error = DelegatePinViolationError("turn pinned to backend 'a' was not served there")
+    error.reply = reply
+
+    def delegate(*_args: object, **_kwargs: object) -> ModelTurnReply:
+        raise error
+
+    monkeypatch.setattr(Ports, "delegate", delegate)
+    result, _, publisher, _ = drive([])
+    return result.status, publisher
+
+
+def test_code_job_trace_a_run_that_left_its_pin_keeps_both_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    left = _earlier("run-wrong", cut_off=False).after(_earlier("run-cut"))
+    status, publisher = _leave_the_pin(monkeypatch, left)
+    assert status == "delegate_failed"
+    attempts = _attempts(publisher)
+    assert [a["run_id"] for a in attempts] == ["run-cut", "run-wrong"]
+    assert [a["outcome"] for a in attempts] == ["cut_off", "invalid"]
+    assert [a["turn"] for a in attempts] == [1, 1]
+    assert _traced(publisher)["cut_off_calls"] == 1
+
+
+def test_code_job_trace_a_cut_off_run_outside_its_pin_stays_a_failed_delegate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status, publisher = _leave_the_pin(monkeypatch, _earlier("run-cut"))
+    assert status == "delegate_failed"
+    assert [a["outcome"] for a in _attempts(publisher)] == ["cut_off"]
+
+
+def test_code_job_trace_a_left_pin_without_a_reply_is_one_invalid_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status, publisher = _leave_the_pin(monkeypatch, None)
+    assert status == "delegate_failed"
+    (only,) = _attempts(publisher)
+    assert (only["run_id"], only["outcome"]) == ("", "invalid")
+
+
+def _lost_call(run: DelegateRun) -> ModelTurnReply:
+    pin = ModelDelegatePin(
+        backend_id="a", host="model.example", endpoint_url="https://model.example"
+    )
+    reply = left_the_pin(pin, "violation text", run, None).reply
+    assert reply is not None
+    return reply
+
+
+def test_code_job_trace_an_unverified_run_that_left_its_pin_gives_no_run_id() -> None:
+    run = DelegateRun(run_id="run-1", problem="unverified", receipt_text="")
+    assert _lost_call(run).run_id == ""
+
+
+def test_code_job_trace_a_cut_off_run_that_left_its_pin_is_marked_cut_off() -> None:
+    run = DelegateRun(run_id="run-1", receipt_text=json.dumps({"status": "timeout"}))
+    assert _lost_call(run).cut_off

@@ -434,11 +434,14 @@ class _TerminalError(Exception):
         detail: str = "",
         *,
         limit_reached: bool = False,
+        final: bool = False,
     ) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.limit_reached = limit_reached
+        #: The status stands even when the last call was cut off.
+        self.final = final
 
 
 def _refused_finish(turn: int, checks: tuple[ModelCheckResult, ...]) -> HistoryTurn:
@@ -519,7 +522,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         state.loop_started = self._clock()
         status = EnumCodeEditStatus.INFRA_ERROR
         detail = ""
-        limit_reached = False
+        limit_reached = final = False
         manifest: tuple[tuple[str, int], ...] = ()
         job: ModelCodeJobRecord | None = None
         announcer: CodeJobAnnouncer | None = None
@@ -541,7 +544,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             )
         except _TerminalError as terminal:
             status, detail = terminal.status, terminal.detail
-            limit_reached = terminal.limit_reached
+            limit_reached, final = terminal.limit_reached, terminal.final
         except WorkspacePathError as exc:
             status, detail = EnumCodeEditStatus.INFRA_ERROR, f"workspace: {exc}"
         except Exception as exc:
@@ -572,7 +575,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         rubric_outcome = (
             str(outcome.get("outcome", "")) if isinstance(outcome, dict) else ""
         )
-        status = ended_status(status, state.replies)
+        status = status if final else ended_status(status, state.replies)
         resume_block = self._resume_block(request, status, diff, state)
         result = ModelCodeEditResult(
             loop_run_id=loop_run_id,
@@ -905,13 +908,14 @@ class HandlerDelegatedCodeEditOrchestrator:
     ) -> tuple[ModelTurnReply, dict[str, object]]:
         """One model turn: the delegate run and its record, before anything is applied."""
         turn_started = self._clock()
+        left_pin: DelegatePinViolationError | None = None
         try:
             reply = self._ports.delegate(request, prompt, RESPONSE_CONTRACT, turn)
         except DelegatePinViolationError as exc:
-            # No further turn is sent once one left the pinned backend.
-            raise _TerminalError(
-                EnumCodeEditStatus.DELEGATE_FAILED, bound_error(str(exc))
-            ) from exc
+            left_pin = exc
+            reply = exc.reply or ModelTurnReply(
+                run_id="", ok=False, invalid_reason=bound_error(str(exc))
+            )
         finally:
             state.turn_seconds.append(self._clock() - turn_started)
         if not reply.run_id and (reply.ok or reply.raw_text):
@@ -942,6 +946,13 @@ class HandlerDelegatedCodeEditOrchestrator:
             "actions": [],
         }
         state.turns.append(record)
+        if left_pin is not None:
+            # No further turn is sent once one left the pinned backend; its calls stay in the trace.
+            raise _TerminalError(
+                EnumCodeEditStatus.DELEGATE_FAILED,
+                bound_error(str(left_pin)),
+                final=True,
+            ) from left_pin
         return reply, record
 
     def _plan_job(
