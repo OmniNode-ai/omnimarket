@@ -871,3 +871,17 @@ def test_work_drive_next_step_last_accepted_head_of_the_record_counts(
     )
     answer = HandlerWorkDriveCompute().handle(request).answer
     assert (answer.step.reason, answer.accepted_head) == (expected, heads[-1])
+
+
+def test_work_drive_next_step_repository_left_out_by_its_full_name() -> None:
+    request = ModelWorkDriveComputeRequest(
+        rows=(WRITTEN,),
+        ended_with_draft=DRAFT_WORDS,
+        now=now(),
+        repository="example-org/alpha",
+        number=41,
+        generation=0,
+        left_out_repositories=frozenset({"example-org/alpha"}),
+    )
+    answer = HandlerWorkDriveCompute().handle(request).answer
+    assert (answer.step.reason, answer.step.due) == ("repository_left_out", False)

@@ -455,3 +455,27 @@ def test_work_drive_places_once_a_waiting_line_counts_as_a_job_alive() -> None:
     assert [line.number for line in first.stored] == [7]
     assert again.stored == ()
     assert again.skipped == {"alive_limit": 1}
+
+
+def test_work_drive_places_once_a_jobs_alive_limit_of_zero_stores_nothing() -> None:
+    held = queue()
+    result = place(held, steps(step()).model_copy(update={"max_jobs_alive": 0}))
+    assert result.stored == ()
+    assert result.skipped == {"alive_limit": 1}
+    assert held.documents() == {}
+
+
+@pytest.mark.parametrize("closed_as", ["done", "refused"])
+def test_work_drive_places_once_a_closed_line_is_not_a_job_alive(
+    closed_as: str,
+) -> None:
+    held = queue()
+    (first,) = place(held, steps(step(7))).stored
+    assert held.lease(first.lane, "placer")
+    if closed_as == "done":
+        assert held.complete(first.lane, "placer")
+    else:
+        assert held.refuse(first.lane, "placer", "no host")
+    result = place(held, steps(step(8)).model_copy(update={"max_jobs_alive": 1}))
+    assert [line.number for line in result.stored] == [8]
+    assert result.skipped == {}

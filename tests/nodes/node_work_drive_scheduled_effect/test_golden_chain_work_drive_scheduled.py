@@ -1653,3 +1653,19 @@ def test_work_drive_unread_is_named_record_with_a_watcher_needs_its_age() -> Non
         ModelWorkDriveScheduleOverlay.model_validate(record)
     record["watcher_max_age_seconds"] = 480
     assert ModelWorkDriveScheduleOverlay.model_validate(record).watcher_state_env
+
+
+def test_work_drive_unread_is_named_claim_naming_the_change_on_an_unread_host() -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "pr=alpha#7",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    ledger = InMemoryLedger([end("alpha#7"), claim])
+    workers = (ModelHostRuns(host="h1", unread="exit 255"),)
+    steps = run(node(ledger, page(change_row(7)), workers))[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
