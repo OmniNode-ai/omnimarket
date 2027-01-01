@@ -15,20 +15,28 @@ only if an earlier delivery did not.
 A load the store has no use for is dropped: one older than the record it holds, or one that repeats that record within the
 period the contract names (``writer.repeat_within_s``). While a load is delivered, the sets queued behind it are applied first
 (``SetsAhead``), so nobody waits for loads to be told that a setting was written (OMN-24028).
+
+The broker may keep the snapshot topic by time, and a record nobody writes again is then dropped. So the writer publishes
+every record its table holds at its first delivery and then at ``writer.assert_held_every_s`` (OMN-28954), at the table's
+own revision; a record the readers' store holds at a newer one is taken into the table first. Before it does, it counts the
+settings the topic holds against the table's and hands the reading to the lab alarm delivery.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable, Coroutine, Mapping
+import uuid
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from pydantic import ValidationError
 
 from omnimarket.handlers.container.container_bus_record_reader import (
     log_reader_from_environment,
@@ -39,10 +47,18 @@ from omnimarket.handlers.handler_projection_runtime_writer import (
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
 )
-from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
+from omnimarket.handlers.overlay_store.store_postgres import (
+    STORE_TABLE,
+    PostgresOverlayStore,
+)
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+)
+from omnimarket.models.lab_alarm_delivery import (
+    EnumDeliveryCondition,
+    ModelLabAlarm,
+    ModelLabAlarmDeliveryRequest,
 )
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
@@ -61,6 +77,11 @@ StoreFactory = Callable[[Any], Any]
 MirrorStoreFactory = Callable[[], ProtocolOverlayStore | None]
 
 AheadReaderFactory = Callable[[], ProtocolBusRecordReader]
+#: The overlay ids the snapshot topic holds now.
+TopicIdsFn = Callable[[], Awaitable[Sequence[str]]]
+
+_ALARM_CONDITION = "overlay_store_topic_short"
+_LIST_HELD = f"SELECT DISTINCT overlay_id FROM {STORE_TABLE} ORDER BY overlay_id"
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +141,7 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         ahead_reader_factory: AheadReaderFactory | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        topic_ids_fn: TopicIdsFn | None = None,
     ) -> None:
         super().__init__(publish_fn=publish_fn)
         self._publish_keyed_fn = publish_keyed_fn
@@ -140,6 +162,21 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         self._ahead_reader_factory = ahead_reader_factory
         self._monotonic = monotonic
         self._ahead: SetsAhead | None = None
+        self._alarm_topic: str = write_topics["alarm"]
+        self._topic_ids_fn = topic_ids_fn
+        self._asserted_at: float | None = None
+        self._turn: asyncio.Lock | None = None
+
+    @property
+    def _one_at_a_time(self) -> asyncio.Lock:
+        """One record at a time: a renewal that read revision N must not be published after a set committed N + 1."""
+        if self._turn is None:
+            self._turn = asyncio.Lock()
+        return self._turn
+
+    @property
+    def _assert_every_s(self) -> float:
+        return float(self._contract["writer"]["assert_held_every_s"])
 
     def _sets_ahead(self) -> SetsAhead:
         """Built once: it remembers how far it has read. A runner whose publisher is injected reads ahead only with the
@@ -212,6 +249,7 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         # Looked up at the call, so a test that replaces the module's store class reaches it.
         make_store = self._store_factory or PostgresOverlayStore
         store = make_store(self.db_for(_STORE_TABLE, operation="write").pool)
+        await self._renew_when_due(store)
         await self._deliver(store, write)
         if write.write_id is None:
             try:
@@ -226,6 +264,167 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
                     exc,
                 )
         return True
+
+    async def _renew_when_due(self, table: Any) -> None:
+        """Run ``assert_held`` on the first delivery and once per interval; a failure never fails the delivery."""
+        now = self._monotonic()
+        if (
+            self._asserted_at is not None
+            and now - self._asserted_at < self._assert_every_s
+        ):
+            return
+        self._asserted_at = now
+        try:
+            await self.assert_held(table)
+        except Exception as exc:
+            # Tried again after the repeat period, not at every delivery and not a whole interval later.
+            self._asserted_at = (
+                now
+                - self._assert_every_s
+                + float(self._contract["writer"]["repeat_within_s"])
+            )
+            logger.warning("overlay-store: renewal failed: %s", type(exc).__name__)
+
+    async def assert_held(self, table: Any) -> int:
+        """Publish the current record of every overlay the table holds, each at its own revision; the count published."""
+        publish = await self.get_keyed_publish_fn()
+        if publish is None:
+            raise RuntimeError("no Kafka producer available to publish")
+        overlay_ids = await self._held_ids(table)
+        await self._count_topic(publish, table, overlay_ids)
+        published, failed = 0, 0
+        for overlay_id in overlay_ids:
+            try:
+                async with self._one_at_a_time:
+                    await self._adopt(table, overlay_id)
+                    current = await table.read_current(overlay_id)
+                    if current is not None:
+                        await self._publish_snapshot(publish, current)
+                        published += 1
+            except (
+                Exception
+            ) as exc:  # one record that cannot go out does not stop the rest
+                failed += 1
+                logger.error(
+                    "overlay-store: %s not published: %s",
+                    overlay_id,
+                    type(exc).__name__,
+                )
+        logger.info(
+            "overlay-store: published %d held records, %d failed", published, failed
+        )
+        return published
+
+    async def _held_ids(self, table: Any) -> tuple[str, ...]:
+        """Every overlay the table holds; none where the delivery has no pool to ask."""
+        pool = self.db_for(_STORE_TABLE, operation="read").pool
+        if pool is None:
+            return ()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(_LIST_HELD)
+        return tuple(str(row["overlay_id"]) for row in rows)
+
+    async def _adopt(self, table: Any, overlay_id: str) -> None:
+        """Take a record the readers' store holds at a higher revision, so no older one is published over it."""
+        readers = self._mirror_store_factory()
+        if readers is None:
+            return
+        held = await readers.read_current(overlay_id)
+        if held is None:
+            return
+        try:
+            record = ModelOverlayStoreRecord.model_validate(
+                {
+                    k: v
+                    for k, v in held.items()
+                    if k in ModelOverlayStoreRecord.model_fields
+                }
+            )
+        except ValidationError as exc:
+            # The fields and the kinds of fault only: a record's values are not for a log.
+            faults = sorted(
+                f"{'.'.join(str(p) for p in e['loc']) or 'record'}:{e['type']}"
+                for e in exc.errors(include_input=False, include_context=False)
+            )
+            logger.error("overlay-store: %s not adopted: %s", overlay_id, faults)
+            return
+        if await table.adopt_version(record):
+            logger.info(
+                "overlay-store: adopted %s revision=%d digest=%s",
+                overlay_id,
+                record.revision,
+                record.digest[:12],
+            )
+
+    def _topic_counter(self) -> TopicIdsFn | None:
+        """The injected one, else a read by position of the environment's broker; a runner whose publisher is injected
+        has no broker of the environment's to read."""
+        if self._topic_ids_fn is not None:
+            return self._topic_ids_fn
+        factory = self._ahead_reader_factory
+        if factory is None:
+            if self._publish_keyed_fn is not None or not self.kafka_bootstrap_servers:
+                return None
+            factory = log_reader_from_environment
+        return lambda: self._read_topic_ids(factory())
+
+    async def _read_topic_ids(self, reader: ProtocolBusRecordReader) -> tuple[str, ...]:
+        held: set[str] = set()
+        async with asyncio.timeout(
+            float(self._contract["writer"]["topic_read_budget_s"])
+        ):
+            async with reader.open((self._snapshot_topic,), ()) as session:
+                while records := await session.poll(
+                    max_records=int(self._contract["writer"]["topic_poll_records"]),
+                    wait_s=0,
+                ):
+                    for item in records:
+                        # The key is the overlay id; a record with no value takes it off the topic.
+                        if item.key is not None and item.value:
+                            held.add(item.key.decode("utf-8"))
+        return tuple(held)
+
+    async def _count_topic(
+        self, publish: PublishKeyedFn, table: Any, overlay_ids: Sequence[str]
+    ) -> None:
+        """Tell the lab alarm whether the topic holds fewer settings than the table. A topic that cannot be read
+        raises no alarm and clears none."""
+        count = self._topic_counter()
+        if count is None or not overlay_ids:
+            return
+        try:
+            missing = sorted(set(overlay_ids) - set(await count()))
+            named = int(self._contract["writer"]["alarm_names_listed"])
+            detail = (
+                f"{len(missing)} of {len(overlay_ids)} held settings are not on "
+                f"{self._snapshot_topic}: {', '.join(missing[:named])}"
+            )
+            request = ModelLabAlarmDeliveryRequest(
+                correlation_id=str(uuid.uuid4()),
+                condition=_ALARM_CONDITION,
+                outcome=EnumDeliveryCondition.ALARM
+                if missing
+                else EnumDeliveryCondition.OK,
+                alarms=(
+                    ModelLabAlarm(
+                        condition=_ALARM_CONDITION,
+                        subject=self._snapshot_topic,
+                        detail=detail,
+                    ),
+                )
+                if missing
+                else (),
+                evidence=detail,
+            )
+            if missing:
+                logger.error("overlay-store: ALARM %s", detail)
+            await publish(
+                self._alarm_topic,
+                _ALARM_CONDITION.encode("utf-8"),
+                request.model_dump_json().encode("utf-8"),
+            )
+        except Exception as exc:
+            logger.warning("overlay-store: topic not counted: %s", type(exc).__name__)
 
     async def _deliver(self, store: Any, write: ModelOverlayStoreWrite) -> None:
         """Store one record and publish what the store then holds; a load that brings nothing does neither."""

@@ -91,6 +91,9 @@ topics:
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    # OMN-28954: the settings store's writer is a reducer and sends no command, so its count of the snapshot topic is an
+    # event that carries the same delivery request.
+    - onex.evt.omnimarket.overlay-store-topic-counted.v1
   publish_topics:
     - onex.evt.omnimarket.lab-alarm-delivery-completed.v1
 
@@ -108,6 +111,8 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-topic-counted.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: DESCRIBE}
 

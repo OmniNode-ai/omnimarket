@@ -28,6 +28,9 @@ from omnimarket.models.overlay_store import (
     ModelOverlayStoreRecord,
     ModelOverlayStoreWrite,
 )
+from omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection import (
+    HandlerOverlayStoreProjectionRunner,
+)
 from tests.test_overlay_store_real_postgres import (
     MIGRATION_FILES,
     MIGRATIONS,
@@ -300,3 +303,18 @@ async def test_a_record_held_ahead_is_adopted_and_a_set_builds_on_its_revision()
         assert await _count(pool, "overlay_store_audit") == 1
         # The table is ahead now, so the older record is not taken back.
         assert not await store.adopt_version(held)
+
+
+@pytest.mark.asyncio
+async def test_every_held_overlay_is_listed_once_whatever_its_versions() -> None:
+    async with _store() as (store, pool):
+
+        class Writer(HandlerOverlayStoreProjectionRunner):
+            def db_for(self, table: str, *, operation: str = "write") -> Any:
+                return types.SimpleNamespace(pool=pool)
+
+        writer = Writer()
+        assert await writer._held_ids(store) == ()
+        await store.apply_write(ModelOverlayStoreWrite.model_validate(default_load()))
+        await store.apply_write(_write(based_on_revision=1))
+        assert await writer._held_ids(store) == (OVERLAY_ID,)
