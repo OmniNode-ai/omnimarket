@@ -231,6 +231,8 @@ class ProvidersScreen(_TabbedScreen[None]):
     #: Built once, for every page.
     _provider_rows = HandlerSetupProviderRows()
     _cloud_places = HandlerSetupCloudPlaces()
+    #: Where each provider is (OMN-28737): nowhere in the cloud until its list is read.
+    _cloud = ModelCloudProviderPlaces()
     NOTE = "#note"
     PAIR = "#form"
     #: The list: the panel's border, the search line and the row under the list.
@@ -293,9 +295,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         # Where keys are kept and how each one shows (AC62), read when the page opens.
         self._stored_here = True
         self._shown_keys: dict[str, str] = {}
-        #: Where each provider is, as the cloud's list said (OMN-28737), and whether the
-        #: read of it that began last has ended.
-        self._cloud = ModelCloudProviderPlaces()
+        #: Whether the read of the cloud's list that began last has ended.
         self._cloud_read = asyncio.Event()
 
     def compose(self) -> ComposeResult:

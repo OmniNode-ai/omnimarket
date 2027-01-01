@@ -32,6 +32,6 @@ class HandlerSetupSaveOnItsWay:
         it. Off again: nothing was sent, so Esc stops the action as before."""
         page.stoppable = not on
         if on:
-            self._before, page.slow.label = page.slow.label, say("job_saving")
+            self._before, page.slow.caption = page.slow.caption, say("job_saving")
         else:
-            page.slow.label = self._before
+            page.slow.caption = self._before

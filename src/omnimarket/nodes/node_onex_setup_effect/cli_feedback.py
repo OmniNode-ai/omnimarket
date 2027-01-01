@@ -240,7 +240,7 @@ class SlowJob:
     ) -> None:
         self._screen = screen
         #: What the chip says, read again at each frame.
-        self.label = label
+        self.caption = label
         self._chip = chip
         self._spot = spot
         self._frames = tuple(frames)
@@ -269,7 +269,7 @@ class SlowJob:
         on the start screen. The line's words end before it."""
         if chip.widget is None:
             return
-        width = cell_len(self.label) + 3
+        width = cell_len(self.caption) + 3
         found = self._screen.query(HintLine) or self._screen.query("#status")
         if found:
             line = chip.line = found.first()
@@ -282,7 +282,7 @@ class SlowJob:
             y = self._screen.size.height - 1
         chip.widget.styles.width = width
         chip.widget.styles.offset = (max(0, x), max(0, y))
-        chip.widget.update(f"{frame} {self.label}")
+        chip.widget.update(f"{frame} {self.caption}")
 
     def _bare(self, words: Content) -> Content:
         for frame in self._frames:
