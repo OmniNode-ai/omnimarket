@@ -35,6 +35,8 @@ R19 taking over the cloud's list stops half way: a list stays that nobody chose,
     nothing was changed when something was
 R20 someone else sent the same list a moment earlier, and onex sends the person to a command for
     nothing
+R21 the cloud's order is taken over, and a model chosen before with ``models first`` is still tried
+    first here; or the choice of another provider's model is lost by it
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ import httpx
 import pytest
 
 from omnimarket.handlers import handler_model_keys
+from omnimarket.handlers.delegation_first_choice import read_first_choice
 from omnimarket.handlers.model_scope_record import write_model_scope
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.local_byok_credential_adapter import (
@@ -169,6 +172,32 @@ def test_both_changed_shows_both_and_asks(computer: Computer, answer: str) -> No
         assert "Nothing was changed." in asked.output
         assert (_here(), _cloud(computer)) == (["b", "a"], ["b", "a", "c"])
         assert computer.sent() == NOTHING
+
+
+@pytest.mark.parametrize(
+    ("chosen", "then"),
+    [
+        (("openai", "b"), ("openai", "c")),
+        (("gemini", "g"), ("gemini", "g")),
+        (None, None),
+    ],
+    ids=["of_this_provider", "of_another", "none"],
+)
+def test_the_first_model_of_the_cloud_is_tried_first_here(
+    computer: Computer, chosen: tuple[str, str] | None, then: tuple[str, str] | None
+) -> None:
+    """R21."""
+    if chosen is not None:
+        assert computer.models("first", *chosen).exit_code == 0
+    assert read_first_choice() == chosen
+    _changed_there(computer, "c", "b", "a")
+
+    taken = computer.models("cloud", "order", "openai", "--use", "cloud")
+
+    assert taken.exit_code == 0, taken.output
+    assert "first tried first: c, b, a" in taken.output
+    assert _here() == ["c", "b", "a"]
+    assert read_first_choice() == then
 
 
 def test_a_change_on_the_web_is_shown_and_used_after_a_yes(computer: Computer) -> None:

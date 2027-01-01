@@ -23,7 +23,8 @@ class ModelModelSetupRequest(BaseModel):
     ones; ``reorder`` replaces the list with ``models``, which must name exactly
     the stored set; ``remove_model`` drops the one model in ``models``.
     ``replace_models`` stores ``models`` in place of the whole list, in one write;
-    the caller checks first that the provider lists them for the key.
+    the caller checks first that the provider lists them for the key. A recorded
+    first choice of this provider moves to the first of ``models``.
 
     OMN-20844 (``provider`` required): ``default_model`` reads the model onboarding
     registers for ``provider`` from the deployment overlay; nothing is stored.

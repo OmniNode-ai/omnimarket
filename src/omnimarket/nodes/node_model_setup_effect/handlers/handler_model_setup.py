@@ -1110,10 +1110,13 @@ class HandlerModelSetup:
                 "no writer for the model list was given; the list is stored by "
                 "the local secret store, which the onex models command passes in"
             )
-        return ModelModelSetupResult(
-            operation=request.operation,
-            models=self._write_model_list(provider, wanted),
-        )
+        models = self._write_model_list(provider, wanted)
+        if request.operation == "replace_models":
+            # The new list says what is tried first, not a choice made from the old one.
+            chosen = read_first_choice()
+            if chosen is not None and chosen[0] == provider:
+                write_first_choice(provider, wanted[0])
+        return ModelModelSetupResult(operation=request.operation, models=models)
 
     # -- the model delegation tries first (OMN-21346) -----------------------
 
