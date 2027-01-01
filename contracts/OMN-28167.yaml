@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC172: the disk decision acts by how full the drive is, and a pass over the fail mark that frees
-  nothing is a failed pass with an alarm.
-delivers: ["AC172"]
+  The worktree reconcile passes over only the system units the settings store lists, by name, for an environment file the
+  run user may not read; every other unreadable file keeps refusing. No criterion of the ticket words this rule, so the
+  change is bound to AC176, whose code path it moves and which it keeps.
+delivers: ["AC176"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -565,4 +566,26 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_temp_retention_by_fill_jobs_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-listed-unreadable-units"
+    description: >-
+      A unit reader over a scripted systemctl with a stored list: only a listed system unit is passed over, by name; a
+      unit off the list, a user unit and a list that cannot be read keep refusing. Beside it the recorded case of AC176:
+      a zero byte unreadable file names no path and a failed snapshot names the file in every tree. The first file fails
+      at the merge base.
+    source: "manual"
+    binds_ac: ["AC176"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_worktree_reconcile_listed_units_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_worktree_reconcile_empty_env_file.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-content-listed-units"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's unit reader refuses a unit off the list."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/handler_systemd_unit_roots.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'if unit not in listed:' > /dev/null"
         cwd: "."

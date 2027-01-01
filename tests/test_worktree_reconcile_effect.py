@@ -738,7 +738,7 @@ def test_cli_input_json(
         lambda: (),
     )
     monkeypatch.setattr(
-        "omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_units.SystemdUnitRootReader.read",
+        "omnimarket.nodes.node_worktree_reconcile_effect.handlers.handler_systemd_unit_roots.SystemdUnitRootReader.read",
         lambda _self: UnitRoots(),
     )
     command_file = tmp_path / "command.json"

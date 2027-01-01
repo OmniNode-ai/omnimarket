@@ -73,6 +73,13 @@ schedule:
     io_scheduling_class: best-effort
     io_scheduling_priority: 7
     cpu_weight: 10
+# OMN-28167: the reader of the paths installed systemd units run from. The host CLI builds it, so it is no boot route. It
+# passes over only the system units of the settings record worktree_reconcile_units, by name in skipped_units.
+unit_root_reader:
+  handler:
+    module: omnimarket.nodes.node_worktree_reconcile_effect.handlers.handler_systemd_unit_roots
+    class: SystemdUnitRootReader
+  input_model: omnimarket.nodes.node_worktree_reconcile_effect.models.model_systemd_unit_roots.ModelSystemdUnitRootsRequest
 handler_routing:
   routing_strategy: operation_match
   # The reconcile handler is the node's canonical handler (handler: above). It is
@@ -178,4 +185,4 @@ outputs:
     description: Run-level discovery or decider failures.
   skipped_units:
     type: list[object]
-    description: Units the unit reader skipped, each with its unit name, the reason environment_file_missing and the file path (a failed transient unit that names no worktree and whose required environment file is gone). A skip is not a failure.
+    description: Units the unit reader skipped, each with its unit name, the reason environment_file_missing (a failed transient unit that names no worktree and whose required environment file is gone) or environment_file_unreadable_listed_unit (a system unit on the stored list whose environment file the run user may not read), and the file path. A skip is not a failure.

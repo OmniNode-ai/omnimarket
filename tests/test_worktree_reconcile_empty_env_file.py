@@ -20,8 +20,10 @@ import pytest
 
 from omnimarket.handlers.rules_unit_roots import UnitRoots
 from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_units import (
-    SystemdUnitRootReader,
     UnitSnapshotError,
+)
+from omnimarket.nodes.node_worktree_reconcile_effect.handlers.handler_systemd_unit_roots import (
+    SystemdUnitRootReader,
 )
 from tests.test_worktree_reconcile_effect import (
     FakeMergedPrReader,

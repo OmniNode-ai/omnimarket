@@ -47,7 +47,7 @@ from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_publisher 
 from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_remover import (
     GitWorktreeRemover,
 )
-from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_units import (
+from omnimarket.nodes.node_worktree_reconcile_effect.handlers.handler_systemd_unit_roots import (
     SystemdUnitRootReader,
 )
 from omnimarket.nodes.node_worktree_reconcile_effect.models.model_core_worktree_repair import (
@@ -103,8 +103,8 @@ def run_command(
                     declared_definitions=command.policy.unreadable_launchd_definitions
                 )
                 if sys.platform == "darwin"
-                else SystemdUnitRootReader(
-                    declared_environment_files=command.policy.unreadable_environment_files
+                else SystemdUnitRootReader.for_host(
+                    command.policy.unreadable_environment_files
                 )
             ),
             merged_pr_reader=CommandMergedPrReader(),

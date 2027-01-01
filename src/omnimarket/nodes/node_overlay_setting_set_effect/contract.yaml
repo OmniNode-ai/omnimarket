@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28167: the system units of other programs whose environment file a lab host's user may not read; the worktree
+  # reconcile passes over only these, by name. A first set creates the record. A declared setting holds no secret: unit names.
+  - overlay_id: worktree_reconcile_units
+    loader_asserted: false
+    key: units_with_unreadable_environment
+    path: units_with_unreadable_environment
+    document_model: "omnimarket.nodes.node_worktree_reconcile_effect.models.model_unreadable_unit_list:ModelUnreadableUnitList"
+    first_document: {}
   # OMN-28581: the hosts the registry unit sweep may install on. With no record it installs nothing anywhere.
   - overlay_id: host_units_reach
     loader_asserted: false

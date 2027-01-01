@@ -8,14 +8,17 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ModelSkippedUnit(BaseModel):
-    """A transient unit that is not a worktree unit and whose required environment file is gone.
+    """A unit, or one unreadable environment file of a unit, that the reader passed over.
 
-    The reader skips it and keeps scanning: a failed one-shot unit whose temporary environment
-    file was removed names no tree and runs from none.
+    ``environment_file_missing``: a failed one-shot unit whose temporary environment file was
+    removed names no tree and runs from none. ``environment_file_unreadable_listed_unit``: a
+    system unit on the stored list names a file the run user may not read (OMN-28167).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     unit: str
-    reason: Literal["environment_file_missing"]
+    reason: Literal[
+        "environment_file_missing", "environment_file_unreadable_listed_unit"
+    ]
     path: str
