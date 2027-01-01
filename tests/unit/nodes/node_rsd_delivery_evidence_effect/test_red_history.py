@@ -23,6 +23,7 @@ from omnimarket.models.model_github_gateway_io import (
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_delivery_evidence import (
     GatewayReads,
     read_history,
+    read_once,
 )
 
 pytestmark = pytest.mark.unit
@@ -86,7 +87,9 @@ class _History:
 
 def test_two_names_share_one_read_and_no_other_head_is_asked() -> None:
     port = _History()
-    history = read_history(GatewayReads(port, "org/project", 6), _HEAD, lambda: _NOW)
+    gateway = GatewayReads(port, "org/project", 6)
+    page = read_once(lambda: _NOW, lambda: gateway.checks(_HEAD))
+    history = read_history(gateway, _HEAD, lambda: _NOW, page)
     assert history.locate("beta")[1].id == 42
     assert history.locate("alpha")[1].id == 41
     assert port.calls == [Op.COMMIT_CHECK_RUNS, Op.WORKFLOW_RUNS, Op.RUN_JOBS]
@@ -94,7 +97,9 @@ def test_two_names_share_one_read_and_no_other_head_is_asked() -> None:
 
 def test_refusal_cannot_be_mistaken_for_an_empty_page() -> None:
     port = _History(refuse=True)
-    history = read_history(GatewayReads(port, "org/project", 6), _HEAD, lambda: _NOW)
+    gateway = GatewayReads(port, "org/project", 6)
+    page = read_once(lambda: _NOW, lambda: gateway.checks(_HEAD))
+    history = read_history(gateway, _HEAD, lambda: _NOW, page)
     assert history.pages[0].error == "TimeoutError"
     with pytest.raises(ValueError, match="jobs_unread"):
         history.locate("beta")

@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from omnimarket.models.model_gateway_node_skew import GatewayNotFoundError
+from omnimarket.models.model_pr_changed_paths import ModelPrChangedPathsResult
 
 
 class EnumGithubGatewayOperation(StrEnum):
@@ -49,6 +50,7 @@ class EnumGithubGatewayOperation(StrEnum):
     JOB_LOG_FILL = "job_log_fill"
     ARTIFACTS = "artifacts"
     PR_TEXT = "pr_text"
+    PR_CHANGED_PATHS = "pr_changed_paths"
     RELEASES = "releases"
     # OMN-20977: every PR's head commit and merge outcome, the read the worktree
     # prune tools made with `gh pr list --state merged --json headRefName,headRefOid`.
@@ -83,6 +85,7 @@ _PR_SCOPED_OPERATIONS: frozenset[EnumGithubGatewayOperation] = frozenset(
         EnumGithubGatewayOperation.MERGE_COMMIT_SHA,
         EnumGithubGatewayOperation.TICKET_REF,
         EnumGithubGatewayOperation.PR_TEXT,
+        EnumGithubGatewayOperation.PR_CHANGED_PATHS,
         EnumGithubGatewayOperation.MERGED_PR,
         EnumGithubGatewayOperation.PR_REVIEW_THREADS,
     }
@@ -156,7 +159,7 @@ class ModelGithubGatewayRequest(BaseModel):
         default=None,
         min_length=1,
         description=(
-            "workflow_runs: runs on this branch; pr_heads: PRs from this head branch; "
+            "pr_changed_paths: required base branch; workflow_runs: runs on this branch; pr_heads: PRs from this head branch; "
             "code_scanning_alerts: alerts on this branch (give this or pr_number, not both)."
         ),
     )
@@ -165,7 +168,7 @@ class ModelGithubGatewayRequest(BaseModel):
         pattern=r"^[0-9a-f]{40}$",
         description=(
             "workflow_runs: runs at this head commit; pr_heads: PRs whose head is this commit; "
-            "commit_check_runs and commit_statuses: required commit to read."
+            "pr_changed_paths, commit_check_runs and commit_statuses: required commit to read."
         ),
     )
     check_name: str | None = Field(
@@ -272,6 +275,10 @@ class ModelGithubGatewayRequest(BaseModel):
             raise ValueError(
                 f"operation {self.operation.value!r} requires pr_number to be set."
             )
+        if self.operation is EnumGithubGatewayOperation.PR_CHANGED_PATHS and (
+            not self.head_sha or not self.branch or not self.branch.strip()
+        ):
+            raise ValueError("pr_changed_paths requires head_sha and branch (base ref)")
         if self.operation in _RUN_SCOPED_OPERATIONS and self.run_id is None:
             raise ValueError(
                 f"operation {self.operation.value!r} requires run_id to be set."
@@ -1168,6 +1175,7 @@ GithubGatewayResult = Annotated[
     | ModelJobLogFillResult
     | ModelArtifactsResult
     | ModelPrTextResult
+    | ModelPrChangedPathsResult
     | ModelReleasesResult
     | ModelPrHeadsResult
     | ModelCommitCheckRunsResult

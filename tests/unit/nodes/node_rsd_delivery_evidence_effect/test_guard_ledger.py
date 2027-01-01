@@ -34,6 +34,7 @@ from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_del
     matching_claims,
     people,
     read_history,
+    read_once,
     read_rows,
     read_ticket,
     readings,
@@ -146,7 +147,7 @@ def test_a_complete_page_is_accepted(change: dict[str, Any]) -> None:
 )
 def test_a_faulty_page_is_refused(change: dict[str, Any], code: str) -> None:
     second = [{"rows": ()}] if change.get("next_cursor") else []
-    with pytest.raises(ValueError, match=rf"^{code}$"):
+    with pytest.raises(ValueError, match=rf"^{code}:pr_page_[12]$"):
         _read(_rows_port(change, *second))
 
 
@@ -174,7 +175,7 @@ def test_an_empty_or_repeated_cursor_is_a_cycle(cursors: tuple[str, ...]) -> Non
         for i, c in enumerate(cursors)
     ]
     last = {"rows": (_record("last"),), "matched": len(cursors) + 1}
-    with pytest.raises(ValueError, match=r"^ledger_cursor_cycle$"):
+    with pytest.raises(ValueError, match=r"^ledger_cursor_cycle:pr_page_[12]$"):
         _read(_rows_port(*pages, last))
 
 
@@ -413,7 +414,8 @@ def test_no_job_page_is_asked_of_unread_or_cut_runs(runs: object) -> None:
         gateway.runs.side_effect = runs
     else:
         gateway.runs.return_value = runs
-    history = read_history(gateway, _HEAD, lambda: _NOW)
+    page = read_once(lambda: _NOW, lambda: gateway.checks(_HEAD))
+    history = read_history(gateway, _HEAD, lambda: _NOW, page)
     assert history.pages == ()
     gateway.jobs.assert_not_called()
 
@@ -471,7 +473,7 @@ def test_an_empty_later_page_that_still_reports_matches_is_refused() -> None:
         {"matched": 1, "next_cursor": "x"},
         {"matched": 1, "rows": ()},
     )
-    with pytest.raises(ValueError, match=r"^ledger_page_missing$"):
+    with pytest.raises(ValueError, match=r"^ledger_page_missing:pr_page_2$"):
         _read(port)
 
 

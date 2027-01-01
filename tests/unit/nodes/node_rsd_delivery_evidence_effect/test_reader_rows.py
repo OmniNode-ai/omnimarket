@@ -77,7 +77,7 @@ def test_criterion_and_prose_never_grant_head(evidence_ports: Mock, cell: str) -
     ("cell", "via"),
     [
         ("verdict=refused | verdict=accepted", "bus"),
-        ("verdict=accepted", "relay"),
+        ("verdict=accepted | via=bus", "relay"),
         ("verdict=accepted | head=a", "bus"),
         ("verdict=unknown", "bus"),
     ],
@@ -89,15 +89,15 @@ def test_uncertain_row_is_unread(evidence_ports: Mock, cell: str, via: str) -> N
     assert answer.proof.passed is True
 
 
-@pytest.mark.parametrize("via", ["bus", "bus:hostone"])
-def test_a_row_the_bus_wrote_is_attributed(evidence_ports: Mock, via: str) -> None:
+@pytest.mark.parametrize("via", ["bus", "bus:hostone", "relay", "relay:hostone"])
+def test_reader_attribution_survives_the_relay(evidence_ports: Mock, via: str) -> None:
     row = _item(evidence_ports, "one", "verdict=refused", via=via)
     answer = readings(_reads(evidence_ports, (row,), ()))
     assert answer.source.state == ReadingState.read
-    assert [r.verdict.value for r in answer.rows] == ["refused"]
+    assert [(r.lane, r.verdict.value) for r in answer.rows] == [("review", "refused")]
 
 
-@pytest.mark.parametrize("via", ["bus:", "relay:hostone", "busy:hostone"])
+@pytest.mark.parametrize("via", ["bus:", "relay:", "relayed", "busy:hostone"])
 def test_a_row_without_a_bus_writer_is_unread(evidence_ports: Mock, via: str) -> None:
     row = _item(evidence_ports, "one", "verdict=accepted", via=via)
     answer = readings(_reads(evidence_ports, (row,), ()))
@@ -119,4 +119,13 @@ def test_overlapping_subject(evidence_ports: Mock, pr: str) -> None:
     assert (
         readings(_reads(evidence_ports, (veto,), ())).source.error
         == "reader_subject_ambiguous"
+    )
+
+
+def test_relay_cannot_change_the_lane(evidence_ports: Mock) -> None:
+    row = _item(evidence_ports, "one", "verdict=accepted", via="relay")
+    changed = row.model_copy(update={"row_lane": "other"})
+    assert (
+        readings(_reads(evidence_ports, (changed,), ())).source.error
+        == "reader_identity_unread"
     )

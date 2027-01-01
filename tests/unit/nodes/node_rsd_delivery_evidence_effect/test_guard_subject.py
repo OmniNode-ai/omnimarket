@@ -4,7 +4,6 @@
 """Each subject, check, job and proof guard refuses the one thing it names."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 from uuid import UUID
@@ -15,7 +14,6 @@ from pydantic import BaseModel
 from omnimarket.events.pr_state import EnumPrState
 from omnimarket.models.model_github_gateway_io import (
     ModelCheckRun,
-    ModelCiChecksResult,
     ModelCommitCheckRunsResult,
     ModelJobStep,
     ModelMergedPrResult,
@@ -35,19 +33,23 @@ from omnimarket.models.pr_state.model_pr_state_read_result import (
 )
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.models.rsd_delivery.model_evidence_checks import RedCause
-from omnimarket.models.scm import EnumScmLocalRead
+from omnimarket.models.scm import EnumScmLocalRead, ModelScmLocalReadResult
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_proof_read import (
+    ProofRead,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_required_rollup import (
+    HandlerRequiredRollup,
+)
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_delivery_evidence import (
     ModelRedFacts,
     ModelRedHistory,
     ModelSourceReads,
     ModelTimedRead,
     ProjectionRead,
-    ProofRead,
     _started,
     capture,
     capture_sources,
     checks,
-    ci_is_current,
     collect,
     consistent_rollup,
     exact_job,
@@ -59,6 +61,10 @@ from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_del
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_proof_observation import (
     ModelProofObservation,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_required_rollup import (
+    ModelRequiredRollup,
+    RequiredListUnreadError,
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_rsd_delivery_evidence_request import (
     ModelRsdDeliveryEvidenceRequest,
@@ -204,7 +210,9 @@ def _red_answer(result: dict[str, Any] | None = None, **change: Any) -> Mock:
         "result": {**_facts().model_dump(mode="json"), **(result or {})},
         **change,
     }
-    return Mock(handle=Mock(return_value=SimpleNamespace(**answer)))
+    return Mock(
+        handle=Mock(return_value=ModelScmLocalReadResult.model_construct(**answer))
+    )
 
 
 def test_a_red_facts_answer_for_this_head_is_taken() -> None:
@@ -242,7 +250,7 @@ def _red_rollup(
         "pending_contexts": ("lint",),
         **(row or {}),
     }
-    answer = ModelCiChecksResult(
+    answer = ModelRequiredRollup(
         repo=_REPO,
         pr_number=17,
         overall="red",
@@ -251,6 +259,8 @@ def _red_rollup(
         failed=1,
         pending=1,
         failing_contexts=["test"],
+        required_names=("test", "lint"),
+        pending_names=("lint",),
     ).model_copy(update=ci or {})
     return consistent_rollup(answer, _row(**observed))
 
@@ -277,7 +287,7 @@ def test_two_sources_must_agree_on_the_rollup(
 
 
 def test_a_check_without_a_start_is_not_a_date() -> None:
-    with pytest.raises(ValueError, match="isoformat"):
+    with pytest.raises(ValueError, match="check_start_unread"):
         _started(_check(started_at=None))
 
 
@@ -400,8 +410,8 @@ def test_no_guard_names_means_no_test_verdict() -> None:
     )
 
 
-def _ci(**change: Any) -> ModelCiChecksResult:
-    return ModelCiChecksResult(
+def _ci(**change: Any) -> ModelRequiredRollup:
+    return ModelRequiredRollup(
         repo=_REPO,
         pr_number=17,
         overall="red",
@@ -410,6 +420,8 @@ def _ci(**change: Any) -> ModelCiChecksResult:
         failed=1,
         pending=0,
         failing_contexts=["CI"],
+        required_names=("CI",),
+        pending_names=(),
     ).model_copy(update=change)
 
 
@@ -418,7 +430,7 @@ def _reads(ports: Mock, **change: Any) -> ModelSourceReads:
     ports.project.side_effect = None
     ports.project.return_value = _row(required_verdict="RED", red_contexts=("CI",))
     calls = list(ports.gateway.read.side_effect)
-    calls[3] = calls[0]
+    calls[-1] = calls[0]
     ports.gateway.read.side_effect = calls
     reads = collect(ports, _REPO, 17, UUID(int=31))
     base = {
@@ -440,7 +452,7 @@ _POLICY = ModelPrStateReadPolicy(
 
 def _record(reads: ModelSourceReads, **subject: Any) -> Any:
     found = identity(reads).model_copy(update=subject)
-    return checks(reads, found, _POLICY, _GUARDS)
+    return checks(reads, found, _GUARDS)
 
 
 def test_a_test_failure_carries_its_job_and_digest(evidence_ports: Mock) -> None:
@@ -510,7 +522,7 @@ def test_an_unread_rollup_forbids_checks(
     reads = _reads(evidence_ports)
     subject = identity(reads)
     with pytest.raises(ValueError, match=r"^rollup_unread$"):
-        checks(reads.model_copy(update=change), subject, _POLICY, _GUARDS)
+        checks(reads.model_copy(update=change), subject, _GUARDS)
 
 
 def test_checks_need_a_row_and_a_head(evidence_ports: Mock) -> None:
@@ -522,7 +534,7 @@ def test_checks_need_a_row_and_a_head(evidence_ports: Mock) -> None:
         ({}, subject.model_copy(update={"head_source_two": unread})),
     ):
         with pytest.raises(ValueError, match=r"^rollup_unread$"):
-            checks(reads.model_copy(update=change), found, _POLICY, _GUARDS)
+            checks(reads.model_copy(update=change), found, _GUARDS)
 
 
 def test_an_unread_rollup_is_a_named_refusal(evidence_ports: Mock) -> None:
@@ -553,12 +565,16 @@ def _project(
     age: int = 0,
     now: datetime = _AT,
 ) -> ModelPrStateRow:
-    page = ModelPrStateProjectionPage(topic="fixture", rows=rows, truncated=False)
+    page = ModelPrStateProjectionPage(
+        topic="fixture", rows=rows, truncated=False, latest_event_at=_AT
+    )
     source = Mock(
         handle=Mock(return_value=ModelPrStatePageResult(result=page)),
     )
     judge = _Judge(answer or rows[0], age)
-    return ProjectionRead(source, judge, _POLICY, lambda: now).read(_REPO, 17)
+    return ProjectionRead(source, judge, _POLICY, lambda: now, max_pages=1).read(
+        _REPO, 17
+    )
 
 
 @pytest.mark.parametrize(
@@ -575,7 +591,8 @@ def test_a_row_that_is_not_the_asked_one_is_a_mismatch(
     rows: tuple[ModelPrStateRow, ...], extra: dict[str, Any]
 ) -> None:
     assert _project(_row()) == _row()
-    with pytest.raises(ValueError, match=r"^projection_row_mismatch$"):
+    code = "projection_page_stale" if "now" in extra else "projection_row_mismatch"
+    with pytest.raises(ValueError, match=rf"^{code}$"):
         _project(*rows, **extra)
 
 
@@ -594,7 +611,8 @@ def test_another_change_or_an_older_row_is_not_ambiguity(
 
 
 def test_a_time_without_a_zone_never_reads_current() -> None:
-    assert not ci_is_current(_row(), _AT.replace(tzinfo=None), _POLICY)
+    with pytest.raises(RequiredListUnreadError, match="check_time_unread"):
+        HandlerRequiredRollup._read_time(_AT.replace(tzinfo=None).isoformat())
 
 
 class _Request(BaseModel):

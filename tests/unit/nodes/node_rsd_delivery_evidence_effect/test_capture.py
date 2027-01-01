@@ -10,7 +10,6 @@ from uuid import UUID
 import pytest
 
 from omnimarket.events.pr_state import EnumPrState
-from omnimarket.models.pr_state.model_pr_state_read_policy import ModelPrStateReadPolicy
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.models.rsd_delivery.model_evidence_identity import ChangeState
 from omnimarket.models.rsd_delivery.model_evidence_reading import ReadingState
@@ -82,7 +81,11 @@ def test_each_failed_source_is_named_without_its_body(evidence_ports: Mock) -> N
         for s in result.sources
         if s.reading.state == ReadingState.not_read
     }
-    assert errors == {"pr_state": "TimeoutError", "ci_checks": "TimeoutError"}
+    assert errors == {
+        "pr_state": "TimeoutError",
+        "commit_check_runs": "TimeoutError",
+        "ci_checks": "dependency_unread",
+    }
 
 
 @pytest.mark.parametrize("state", [EnumPrState.CLOSED, EnumPrState.MERGED])
@@ -93,7 +96,7 @@ def test_projection_is_named_on_closed_changes(
     gateway = evidence_ports.gateway.read
     calls = list(gateway.side_effect)
     merged = state == EnumPrState.MERGED
-    calls[0] = calls[3] = calls[0].model_copy(
+    calls[0] = calls[-1] = calls[0].model_copy(
         update={
             "state": state.value.upper(),
             "merged": merged,
@@ -117,7 +120,7 @@ def test_rollup_explicitly_unread_forbids_assembly(evidence_ports: Mock) -> None
     _project(evidence_ports)
     gateway = evidence_ports.gateway.read
     calls = list(gateway.side_effect)
-    calls[2] = calls[2].model_copy(update={"overall": "unread"})
+    calls[2] = calls[2].model_copy(update={"truncated": True})
     gateway.side_effect = calls
     reads = collect(evidence_ports, _REQ.repo, 17, _REQ.correlation_id)
     build = Mock()
@@ -126,7 +129,7 @@ def test_rollup_explicitly_unread_forbids_assembly(evidence_ports: Mock) -> None
     assert result.record is None
     build.assert_not_called()
     assert any(
-        s.name == "ci_checks" and s.reading.error == "rollup_unread"
+        s.name == "ci_checks" and s.reading.error == "required_results_incomplete"
         for s in result.sources
     )
 
@@ -152,19 +155,19 @@ def test_rollup_is_measured_even_when_incomplete(
     gateway = evidence_ports.gateway.read
     calls = list(gateway.side_effect)
     if not head_changed:
-        calls[3] = calls[0]
-    calls[2] = calls[2].model_copy(update={"total": count, "passed": count})
+        calls[-1] = calls[0]
+    if count == 0:
+        evidence_ports.required_source.read_rows.return_value = ()
     gateway.side_effect = calls
     reads = collect(evidence_ports, _REQ.repo, 17, _REQ.correlation_id)
-    policy = ModelPrStateReadPolicy(
-        projection_topic="fixture",
-        max_row_age_seconds=300,
-        wait_poll_seconds=1,
-        terminal_verdicts=("GREEN",),
-        terminal_states=(),
-    )
-    result = checks(reads, identity(reads), policy, ("Refuse a draft",))
+    if count == 0 or age:
+        assert reads.checks.value is None
+        assert reads.checks.error == (
+            "dependency_unread" if count == 0 else "check_read_precedes_run"
+        )
+        return
+    result = checks(reads, identity(reads), ("Refuse a draft",))
     assert result.total == count
     assert result.read_whole is complete
-    assert result.source.stale is (age > 300)
+    assert not result.source.stale
     assert result.source.state == ReadingState.read

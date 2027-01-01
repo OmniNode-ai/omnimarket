@@ -9,18 +9,25 @@ from unittest.mock import Mock
 import pytest
 
 from omnimarket.models.model_github_gateway_io import (
-    ModelCiChecksResult,
+    ModelCheckRun,
+    ModelCommitCheckRunsResult,
+    ModelCommitStatusesResult,
     ModelMergedPrResult,
     ModelOpenPrFact,
     ModelOpenPrFactsResult,
 )
+from omnimarket.models.model_required_contexts_row import ModelRequiredContextsRow
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketResult,
 )
+from omnimarket.models.pr_state.model_pr_state_read_policy import ModelPrStateReadPolicy
 from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
+)
+from omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read import (
+    HandlerRequiredContextsRead,
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_proof_observation import (
     ModelProofObservation,
@@ -43,9 +50,23 @@ def _rows(request: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
 
 def _ports(title: str) -> Mock:
     ports = Mock()
+    ports.required_source.read_rows.return_value = (
+        ModelRequiredContextsRow(
+            repo=_REPO, branch="dev", contexts=("unit",), audited_at=_NOW
+        ),
+    )
+    ports.required_contexts = HandlerRequiredContextsRead(ports.required_source)
+    ports.pr_state_policy = ModelPrStateReadPolicy(
+        projection_topic="fixture",
+        max_row_age_seconds=300,
+        wait_poll_seconds=1,
+        terminal_verdicts=("GREEN",),
+        terminal_states=(),
+    )
     ports.now.return_value = _NOW
     ports.ledger_window = timedelta(hours=5)
     ports.max_pages = 2
+    ports.required_names_max_age = timedelta(hours=1)
     ports.ledger.handle.side_effect = _rows
     ports.project.side_effect = TimeoutError("unavailable")
     start = ModelMergedPrResult(
@@ -68,17 +89,26 @@ def _ports(title: str) -> Mock:
     ports.gateway.read.side_effect = [
         start,
         ModelOpenPrFactsResult(repo=_REPO, truncated=False, prs=[fact]),
-        ModelCiChecksResult(
+        ModelCommitCheckRunsResult(
             repo=_REPO,
-            pr_number=17,
-            overall="green",
-            total=1,
-            passed=1,
-            failed=0,
-            pending=0,
+            head_sha=start.head_sha,
+            truncated=False,
+            check_runs=[
+                ModelCheckRun(
+                    id=1,
+                    name="unit",
+                    status="completed",
+                    conclusion="success",
+                    started_at=_NOW.isoformat(),
+                )
+            ],
+        ),
+        ModelCommitStatusesResult(
+            repo=_REPO, head_sha=start.head_sha, truncated=False, statuses=[]
         ),
         start.model_copy(update={"head_sha": "b" * 40}),
     ]
+    ports.standing_orders.all_orders.return_value = ()
     ports.proof.read.return_value = ModelProofObservation(
         answer="PROVEN", reasons=(), proof="head", exempt="", ledger_checked=True
     )

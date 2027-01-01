@@ -64,3 +64,13 @@ metadata:
   author: "OmniNode Team"
   created: "2026-11-24"
   tags: ['compute', 'landing-proof-gate']
+
+# Bound in process by the delivery reader's proof part; it subscribes to nothing.
+in_process_handlers:
+  ledger_notice_fold:
+    handler:
+      module: omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_ledger_notice_fold
+      class: HandlerLedgerNoticeFold
+    event_model:
+      name: ModelLedgerNoticeFoldRequest
+      module: omnimarket.nodes.node_landing_proof_gate_compute.models.model_ledger_notice_fold

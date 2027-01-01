@@ -12,7 +12,6 @@ import pytest
 from omnimarket.events.pr_state import EnumPrState
 from omnimarket.models.model_github_gateway_io import (
     ModelCheckRun,
-    ModelCiChecksResult,
     ModelCommitCheckRunsResult,
     ModelRunJob,
     ModelRunJobsResult,
@@ -43,6 +42,9 @@ from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_del
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_proof_observation import (
     ModelProofObservation,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_required_rollup import (
+    ModelRequiredRollup,
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_rsd_delivery_evidence_request import (
     ModelRsdDeliveryEvidenceRequest,
@@ -150,7 +152,7 @@ def test_exact_job_rejects_a_truncated_jobs_page() -> None:
         exact_job("a" * 40, check, _workflows(), [_jobs_page(truncated=True)])
 
 
-def _ci(**overrides: object) -> ModelCiChecksResult:
+def _ci(**overrides: object) -> ModelRequiredRollup:
     values: dict[str, object] = {
         "repo": "org/project",
         "pr_number": 7,
@@ -160,9 +162,11 @@ def _ci(**overrides: object) -> ModelCiChecksResult:
         "pending": 1,
         "overall": "red",
         "failing_contexts": ["unit"],
+        "required_names": ("unit", "lint", "green"),
+        "pending_names": ("lint",),
     }
     values.update(overrides)
-    return ModelCiChecksResult.model_validate(values)
+    return ModelRequiredRollup.model_validate(values)
 
 
 def _row(**overrides: object) -> ModelPrStateRow:
@@ -306,11 +310,24 @@ def test_a_ticket_reply_that_was_not_read_is_refused(status: str) -> None:
         read_ticket(tracker, "OMN-123")
 
 
-def test_a_window_that_changes_between_pages_is_refused() -> None:
+@pytest.mark.parametrize(
+    ("fault", "limit", "code"),
+    [
+        ("changed", 3, "ledger_window_changed"),
+        ("missing", 3, "ledger_page_missing"),
+        ("failed", 3, "ledger_read_failed"),
+        ("cap", 1, "ledger_page_limit"),
+    ],
+)
+def test_ticket_read_names_the_unavailable_page(
+    fault: str, limit: int, code: str
+) -> None:
     calls: list[str | None] = []
 
     def handle(request: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
         calls.append(request.cursor)
+        if request.cursor and fault == "failed":
+            raise RuntimeError("sensitive cursor")
         key = str(len(calls))
         row = ModelWorkLedgerRowRecord(
             row_id=key,
@@ -326,22 +343,22 @@ def test_a_window_that_changes_between_pages_is_refused() -> None:
             query=request.query,
             window_since=request.since,
             window_until=request.until,
-            matched=3 if request.cursor else 2,
-            rows=(row,),
-            lines=(key,),
+            matched=3 if request.cursor and fault == "changed" else 2,
+            rows=() if request.cursor and fault == "missing" else (row,),
+            lines=() if request.cursor and fault == "missing" else (key,),
             next_cursor=None if request.cursor else "next",
         )
 
     port = Mock()
     port.handle.side_effect = handle
-    with pytest.raises(ValueError, match="ledger_window_changed"):
+    with pytest.raises(ValueError, match=rf"^{code}:ticket_page_2$"):
         read_rows(
             port,
             correlation_id=UUID(int=2),
             since=_NOW - timedelta(hours=1),
             until=_NOW,
             ticket="OMN-123",
-            max_pages=3,
+            max_pages=limit,
         )
 
 
@@ -368,3 +385,33 @@ def test_the_entry_point_payload_of_parsed_json_is_accepted() -> None:
     assert request.correlation_id == UUID(int=0x151)
     with pytest.raises(ValueError, match="number"):
         ModelRsdDeliveryEvidenceRequest.model_validate({**payload, "number": "7"})
+
+
+def test_ticket_rejects_an_untyped_answer_before_reading_fields() -> None:
+    tracker = Mock()
+    tracker.handle.return_value = object()
+    with pytest.raises(ValueError, match="ticket_read_mismatch"):
+        read_ticket(tracker, "OMN-123")
+
+
+def test_collect_names_invalid_port_answers(evidence_ports: Mock) -> None:
+    evidence_ports.project.side_effect = None
+    evidence_ports.project.return_value = object()
+    evidence_ports.proof.read.return_value = object()
+    evidence_ports.ledger.handle.side_effect = None
+    evidence_ports.ledger.handle.return_value = object()
+    reads = collect(evidence_ports, _REQ.repo, 17, _REQ.correlation_id)
+    assert reads.projection.error == "unexpected_port_reply"
+    assert reads.proof.error == "unexpected_port_reply"
+    assert reads.by_pr.error == "ledger_page_mismatch:pr_page_1"
+
+
+@pytest.mark.parametrize("timestamp", [None, "", "invalid"])
+def test_missing_time_cannot_supersede_a_failure(timestamp: str | None) -> None:
+    red = _check()
+    green = red.model_copy(
+        update={"id": 2, "started_at": timestamp, "conclusion": "success"}
+    )
+    for order in ([red, green], [green, red]):
+        with pytest.raises(ValueError, match="check_start_unread"):
+            latest_check(_page(check_runs=order), "a" * 40, red.name)

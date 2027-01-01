@@ -32,7 +32,7 @@ def test_unchanged_sources_are_not_requeried_on_move_or_timeout(
     assert answer.by_ticket.value == ()
     assert answer.ticket.error is None
     assert answer.proof.value is not None
-    assert ports.gateway.read.call_count == 4
+    assert ports.gateway.read.call_count == 5
     assert ports.ledger.handle.call_count == 2
     ports.project.assert_called_once_with(_REPO, 17)
     ports.tracker.handle.assert_called_once()

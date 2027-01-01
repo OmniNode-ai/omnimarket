@@ -19,10 +19,15 @@ from omnimarket.models.model_github_gateway_io import (
     GithubGatewayResult,
     ModelGithubGatewayRequest,
     ModelNotFoundResult,
-    ModelRateLimitedResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
     read_merged_pr,
+)
+from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_pr_changed_paths import (
+    HandlerPrChangedPaths,
+)
+from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_rate_limited_answer import (
+    HandlerRateLimitedAnswer,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_artifacts,
@@ -73,6 +78,8 @@ def dispatch(
         return read_job_log_fill(transport, request)
     if op is EnumGithubGatewayOperation.ARTIFACTS:
         return read_artifacts(transport, request)
+    if op is EnumGithubGatewayOperation.PR_CHANGED_PATHS:
+        return HandlerPrChangedPaths.read_changed_paths(transport, request)
     if op is EnumGithubGatewayOperation.PR_TEXT:
         return read_pr_text(transport, request)
     if op is EnumGithubGatewayOperation.RELEASES:
@@ -138,18 +145,7 @@ def not_found_result(
     )
 
 
-def rate_limited_result(
-    request: ModelGithubGatewayRequest, error: GitHubRateLimitedError
-) -> ModelRateLimitedResult:
-    """The typed answer for a read GitHub's quota refused (OMN-26674)."""
-    return ModelRateLimitedResult(
-        http_status=error.http_status,
-        requested_operation=request.operation.value,
-        repo=request.repo,
-        retry_after_seconds=error.retry_after_seconds,
-        remaining=error.remaining,
-        detail=str(error),
-    )
+rate_limited_result = HandlerRateLimitedAnswer.rate_limited_result
 
 
 def dispatch_typed(

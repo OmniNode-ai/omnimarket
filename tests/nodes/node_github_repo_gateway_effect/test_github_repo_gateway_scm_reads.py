@@ -36,6 +36,7 @@ from omnimarket.handlers.github_app_installation_token import (
     GithubCredential,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.model_pr_changed_paths import ModelPrChangedPathsResult
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
@@ -91,6 +92,7 @@ SCM_READ_RESULT_MODELS: dict[EnumGithubGatewayOperation, type[BaseModel]] = {
     EnumGithubGatewayOperation.JOB_LOG_FILL: ModelJobLogFillResult,
     EnumGithubGatewayOperation.ARTIFACTS: ModelArtifactsResult,
     EnumGithubGatewayOperation.PR_TEXT: ModelPrTextResult,
+    EnumGithubGatewayOperation.PR_CHANGED_PATHS: ModelPrChangedPathsResult,
     EnumGithubGatewayOperation.RELEASES: ModelReleasesResult,
     EnumGithubGatewayOperation.PR_HEADS: ModelPrHeadsResult,
     EnumGithubGatewayOperation.COMMIT_CHECK_RUNS: ModelCommitCheckRunsResult,
@@ -1267,7 +1269,7 @@ def test_new_reads_round_trip_through_result_discriminator(operation: str) -> No
     result: dict[str, object] = {"operation": operation, "repo": REPO, "head_sha": HEAD}
     if operation == "commit_check_runs":
         result.update(check_runs=[], truncated=False)
-        expected = ModelCommitCheckRunsResult
+        expected: type[BaseModel] = ModelCommitCheckRunsResult
     else:
         result.update(
             pr_number=2962,
@@ -1323,6 +1325,7 @@ def test_response_wrapper_carries_an_scm_read_result() -> None:
         (EnumGithubGatewayOperation.ARTIFACTS, "run_id"),
         (EnumGithubGatewayOperation.JOB_LOG_TAIL, "job_id"),
         (EnumGithubGatewayOperation.PR_TEXT, "pr_number"),
+        (EnumGithubGatewayOperation.PR_CHANGED_PATHS, "pr_number"),
         (EnumGithubGatewayOperation.COMMIT_CHECK_RUNS, "head_sha"),
         (EnumGithubGatewayOperation.MERGED_PR, "pr_number"),
     ],

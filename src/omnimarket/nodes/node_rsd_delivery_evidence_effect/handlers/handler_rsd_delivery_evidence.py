@@ -9,7 +9,7 @@ that fails is stored as not read. Nothing here marks, merges, comments, dispatch
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 from uuid import UUID
@@ -21,8 +21,8 @@ from omnimarket.handlers.ledger_row_grammar import Row, parse_row
 from omnimarket.models.model_github_gateway_io import (
     MAX_LIST_LIMIT,
     ModelCheckRun,
-    ModelCiChecksResult,
     ModelCommitCheckRunsResult,
+    ModelCommitStatusesResult,
     ModelGithubGatewayRequest,
     ModelMergedPrResult,
     ModelOpenPrFact,
@@ -35,20 +35,24 @@ from omnimarket.models.model_github_gateway_io import (
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation as Operation,
 )
+from omnimarket.models.model_required_contexts_query import (
+    ModelRequiredContextsAnswer,
+    ModelRequiredContextsQuery,
+)
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
 )
-from omnimarket.models.pr_state.model_pr_state_page_fetch import ModelPrStatePageRequest
-from omnimarket.models.pr_state.model_pr_state_projection_page import (
-    ModelPrStateProjectionRefusal,
-)
 from omnimarket.models.pr_state.model_pr_state_read_policy import ModelPrStateReadPolicy
 from omnimarket.models.pr_state.model_pr_state_read_request import (
     ModelPrStateReadRequest,
 )
-from omnimarket.models.pr_state.model_pr_state_read_result import ModelPrStateReadFresh
+from omnimarket.models.pr_state.model_pr_state_read_result import (
+    ModelPrStateReadFresh,
+    ModelPrStateReadResult,
+    ModelPrStateReadStale,
+)
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.models.rsd_delivery.model_evidence_after_merge import (
     ModelAfterMerge,
@@ -77,9 +81,14 @@ from omnimarket.models.rsd_delivery.model_evidence_readings import (
     ReaderVerdict,
 )
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
+from omnimarket.models.rsd_delivery.model_evidence_standing_orders import (
+    ModelStandingOrder,
+    ModelStandingOrders,
+)
 from omnimarket.models.scm import (
     EnumScmLocalRead,
     ModelScmLocalReadRequest,
+    ModelScmLocalReadResult,
 )
 from omnimarket.models.work_ledger_query import (
     DEFAULT_POINT_PAGE_SIZE,
@@ -90,8 +99,24 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerRowRecord,
 )
 from omnimarket.nodes.node_pytest_failure_digest_compute import EnumPytestRunOutcome
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.container.container_delivery_parts import (
+    RED_TIMING,
+    REQUIRED_ROLLUP,
+    HandlerProjectionPage,
+    ProjectionPageError,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.container.container_delivery_reads import (
+    HandlerLedgerWindow,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_evidence_unavailable import (
+    EvidenceUnavailableError,
+)
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_proof_observation import (
     ModelProofObservation,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_required_rollup import (
+    ModelRequiredRollup,
+    RequiredListUnreadError,
 )
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_rsd_delivery_evidence_request import (
     ModelRsdDeliveryEvidenceRequest,
@@ -111,11 +136,9 @@ from omnimarket.nodes.node_rsd_delivery_evidence_effect.protocols.protocol_deliv
     ProtocolRedFacts,
 )
 
+read_rows = HandlerLedgerWindow.read_rows
+
 # --- One timed read ---
-
-
-class EvidenceUnavailableError(ValueError):
-    """A fixed code raised here for a missing, inconsistent or refused observation."""
 
 
 class ModelTimedRead[T](BaseModel):
@@ -128,11 +151,20 @@ class ModelTimedRead[T](BaseModel):
 
 
 def read_once[T](
-    clock: Callable[[], datetime], read: Callable[[], T]
+    clock: Callable[[], datetime],
+    read: Callable[[], T],
+    *,
+    expected: type[T] | None = None,
 ) -> ModelTimedRead[T]:
     """Stamp completion, including a refusal. A successful empty collection stays empty."""
     try:
         value = read()
+        if (
+            expected is not None
+            and value is not None
+            and not isinstance(value, expected)
+        ):
+            raise EvidenceUnavailableError("unexpected_port_reply")
     except EvidenceUnavailableError as exc:
         return ModelTimedRead(at=clock(), value=None, error=str(exc))
     except Exception as exc:
@@ -186,15 +218,6 @@ class GatewayReads:
             raise EvidenceUnavailableError("missing_or_ambiguous_open_pr")
         return matches[0]
 
-    def rollup(self) -> ModelCiChecksResult:
-        request = ModelGithubGatewayRequest(
-            operation=Operation.CI_CHECKS,
-            repo=self._repo,
-            pr_number=self._number,
-            limit=MAX_LIST_LIMIT,
-        )
-        return self._read(request, ModelCiChecksResult)
-
     def checks(self, head: str) -> ModelCommitCheckRunsResult:
         request = ModelGithubGatewayRequest(
             operation=Operation.COMMIT_CHECK_RUNS,
@@ -204,6 +227,15 @@ class GatewayReads:
             include_output=False,
         )
         return self._read(request, ModelCommitCheckRunsResult)
+
+    def statuses(self, head: str) -> ModelCommitStatusesResult:
+        request = ModelGithubGatewayRequest(
+            operation=Operation.COMMIT_STATUSES,
+            repo=self._repo,
+            head_sha=head,
+            limit=MAX_LIST_LIMIT,
+        )
+        return self._read(request, ModelCommitStatusesResult)
 
     def runs(self, head: str) -> ModelWorkflowRunsResult:
         request = ModelGithubGatewayRequest(
@@ -273,7 +305,8 @@ def read_red_facts(
     )
     answer = port.handle(request)
     if (
-        not answer.answered
+        not isinstance(answer, ModelScmLocalReadResult)
+        or not answer.answered
         or answer.read != request.read
         or answer.repo != repo
         or answer.pr_number != number
@@ -293,27 +326,34 @@ def read_red_facts(
 # --- Rollup and exact failed job ---
 
 
-def consistent_rollup(ci: ModelCiChecksResult, row: ModelPrStateRow) -> bool:
-    """The gateway counts optional checks too. Require independent agreement."""
+def consistent_rollup(ci: ModelRequiredRollup, row: ModelPrStateRow) -> bool:
+    """Compare only required names from the same audited branch."""
+    names = set(ci.required_names)
+    pending = [n for n in row.pending_contexts if n in names]
+    red = [n for n in row.red_contexts if n in names]
     expected = "red" if ci.failed else "pending" if ci.pending else "green"
     return (
         ci.repo == row.repo
         and ci.pr_number == row.pr_number
-        and ci.total > 0
+        and ci.total == len(names) > 0
         and ci.total == ci.passed + ci.failed + ci.pending
         and ci.overall == expected
         and row.required_verdict == expected.upper()
-        and len(set(row.pending_contexts)) == len(row.pending_contexts) == ci.pending
+        and len(set(pending)) == len(pending) == ci.pending
+        and sorted(pending) == sorted(ci.pending_names)
         and all(name.strip() for name in row.pending_contexts)
         and set(row.pending_contexts).isdisjoint(row.red_contexts)
         and len(set(ci.failing_contexts)) == len(ci.failing_contexts) == ci.failed
-        and sorted(ci.failing_contexts) == sorted(row.red_contexts)
+        and sorted(ci.failing_contexts) == sorted(red)
         and all(name.strip() for name in ci.failing_contexts)
     )
 
 
 def _started(check: ModelCheckRun) -> tuple[datetime, int]:
-    instant = datetime.fromisoformat(check.started_at or "")
+    try:
+        instant = datetime.fromisoformat(check.started_at or "")
+    except ValueError as exc:
+        raise EvidenceUnavailableError("check_start_unread") from exc
     if instant.tzinfo is None:
         raise EvidenceUnavailableError("check_start_has_no_zone")
     return instant, check.id
@@ -388,9 +428,11 @@ class ModelRedHistory(BaseModel):
 
 
 def read_history(
-    gateway: GatewayReads, head: str, clock: Callable[[], datetime]
+    gateway: GatewayReads,
+    head: str,
+    clock: Callable[[], datetime],
+    checks: ModelTimedRead[ModelCommitCheckRunsResult],
 ) -> ModelRedHistory:
-    checks = read_once(clock, partial(gateway.checks, head))
     runs = read_once(clock, partial(gateway.runs, head))
     ids: set[int] = set()
     if runs.value is not None and not runs.value.truncated:
@@ -416,92 +458,14 @@ def read_ticket(port: ProtocolDeliveryTicket, ticket: str) -> ModelCreateTicketR
         )
     )
     if (
-        reply.status != "read"
+        not isinstance(reply, ModelCreateTicketResult)
+        or reply.status != "read"
         or reply.operation is not EnumTicketOperation.READ
         or reply.ticket_id != ticket
         or not reply.ticket_status.strip()
     ):
         raise EvidenceUnavailableError("ticket_read_mismatch")
     return reply
-
-
-def _require_page(
-    request: ModelWorkLedgerQueryRequest, page: ModelWorkLedgerQueryResult
-) -> None:
-    if (
-        page.correlation_id != request.correlation_id
-        or page.query != request.query
-        or page.window_since != request.since
-        or page.window_until != request.until
-    ):
-        raise EvidenceUnavailableError("ledger_page_mismatch")
-    if (
-        page.status != "ok"
-        or page.error is not None
-        or page.refusal is not None
-        or page.truncated
-        or page.bounded
-        or (page.lines and page.lines != tuple(row.text for row in page.rows))
-        or (page.completeness and page.completeness.status != "complete")
-    ):
-        raise EvidenceUnavailableError("ledger_read_incomplete")
-    if not page.rows and (page.matched or page.next_cursor is not None):
-        raise EvidenceUnavailableError("ledger_page_missing")
-
-
-def read_rows(
-    port: ProtocolDeliveryLedger,
-    *,
-    correlation_id: UUID,
-    since: datetime,
-    until: datetime,
-    max_pages: int,
-    pr: str | None = None,
-    ticket: str | None = None,
-) -> tuple[ModelWorkLedgerRowRecord, ...]:
-    """One logical point read per selector. Never return a partial window."""
-    if (
-        (pr is None) == (ticket is None)
-        or since.tzinfo is None
-        or until.tzinfo is None
-        or since >= until
-    ):
-        raise EvidenceUnavailableError("invalid_ledger_window_or_selector")
-    total: int | None = None
-    seen: set[str] = set()
-    cursor: str | None = None
-    rows: dict[str, ModelWorkLedgerRowRecord] = {}
-    for _ in range(max_pages):
-        request = ModelWorkLedgerQueryRequest(
-            correlation_id=correlation_id,
-            query=EnumWorkLedgerQueryKind.ROWS,
-            since=since,
-            until=until,
-            pr=pr,
-            ticket=ticket,
-            cursor=cursor,
-            page_size=DEFAULT_POINT_PAGE_SIZE,
-            lines_only=False,
-        )
-        page = port.handle(request)
-        _require_page(request, page)
-        if total is None:
-            total = page.matched
-        if page.matched != total:
-            raise EvidenceUnavailableError("ledger_window_changed")
-        for row in page.rows:
-            if not row.row_id or row.row_id in rows:
-                raise EvidenceUnavailableError("ledger_row_identity")
-            rows[row.row_id] = row
-        cursor = page.next_cursor
-        if cursor is None:
-            if len(rows) != total:
-                raise EvidenceUnavailableError("ledger_page_missing")
-            return tuple(rows.values())
-        if not cursor or cursor in seen:
-            raise EvidenceUnavailableError("ledger_cursor_cycle")
-        seen.add(cursor)
-    raise EvidenceUnavailableError("ledger_page_limit")
 
 
 # --- Open claims ---
@@ -552,7 +516,8 @@ def confirm_lane(
     )
     reply = port.handle(request)
     if (
-        reply.query != request.query
+        not isinstance(reply, ModelWorkLedgerQueryResult)
+        or reply.query != request.query
         or reply.correlation_id != correlation_id
         or reply.status != "ok"
         or reply.error is not None
@@ -576,19 +541,6 @@ def confirm_lane(
 # --- Projection row ---
 
 
-def ci_is_current(
-    row: ModelPrStateRow, at: datetime, policy: ModelPrStateReadPolicy
-) -> bool:
-    """A fresh observation of a PR can still include an old check result."""
-    try:
-        measured = datetime.fromisoformat(row.ci_read_at)
-    except ValueError:
-        return False
-    if measured.tzinfo is None or at.tzinfo is None:
-        return False
-    return 0 <= (at - measured).total_seconds() <= policy.max_row_age_seconds
-
-
 class ProjectionRead:
     def __init__(
         self,
@@ -596,29 +548,58 @@ class ProjectionRead:
         judge: ProtocolProjectionJudge,
         policy: ModelPrStateReadPolicy,
         clock: Callable[[], datetime],
+        max_pages: int,
     ) -> None:
         self._source = source
         self._judge = judge
         self._policy = policy
         self._clock = clock
+        self._max_pages = max_pages
 
     def read(self, repo: str, number: int) -> ModelPrStateRow:
         topic = self._policy.projection_topic
-        page = self._source.handle(ModelPrStatePageRequest(topic=topic)).result
-        if isinstance(page, ModelPrStateProjectionRefusal):
-            raise EvidenceUnavailableError("projection_refused")
-        if page.topic != topic:
-            raise EvidenceUnavailableError("projection_wrong_topic")
+        try:
+            page = HandlerProjectionPage.read_projection_page(
+                self._source, topic, repo, number, self._max_pages
+            )
+        except ProjectionPageError as exc:
+            raise EvidenceUnavailableError(str(exc)) from exc
         # Filtering by the other source's head would hide a moved revision.
         now = self._clock()
-        answer = self._judge.handle(
+        if (
+            not page.rows
+            or now.utcoffset() is None
+            or any(r.observed_at.utcoffset() is None for r in page.rows)
+        ):
+            raise EvidenceUnavailableError("projection_time_unread")
+        newest = page.latest_event_at
+        if newest is None:
+            raise EvidenceUnavailableError("projection_time_unread")
+        if not 0 <= (now - newest).total_seconds() <= self._policy.max_row_age_seconds:
+            raise EvidenceUnavailableError("projection_page_stale")
+        judgment = self._judge.handle(
             ModelPrStateReadRequest(
                 repo=repo, pr_number=number, page=page, now=now, policy=self._policy
             )
-        ).result
-        if not isinstance(answer, ModelPrStateReadFresh):
+        )
+        if not isinstance(judgment, ModelPrStateReadResult):
+            raise EvidenceUnavailableError("projection_judgment_unread")
+        answer = judgment.result
+        if isinstance(answer, ModelPrStateReadFresh):
+            row = answer.row
+        elif isinstance(answer, ModelPrStateReadStale):
+            # The page is current. Recover only the row named by this observation.
+            targets = [
+                r
+                for r in page.rows
+                if (r.repo, r.pr_number, r.observed_at)
+                == (answer.repo, answer.pr_number, answer.observed_at)
+            ]
+            if len(targets) != 1:
+                raise EvidenceUnavailableError("ambiguous_projection")
+            row = targets[0]
+        else:
             raise EvidenceUnavailableError(f"projection_{answer.outcome.value.lower()}")
-        row = answer.row
         if (
             row.repo != repo
             or row.pr_number != number
@@ -638,45 +619,6 @@ class ProjectionRead:
         return row
 
 
-# --- Proof gate answer ---
-
-
-class ProofRead[Request: BaseModel]:
-    """Inject ModelProofGateRequest and the bound HandlerLandingProofGate.handle."""
-
-    def __init__(
-        self, request_type: type[Request], handle: Callable[[Request], BaseModel]
-    ) -> None:
-        self._request_type = request_type
-        self._handle = handle
-
-    def read(
-        self, repo: str, number: int, base: str, head: str
-    ) -> ModelProofObservation:
-        if not base.strip() or not re.fullmatch(r"[a-f0-9]{40}", head):
-            raise EvidenceUnavailableError("incomplete_proof_subject")
-        subject = {
-            "repo": repo,
-            "number": number,
-            "base": base,
-            "head": head,
-            "check_ledger": True,
-        }
-        request = self._request_type.model_validate(subject, strict=True)
-        if request.model_dump(include=set(subject)) != subject:
-            raise EvidenceUnavailableError("proof_request_mismatch")
-        reply = ModelProofObservation.model_validate(self._handle(request))
-        if not reply.ledger_checked or any(
-            r.code == "proof_unreadable" for r in reply.reasons
-        ):
-            raise EvidenceUnavailableError("proof_unreadable")
-        if (reply.answer == "PROVEN") == bool(reply.reasons):
-            raise EvidenceUnavailableError("proof_inconsistent")
-        if reply.answer == "PROVEN" and not (reply.proof or reply.exempt):
-            raise EvidenceUnavailableError("proof_missing_basis")
-        return reply
-
-
 # --- One collection of every source ---
 
 type Rows = tuple[ModelWorkLedgerRowRecord, ...]
@@ -691,15 +633,20 @@ class ModelSourceReads(BaseModel):
     after: ModelTimedRead[ModelMergedPrResult]
     projection: ModelTimedRead[ModelPrStateRow]
     facts: ModelTimedRead[ModelOpenPrFact]
-    checks: ModelTimedRead[ModelCiChecksResult]
+    checks: ModelTimedRead[ModelRequiredRollup]
+    jobs: ModelTimedRead[ModelCommitCheckRunsResult]
+    statuses: ModelTimedRead[ModelCommitStatusesResult]
+    required: ModelTimedRead[ModelRequiredContextsAnswer]
     history: ModelRedHistory | None
     red_facts: ModelTimedRead[ModelRedFacts] | None
+    red_answers: dict[str, ModelTimedRead[bool]]
     ticket_id: ModelTimedRead[str]
     ticket: ModelTimedRead[ModelCreateTicketResult]
     proof: ModelTimedRead[ModelProofObservation]
     by_pr: ModelTimedRead[Rows]
     by_ticket: ModelTimedRead[Rows]
     claims: ModelTimedRead[Claims]
+    standing_orders: ModelTimedRead[tuple[ModelStandingOrder, ...]]
 
 
 def _require[T](read: ModelTimedRead[T]) -> T:
@@ -734,20 +681,78 @@ def _claims(
     )
 
 
+def _all_orders(
+    ports: ProtocolDeliveryPorts,
+) -> tuple[ModelStandingOrder, ...] | None:
+    port = ports.standing_orders
+    if port is None:
+        raise EvidenceUnavailableError("standing_orders_unbound")
+    orders = port.all_orders()
+    if orders is None:
+        return None
+    if not isinstance(orders, tuple) or not all(
+        isinstance(order, ModelStandingOrder) for order in orders
+    ):
+        raise EvidenceUnavailableError("unexpected_port_reply")
+    if len({order.source_id for order in orders}) != len(orders):
+        raise EvidenceUnavailableError("standing_orders_repeated_source_id")
+    return orders
+
+
 def collect(
     ports: ProtocolDeliveryPorts, repo: str, number: int, correlation_id: UUID
 ) -> ModelSourceReads:
     clock = ports.now
     gateway = GatewayReads(ports.gateway, repo, number)
     before = read_once(clock, gateway.head)
-    row = read_once(clock, lambda: ports.project(repo, number))
+    row = read_once(
+        clock, lambda: ports.project(repo, number), expected=ModelPrStateRow
+    )
     facts = read_once(clock, gateway.facts)
-    checks = read_once(clock, gateway.rollup)
+    jobs = read_once(clock, lambda: gateway.checks(_require(before).head_sha))
+    statuses = read_once(clock, lambda: gateway.statuses(_require(before).head_sha))
+    required = read_once(
+        clock,
+        lambda: ports.required_contexts.handle(
+            ModelRequiredContextsQuery(repo=repo, branch=_require(before).base_ref)
+        ),
+        expected=ModelRequiredContextsAnswer,
+    )
+
+    def rollup() -> ModelRequiredRollup:
+        try:
+            return REQUIRED_ROLLUP.required_rollup(
+                repo=repo,
+                number=number,
+                base=_require(before).base_ref,
+                head=_require(before).head_sha,
+                required=_require(required),
+                checks=_require(jobs),
+                statuses=_require(statuses),
+                now=clock(),
+                ci_read_at=_require(row).ci_read_at,
+                required_names_max_age=ports.required_names_max_age,
+            )
+        except RequiredListUnreadError as exc:
+            raise EvidenceUnavailableError(str(exc)) from exc
+
+    checks = read_once(clock, rollup)
     history = None
     reds = None
+    answers: dict[str, ModelTimedRead[bool]] = {}
     if before.value and checks.value and checks.value.failed:
         head = before.value.head_sha
-        history = read_history(gateway, head, clock)
+
+        def ask(end: str, starts: tuple[str, ...]) -> bool:
+            supplier = ports.red_answer
+            if supplier is None:
+                raise EvidenceUnavailableError("red_answer_unbound")
+            return supplier.red_answered_by_later_pending(end, starts)
+
+        timing = RED_TIMING.red_timing(checks.value, _require(jobs), head)
+        for name, (end, starts) in timing.items():
+            answers[name] = read_once(clock, partial(ask, end, starts), expected=bool)
+        history = read_history(gateway, head, clock, jobs)
         reds = read_once(
             clock, lambda: read_red_facts(ports.red_facts, repo, number, head)
         )
@@ -759,6 +764,8 @@ def collect(
         if policy.value is None:
             raise EvidenceUnavailableError(policy.error or "ledger_policy_unread")
         window, limit = policy.value
+        if not isinstance(window, timedelta):
+            raise EvidenceUnavailableError("invalid_ledger_window_or_selector")
         if type(limit) is not int or limit < 1:
             raise EvidenceUnavailableError("invalid_ledger_page_limit")
         return read_rows(
@@ -779,7 +786,9 @@ def collect(
         lambda: ports.proof.read(
             repo, number, _require(before).base_ref, _require(before).head_sha
         ),
+        expected=ModelProofObservation,
     )
+    standing = read_once(clock, lambda: _all_orders(ports))
     after = read_once(clock, gateway.head)
     return ModelSourceReads(
         before=before,
@@ -788,13 +797,18 @@ def collect(
         facts=facts,
         checks=checks,
         history=history,
+        jobs=jobs,
+        statuses=statuses,
+        required=required,
         red_facts=reds,
+        red_answers=answers,
         ticket_id=key,
         ticket=ticket,
         proof=proof,
         by_pr=by_pr,
         by_ticket=by_ticket,
         claims=claims,
+        standing_orders=standing,
     )
 
 
@@ -837,6 +851,12 @@ def capture_sources(reads: ModelSourceReads) -> tuple[ModelEvidenceSource, ...]:
     before, after, row = reads.before.value, reads.after.value, reads.projection.value
     add("merged_pr", reads.before, before.head_sha if before else None)
     add("pr_state", reads.projection, row.head_sha if row else None)
+    if row and row.observed_at.utcoffset() is not None:
+        add(
+            "pr_state_age_seconds",
+            reads.projection,
+            str((reads.projection.at - row.observed_at).total_seconds()),
+        )
     add(
         "open_pr_facts",
         reads.facts,
@@ -855,8 +875,10 @@ def capture_sources(reads: ModelSourceReads) -> tuple[ModelEvidenceSource, ...]:
         ci.overall if ci else None,
         error="rollup_unread" if ci and ci.overall == "unread" else None,
     )
+    add("commit_check_runs", reads.jobs)
+    add("commit_statuses", reads.statuses)
+    add("required_contexts", reads.required)
     if reads.history:
-        add("commit_check_runs", reads.history.checks)
         add("workflow_runs", reads.history.runs)
         for index, page in enumerate(reads.history.pages):
             add(
@@ -866,12 +888,21 @@ def capture_sources(reads: ModelSourceReads) -> tuple[ModelEvidenceSource, ...]:
             )
     if reads.red_facts:
         add("red_facts", reads.red_facts)
+    for name, response in reads.red_answers.items():
+        value = None if response.value is None else str(response.value).lower()
+        add(f"red_answered_by_later_pending.{name}", response, value)
     add("ticket_from_title", reads.ticket_id, reads.ticket_id.value)
     add("ticket_read", reads.ticket)
     add("rows_by_pr", reads.by_pr)
     add("rows_by_ticket", reads.by_ticket)
     add("open_claims", reads.claims)
     add("proof", reads.proof)
+    orders = reads.standing_orders.value
+    add(
+        "standing_orders",
+        reads.standing_orders,
+        None if orders is None else str(len(orders)),
+    )
     add("merged_pr_after", reads.after, after.head_sha if after else None)
     return tuple(entries)
 
@@ -1015,7 +1046,7 @@ def unobserved_workers() -> ModelAfterMerge:
 
 _KEYS = ("pr", "ticket", "head", "lane", "principal", "via", "verdict", "binding")
 # The ledger append writes ``via=bus:<host>``; a relayed row says ``relay:<host>``.
-_BUS_WRITER = re.compile(r"bus(:[A-Za-z0-9_.-]+)?")
+_READER_TRANSPORT = re.compile(r"(?:bus|relay)(?::[A-Za-z0-9_.-]+)?")
 
 
 def joined_rows(reads: ModelSourceReads) -> Rows:
@@ -1037,7 +1068,7 @@ def _attributed(item: ModelWorkLedgerRowRecord, row: Row) -> ModelReaderRow:
         or item.row_lane != lane
         or item.row_type != row.row_type
         or item.raw_row.partition("\n")[0] != item.text
-        or not _BUS_WRITER.fullmatch(row.token("via") or "")
+        or not _READER_TRANSPORT.fullmatch(row.token("via") or "")
         or not row.token("principal")
         or any(len(row.fields.get(key, ())) > 1 for key in _KEYS)
     ):
@@ -1177,7 +1208,6 @@ def _failure(
 def checks(
     reads: ModelSourceReads,
     subject: ModelIdentity,
-    policy: ModelPrStateReadPolicy,
     guards: tuple[str, ...],
 ) -> ModelChecks:
     ci, row = reads.checks.value, reads.projection.value
@@ -1185,19 +1215,17 @@ def checks(
     if not ci or ci.overall == "unread" or not row or not head:
         raise EvidenceUnavailableError("rollup_unread")
     bound = head == subject.head_source_one.value == subject.head_after.value
-    current = ci_is_current(row, reads.after.at, policy)
     failures = tuple(
         _failure(reads, name, head, subject.draft, guards)
         for name in sorted(ci.failing_contexts)
     )
     whole = (
         bound
-        and current
         and consistent_rollup(ci, row)
         and all(f.run is not None and f.attempt is not None for f in failures)
     )
     return ModelChecks(
-        source=reading(reads.checks, ci.overall, stale=not current),
+        source=reading(reads.checks, ci.overall),
         read_whole=whole,
         total=ci.total,
         passed=ci.passed,
@@ -1205,6 +1233,24 @@ def checks(
         pending=ci.pending,
         projection_verdict=CheckVerdict(row.required_verdict.lower()),
         failing=failures,
+    )
+
+
+def standing_orders(
+    reads: ModelSourceReads, repo: str, number: int
+) -> ModelStandingOrders:
+    """The orders of this change, in the record's order, revoked ones included."""
+    everything = reads.standing_orders.value
+    mine = None
+    if everything is not None:
+        mine = tuple(
+            order
+            for order in everything
+            if order.repo == repo and order.number == number
+        )
+    return ModelStandingOrders(
+        source=reading(reads.standing_orders, None if mine is None else str(len(mine))),
+        orders=mine,
     )
 
 
@@ -1272,7 +1318,7 @@ class HandlerRsdDeliveryEvidence:
         )
 
         def assemble(subject: ModelIdentity) -> ModelEvidenceRecord:
-            policy, guards = self._policy()
+            _, guards = self._policy()
             # No producer exists until the orchestrator publishes its first answer.
             # The closing timestamp bounds this observation. No ledger query can
             # establish the absence of prior repairs.
@@ -1287,10 +1333,11 @@ class HandlerRsdDeliveryEvidence:
                 number=request.number,
                 identity=subject,
                 people=people(reads),
-                checks=checks(reads, subject, policy, guards),
+                checks=checks(reads, subject, guards),
                 readings=readings(reads),
                 after_merge=unobserved_workers(),
                 history=history,
+                standing_orders=standing_orders(reads, request.repo, request.number),
             )
 
         return capture(request, reads, assemble)

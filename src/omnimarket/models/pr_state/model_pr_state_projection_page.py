@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """One page of the ``pr_state`` exposure, or the projection's refusal to serve it."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 
@@ -22,6 +22,7 @@ class ModelPrStateProjectionPage(BaseModel):
     rows: tuple[ModelPrStateRow, ...]
     truncated: bool
     cursor: str | None = None
+    latest_event_at: AwareDatetime | None = None
 
 
 class ModelPrStateProjectionRefusal(BaseModel):

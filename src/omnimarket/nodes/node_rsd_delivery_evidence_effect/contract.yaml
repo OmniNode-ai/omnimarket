@@ -26,6 +26,71 @@ handler_routing:
       handler:
         name: HandlerRsdDeliveryEvidence
         module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_delivery_evidence
+# The parts the reader is composed of. Bound in process; they subscribe to nothing.
+in_process_handlers:
+  ledger_window:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_ledger_window
+      class: HandlerLedgerWindow
+    event_model:
+      name: ModelLedgerWindowRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  required_rollup:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_required_rollup
+      class: HandlerRequiredRollup
+    event_model:
+      name: ModelRequiredRollupRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  red_timing:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_red_timing
+      class: HandlerRedTiming
+    event_model:
+      name: ModelRedTimingRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  projection_page:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_projection_page
+      class: HandlerProjectionPage
+    event_model:
+      name: ModelProjectionPageRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  gateway_proof_read:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_gateway_proof_read
+      class: HandlerGatewayProofRead
+    event_model:
+      name: ModelGatewayProofRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  proof_notice_rows:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_proof_notice_rows
+      class: HandlerProofNoticeRows
+    event_model:
+      name: ModelProofNoticeRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  proof_read:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_proof_read
+      class: HandlerProofRead
+    event_model:
+      name: ModelProofReadRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  delivery_proof:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_delivery_proof
+      class: HandlerDeliveryProof
+    event_model:
+      name: ModelProofRunRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
+  delivery_ports_bind:
+    handler:
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_delivery_ports_bind
+      class: HandlerDeliveryPortsBind
+    event_model:
+      name: ModelDeliveryBindRequest
+      module: omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_delivery_parts
 dependency_ownership:
   - delivery_ports
 descriptor:

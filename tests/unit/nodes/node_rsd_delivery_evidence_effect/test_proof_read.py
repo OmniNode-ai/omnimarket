@@ -6,7 +6,7 @@
 import pytest
 from pydantic import BaseModel
 
-from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_delivery_evidence import (
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_proof_read import (
     ProofRead,
 )
 

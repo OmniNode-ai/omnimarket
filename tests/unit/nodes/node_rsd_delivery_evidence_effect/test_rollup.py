@@ -3,12 +3,11 @@
 
 """An unbound rollup cannot justify a repair."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from omnimarket.events.pr_state import EnumPrState
-from omnimarket.models.model_github_gateway_io import ModelCiChecksResult
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -23,12 +22,15 @@ from omnimarket.models.pr_state.model_pr_state_read_request import (
 from omnimarket.models.pr_state.model_pr_state_read_result import (
     ModelPrStateReadFresh,
     ModelPrStateReadResult,
+    ModelPrStateReadStale,
 )
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.nodes.node_rsd_delivery_evidence_effect.handlers.handler_rsd_delivery_evidence import (
     ProjectionRead,
-    ci_is_current,
     consistent_rollup,
+)
+from omnimarket.nodes.node_rsd_delivery_evidence_effect.models.model_required_rollup import (
+    ModelRequiredRollup,
 )
 
 pytestmark = pytest.mark.unit
@@ -61,7 +63,9 @@ def _row() -> ModelPrStateRow:
 
 def test_rollup_requires_matching_identity_and_distinct_pending_names() -> None:
     row = _row()
-    ci = ModelCiChecksResult(
+    ci = ModelRequiredRollup(
+        required_names=("test", "lint", "style"),
+        pending_names=("lint", "style"),
         repo=row.repo,
         pr_number=9,
         overall="red",
@@ -82,6 +86,7 @@ def test_rollup_requires_matching_identity_and_distinct_pending_names() -> None:
 class _Source:
     def __init__(self, *rows: ModelPrStateRow) -> None:
         self.rows = rows
+        self.latest_event_at: datetime | None = max(row.observed_at for row in rows)
         self.reads = 0
 
     def handle(self, request: ModelPrStatePageRequest) -> ModelPrStatePageResult:
@@ -90,6 +95,7 @@ class _Source:
             result=ModelPrStateProjectionPage(
                 topic=request.topic,
                 rows=self.rows,
+                latest_event_at=self.latest_event_at,
                 truncated=False,
             )
         )
@@ -116,27 +122,59 @@ def _policy() -> ModelPrStateReadPolicy:
 def test_projection_keeps_independent_head_and_rejects_simultaneous_heads() -> None:
     row = _row()
     source = _Source(row)
-    reader = ProjectionRead(source, _Judge(), _policy(), lambda: row.observed_at)
+    reader = ProjectionRead(
+        source, _Judge(), _policy(), lambda: row.observed_at, max_pages=1
+    )
     assert reader.read(row.repo, row.pr_number) == row
     assert source.reads == 1
     other = row.model_copy(update={"head_sha": "b" * 40})
     ambiguous = _Source(row, other)
     with pytest.raises(ValueError, match="ambiguous_projection"):
-        ProjectionRead(ambiguous, _Judge(), _policy(), lambda: row.observed_at).read(
-            row.repo, row.pr_number
-        )
+        ProjectionRead(
+            ambiguous, _Judge(), _policy(), lambda: row.observed_at, max_pages=1
+        ).read(row.repo, row.pr_number)
     assert ambiguous.reads == 1
 
 
-def test_fresh_row_cannot_renew_an_old_check() -> None:
+def test_short_repository_requires_one_unambiguous_subject() -> None:
     row = _row()
-    assert ci_is_current(row, row.observed_at, _policy())
-    for at in (
-        "",
-        "2026-12-30T09:58:59Z",
-        "2026-12-30T10:00:01Z",
-        "2026-12-30T10:00:00",
-    ):
-        assert not ci_is_current(
-            row.model_copy(update={"ci_read_at": at}), row.observed_at, _policy()
-        )
+    short = row.model_copy(update={"repo": "project"})
+    source = _Source(short)
+    reader = ProjectionRead(
+        source, _Judge(), _policy(), lambda: row.observed_at, max_pages=1
+    )
+    assert reader.read(row.repo, row.pr_number) == row
+    source.rows = (short, row.model_copy(update={"repo": "other/project"}))
+    with pytest.raises(ValueError, match="identity_unread"):
+        reader.read(row.repo, row.pr_number)
+
+
+def test_recent_page_can_carry_an_unchanged_old_row() -> None:
+    row = _row()
+    now = row.observed_at + timedelta(hours=1)
+    current = row.model_copy(update={"pr_number": 300, "observed_at": now})
+
+    class Stale:
+        def handle(self, request: ModelPrStateReadRequest) -> ModelPrStateReadResult:
+            return ModelPrStateReadResult(
+                result=ModelPrStateReadStale(
+                    repo=request.repo,
+                    pr_number=request.pr_number,
+                    observed_at=row.observed_at,
+                    row_age_seconds=3600,
+                    max_row_age_seconds=60,
+                )
+            )
+
+    source = _Source(row, current)
+    reader = ProjectionRead(source, Stale(), _policy(), lambda: now, max_pages=1)
+    assert reader.read(row.repo, row.pr_number) == row
+    source.rows = (row,)
+    assert reader.read(row.repo, row.pr_number) == row
+    source.latest_event_at = None
+    with pytest.raises(ValueError, match="projection_time_unread"):
+        reader.read(row.repo, row.pr_number)
+    source.rows = (row, current)
+    source.latest_event_at = row.observed_at
+    with pytest.raises(ValueError, match="projection_page_stale"):
+        reader.read(row.repo, row.pr_number)

@@ -47,17 +47,17 @@ def test_no_unscoped_history_or_log_read() -> None:
     head = "a" * 40
     for call in (
         reader.facts,
-        reader.rollup,
         lambda: reader.checks(head),
+        lambda: reader.statuses(head),
         lambda: reader.runs(head),
         lambda: reader.jobs(19),
     ):
         with pytest.raises(ValueError, match="unexpected_gateway_reply"):
             call()
-    facts, rollup, checks, runs, jobs = port.requests
+    facts, checks, statuses, runs, jobs = port.requests
     assert all(req.repo == "org/project" for req in port.requests)
     assert facts.operation.value == "open_pr_facts"
-    assert rollup.pr_number == 9
-    assert checks.head_sha == runs.head_sha == head
+    assert checks.head_sha == statuses.head_sha == runs.head_sha == head
+    assert statuses.operation.value == "commit_statuses"
     assert not checks.include_output
     assert jobs.run_id == 19

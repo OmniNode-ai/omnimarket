@@ -17,6 +17,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from omnimarket.models.lab_line_proof import ModelLabProofComment
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_ledger_notice_fold import (
+    HandlerLedgerNoticeFold,
+)
+from omnimarket.nodes.node_landing_proof_gate_compute.models.model_ledger_notice_fold import (
+    ROW_RE,
+)
 from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate import (
     ModelLedgerNotice,
     ModelProofGatePolicy,
@@ -26,20 +32,7 @@ from omnimarket.nodes.node_landing_proof_gate_compute.protocols.protocol_proof_g
     ProtocolPatchIdReader,
 )
 
-ROW_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z) \| ([A-Z-]+) \|(.*)$"
-)
 FILE_DAY_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-NOTICE_TYPES = frozenset({"HOLD", "MSG", "RULING", "OPERATOR-CONSENT"})
-
-
-def _cells(text: str) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for cell in text.split(" | "):
-        m = re.match(r"^\s*([a-z_]+)=(.*)$", cell)
-        if m:
-            found.setdefault(m[1], m[2].strip())
-    return found
 
 
 class FileProofReader:
@@ -132,32 +125,9 @@ class LedgerFileReader:
             rows = self._rows(files, str(number))
         except OSError:
             return None
-        ref = re.compile(
-            self._policy.pr_ref.format(repo=re.escape(repo), number=number)
+        return HandlerLedgerNoticeFold.fold_notices(
+            self._policy, repo, number, rows, self._now()
         )
-        phrase = re.compile(self._policy.do_not_land)
-        now = self._now().strftime("%Y-%m-%dT%H:%M:%SZ")
-        released = {
-            c["re"]
-            for _ts, t, text in rows
-            if t == "RELEASE"
-            and (c := _cells(text)).get("re")
-            and (not c.get("pr") or ref.search(c["pr"]))
-        }
-        found: list[ModelLedgerNotice] = []
-        for ts, rtype, text in rows:
-            if rtype not in NOTICE_TYPES or not ref.search(text):
-                continue
-            c = _cells(text)
-            row_id = c.get("id") or f"{ts}-{c.get('lane', '')}"
-            until = c.get("until", "")
-            if rtype == "HOLD":
-                if row_id in released or (until and until < now):
-                    continue
-            elif not phrase.search(text) or row_id in released:
-                continue
-            found.append(ModelLedgerNotice(row_id=row_id, rtype=rtype, ts=ts))
-        return tuple(found)
 
 
 class GitPatchIdReader:
