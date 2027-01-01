@@ -725,7 +725,7 @@ def delegation_command_topic() -> str:
     return next(
         str(entry["topic"])
         for entry in published
-        if entry["event_type"] == "ModelDelegateSkillRequest"
+        if entry["event_type"] == "ModelPlannerDelegationRequest"
     )
 
 

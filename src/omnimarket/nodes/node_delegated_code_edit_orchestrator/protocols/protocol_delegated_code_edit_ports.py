@@ -41,6 +41,13 @@ class DelegatePinViolationError(RuntimeError):
     reply: ModelTurnReply | None = None
 
 
+class DelegateCallLostError(RuntimeError):
+    """A delegate call was started and ended in an error instead of a reply (OMN-28875)."""
+
+    #: The lost call, with the one it repeated.
+    reply: ModelTurnReply | None = None
+
+
 class ResumeRefusedError(RuntimeError):
     """A prior loop cannot safely resume from its receipt."""
 
@@ -121,7 +128,12 @@ class ProtocolDelegatedCodeEditPorts(Protocol):
         response_contract: dict[str, object],
         turn: int,
     ) -> ModelTurnReply:
-        """One ``onex delegate`` run; the reply's actions are already parsed."""
+        """One ``onex delegate`` run; the reply's actions are already parsed.
+
+        An error after the run was started is raised as ``DelegateCallLostError`` with its reply, a run that
+        left its pin as ``DelegatePinViolationError``, or the job's trace misses that call. Any other error
+        says that no call was started.
+        """
         ...
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
@@ -138,6 +150,7 @@ class ProtocolDelegatedCodeEditPorts(Protocol):
 
 
 __all__ = [
+    "DelegateCallLostError",
     "DelegatePinViolationError",
     "LoopReceiptExistsError",
     "ProtocolCodeJobEventPublisher",

@@ -2303,6 +2303,10 @@ class HandlerLlmDelegationCall:
         api_key, source = resolve_api_key_with_source_loop_safe(
             request.secret_ref, env_var_fallback=request.api_key_env
         )
+        if api_key is not None:
+            SENT_KEY_REMOVAL.require_sendable(
+                api_key.get_secret_value(), request.secret_ref
+            )
         if request.inference_protocol == "anthropic_messages":
             # OMN-20910: the native API takes the key in ``x-api-key`` and needs
             # ``anthropic-version``; a Bearer header is not accepted there.

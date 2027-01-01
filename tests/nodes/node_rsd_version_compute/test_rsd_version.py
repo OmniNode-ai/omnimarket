@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
@@ -95,6 +97,52 @@ def test_a_digit_rule_that_does_not_place_each_digit_once_is_refused(
         ModelRsdDigitRule.model_validate(rule)
     with pytest.raises(NodeOverlayError):
         load_rsd_settings({}, store=_store({"digit_rule": rule}))
+
+
+def test_no_control_digit_rule_with_split_on_gives_only_v11_and_v2() -> None:
+    document = {
+        "split_enabled": True,
+        "digit_rule": {"control": [], "v11": [0, 3, 4, 8, 9], "v2": [1, 2, 5, 6, 7]},
+    }
+    versions = _versions(document)
+    assert versions == ("1.1", "2", "2", "1.1", "1.1", "2", "2", "2", "1.1", "1.1")
+    assert "control" not in versions
+
+
+def test_no_control_digit_rule_with_split_off_never_gives_control() -> None:
+    document = {
+        "split_enabled": False,
+        "digit_rule": {"control": [], "v11": [0, 3, 4, 8, 9], "v2": [1, 2, 5, 6, 7]},
+    }
+    versions = _versions(document)
+    assert versions == ("1.1",) * 10
+    assert "control" not in versions
+
+
+def test_no_control_digit_rule_is_declared_in_the_overlay_setting_contract() -> None:
+    contract = yaml.safe_load(
+        (
+            Path(__file__).parents[3]
+            / "src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    entries = [
+        entry
+        for entry in contract["settable_settings"]
+        if entry.get("overlay_id") == "rsd_version"
+    ]
+    by_key = {entry["key"]: entry for entry in entries}
+    assert set(by_key) == {"split_enabled", "v2_steps", "digit_rule"}
+    digit_rule = by_key["digit_rule"]
+    assert digit_rule["path"] == "digit_rule"
+    assert digit_rule["loader_asserted"] is False
+    assert digit_rule["first_document"] == {}
+    assert digit_rule["document_model"] == by_key["split_enabled"]["document_model"]
+    assert digit_rule["document_model"] == by_key["v2_steps"]["document_model"]
+    assert digit_rule.get("whole_document") == by_key["split_enabled"].get(
+        "whole_document"
+    )
+    assert digit_rule.get("whole_document") == by_key["v2_steps"].get("whole_document")
 
 
 def test_the_version_two_launch_lines_carry_the_two_commands_for_a_code_job() -> None:

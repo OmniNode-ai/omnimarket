@@ -556,10 +556,33 @@ def reap_unit(
     kill: Any = kill_pids,
     environ: dict[str, str] | None = None,
     tracked: dict[int, float] | None = None,
+    settle_s: float = 0.0,
+    stop_signal: list[int] | None = None,
 ) -> dict[str, Any]:
     """Stop the systemd unit (when there is one) and kill every process that carries the unit's tag, and every
     ``tracked`` descendant (pid -> epoch it started) that is still the same process (macOS hides the
-    environment from ps, so there the guard follows the process tree while the command runs)."""
+    environment from ps, so there the guard follows the process tree while the command runs).
+
+    ``settle_s`` first gives those processes that long to end on their own, unless a stop signal arrives (OMN-28763:
+    an engine's session-end hook returns at once and works in a detached process). One reading can miss a process born
+    while it was read whose parent has since exited, so the unit is empty only after three empty readings in a row."""
+
+    def members() -> list[Any]:
+        born = tracked or {}
+        return [
+            p
+            for p in read_table()
+            if p.pid != os.getpid()
+            and (
+                p.tag == unit
+                or (p.pid in born and same_process(p, born[p.pid], time.time()))
+            )
+        ]
+
+    empty, end = 0, time.monotonic() + settle_s
+    while settle_s and empty < 3 and not stop_signal and time.monotonic() < end:
+        empty = 0 if members() else empty + 1
+        time.sleep(settle_s / 100)
     stopped = False
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
         env = systemd_env(environ)
@@ -584,20 +607,7 @@ def reap_unit(
                 )
             except (OSError, subprocess.TimeoutExpired):
                 pass
-    me = os.getpid()
-    table = read_table()
-    now = time.time()
-    victims = [p for p in table if p.tag == unit and p.pid != me]
-    seen = {p.pid for p in victims}
-    for p in table:
-        born = (tracked or {}).get(p.pid)
-        if (
-            born is not None
-            and p.pid not in seen
-            and p.pid != me
-            and same_process(p, born, now)
-        ):
-            victims.append(p)
+    victims = members()
     outcome = kill([p.pid for p in victims]) if victims else {}
     return {
         "unit": unit,
@@ -961,19 +971,15 @@ def run_guarded(
         signal.signal(sig, on_signal)
     # systemd-run itself starts when the lane's program does not exist and exits 1 ("Failed to find executable"), so
     # a missing program is resolved here, the same in every mode: exit 127, as a shell would.
-    if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
-        missing = f"cannot start {command[0]}: no such executable"
-        _emit("LANE-GUARD", {**start_info, "error": missing})
-        _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": missing}
-        )
-        return 127
     try:
+        if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
+            raise OSError(f"{command[0]}: no such executable")
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as exc:
-        _emit("LANE-GUARD", {**start_info, "error": f"cannot start {argv[0]}: {exc}"})
+        failed = f"cannot start {exc}"
+        _emit("LANE-GUARD", {**start_info, "error": failed})
         _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": str(exc)}
+            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": failed}
         )
         return 127
     start_info["pid"] = proc.pid
@@ -1027,7 +1033,12 @@ def run_guarded(
     verdict = (
         scope_result(unit) if mode == MODE_SCOPE else None
     )  # before reap_unit resets the failed scope
-    residue = reap_unit(unit, tracked=tracker.seen if tracker else None)
+    residue = reap_unit(
+        unit,
+        tracked=tracker.seen if tracker else None,
+        settle_s=notice_s,
+        stop_signal=stop_signal,
+    )
     deadline_hit = (
         deadline_fired or verdict == "timeout" or (ended >= deadline - 2 and rc != 0)
     )

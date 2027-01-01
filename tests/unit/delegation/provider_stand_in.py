@@ -65,7 +65,7 @@ def chat_answer(model: str, **choice: Any) -> dict[str, Any]:
     return {
         "model": model,
         "choices": [{"message": {"content": SAID}, "finish_reason": "stop"} | choice],
-        "usage": {"prompt_tokens": 9, "completion_tokens": 9, "total_tokens": 18},
+        "usage": {"prompt_tokens": 9, "completion_tokens": 5, "total_tokens": 14},
     }
 
 
@@ -264,13 +264,15 @@ async def from_this_computer(
     if not keyless:
         custom = url.removesuffix("/v1/chat/completions") if url == CUSTOM else None
         with openai_compatible_endpoint.registering_endpoint(provider, custom):
-            credentials.register_local_byok_credential(
+            saved = credentials.register_local_byok_credential(
                 provider,
                 KEY,
                 models=(model,),
                 model_chosen_by="customer",
                 db_path=db_path,
             )
+        if custom:  # as HandlerLocalSecretStore does after it
+            openai_compatible_endpoint.record_base_url(saved, custom, db_path=db_path)
     return await run_local_delegation(
         prompt=task,
         db_path=db_path,

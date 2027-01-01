@@ -93,6 +93,12 @@ WALK_GREEN: dict[str, object] = {
     },
     "collect_error": None,
 }
+#: Recorded ``strace -f -e trace=connect,openat`` lines of real account and host lookups.
+RECORDED_LOOKUPS: dict[str, str] = json.loads(
+    (
+        Path(__file__).parents[2] / "fixtures/omn19179/recorded_nss_lookups.json"
+    ).read_text()
+)
 UNIX_ONLY = '4245 connect(3, {sa_family=AF_UNIX, sun_path="/run/customer/emit.sock"}, 52) = -1 ENOENT (No such file or directory)\n'
 
 
@@ -213,7 +219,17 @@ class ScriptedHost:
         if argv[0].endswith("strace"):
             trace_file = Path(argv[argv.index("-o") + 1])
             inner = list(argv[argv.index("--") + 1 :])
-            return self._traced(inner, trace_file, env, cwd)
+            done = self._traced(inner, trace_file, env, cwd)
+            # Like strace, the file holds only the system calls ``-e trace=`` names.
+            calls = argv[argv.index("-e") + 1].removeprefix("trace=").split(",")
+            trace_file.write_text(
+                "".join(
+                    line
+                    for line in trace_file.read_text().splitlines(keepends=True)
+                    if any(f" {call}(" in line for call in calls)
+                )
+            )
+            return done
         if argv[1:3] == ["-c", OVERLAY_DRIVER]:
             target, endpoint, served, window, _tokens, backends = argv[3:9]
             self.overlay_text = f"endpoint={endpoint} served={served} window={window} backends={backends}"
@@ -636,6 +652,24 @@ def test_a_name_lookup_in_the_session_fails_zero_provider() -> None:
     assert _failed(obs) == ["zero_provider"]
 
 
+@pytest.mark.parametrize("account", ["account_passwd", "account_group"])
+def test_an_account_lookup_in_the_session_is_not_a_name_lookup(account: str) -> None:
+    host = ScriptedHost(configured_trace=MODEL_CONNECT + RECORDED_LOOKUPS[account])
+    obs = _machine(host).run_delegation("C13", _responder())
+    assert obs.egress_external == ()
+    assert _failed(obs) == []
+
+
+@pytest.mark.parametrize("lookup", ["host_getaddrinfo", "host_gethostbyname"])
+def test_a_recorded_host_lookup_in_the_session_still_fails_zero_provider(
+    lookup: str,
+) -> None:
+    host = ScriptedHost(configured_trace=MODEL_CONNECT + RECORDED_LOOKUPS[lookup])
+    obs = _machine(host).run_delegation("C13", _responder())
+    assert "name_lookup:/var/run/nscd/socket" in obs.egress_external
+    assert _failed(obs) == ["zero_provider"]
+
+
 def test_an_outbound_control_the_parser_cannot_see_fails_zero_provider() -> None:
     obs = _machine(ScriptedHost(control_trace="")).run_delegation("C13", _responder())
     assert obs.control_external_classified is False
@@ -735,13 +769,22 @@ def test_the_customer_overlay_is_written_after_the_negative_control_and_names_th
     )
 
 
-def test_every_step_runs_under_the_connect_tracer_with_a_clean_environment() -> None:
+def test_every_step_runs_under_the_connect_and_openat_tracer_with_a_clean_environment() -> (
+    None
+):
     host = ScriptedHost()
     _machine(host).run_delegation("C13", _responder())
     traced = [a for a in host.argvs if a[0].endswith("strace")]
     assert len(traced) == 4
     for argv in traced:
-        assert argv[:6] == ["/usr/bin/strace", "-f", "-qq", "-e", "trace=connect", "-o"]
+        assert argv[:6] == [
+            "/usr/bin/strace",
+            "-f",
+            "-qq",
+            "-e",
+            "trace=connect,openat",
+            "-o",
+        ]
 
 
 def test_the_handler_reads_a_clean_c13_and_c14_run_as_pass() -> None:
