@@ -164,6 +164,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait impo
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     HandlerDeploymentNotReady,
+    deployment_delivery,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
     events_for as deployment_not_ready_events_for,
@@ -395,7 +396,6 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
-    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
     load_deployment_not_ready_bound,
 )
@@ -766,48 +766,33 @@ _RESTART_SOURCES: dict[
     "runtime": _runtime_restart_sources,
 }
 
+_POD_RESTART_READERS: dict[
+    str, Callable[[tuple[str, ...]], ProtocolPodRestartReader]
+] = {
+    "inmemory": lambda _command: InMemoryPodRestartReader(),
+    "runtime": KubectlPodRestartReader,
+}
+
 
 def build_container_restarts_handler(
     overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
 ) -> HandlerContainerRestarts:
     """The restarts handler wired to the overlay's backend: the lane manifest and ssh docker on the runtime backend, fixtures in memory."""
-    bounds, reader = _RESTART_SOURCES[overlay.bus.backend](settings)
+    bounds, reader = (
+        _RESTART_SOURCES[overlay.bus.backend](settings)
+        if settings.docker_command
+        else [None] * 2
+    )
     return HandlerContainerRestarts(
         settings=settings,
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
-        pods=_pod_restart_reader(overlay, settings),
+        # A cluster API read needs no reader: the handler does it itself.
+        pods=None
+        if not (cluster := settings.kubernetes) or cluster.cluster_api
+        else _POD_RESTART_READERS[overlay.bus.backend](cluster.kubectl_command),
     )
-
-
-def _inmemory_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return InMemoryPodRestartReader()
-
-
-def _runtime_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return KubectlPodRestartReader(settings.kubectl_command)
-
-
-_POD_RESTART_READERS: dict[
-    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
-] = {
-    "inmemory": _inmemory_pod_restart_reader,
-    "runtime": _runtime_pod_restart_reader,
-}
-
-
-def _pod_restart_reader(
-    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
-) -> ProtocolPodRestartReader | None:
-    """None when the settings declare no cluster; else the reader of the overlay's backend."""
-    if settings.kubernetes is None:
-        return None
-    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
@@ -899,7 +884,7 @@ def run_deployment_not_ready(
                 )
             ),
             clock=lambda: datetime.now(UTC),
-            delivery=_delivery_for(overlay),
+            delivery=deployment_delivery(overlay),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(

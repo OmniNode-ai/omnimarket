@@ -31,6 +31,7 @@ WHY A REAL DATABASE AND NOT A DOUBLE
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -46,6 +47,9 @@ from omnibase_infra.nodes.node_bus_forwarder_effect.services.service_gateway_top
     resolve_physical_topic,
 )
 
+from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send import (
+    wire_record,
+)
 from omnimarket.nodes.node_projection_hook_ledger.handlers.handler_hook_ledger_projection import (
     HandlerHookLedgerProjection,
 )
@@ -491,3 +495,69 @@ def test_real_postgres_canonical_handle_path_reports_a_true_row_count() -> None:
     assert second.event_sha == first.event_sha
 
     assert asyncio.run(_count_by_correlation(dsn, correlation_id)) == 1
+
+
+@pytest.mark.integration
+async def test_real_postgres_lands_a_row_for_each_sent_hook_record_shape() -> None:
+    conn = await _connect_or_skip()
+    try:
+        await conn.execute(_MIGRATION.read_text())
+        await conn.execute(_ENVELOPE_ID_MIGRATION.read_text())
+        await conn.execute(_RLS_MIGRATION.read_text())
+
+        tenant = "beta-gateway-canary-79afa7263852"
+        wire_topic = resolve_physical_topic(_CANONICAL, tenant_slug=tenant)
+        runner = _runner(conn)
+
+        for shape in ("via-lab", "direct"):
+            correlation_id = str(uuid4())
+            hook_event_id = str(uuid4())
+            hook_event = {
+                "event_id": hook_event_id,
+                "hook_event_name": "PostToolUse",
+                "emitted_at": "2026-08-30T01:59:07.891697+00:00",
+                "session_id": correlation_id,
+                "correlation_id": correlation_id,
+                "lineage": {"session_id": correlation_id},
+                "payload": {"tool_name": "Bash"},
+            }
+            if shape == "via-lab":
+                record = hook_event
+            else:
+                record = {
+                    "event_id": str(uuid4()),
+                    "event_type": "hook.event",
+                    "correlation_id": correlation_id,
+                    "queued_at": "2026-08-30T01:59:09+00:00",
+                    "payload": hook_event,
+                }
+            data = unwrap_envelope(
+                base64.b64decode(
+                    wire_record(
+                        _CANONICAL,
+                        hook_event_id,
+                        json.dumps(record, sort_keys=True).encode(),
+                    )["value"]
+                )
+            )
+            assert data is not None
+            for offset in (1, 9999):
+                meta = MessageMeta(
+                    partition=0, offset=offset, fallback_id="", topic=wire_topic
+                )
+                assert await runner.project_event(wire_topic, data, meta) is True
+            await conn.execute("SELECT set_config('app.tenant_id', $1, false)", tenant)
+            rows = await conn.fetch(
+                "SELECT tenant_id, occurred_at, envelope_id, payload, run_id "
+                "FROM public.hook_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert len(rows) == 1
+            row = rows[0]
+            assert row["tenant_id"] == tenant
+            assert row["occurred_at"].isoformat() == "2026-08-30T01:59:07.891697+00:00"
+            assert str(row["envelope_id"]) == hook_event_id
+            assert json.loads(row["payload"]) == hook_event
+            assert row["run_id"] == correlation_id
+    finally:
+        await conn.close()

@@ -119,6 +119,9 @@ class ModelDelegateCliRun(BaseModel):
     stdout: str = ""
     #: The onex CLI's refusal text; read for onex's own lines only (OMN-27629).
     stderr: str = ""
+    #: What a command that its time limit stopped had written by then, as it came:
+    #: bytes, also when the command was started for text.
+    stopped_stderr: bytes | None = None
 
 
 class ModelHookDelegateResult(BaseModel):

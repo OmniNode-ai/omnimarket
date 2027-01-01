@@ -73,6 +73,12 @@ handler_routing:
       module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_start_now_token
     input_model: omnimarket.models.model_lab_start_now_token.ModelNodeLabStartNowTokenRequest
     output_model: omnimarket.models.model_lab_start_now_token.ModelNodeLabStartNowTokenResult
+  - operation: notice_uses
+    handler:
+      name: HandlerLabNoticeUses
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_notice_uses
+    input_model: omnimarket.models.model_lab_notice_uses.ModelLabNoticeUsesRequest
+    output_model: omnimarket.models.model_lab_notice_uses.ModelLabNoticeUsesResult
 event_bus:
   subscribe_topics: []
   publish_topics: []

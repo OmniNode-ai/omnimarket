@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC41"]
+delivers: ["AC72"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -387,6 +387,13 @@ requirements:
       - id: "AC64"
         statement: |-
           AC64: isolated: a backend row that names no output limit is accepted by the delegation backend resolver and by the routing reducer, which both give it the documented maximum output of its model (the declared catalogue fallback where no source states one), a limit the row declares is kept, and the resolver still refuses a value that is not a positive integer -- falsifier: uv run pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q fails at the merge base and passes on the change
+  - id: "req-number-check-counts-headings"
+    statement: |-
+      The number check accepts a count the input's headings prove and no other.
+    acceptance:
+      - id: "AC72"
+        statement: |-
+          AC72: isolated: the number check of the delegation quality gate accepts a count that the headings of the input prove and refuses a count they do not prove -- falsifier: uv run pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -1072,3 +1079,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-length-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-headings-count"
+    description: "The number check accepts a count the input's headings prove, and refuses a wrong count, a count of another thing and a count the request forbids."
+    source: "manual"
+    binds_ac: ["AC72"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-headings-count-deploy"
+    description: "Deploy-gate evidence: the quality gate handler and its contract, as the runtime loads them, run at the checked-out head, pass the right count of headings and refuse the wrong one. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC72"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q --no-cov -n 0 -p no:randomly -k gate_passes_the_right_count"
+        cwd: "."
+  - id: "dod-omn18925-headings-count-integration-proof"
+    description: "The heading count tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-headings-count-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_numbers_grounded_counts_headings_omn18925.py -q --no-cov -n 0 -p no:randomly"

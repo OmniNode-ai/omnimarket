@@ -41,12 +41,6 @@ entries:
     content_sha1: 20590c789b6e6601de0b61cb4fba52c132803929
   - path: .github/workflows/ci.yml
     family: G
-    content_sha1: 3260f7c140f44e89da008b194a880506ec27686b
-  - path: .github/workflows/ci.yml
-    family: G
-    content_sha1: 3260f7c140f44e89da008b194a880506ec27686b
-  - path: .github/workflows/ci.yml
-    family: G
     content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
   - path: .github/workflows/ci.yml
     family: G
@@ -198,9 +192,6 @@ entries:
   - path: .github/workflows/ci.yml
     family: G
     content_sha1: f1d660a4d4557750fda77876394729c3679a2992
-  - path: .github/workflows/ci.yml
-    family: G
-    content_sha1: f75d2cb5d517378f569163def232b7c46a5ca823
   - path: .github/workflows/ci.yml
     family: G
     content_sha1: f97288a02fd617cbfe02c9788f421a50b1b550d6
@@ -480,9 +471,6 @@ entries:
   - path: benchmarks/delegation_false_pass_growth/gen_runner_persisted_path.py
     family: O
     content_sha1: 803ca9518ed85455c0c6f47c3a012a22ac7d8c93
-  - path: benchmarks/delegation_false_pass_growth/grade.sh
-    family: O
-    content_sha1: 084c94c9ae2928c756dc339d472f130cbb1e1bf1
   - path: benchmarks/delegation_false_pass_growth/make_local_overlays.py
     family: M
     content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
@@ -492,9 +480,6 @@ entries:
   - path: benchmarks/delegation_false_pass_growth/mem_to_content.py
     family: M
     content_sha1: 3395f306ad428d0343517700ccc57c98798ac810
-  - path: benchmarks/delegation_false_pass_growth/rate_third.py
-    family: O
-    content_sha1: 119e13df1a8bfa3dcc84113da5fb3404a1d55907
   - path: benchmarks/delegation_false_pass_growth/readout.py
     family: M
     content_sha1: 241350e7f2064169a6c4f581b6b475798f1879bb
@@ -507,12 +492,6 @@ entries:
   - path: benchmarks/delegation_false_pass_growth/readout.py
     family: N
     content_sha1: 6b411e3ae0e7a3f4c05ecdba8ac2d3c96969e4db
-  - path: benchmarks/delegation_false_pass_growth/run_raters.sh
-    family: M
-    content_sha1: 0371f21d33c926189609b14e49ab7034c82f2e4f
-  - path: benchmarks/delegation_false_pass_growth/run_raters.sh
-    family: M
-    content_sha1: ddb252f3f209ced7a6ab9357f9f3997d1e1007bf
   - path: benchmarks/delegation_ladder/build_bundles.py
     family: O
     content_sha1: 307ebd17ce3ca6c2c95b839ee077879be1d3d27d
@@ -1212,15 +1191,6 @@ entries:
   - path: scripts/ci/preflight_delegation_lane.py
     family: F
     content_sha1: dda2717507560049d66c1093afa4949c63d962e0
-  - path: scripts/ci/record_delegation_ladder_fixtures.py
-    family: F
-    content_sha1: fe88eb254ac5f97199fdd9d7dabec9aaf70b32d5
-  - path: scripts/ci/record_delegation_ladder_fixtures.py
-    family: O
-    content_sha1: 8b37717cef99a74021269d7387d54b75565d6f26
-  - path: scripts/ci/record_delegation_ladder_fixtures.py
-    family: O
-    content_sha1: c084d8e2dcd30d2a8c5069e10484603add263baf
   - path: scripts/ci/run_contract_sweep_gate.py
     family: O
     content_sha1: 38d2b7c964b563bd5574a5d6d454f51eeb25c594
@@ -1560,12 +1530,6 @@ entries:
   - path: src/omnimarket/adapters/llm/bifrost/config_loader_bifrost_delegation.py
     family: F
     content_sha1: b8731d1159d79c9eea5c83fc7d0d386392cecc7e
-  - path: src/omnimarket/cli/cli_ab_compare_suite.py
-    family: O
-    content_sha1: 3ba084b3d8d6a4e7ee72dabd83bce759fc20b0e7
-  - path: src/omnimarket/cli/cli_ab_compare_suite.py
-    family: O
-    content_sha1: 3cba955af941aacdd5e2eb69911dd65994939e94
   - path: src/omnimarket/cli/cli_cloud.py
     family: F
     content_sha1: b73a14f6a23c6a1764d94a333a63ff714a72446a
@@ -3710,9 +3674,6 @@ entries:
     content_sha1: 91119b3bf5c6468c36390c724c02d84d298723cb
   - path: src/omnimarket/delegation/rung_eval/runner.py
     family: O
-    content_sha1: 39e52846767c04c37e75c92f028d7be6d3cebed4
-  - path: src/omnimarket/delegation/rung_eval/runner.py
-    family: O
     content_sha1: 8ada1e8730fb2718a6f5f5fe81125d9f7a6d2b0d
   - path: src/omnimarket/delegation/swe_discriminator/corpus.py
     family: F
@@ -3720,30 +3681,12 @@ entries:
   - path: src/omnimarket/delegation/swe_discriminator/grader.py
     family: O
     content_sha1: 3515cbb10440d5bed6486474c24f655ec181a386
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: F
-    content_sha1: fe88eb254ac5f97199fdd9d7dabec9aaf70b32d5
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: 24a12a5863eb9f5ee366939e08dc7605b3fd39f9
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: a92ce493f1f5d92e292f0df0544c069a80ddcb80
-  - path: src/omnimarket/delegation/swe_discriminator/model_client.py
-    family: O
-    content_sha1: aec0a615486756b601f02c075f1bdd0dda59cc9b
   - path: src/omnimarket/delegation/swe_discriminator/models.py
     family: O
     content_sha1: 39f65cbc7d9a356c1a4f732de9d76f28c7893928
   - path: src/omnimarket/delegation/swe_discriminator/models.py
     family: O
     content_sha1: 6b4cd18a2edd3a198ac7acbfec1dadf2552eda91
-  - path: src/omnimarket/delegation/swe_discriminator/run_smoke.py
-    family: M
-    content_sha1: 05bee1737a262268320b62632fe0e276fb3f2b72
-  - path: src/omnimarket/delegation/swe_discriminator/run_smoke.py
-    family: M
-    content_sha1: e216e7674ba59315b7f1320fd777588da8251370
   - path: src/omnimarket/enums/enum_agent_message_platform.py
     family: N
     content_sha1: 21ec371f3088f6ca94f531cbd84dc90246bef7a1
@@ -5739,9 +5682,6 @@ entries:
   - path: src/omnimarket/nodes/node_ambiguity_gate/handlers/handler_ambiguity_gate_default.py
     family: O
     content_sha1: e6e25a71afe62b003a3d637d956808649cdc5f1c
-  - path: src/omnimarket/nodes/node_antipattern_index_effect/handlers/handler_antipattern_index_effect.py
-    family: O
-    content_sha1: 5186ebd8a3b0ddd2367f3b950d8f829698b3f815
   - path: src/omnimarket/nodes/node_antipattern_match_effect/models/model_antipattern_match_request.py
     family: O
     content_sha1: 0d9936ee4077a9cb30eb40e64d238d9355d10544
@@ -6678,9 +6618,6 @@ entries:
   - path: src/omnimarket/nodes/node_code_embedding_effect/handlers/handler_code_embedding_effect.py
     family: O
     content_sha1: 5186ebd8a3b0ddd2367f3b950d8f829698b3f815
-  - path: src/omnimarket/nodes/node_code_embedding_effect/handlers/handler_code_embedding_effect.py
-    family: O
-    content_sha1: 98e251966a9af238e9ff58f3d12acb8787b578f6
   - path: src/omnimarket/nodes/node_code_enrichment_effect/contract.yaml
     family: M
     content_sha1: 0b72537e47ead3a2284329efffbd5ce007756f95
@@ -6702,9 +6639,6 @@ entries:
   - path: src/omnimarket/nodes/node_code_enrichment_effect/handlers/handler_code_enrichment_effect.py
     family: O
     content_sha1: 2116e2b025dc0e6b8218251e12510305df2ac525
-  - path: src/omnimarket/nodes/node_code_enrichment_effect/handlers/handler_code_enrichment_effect.py
-    family: O
-    content_sha1: 98e251966a9af238e9ff58f3d12acb8787b578f6
   - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/contract_config.py
     family: F
     content_sha1: 20e31ff72886d456a23eb85243f5ae78ce3a159d
@@ -7203,12 +7137,6 @@ entries:
   - path: src/omnimarket/nodes/node_delegated_test_prompt_compute/models/model_delegated_test_prompt.py
     family: O
     content_sha1: 1f8f9840902efdd50ba49d45218a1b17567a4cea
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/handlers/handler_delegation_ab_runner.py
-    family: O
-    content_sha1: f135f2bdd774788ef8e1740911dd48e0fbc9a82f
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/models/model_delegation_ab_request.py
-    family: O
-    content_sha1: b074fee290d8ab7522985586b4b0827ce0aecba6
   - path: src/omnimarket/nodes/node_delegation_admission_compute/contract.yaml
     family: T
     content_sha1: 3d4004211fce07dedae50ce4fa22e1c16c3998b1
@@ -11106,12 +11034,6 @@ entries:
   - path: src/omnimarket/nodes/node_local_review/models/model_local_review_state.py
     family: O
     content_sha1: df70bd66c7382285ba608b5ba95e8840f1a1d1e5
-  - path: src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py
-    family: O
-    content_sha1: 2d0a0f963f38700ecafbeabcc4db57d63afa333a
-  - path: src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py
-    family: O
-    content_sha1: 9791ad4ba203542258ea93eb46f012fd848c30b9
   - path: src/omnimarket/nodes/node_log_persistence_effect/handlers/handler_log_persistence_effect.py
     family: O
     content_sha1: b2f001a555e63d2ed63c42998e095adc1938b133
@@ -11639,9 +11561,6 @@ entries:
     content_sha1: a094de091dfe90bfb9731aff13e05280c5f954be
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_cloud_mode.py
     family: F
-    content_sha1: a094de091dfe90bfb9731aff13e05280c5f954be
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_cloud_mode.py
-    family: F
     content_sha1: a8328633c4f22cabe7afb8ba19286d69f75afbda
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_config_page.py
     family: A
@@ -11682,9 +11601,6 @@ entries:
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
     family: F
     content_sha1: 0048e2ecb7dd7faa1106d455be5eb3400e36f526
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
-    family: O
-    content_sha1: a61f6d136a4827a6fb14612ba184a741c78f0faa
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
     family: O
     content_sha1: bea26b044e293989e0f4044ae32904e50ecbf3a8
@@ -19611,9 +19527,6 @@ entries:
   - path: tests/integration/test_omn26992_key_slot_revision_postgres.py
     family: M
     content_sha1: c054521e5bfe3db46f04fa2b57ec4404cb5ccd79
-  - path: tests/nodes/node_ab_inference_effect/test_handler.py
-    family: M
-    content_sha1: f709058b984afcc0f52de8982bc880bcb1ee0310
   - path: tests/nodes/node_adr_canary_orchestrator/test_golden_chain_inline_pol.py
     family: M
     content_sha1: 34b2f0240de3667c8cef5951d733e399b92f4016
@@ -19890,21 +19803,6 @@ entries:
   - path: tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py
     family: M
     content_sha1: ab73283a1a1259af49cf002023d981585be518bc
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 7174a550ce40f5d4f53f4a432e38c1375c4e81f3
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: d40ad15cd867f6863a728ca2c36bcae7e0f6bbec
   - path: tests/nodes/node_delegation_acceptance_judge_compute/test_render.py
     family: M
     content_sha1: 66bdbc582996548931e0a40d66d2d5be72158160
@@ -23607,9 +23505,6 @@ entries:
   - path: tests/test_golden_chain_data_flow_sweep_collect.py
     family: E-LAN
     content_sha1: 78169d8c33651d1d1f887cc46c1b07e94d7bf1ae
-  - path: tests/test_golden_chain_environment_health_scanner.py
-    family: M
-    content_sha1: 240bb6e5c941799b16a9bfe2dd43dff98407a24c
   - path: tests/test_golden_chain_finding_aggregator_compute.py
     family: M
     content_sha1: 088c329234ea7a4926246218f400132b7705b118
@@ -23661,18 +23556,6 @@ entries:
   - path: tests/test_golden_chain_llm_eval_harness.py
     family: M
     content_sha1: c42a6108edb8aa4533f7222264d0d0950be3ca45
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 34b961d11f84be645552bd7cd7709d5c3e91bee0
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 34b961d11f84be645552bd7cd7709d5c3e91bee0
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 5dd8daa2856718981da47f4dbb571a7efc64d0ac
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 6283dccd550cd4c9999de86ad10ff4bc2a4de624
   - path: tests/test_golden_chain_nightly_loop_controller.py
     family: M
     content_sha1: 3dc2edac4595ee4a578a7e7b8b3b8d8182d75ceb
@@ -27816,12 +27699,6 @@ entries:
   - path: tests/unit/delegation/test_step_by_step_directive_reaches_the_model_omn19400.py
     family: M
     content_sha1: 8949df3e857744ed973b2a98c37cdbca68aef7d8
-  - path: tests/unit/delegation/test_swe_discriminator_model_client_smoke.py
-    family: M
-    content_sha1: 6e530664471ea9769abc5f64d0b9a87034ba15bf
-  - path: tests/unit/delegation/test_swe_discriminator_model_client_smoke.py
-    family: M
-    content_sha1: f73d03d739f81e8669530d40f655f6dece734ba6
   - path: tests/unit/delegation/test_terminal_budget_source_omn21344.py
     family: M
     content_sha1: 07e5c33334192c032b9a68e60a8b6732e9ad5a4c

@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - the provider list of a signed-in computer, on its way to the cloud (OMN-28737 AC10)
+name: node_computer_providers_publish_effect
+contract_name: node_computer_providers_publish_effect
+node_name: node_computer_providers_publish_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Publishes the provider list of one computer of an account, or its sign-out, on one topic with one key for each
+  computer, so the two keep their order. Only names go up: a name in a usual shape of a key, an address, a host or a file
+  path is refused, and the refusal does not repeat it; handler_computer_names names what it cannot tell. node_projection_tenant_credentials stores the row. Nothing here writes to a database.
+
+handler:
+  module: omnimarket.nodes.node_computer_providers_publish_effect.handlers.handler_computer_providers_publish
+  class: HandlerComputerProvidersPublish
+  input_model: omnimarket.models.model_computer_providers.ModelComputerProvidersReportedEvent
+  output_model: omnimarket.models.model_computer_providers.ModelComputerProvidersPublished
+
+input_model:
+  name: ModelComputerProvidersReportedEvent
+  module: omnimarket.models.model_computer_providers
+  description: The full list of one computer, or its sign-out. The server sets the tenant and the time.
+output_model:
+  name: ModelComputerProvidersPublished
+  module: omnimarket.models.model_computer_providers
+  description: The time the server gave it.
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.computer-providers-reported.v1
+
+# The rows that the broker login of onex-api needs (OMN-24005). The login is not named here.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_ONEX_API_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.computer-providers-reported.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.computer-providers-reported.v1, operation: DESCRIBE}
+
+lab_proof_surface:
+  runs_by: command
+  reason: "onex-api calls its functions in process for each request of a computer; the node subscribes to no topic."
+  substitute_proof:
+    how: "tests/test_omn28737_computer_providers.py at the change's exact head on a lab host, with its real Postgres cases"
+    host_classes: [lab]
+
+runtime_dispatch:
+  external_trigger: "onex-api calls publish_computer_providers and publish_computer_signed_out in process, for /v1/tenants/me/computers."
+  # `onex node` cannot run it: the handler needs the container that the two functions build with the bus.
+  on_demand:
+    command: "none: onex-api calls the two functions in process"
+    owner: OmniNode Platform Team
+
+dependency_ownership:
+  container: "onex-api hands in its event bus. publish_computer_providers and publish_computer_signed_out build one container with the bus and the handler for each call; the shared runtime does not construct this handler."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 60000
+
+metadata:
+  transport_type: kafka
+  author: OmniNode Team
+  description: The provider list of a signed-in computer, for the web page.
+  tags: [effect, providers]

@@ -62,7 +62,6 @@ from omnimarket.handlers.delegation_tool_format_control import (
     is_unexpected_tool_format_answer,
     with_no_tools_note,
 )
-from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -115,6 +114,9 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
@@ -139,9 +141,6 @@ from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import
 )
 from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
     PROVIDER_REQUEST_FIELDS,
-)
-from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
-    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -503,7 +502,7 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _finish_reason_fields(
-    reason: EnumProviderFinishReason, word: str
+    reason: EnumProviderFinishReason, word: str | None
 ) -> dict[str, Any]:
     """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
 
@@ -518,8 +517,12 @@ def _finish_reason_fields(
     if reason is EnumProviderFinishReason.ABSENT:
         return {}
     if reason is EnumProviderFinishReason.UNRECOGNISED:
-        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it.
-        logger.warning("unknown end word from a provider: %s", word)
+        # OMN-26688 AC11: a word that we do not know is kept as the provider wrote it,
+        # and one that repeats a key is not kept at all.
+        logger.warning(
+            "unknown end word from a provider: %s",
+            "(it held a key)" if word is None else word,
+        )
         return {"finish_reason": word or reason.value}
     return {"finish_reason": reason.value}
 
@@ -1084,6 +1087,20 @@ class HandlerInferenceIntent:
     handle/handle_async, never __call__).
     """
 
+    #: The longest call in seconds, when the caller states it. None reads the overlay. A person's
+    #: own computer has no overlay and no settings store, so its caller states it (OMN-28703).
+    stated_ceiling_s: float | None = None
+
+    def _ceiling_seconds(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _ceiling_seconds_for(intent)
+        return self.stated_ceiling_s
+
+    def _effective_timeout(self, intent: ModelInferenceIntent) -> float:
+        if self.stated_ceiling_s is None:
+            return _resolve_effective_timeout(intent)
+        return max(1.0, min(self.stated_ceiling_s, float(intent.timeout_seconds)))
+
     async def handle_async(
         self, intent: ModelInferenceIntent
     ) -> ModelInferenceResponseData:
@@ -1316,7 +1333,7 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        limit = self._effective_timeout(intent)
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1329,7 +1346,7 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if self._effective_timeout(retry) > remaining:
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1401,9 +1418,17 @@ class HandlerInferenceIntent:
         # a key is not probed: its key never goes to a URL the provider's docs did
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
+        # OMN-28737: a customer's own server gets the guarded task only. A key of a few
+        # characters does not count as one here, and this question has no such guard.
+        guarded = CUSTOMER_SERVER_CALL.handle(
+            base_url,
+            tenant_id=intent.tenant_id,
+            api_key_ref=intent.api_key_ref,
+            route=intent.route,
+        )
         served_ids: frozenset[str] | None = None
         sent_keys = secrets_from_headers(headers) + private
-        if not sent_keys:
+        if not guarded and not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1438,8 +1463,8 @@ class HandlerInferenceIntent:
         # user's own computer sends it. One task is one conversation.
         headers.update(client_headers(base_url, str(intent.correlation_id)))
 
-        ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        ceiling_seconds = self._ceiling_seconds(intent)
+        timeout = self._effective_timeout(intent)
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
@@ -1461,7 +1486,10 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                **guarded,
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
@@ -1636,12 +1664,28 @@ class HandlerInferenceIntent:
 
         content_raw = choice.get("message", {}).get("content")
         if response_contract_evidence is not None and isinstance(content_raw, str):
+            record = ModelDelegationRawResponse.from_provider_content(
+                content_raw, source_field=source_field
+            )
+            # OMN-28794: the reply's own id and model name, never the requested
+            # model, the served list or an id of ours. The installed record
+            # decides what may be added, and an addition is validated again.
+            origin = {
+                name: value
+                for name, value in (
+                    ("provider_response_id", data.get("id")),
+                    ("provider_reported_model", data.get("model")),
+                )
+                if name in ModelDelegationRawResponse.model_fields
+                and isinstance(value, str)
+                and value.strip()
+            }
+            if origin:
+                record = ModelDelegationRawResponse.model_validate(
+                    {**record.model_dump(), **origin}
+                )
             response_contract_evidence = response_contract_evidence.model_copy(
-                update={
-                    "raw_response": ModelDelegationRawResponse.from_provider_content(
-                        content_raw, source_field=source_field
-                    )
-                }
+                update={"raw_response": record}
             )
         content = content_raw.strip() if isinstance(content_raw, str) else ""
         if not content:
@@ -1652,7 +1696,7 @@ class HandlerInferenceIntent:
                 total_tokens=total_tokens,
             )
 
-        response_id: str = data.get("id") or call_id
+        reply_id = data.get("id")
 
         logger.info(
             "HandlerInferenceIntent succeeded: model=%s tokens=%d latency=%dms "
@@ -1664,6 +1708,7 @@ class HandlerInferenceIntent:
             getattr(intent, "tenant_id", None),
         )
 
+        end_word = str(choice.get("finish_reason"))
         return ModelInferenceResponseData(
             correlation_id=intent.correlation_id,
             content=content,
@@ -1672,7 +1717,9 @@ class HandlerInferenceIntent:
             # model says so there); else the live ``/v1/models`` confirmation of
             # the requested id; else unknown (""), never the requested model.
             model_used=_answering_model(data, intent.model, served_ids),
-            llm_call_id=response_id,
+            llm_call_id=(
+                reply_id if isinstance(reply_id, str) and reply_id.strip() else call_id
+            ),
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -1684,9 +1731,9 @@ class HandlerInferenceIntent:
             **_reported_charge_fields(data),
             **_finish_reason_fields(
                 finish_reason,
-                scrub_key_values(
-                    SENT_KEY_REMOVAL.cut(str(choice.get("finish_reason")), sent_keys)
-                )[:64],
+                end_word[:64]
+                if scrub_secrets(end_word, sent_keys) == end_word
+                else None,
             ),
         )
 

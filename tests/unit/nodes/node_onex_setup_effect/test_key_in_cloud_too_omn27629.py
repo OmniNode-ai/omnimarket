@@ -36,6 +36,11 @@ against a gateway on this machine. Failure modes, written before the code:
       (Amendment 18)
   K25 the answer is lost after the key was sent, and the page says that the cloud did
       not take it, or its sentence is cut (Amendment 18)
+  K26 the cloud answers 503, which it also does after it stored the key, and the page
+      says that it did not take the key, or did not answer; or its sentence is cut, or
+      the server's words with the key in them are shown or logged (Amendment 20)
+  K27 a server the person runs is saved in one step with a hosted provider, and its key
+      or address goes to the cloud too, or the hosted one is no longer offered (AC22)
 """
 
 from __future__ import annotations
@@ -93,6 +98,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 #: The rule that reads the stored sign-in, taken before the folder's conftest pins it.
 STORED_ACCOUNT = cli_tui.signed_in_account
+WHO_AND_HOW = cli_tui.who_and_how
 KEY = "sk-canary-" + "z9" * 16
 MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
 HANGS_UP = -1
@@ -226,7 +232,9 @@ async def _add(app: OnexTui, pilot: Pilot[int], *choices: Any) -> None:
     gets to each save, key by key: test_key_in_cloud_by_hand_omn27629.py."""
     await sup.start(pilot)
     await sup.command(pilot, "config")
-    await _until(pilot, lambda: isinstance(app.screen, ProvidersScreen))
+    await _until(
+        pilot, lambda: isinstance(app.screen, ProvidersScreen) and app.screen.is_mounted
+    )
     page = app.screen
     assert isinstance(page, ProvidersScreen)
     page._run(lambda a: a.apply_setup(choices))
@@ -390,7 +398,7 @@ async def test_k6_k9_k10_says_what_is_missing_and_sends_nothing(
             "a key can be registered for the signed-in tenant only, " + "and " * 40,
             "a key can be registered for the signed-in tenant only, and…",
         ),
-        (503, None, "it had a problem"),
+        (422, None, "it had a problem"),
         (401, "unknown key", "DEV refused your cloud key"),
         (0, None, "it did not answer"),
         (422, WRONG_KEY, "openrouter refused that key when asked which models it can…"),
@@ -473,6 +481,128 @@ async def test_k25_a_lost_answer_does_not_say_that_the_cloud_has_no_key(
         ) in shown, shown
     assert len(gateway.bodies) == 1
     assert KEY not in caplog.text + seen + page
+
+
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)], ids=["80x24", "140x40"])
+@pytest.mark.parametrize(
+    "detail",
+    ["failed to register inference credential", f"{KEY} was not registered", None],
+    ids=["reason", "echoes_the_key", "no_reason"],
+)
+@pytest.mark.parametrize(
+    ("provider", "label"),
+    [("openrouter", "OpenRouter"), ("gemini", "Google Gemini")],
+    ids=["openrouter", "longest_name"],
+)
+async def test_k26_a_503_says_that_the_key_may_be_in_the_cloud(
+    provider: str,
+    label: str,
+    detail: str | None,
+    size: tuple[int, int],
+    gateway: _Gateway,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    gateway.status, gateway.answer = 503, {"detail": detail} if detail else {}
+    app = sup.app(_backend())
+    async with app.run_test(size=size, notifications=True) as pilot:
+        await _add(app, pilot, _choice(provider))
+        await _yes(app, pilot)
+        seen = _seen(app)
+        assert f"The cloud could not finish saving your {label} key" in seen, seen
+        await pilot.press("escape")
+        await _until(pilot, lambda: not sup.toasts(app))
+        page = _seen(app)
+        assert "did not take" not in page, page
+        assert "did not answer" not in page, page
+        assert app.setup_passed
+        app.save_screenshot(str(tmp_path / "unfinished.svg"))
+        panel = sup.text_in(app, app.screen.query_one("#details-panel"))
+        shown = " ".join(panel.replace("│", " ").split())
+        assert (
+            f"The cloud could not finish saving your {label} key, so it may or may not "
+            "be saved there. Look at Provider API Keys on the web. The key works on "
+            "this computer."
+        ) in shown, shown
+    assert len(gateway.bodies) == 1
+    assert KEY not in caplog.text + seen + page
+
+
+async def test_k26_a_message_is_read_whole_however_early_the_page_measures_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy computer runs the page's "after the next refresh" before the message is laid out."""
+    after = ProvidersScreen.call_after_refresh
+
+    def early(self: ProvidersScreen, call: Callable[..., Any], *given: Any) -> bool:
+        if getattr(call, "__name__", "") != "_size_list":
+            return after(self, call, *given)
+        call()
+        return True
+
+    monkeypatch.setattr(ProvidersScreen, "call_after_refresh", early)
+    long = " ".join(
+        f"Word {n} of a message that needs several lines." for n in range(8)
+    )
+    app = sup.app(_backend())
+    async with app.run_test(size=(80, 24)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "config")
+        await _until(
+            pilot,
+            lambda: isinstance(app.screen, ProvidersScreen) and app.screen.is_mounted,
+        )
+        await sup.settle(pilot)
+        page = app.screen
+        assert isinstance(page, ProvidersScreen)
+        rows = []
+        for words in ("Saved.", long, "Saved."):
+            page._note(words)
+            await sup.settle(pilot)
+            panel = sup.text_in(app, sup.one(app, "#details-panel"))
+            shown = " ".join(panel.replace("│", " ").split())
+            assert words in shown, shown
+            rows.append(sup.one(app, "#providers-panel").size.height)
+        assert rows[0] == rows[2] > rows[1], rows  # the list has its rows back
+        # Under a window "after the next refresh" is the window's, not the page's.
+        await pilot.press("question_mark")
+        await sup.settle(pilot)
+        assert app.screen is not page
+        page._note(long)
+        await sup.settle(pilot)
+        await pilot.press("escape")
+        await sup.settle(pilot)
+        assert app.screen is page
+        panel = sup.text_in(app, sup.one(app, "#details-panel"))
+        assert long in " ".join(panel.replace("│", " ").split()), panel
+
+
+async def test_k27_only_the_hosted_one_of_three_is_offered_and_sent(
+    gateway: _Gateway, tmp_path: Path
+) -> None:
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    backend = _backend()
+    app = sup.app(backend)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        await _add(
+            app,
+            pilot,
+            _choice("local", "http://127.0.0.1:8000/v1"),
+            _choice("openai_compatible", "https://models.example.test/v1"),
+            _choice(),
+        )
+        await _yes(app, pilot)
+        assert not _asked(app)
+        assert "now works in the cloud too" in _seen(app), _seen(app)
+    (sent,) = _sent(backend)
+    assert sent[:3] == ("secret", "register-tenant-key", "openrouter")
+    (body,) = gateway.bodies
+    assert body["provider"] == "openrouter"
+    assert not {"base_url", "connection_id"} & body.keys()
 
 
 async def test_k15_a_sign_out_while_the_box_is_open_sends_nothing(
@@ -606,6 +736,7 @@ def looks(gateway: _Gateway, monkeypatch: pytest.MonkeyPatch) -> None:
     (AC13)."""
     monkeypatch.delenv("ONEX_ENV")
     monkeypatch.setattr(cli_tui, "signed_in_account", STORED_ACCOUNT)
+    monkeypatch.setattr(cli_tui, "who_and_how", WHO_AND_HOW)
     monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
 
 

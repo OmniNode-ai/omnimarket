@@ -49,7 +49,7 @@ def _collect(
     events: tuple[ModelEventEnvelope[object], ...] = ()
     if finished is not None:
         # the run closes at its last result, so its finish time is that result's arrival
-        events = (close_run(finished, finished_at=now),)
+        events = close_run(finished, finished_at=now)
     return ModelHandlerOutput.for_orchestrator(
         input_envelope_id=correlation_id,
         correlation_id=correlation_id,

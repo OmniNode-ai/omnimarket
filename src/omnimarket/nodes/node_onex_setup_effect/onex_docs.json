@@ -227,6 +227,10 @@
           "does": "test its models"
         },
         {
+          "key": "n",
+          "does": "cloud tasks on your server"
+        },
+        {
           "key": "x",
           "does": "remove the provider"
         },

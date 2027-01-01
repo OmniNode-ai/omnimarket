@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Prod Rollback Executor Effect (OMN-28792, epic OMN-13418)
+#
+# The acting half of OMN-28791. The gate decides; this node pins production to the digest that
+# decision names and reads back that production serves exactly it. It NEVER re-decides: it reads
+# `allowed` and `rollback_target_digest` from the decision and nothing else, because re-deriving the
+# verdict is how two halves of one rule drift apart.
+#
+# Like node_prod_runtime_argocd_sync_effect, it declares no command topic and no bus subscription on
+# purpose: a production mutation is not something a bus message may request. It is run from one place,
+# the production rollback dispatch, by a person.
+name: node_prod_rollback_execute_effect
+contract_name: node_prod_rollback_execute_effect
+node_name: node_prod_rollback_execute_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Carries out one decided production rollback. Pins production's runtime to the decision's
+  rollback_target_digest, then reads the serving digest back and reports success only when it equals
+  the target. Writes nothing at all when the decision is refused or names no target, and treats an
+  unreadable readback as a failure rather than a pass.
+
+handler:
+  module: omnimarket.nodes.node_prod_rollback_execute_effect.handlers.handler_prod_rollback_execute
+  class: HandlerProdRollbackExecute
+  input_model: omnimarket.nodes.node_prod_rollback_execute_effect.models.model_prod_rollback_execute.ModelProdRollbackExecuteRequest
+  output_model: omnimarket.nodes.node_prod_rollback_execute_effect.models.model_prod_rollback_execute.ModelProdRollbackExecuteResult
+
+input_model:
+  name: ModelProdRollbackExecuteRequest
+  module: omnimarket.nodes.node_prod_rollback_execute_effect.models.model_prod_rollback_execute
+  description: "One decided rollback, carried whole and never re-evaluated."
+output_model:
+  name: ModelProdRollbackExecuteResult
+  module: omnimarket.nodes.node_prod_rollback_execute_effect.models.model_prod_rollback_execute
+  description: "What the executor did and what production serves afterwards."
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [kubernetes-read, kubernetes-write]
+  timeout_ms: 900000
+
+# Stated empty rather than left out: local_invocation_check reads these keys, and an
+# absent bus block cannot be told apart from one nobody thought about.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+lab_proof_surface:
+  runs_by: workflow
+  reason: "The production rollback dispatch runs this node's own module as its acting step; the node subscribes to no topic, so no runtime consumes or logs it."
+  substitute_proof:
+    how: "The node's own unit tests at the change's exact head, plus the dispatch's recorded serving digest before and after for that rollback read back from the workflow log"
+    host_classes: [lab]
+
+# No command topic and no bus subscription, the same rule node_prod_runtime_argocd_sync_effect
+# follows: a production mutation is not something a bus message may request. on_demand names
+# the one caller instead.
+runtime_dispatch:
+  external_trigger: >-
+    A person dispatches the production rollback workflow with a decision already made by
+    node_prod_rollback_gate_compute, and that job runs this node's module.
+  on_demand:
+    command: >-
+      onex run-node node_prod_rollback_execute_effect, with the decision
+      node_prod_rollback_gate_compute produced passed whole and the job's own kubeconfig in the
+      environment. There is no bespoke CLI module: the canonical architecture ratchet allows logic
+      only in a handler the contract declares, so the pin lives beside that handler.
+    owner: OmniNode Platform Team
+
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+
+metadata:
+  transport_type: inmemory
+  description: "Prod rollback executor effect node"
+  author: "OmniNode Platform Team"

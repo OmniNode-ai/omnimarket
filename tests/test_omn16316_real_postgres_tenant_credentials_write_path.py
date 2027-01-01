@@ -64,6 +64,7 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
+from tests.conftest import _CROSS_NODE_MIGRATION_ROLES
 from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.nodes.scratch_identity_postgres import server_or_scratch_dsn
 
@@ -148,6 +149,7 @@ async def _provisioned_runner() -> AsyncIterator[
     schema = f"omn16316_{uuid4().hex[:16]}"
     pool: asyncpg.Pool | None = None
     try:
+        await admin_conn.execute(_CROSS_NODE_MIGRATION_ROLES)
         await admin_conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await admin_conn.execute(f"CREATE SCHEMA {schema}")
         await admin_conn.execute(f"SET search_path TO {schema}, public")

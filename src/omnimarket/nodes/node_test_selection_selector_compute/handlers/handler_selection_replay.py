@@ -66,6 +66,7 @@ _SECTION = re.compile(r"^\s*\[\[?([^\[\]]+)\]\]?\s*$")
 REASON_TEST_INFRASTRUCTURE = "test_infrastructure"
 REASON_PROTECTED_SURFACE = "protected_surface"
 REASON_UNMAPPED_MODULE = "unmapped_module"
+REASON_CHANGED_TEST_UNNARROWABLE = "changed_test_unnarrowable"
 REASON_SHARED_MODULE = "shared_module"
 REASON_THRESHOLD_MODULES = "threshold_modules"
 REASON_NO_NARROWABLE_SELECTION = "no_narrowable_selection"
@@ -221,6 +222,15 @@ class HandlerSelectionReplay:
             for path in source_paths:
                 if "/" not in path or path.split("/", 1)[0] not in config.adjacency:
                     hit(REASON_UNMAPPED_MODULE, resolution.SRC_PREFIX + path)
+            # before the shared-module rule, the order compute_selection had when this rule was live
+            if request.root_test_rule == "full_suite":
+                for path in changed:
+                    if (
+                        path.startswith(resolution.TEST_PREFIX)
+                        and path.endswith(".py")
+                        and path.count("/") == 1
+                    ):
+                        hit(REASON_CHANGED_TEST_UNNARROWABLE, path)
             changed_modules = sorted({path.split("/", 1)[0] for path in source_paths})
             for module in changed_modules:
                 if module in config.shared_modules:
