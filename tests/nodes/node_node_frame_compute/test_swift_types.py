@@ -373,6 +373,45 @@ def test_a_type_stands_in_the_table_or_has_no_swift_form(
     assert handler_node_frame_swift.swift_type(written, frozenset({"ModelA"})) == swift
 
 
+@pytest.mark.parametrize(
+    "second",
+    ['LAST = "caf\\u00e9"', 'LAST = "cafe\\u0301"'],
+)
+def test_two_members_with_one_text_are_refused(second: str) -> None:
+    source = (
+        _HEADER
+        + 'class EnumPlace(StrEnum):\n    FIRST = "caf\\u00e9"\n    NEXT = "cafe"\n    '
+        + second
+        + "\n"
+    )
+    result = _write(source)
+    assert result.swift_source == ""
+    assert [(r.method, r.parameter, r.reason) for r in result.refusals] == [
+        ("EnumPlace", "LAST", handler_node_frame_swift._ONE_TEXT)
+    ]
+
+
+def test_a_text_is_written_as_the_contract_holds_it() -> None:
+    source = _HEADER + 'class EnumPlace(StrEnum):\n    FIRST = "cafe\\u0301"\n'
+    result = _write(source)
+    assert result.refusals == ()
+    literal = handler_node_frame_swift.swift_literal("cafe\u0301")
+    assert literal != handler_node_frame_swift.swift_literal("caf\u00e9")
+    assert f"case first = {literal}\n" in result.swift_source
+
+
+def test_the_first_reason_of_one_member_is_given() -> None:
+    source = (
+        _HEADER
+        + 'class EnumPlace(StrEnum):\n    ON_TOP = "a"\n    on_top = "a"\n    MORE = "a"\n'
+    )
+    (refusal,) = _write(source).refusals
+    assert (refusal.parameter, refusal.reason) == (
+        "on_top",
+        handler_node_frame_swift._TWICE,
+    )
+
+
 def test_the_contract_names_the_handler_that_runs_in_process() -> None:
     contract = Path(handler_node_frame_swift.__file__).parents[1] / "contract.yaml"
     declared = yaml.safe_load(contract.read_text())["in_process_handlers"]

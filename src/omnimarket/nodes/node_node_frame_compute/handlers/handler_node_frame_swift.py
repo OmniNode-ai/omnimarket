@@ -10,6 +10,7 @@ or run. The same request gives the same bytes. A form the table does not hold is
 from __future__ import annotations
 
 import ast
+import unicodedata
 from collections.abc import Mapping
 from typing import Final, Literal
 
@@ -131,6 +132,7 @@ _DEFAULT_FORM: Final = "a default the Swift table does not hold"
 _NAME_FORM: Final = "a name Swift cannot carry"
 _TWICE: Final = "two names with one Swift form"
 _ONLY: Final = "only imports, records and enums"
+_ONE_TEXT: Final = "a text that Swift reads as the text of an earlier member"
 _NOT_AN_ENUM: Final = "an enum is a StrEnum of text values"
 
 
@@ -200,31 +202,40 @@ def swift_enum_text(enum: ModelFrameEnum) -> str | ModelFrameRefusal:
     """
     The Swift enum of a string enum, or the first refusal in member order.
     Refusals, each ModelFrameRefusal(method=enum.name, parameter=the Python member name, reason=...): swift_name of the
-    member is None -> _NAME_FORM; its Swift name was given by an earlier member -> _TWICE.
+    member is None -> _NAME_FORM; its Swift name was given by an earlier member -> _TWICE; its text is, in the form
+    unicodedata.normalize("NFC", ...), the text of an earlier member in that form -> _ONE_TEXT. Swift takes two texts
+    with that one form for the same text.
     Text, each line ended by "\\n":
     public enum NAME: String, Codable, CaseIterable, Equatable, Sendable {
         case SWIFTNAME = LITERAL
     }
     One case line per member in order, four spaces deep, LITERAL from swift_literal(the member's text).
     """
-    seen: set[str] = set()
-    lines = [
+    seen_names: set[str] = set()
+    seen_texts: set[str] = set()
+    lines: list[str] = [
         f"public enum {enum.name}: String, Codable, CaseIterable, Equatable, Sendable {{"
     ]
-    for member_name, member_value in enum.members:
-        swift = swift_name(member_name)
-        if swift is None:
+    for member_name, member_text in enum.members:
+        s_name = swift_name(member_name)
+        if s_name is None:
             return ModelFrameRefusal(
                 method=enum.name, parameter=member_name, reason=_NAME_FORM
             )
-        if swift in seen:
+        if s_name in seen_names:
             return ModelFrameRefusal(
                 method=enum.name, parameter=member_name, reason=_TWICE
             )
-        seen.add(swift)
-        lines.append(f"    case {swift} = {swift_literal(member_value)}")
+        seen_names.add(s_name)
+        nfc_text = unicodedata.normalize("NFC", member_text)
+        if nfc_text in seen_texts:
+            return ModelFrameRefusal(
+                method=enum.name, parameter=member_name, reason=_ONE_TEXT
+            )
+        seen_texts.add(nfc_text)
+        lines.append(f"    case {s_name} = {swift_literal(member_text)}")
     lines.append("}")
-    return "".join(line + "\n" for line in lines)
+    return "\n".join(lines) + "\n"
 
 
 def swift_record_text(
