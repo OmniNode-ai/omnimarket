@@ -11,7 +11,11 @@ from pathlib import Path
 
 import click
 
-from omnimarket.delegated_test_loop.lane_bus import LabRunBusError, bound_lane_principal
+from omnimarket.delegated_test_loop.lane_bus import (
+    BusKind,
+    LabRunBusError,
+    bound_lane_principal,
+)
 from omnimarket.handlers.bus_binding import outbox
 from omnimarket.handlers.bus_binding.guard_ports import local_guard_ports
 from omnimarket.handlers.bus_binding.select import (
@@ -22,6 +26,9 @@ from omnimarket.handlers.bus_binding.select import (
 )
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.bus_binding import EnumBusBinding, EnumBusBindingState
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.work_ledger_bus.bus import WorkLedgerAppendCaller
 
 
@@ -54,7 +61,7 @@ def status_command(lane: str) -> None:
 @_with_bus_options
 def replay_command(
     omnibase_path: Path | None,
-    bus: str,
+    bus: BusKind,
     bus_lane: str | None,
     kafka_bootstrap: str | None,
 ) -> None:
@@ -63,7 +70,7 @@ def replay_command(
 
     async def main() -> int:
         async with open_bound_bus(
-            bus="inmemory" if bus == "inmemory" else "kafka",
+            bus=bus,
             lane=bus_lane,
             kafka_bootstrap=kafka_bootstrap,
             workspace_root=omnibase_path,
@@ -84,12 +91,13 @@ def replay_command(
                     )
                 )
                 return 75
+            timeout_s = Limits.ledger_replay()
             caller = WorkLedgerAppendCaller(bound.bus, principal=bound_lane_principal())
             try:
                 result = await replay_outbox(
                     bound,
                     state_dir,
-                    lambda queued: caller.append(queued, timeout_s=60.0),
+                    lambda queued: caller.append(queued, timeout_s=timeout_s),
                     guard=local_guard_ports(state_dir),
                 )
             finally:

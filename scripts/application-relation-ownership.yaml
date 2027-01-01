@@ -2517,6 +2517,10 @@ written_elsewhere:
     reason: local_sqlite
     files:
       - src/omnimarket/nodes/node_work_ledger_graph_query_effect/handlers/work_ledger_vector_index.py
+  - name: limit_reads
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_overlay_store_read_effect/handlers/handler_limits_record.py
   - name: local_byok_credential_models
     reason: local_sqlite
     files:

@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Read the code edit loop overlay (OMN-23930).
 
-The round limit, the check time limit and the empty-finish limit of the code
-edit loop are values of the node's overlay. An install with no overlay keeps
-the request model's own defaults; an overlay that is present but invalid
-raises, never a default.
+The overlay sets the round and empty-finish limits. It still accepts the
+check timeout field for compatibility with shared files. The execution port
+reads the effective check default from the settings store.
 """
 
 from __future__ import annotations

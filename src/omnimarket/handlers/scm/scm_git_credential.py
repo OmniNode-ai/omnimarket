@@ -54,6 +54,9 @@ from omnimarket.nodes.node_github_git_credential_effect.models import (
     ModelGitCredentialIssued,
     ModelGitCredentialRequest,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 EXIT_REFUSED: Final[int] = 1
 EXIT_BUS_UNAVAILABLE: Final[int] = 69
@@ -214,14 +217,14 @@ def _bus_opener(
 @click.command("git-credential")
 @_with_bus_options
 @click.argument("action", type=click.Choice(["get", "store", "erase"]))
-@click.option("--timeout-s", type=float, default=60.0, show_default=True)
+@click.option("--timeout-s", type=float)
 def git_credential_command(
     action: str,
     omnibase_path: Path | None,
     bus: str,
     bus_lane: str | None,
     kafka_bootstrap: str | None,
-    timeout_s: float,
+    timeout_s: float | None,
 ) -> None:
     """git credential helper: a per-repository push token from the git credential node."""
     stdin_text = sys.stdin.read()
@@ -231,7 +234,7 @@ def git_credential_command(
     try:
         asker = BusGitCredentialAsker(
             _bus_opener(omnibase_path, bus, bus_lane, kafka_bootstrap),
-            timeout_s=timeout_s,
+            timeout_s=Limits.credential(timeout_s),
             lane=os.environ.get("ONEX_LANE") or None,
             host=socket.gethostname(),
         )

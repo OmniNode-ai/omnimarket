@@ -11,9 +11,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.nodes.node_integration_test_runner.handlers.handler_integration_test_runner import (
     HandlerIntegrationTestRunner,
 )
@@ -52,24 +52,20 @@ def main() -> None:
     parser.add_argument(
         "--timeout",
         type=int,
-        default=120,
-        metavar="SECONDS",
-        help="Per-node timeout in seconds (default 120)",
+        dest="timeout_per_node_s",
+        help="Per-node timeout in seconds. Defaults to the stored command limit.",
     )
-    args = parser.parse_args()
-
-    request = ModelIntegrationTestRunnerRequest(
-        profile=EnumDIProfile(args.profile),
-        feature=args.feature,
-        all_nodes=args.all_nodes,
-        dry_run=args.dry_run,
-        timeout_per_node_s=args.timeout,
+    request = ModelIntegrationTestRunnerRequest.model_validate(
+        vars(parser.parse_args())
     )
 
     handler = HandlerIntegrationTestRunner()
-    result = handler.handle(request)
+    try:
+        result = handler.handle(request)
+    except LimitsUnreadError as exc:
+        parser.error(str(exc))
 
-    print(json.dumps(result.model_dump(), indent=2, default=str))  # noqa: T201
+    print(result.model_dump_json(indent=2))  # noqa: T201
     sys.exit(0 if result.overall_status in ("pass", "dry_run", "skipped") else 1)
 
 

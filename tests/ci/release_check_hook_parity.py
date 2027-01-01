@@ -73,8 +73,12 @@ def _record_cloud_call(
     route: Any, cli_claude_hook: Any, prompt: str
 ) -> tuple[list[str], float]:
     recorder = _Recorder()
-    # The hook's own limit, read the way the hook reads it (ONEX_HOOK_DELEGATE_TIMEOUT_S).
-    limit = float(cli_claude_hook._limit())
+    # The hook's own limit, read the way the hook reads it.
+    from omnimarket.handlers.operating_limits import read_limits
+    from omnimarket.models.model_operating_limits import ModelDelegationHookLimits
+
+    limits = read_limits("delegation_hook_limits", ModelDelegationHookLimits)
+    limit = float(limits.timeout_s)
     if "intent" in inspect.signature(route.cloud_first).parameters:
         # A candidate from before OMN-27629 AC56 still picks a task type from the intent.
         from omnimarket.handlers.prompt_screening.task_intent_classifier import (

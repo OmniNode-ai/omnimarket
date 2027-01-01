@@ -36,6 +36,9 @@ from omnimarket.nodes.node_ci_checkout_effect.models.model_ci_checkout import (
     ModelCiCheckoutRequest,
     ModelCiCheckoutResult,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    checkout_timeout,
+)
 
 EXIT_NOT_SERVED = 1
 EXIT_BUS = 69
@@ -207,7 +210,9 @@ def _checkout_command() -> click.Command:
             envvar="ONEX_CI_CHECKOUT_HOST",
             help="The host whose clones serve the checkout (the runner's own host).",
         ),
-        click.option("--timeout-s", default=60.0, type=click.FloatRange(min=0.1)),
+        click.option(
+            "--timeout-s", default=checkout_timeout, type=click.FloatRange(min=0.1)
+        ),
     ):
         decorated = option(decorated)
     return click.command(

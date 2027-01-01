@@ -35,12 +35,13 @@ from omnimarket.models.model_github_gateway_io import (
     ModelOpenPrFactsResult,
 )
 from omnimarket.models.scm import EnumScmNode, ModelScmTerminal
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.ports.protocol_open_pr_facts_source import (
     OpenPrFactsUnreadableError,
 )
 
-#: A read the gateway answers in seconds; a guard that waits longer than this has no answer to give.
-DEFAULT_TIMEOUT_S: Final[float] = 60.0
 DEFAULT_ATTEMPTS: Final[int] = 2
 RETRY_PAUSE_S: Final[float] = 5.0
 
@@ -57,13 +58,13 @@ class GatewayOpenPrFactsSource:
         *,
         open_bus: OpenBus,
         bus_opts: dict[str, object],
-        timeout_s: float = DEFAULT_TIMEOUT_S,
+        timeout_s: float | None = None,
         attempts: int = DEFAULT_ATTEMPTS,
         pause_s: float = RETRY_PAUSE_S,
     ) -> None:
         self._open_bus = open_bus
         self._bus_opts = bus_opts
-        self._timeout_s = timeout_s
+        self._timeout_s = Limits.duplicate(timeout_s)
         self._attempts = max(1, attempts)
         self._pause_s = pause_s
 
@@ -161,11 +162,7 @@ def _typed_result[Result: BaseModel](
     terminal: ModelScmTerminal, result_type: type[Result], operation: str
 ) -> Result:
     payload = terminal.payload
-    if (
-        terminal.failed
-        or payload.get("outcome") == "failed"
-        or payload.get("status") == "failed"
-    ):
+    if terminal.failed or "failed" in (payload.get("outcome"), payload.get("status")):
         reason = (
             payload.get("reason")
             or payload.get("error")
@@ -173,9 +170,8 @@ def _typed_result[Result: BaseModel](
             or f"its terminal event carried {json.dumps(payload, sort_keys=True)[:300]}"
         )
         raise OpenPrFactsUnreadableError(f"the gateway refused it: {reason}")
-    result = payload.get("result", payload)
     try:
-        return result_type.model_validate(result)
+        return result_type.model_validate(payload.get("result", payload))
     except ValidationError as exc:
         raise OpenPrFactsUnreadableError(
             f"the gateway's answer is not the {operation} result "

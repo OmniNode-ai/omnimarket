@@ -1579,6 +1579,182 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelIntegrationPublishLimits"
     first_document: {}
     whole_document: true
+  # Command waits are required settings. Each record is replaced as a whole.
+  - overlay_id: scm_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelScmCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: ticket_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelTicketCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: mcp_adapter_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: ci_checkout_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: work_ledger_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelWorkLedgerCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: pr_state_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelPrStateCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: lab_work_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelLabWorkCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: test_loop_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelTestLoopCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: clone_refresh_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: login_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: tenant_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: setup_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: stack_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelStackCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: delegation_hook_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDelegationHookLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: trace_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: code_edit_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCodeEditCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: concord_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: agent_wake_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeout"
+    first_document: {}
+    whole_document: true
+  - overlay_id: lane_dispatch_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelLaneDispatchCommandLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: silent_alarm_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: hourly_tick_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: patch_dispatch_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: registry_units_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: architecture_discovery_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
+  - overlay_id: integration_test_command_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelCommandTimeoutSeconds"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar

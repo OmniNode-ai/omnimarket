@@ -27,6 +27,7 @@ from omnimarket.nodes.node_docker_engine_effect.handlers import (
     handler_docker_engine as docker_engine,
 )
 from omnimarket.nodes.node_onex_setup_effect import cli_stack
+from tests.helpers.operating_limits import STACK_LIMITS
 
 pytestmark = pytest.mark.unit
 
@@ -177,7 +178,9 @@ def test_ac159_start_waits_at_most_the_ceiling_then_says_so(
     )
     result = _invoke(["start"])
     assert result.exit_code != 0
-    assert cli_stack.DOCKER_WAIT_S <= clock["t"] <= cli_stack.DOCKER_WAIT_S + 5
+    assert (
+        STACK_LIMITS["docker_wait_s"] <= clock["t"] <= STACK_LIMITS["docker_wait_s"] + 5
+    )
     assert docker.compose_verbs() == []
     assert "Docker did not start" in result.output
     assert not any(leak in result.output for leak in LEAKS), result.output
@@ -218,7 +221,7 @@ def test_ac159_the_wait_never_passes_the_ceiling_when_docker_hangs(
     waited = clock["t"] - clock["started"]
     # _left rounds the time left up to a whole second, so the last call may end
     # up to one second past the limit, never more.
-    assert waited <= cli_stack.DOCKER_WAIT_S + 1, waited
+    assert waited <= STACK_LIMITS["docker_wait_s"] + 1, waited
     assert "Docker did not start" in result.output
     assert docker.compose_verbs() == []
 

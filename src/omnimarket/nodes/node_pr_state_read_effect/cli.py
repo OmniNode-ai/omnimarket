@@ -36,6 +36,9 @@ from omnimarket.models.pr_state.model_pr_state_read_result import (
     ModelPrStateReadResult,
     ModelPrStateReadUnavailable,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_pr_state_read_effect.handlers.handler_pr_state_page_source import (
     HandlerPrStatePageSource,
     open_projection_client,
@@ -49,9 +52,6 @@ from omnimarket.nodes.node_pr_state_read_effect.handlers.handler_pr_state_wait i
 from omnimarket.nodes.node_pr_state_read_effect.policy import (
     load_pr_state_read_policy,
 )
-
-_REQUEST_TIMEOUT_SECONDS = 10.0
-_DEFAULT_WAIT_TIMEOUT_SECONDS = 600.0
 
 # 0 is reserved for every pull request FRESH; the rest are in order of how
 # little the caller can rely on the answer.
@@ -105,8 +105,8 @@ def _runtime(ctx: click.Context) -> PrStateCliRuntime:
 
 
 def _parse_ref(ref: str) -> tuple[str, int]:
-    repo, separator, number = ref.rpartition("#")
-    if not separator or not repo or not number.isdecimal() or int(number) < 1:
+    repo, _, number = ref.rpartition("#")
+    if not repo or not number.isdecimal() or int(number) < 1:
         raise click.BadParameter(
             f"{ref!r} is not <owner>/<repo>#<number>", param_hint="REF"
         )
@@ -115,14 +115,12 @@ def _parse_ref(ref: str) -> tuple[str, int]:
 
 def _emit(results: tuple[ModelPrStateReadResult, ...]) -> None:
     click.echo(ModelPrStateCliOutput(results=results).model_dump_json(indent=2))
-    code = max((_EXIT_CODES[r.result.outcome] for r in results), default=0)
-    raise SystemExit(code)
+    raise SystemExit(max((_EXIT_CODES[r.result.outcome] for r in results), default=0))
 
 
 @click.group(name="pr-state")
 @click.option(
     "--api-url",
-    default=None,
     help="Projection API address. Else OMNIDASH_API_URL, else the node overlay.",
 )
 @click.pass_context
@@ -133,7 +131,7 @@ def pr_state_group(ctx: click.Context, api_url: str | None) -> None:
 
 @pr_state_group.command("read")
 @click.argument("refs", nargs=-1, required=True)
-@click.option("--head", "head_sha", default=None, help="Only a row at this head sha.")
+@click.option("--head", "head_sha", help="Only a row at this head sha.")
 @click.pass_context
 def read_command(
     ctx: click.Context, refs: tuple[str, ...], head_sha: str | None
@@ -145,7 +143,7 @@ def read_command(
     runtime = _runtime(ctx)
     policy = load_pr_state_read_policy()
     page = (
-        HandlerPrStatePageSource(runtime.client, _REQUEST_TIMEOUT_SECONDS)
+        HandlerPrStatePageSource(runtime.client, Limits.pr_state().request_s)
         .handle(ModelPrStatePageRequest(topic=policy.projection_topic))
         .result
     )
@@ -155,7 +153,7 @@ def read_command(
                 status_code=page.status_code, error=page.error
             )
         )
-        _emit(tuple(unavailable for _ in parsed))
+        _emit((unavailable,) * len(parsed))
         return
     handler = HandlerPrStateRead()
     now = runtime.clock()
@@ -178,30 +176,29 @@ def read_command(
 
 @pr_state_group.command("wait")
 @click.argument("ref")
-@click.option("--head", "head_sha", default=None, help="Only a row at this head sha.")
+@click.option("--head", "head_sha", help="Only a row at this head sha.")
 @click.option(
     "--timeout",
     "timeout_seconds",
     type=click.FloatRange(min=0, min_open=True),
-    default=_DEFAULT_WAIT_TIMEOUT_SECONDS,
-    show_default=True,
     help="Seconds to wait for a terminal verdict.",
 )
 @click.pass_context
 def wait_command(
-    ctx: click.Context, ref: str, head_sha: str | None, timeout_seconds: float
+    ctx: click.Context, ref: str, head_sha: str | None, timeout_seconds: float | None
 ) -> None:
     """Wait until REF's row reaches a terminal verdict, or the timeout passes."""
     repo, number = _parse_ref(ref)
     runtime = _runtime(ctx)
     policy = load_pr_state_read_policy()
-    source = HandlerPrStatePageSource(runtime.client, _REQUEST_TIMEOUT_SECONDS)
+    limits = Limits.pr_state()
+    source = HandlerPrStatePageSource(runtime.client, limits.request_s)
     result = HandlerPrStateWait(source, runtime.clock, runtime.sleep).handle(
         ModelPrStateWaitRequest(
             repo=repo,
             pr_number=number,
             head_sha=head_sha,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds or limits.wait_s,
             policy=policy,
         )
     )

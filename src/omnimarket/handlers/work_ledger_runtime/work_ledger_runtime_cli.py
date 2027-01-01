@@ -29,6 +29,9 @@ from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendRequest,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.work_ledger_bus.bus import (
     ModelWorkLedgerAppendTopics,
     WorkLedgerAppendCaller,
@@ -146,8 +149,7 @@ def _append_command() -> click.Command:
         click.option(
             "--timeout-s",
             type=click.FloatRange(min=0, min_open=True),
-            default=60.0,
-            show_default=True,
+            default=Limits.runtime_append,
         ),
     ):
         decorated = option(decorated)

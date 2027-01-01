@@ -45,6 +45,7 @@ from omnimarket.nodes.node_hook_delegate_effect.models.model_cloud_run_end impor
     CloudOutcome,
 )
 from omnimarket.projection import sqlite_database
+from tests.helpers.operating_limits import HOOK_LIMITS, LimitsStore
 
 pytestmark = pytest.mark.unit
 
@@ -482,21 +483,26 @@ def test_delegated_exchange_kept_full_handover_waits(model: _Model) -> None:
 
 
 def test_delegated_exchange_kept_reservation_ends_by_time(
-    model: _Model, monkeypatch: pytest.MonkeyPatch
+    model: _Model, operating_limits_store: LimitsStore
 ) -> None:
     """A late owner overwrites and releases nothing of its successor."""
-    monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", "0.2")
+    operating_limits_store.records["delegation_hook_limits"] = {
+        **HOOK_LIMITS,
+        "timeout_s": 0.2,
+    }
     model.answers = ["late answer", "successor answer", "third"]
     seen: list[str] = []
 
     def successor() -> None:
         time.sleep(0.3)
-        monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", "60")
+        operating_limits_store.records["delegation_hook_limits"] = {
+            **HOOK_LIMITS,
+            "timeout_s": 60,
+        }
         model.during = [lambda: seen.append(_hook("Translate cow into French"))]
         _hook("Translate dog into French")
 
     model.during = [successor]
-    monkeypatch.setattr(cli_claude_hook, "GRACE_SECONDS", 30.0)
     turn = _hook()
     assert "could not" in turn
     assert seen == [""]

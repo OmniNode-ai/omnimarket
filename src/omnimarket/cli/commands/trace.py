@@ -26,6 +26,9 @@ import httpx
 
 from omnimarket.cli.market import market
 from omnimarket.logging.topics import LOG_ENTRY_TOPIC
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 _LOG_ENTRIES_TOPIC = LOG_ENTRY_TOPIC
 
@@ -68,11 +71,7 @@ def _style_ts(ts: str) -> str:
 
 def _style_status(status: str) -> str:
     style = _STATUS_COLORS.get(status.lower(), {})
-    symbol = (
-        "●"
-        if status.lower() == "running"
-        else ("✓" if status.lower() == "done" else "✗")
-    )
+    symbol = {"running": "●", "done": "✓"}.get(status.lower(), "✗")
     return click.style(f"{symbol} {status}", **style)
 
 
@@ -103,6 +102,10 @@ def _base_url() -> str:
     return raw.rstrip("/")
 
 
+class ProjectionError(click.ClickException):
+    """A retryable failure of a projection request."""
+
+
 def _fetch_projection(
     client: httpx.Client,
     *,
@@ -111,19 +114,18 @@ def _fetch_projection(
 ) -> dict[str, Any]:
     """Fetch rows from the generic projection endpoint."""
     url = f"{_base_url()}/projection/{topic}"
-    params: dict[str, str] = {}
-    if correlation_id:
-        params["correlation_id"] = correlation_id
+    params = {"correlation_id": correlation_id} if correlation_id else {}
+    timeout_s = Limits.timeout("trace_command_limits")
     try:
-        resp = client.get(url, params=params, timeout=10.0)
+        resp = client.get(url, params=params, timeout=timeout_s)
         resp.raise_for_status()
         return resp.json()  # type: ignore[no-any-return]
     except httpx.HTTPStatusError as exc:
-        raise click.ClickException(
+        raise ProjectionError(
             f"Projection API error {exc.response.status_code}: {exc.response.text}"
         ) from exc
     except httpx.RequestError as exc:
-        raise click.ClickException(
+        raise ProjectionError(
             f"Could not reach projection API at {_base_url()}: {exc}"
         ) from exc
 
@@ -144,7 +146,7 @@ def trace() -> None:  # stub-ok: Click group body is intentionally empty
 
 
 @trace.command("list")
-@click.option("--since", default=None, help="ISO timestamp — only traces after this.")
+@click.option("--since", help="ISO timestamp — only traces after this.")
 @click.option("--limit", default=50, show_default=True, help="Max traces to show.")
 @click.option("--running-only", is_flag=True, help="Show only in-progress traces.")
 @click.option(
@@ -245,7 +247,7 @@ def trace_list(
 
 @trace.command("query")
 @click.option("--correlation-id", required=True, help="Trace correlation ID to query.")
-@click.option("--since", default=None, help="ISO timestamp — only events after this.")
+@click.option("--since", help="ISO timestamp — only events after this.")
 @click.option("--limit", default=200, show_default=True, help="Max events to show.")
 @click.option(
     "--format",
@@ -272,8 +274,7 @@ def trace_query(
     if since:
         rows = [r for r in rows if r.get("timestamp", "") >= since]
 
-    rows = sorted(rows, key=lambda r: r.get("timestamp", ""))
-    rows = rows[:limit]
+    rows = sorted(rows, key=lambda r: r.get("timestamp", ""))[:limit]
 
     if output_format == "json":
         click.echo(json.dumps(rows, indent=2))
@@ -303,11 +304,10 @@ def trace_query(
 
 
 @trace.command("watch")
-@click.option("--correlation-id", default=None, help="Filter by correlation ID.")
-@click.option("--node", default=None, help="Filter by node name.")
+@click.option("--correlation-id", help="Filter by correlation ID.")
+@click.option("--node", help="Filter by node name.")
 @click.option(
     "--level",
-    default=None,
     type=click.Choice(["debug", "info", "warning", "error", "critical"]),
     help="Filter by log level.",
 )
@@ -350,7 +350,7 @@ def trace_watch(
                         topic=_LOG_ENTRIES_TOPIC,
                         correlation_id=correlation_id,
                     )
-                except click.ClickException as exc:
+                except ProjectionError as exc:
                     click.echo(
                         click.style(f"[poll error] {exc.format_message()}", fg="red"),
                         err=True,

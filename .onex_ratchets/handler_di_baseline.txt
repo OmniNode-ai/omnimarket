@@ -111,10 +111,10 @@ src/omnimarket/handlers/scm/handler_gateway_ci_reader.py 5
 src/omnimarket/handlers/scm/handler_gateway_read_client.py 3
 src/omnimarket/handlers/scm/handler_scm_consumer_diagnostics.py 1
 src/omnimarket/handlers/scm/handler_scm_dispatch.py 1
-src/omnimarket/handlers/scm/handler_scm_local_state.py 5
+src/omnimarket/handlers/scm/handler_scm_local_state.py 4
 src/omnimarket/handlers/scm/scm_cli.py 4
 src/omnimarket/handlers/scm/scm_duplicate_guard.py 4
-src/omnimarket/handlers/scm/scm_gateway_open_prs.py 2
+src/omnimarket/handlers/scm/scm_gateway_open_prs.py 1
 src/omnimarket/handlers/scm/scm_git_credential.py 2
 src/omnimarket/handlers/scm/scm_inprocess.py 1
 src/omnimarket/handlers/scm/scm_rerun_request.py 1
@@ -820,7 +820,6 @@ src/omnimarket/nodes/node_hook_chain_probe_effect/models/model_hook_chain_probe.
 src/omnimarket/nodes/node_hook_chain_probe_trigger_effect/handlers/handler_hook_chain_probe_trigger.py 1
 src/omnimarket/nodes/node_hook_cloud_forward_effect/handlers/handler_hook_cloud_forward.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/adapters/adapter_delegate_cli.py 1
-src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_claude_hook.py 3
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_prompt_delegate.py 5
 src/omnimarket/nodes/node_hook_event_capture/handlers/handler_hook_event_capture.py 1
@@ -1595,8 +1594,8 @@ src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_detect_ci_red_ch
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_detect_dev_head_red.py 1
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_pr_state_emit.py 2
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_record_workflow_run.py 1
-src/omnimarket/nodes/node_pr_state_read_effect/cli.py 5
-src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_page_source.py 3
+src/omnimarket/nodes/node_pr_state_read_effect/cli.py 3
+src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_page_source.py 2
 src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_wait.py 8
 src/omnimarket/nodes/node_pr_state_read_effect/policy.py 1
 src/omnimarket/nodes/node_pr_watch_orchestrator/handlers/handler_pr_watch_orchestrator.py 10
@@ -2020,7 +2019,7 @@ src/omnimarket/nodes/node_tenant_api_key_effect/handlers/store_tenant_api_key_po
 src/omnimarket/nodes/node_tenant_api_keys_http/handlers/http_app.py 1
 src/omnimarket/nodes/node_tenant_api_keys_http/handlers/http_dependencies.py 1
 src/omnimarket/nodes/node_tenant_api_keys_http/handlers/store_postgres.py 1
-src/omnimarket/nodes/node_tenant_cli_effect/adapter_bus_dispatch.py 2
+src/omnimarket/nodes/node_tenant_cli_effect/adapter_bus_dispatch.py 1
 src/omnimarket/nodes/node_tenant_cli_effect/adapter_dev_secret_store.py 1
 src/omnimarket/nodes/node_tenant_cli_effect/handlers/handler_tenant_create.py 1
 src/omnimarket/nodes/node_tenant_cli_effect/handlers/handler_tenant_key_mint.py 1

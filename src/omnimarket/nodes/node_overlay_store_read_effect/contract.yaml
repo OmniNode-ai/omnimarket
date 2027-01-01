@@ -67,3 +67,19 @@ overlay:
 metadata:
   transport_type: kafka
   ticket: OMN-22478
+
+# Commands read the declared store at invocation, before publishing their own request.
+command_limits:
+  handler:
+    module: omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_command_limits
+    class: HandlerCommandLimits
+
+# The settings record an install ships, read only by a process that names no settings store, and the count kept of the
+# reads of each of its fields. The values are in the file, never here.
+install_record:
+  handler:
+    module: omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_limits_record
+    class: HandlerLimitsRecord
+  file: install_record.yaml
+  count_file: "~/.onex/state/limit_runs.sqlite"
+  restore: "Restore it by installing onex again: uv tool install --reinstall --python 3.12 omninode-onex"

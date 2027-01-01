@@ -23,5 +23,5 @@ class ModelIntegrationTestRunnerRequest(BaseModel):
     profile: EnumDIProfile = EnumDIProfile.LOCAL
     feature: str | None = None  # Run only this node's tests (e.g. "node_create_ticket")
     all_nodes: bool = False  # Run all discovered nodes' tests
-    timeout_per_node_s: int = 120
+    timeout_per_node_s: int | None = None
     dry_run: bool = False  # Discover tests but do not run them

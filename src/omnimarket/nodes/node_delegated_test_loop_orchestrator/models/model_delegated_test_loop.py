@@ -93,7 +93,7 @@ class ModelDelegatedTestLoopRequest(BaseModel):
     hide_paths: tuple[str, ...] = ()
     forbidden_fragments: tuple[str, ...] = ()
     mutations: tuple[ModelLoopMutation, ...] = ()
-    timeout_seconds: int = Field(default=300, ge=1, le=600)
+    timeout_seconds: int = Field(ge=1, le=600)
     max_delegate_calls: int = Field(
         default=MAX_DELEGATE_CALLS, ge=1, le=MAX_DELEGATE_CALLS
     )

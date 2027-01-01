@@ -8,8 +8,10 @@ import asyncio
 import contextlib
 import json
 import sys
+from collections.abc import Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import click
@@ -22,7 +24,6 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
 )
 from omnimarket.delegated_test_loop.lane_bus import (
     BusKind,
-    LabRunBusError,
     bound_lane_principal,
     open_lab_run_bus,
 )
@@ -35,6 +36,7 @@ from omnimarket.handlers.bus_binding.select import (
     open_bound_bus,
     positional_opener,
 )
+from omnimarket.handlers.bus_connect.errors import LabRunBusError
 from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
     split_writer_principals as _writer_principals,
 )
@@ -45,6 +47,12 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffFailed,
     ModelPrHandoffHandedOff,
     ModelPrHandoffRequested,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    cli_refusal,
 )
 from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
@@ -155,8 +163,6 @@ def serve_command(
 @click.option(
     "--timeout-s",
     type=click.FloatRange(min=0, min_open=True),
-    default=60.0,
-    show_default=True,
 )
 @click.option("--principal", help="Writer principal for the in-memory bus only.")
 def append_command(
@@ -168,7 +174,7 @@ def append_command(
     host: str,
     request_id: UUID,
     rows_file: str,
-    timeout_s: float,
+    timeout_s: float | None,
     principal: str | None,
 ) -> None:
     """Send exact rows, print one JSON receipt and exit with the outcome."""
@@ -196,6 +202,8 @@ def append_command(
     except (OSError, ValidationError) as exc:
         raise click.ClickException(str(exc)) from exc
 
+    with cli_refusal():
+        timeout_s = Limits.ledger_append(timeout_s)
     state_dir = default_state_dir()
     # OMN-20275: a retry of a row whose first attempt got no answer keeps that attempt's request id and rows,
     # so the serve answers duplicate and the acknowledgement does not repeat. The caller refuses a receipt for
@@ -252,12 +260,9 @@ def append_command(
         return receipt.exit_code
 
     try:
-        code = asyncio.run(main())
+        code = run_ledger_command(main())
     except ValueError as exc:
         raise click.UsageError(str(exc)) from exc
-    except LabRunBusError as exc:
-        click.echo(f"bus: {exc}", err=True)
-        code = 69
     sys.exit(code)
 
 
@@ -280,15 +285,11 @@ _HANDOFF_ANSWERS: dict[str, type[BaseModel]] = {
 @click.option(
     "--wait-s",
     type=click.FloatRange(min=0),
-    default=30.0,
-    show_default=True,
     help="How long to wait for the orchestrator's first answer; 0 publishes only.",
 )
 @click.option(
     "--settle-s",
     type=click.FloatRange(min=0),
-    default=5.0,
-    show_default=True,
     help=(
         "After an acceptance, how long to keep listening for a terminal: a refusal "
         "or a handoff decided in the same leg is published right behind it."
@@ -300,8 +301,8 @@ def handoff_command(
     bus_lane: str | None,
     kafka_bootstrap: str | None,
     request_file: str,
-    wait_s: float,
-    settle_s: float,
+    wait_s: float | None,
+    settle_s: float | None,
 ) -> None:
     """Publish one PR handoff request; print the orchestrator's answer as JSON.
 
@@ -319,6 +320,15 @@ def handoff_command(
             request = ModelPrHandoffRequested.model_validate_json(source.read())
     except (OSError, ValidationError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+    wait_s, settle_s = Limits.handoff(wait_s, settle_s)
+
+    def report_status(status: str) -> None:
+        click.echo(
+            json.dumps(
+                {"status": status, "correlation_id": str(request.correlation_id)}
+            )
+        )
 
     async def main() -> int:
         async with open_lab_run_bus(
@@ -366,14 +376,7 @@ def handoff_command(
                     _bytes(envelope),
                 )
                 if wait_s == 0:
-                    click.echo(
-                        json.dumps(
-                            {
-                                "status": "published",
-                                "correlation_id": str(request.correlation_id),
-                            }
-                        )
-                    )
+                    report_status("published")
                     return 0
                 try:
                     topic, answer = await asyncio.wait_for(
@@ -387,14 +390,7 @@ def handoff_command(
                                 answers.get(), timeout=settle_s
                             )
                 except TimeoutError:
-                    click.echo(
-                        json.dumps(
-                            {
-                                "status": "pending",
-                                "correlation_id": str(request.correlation_id),
-                            }
-                        )
-                    )
+                    report_status("pending")
                     return 75
             finally:
                 for unsubscribe in unsubscribes:
@@ -404,12 +400,16 @@ def handoff_command(
         )
         return 4 if isinstance(answer, ModelPrHandoffFailed) else 0
 
+    sys.exit(run_ledger_command(main()))
+
+
+def run_ledger_command(command: Coroutine[Any, Any, int]) -> int:
+    """The ledger and its replay command use the service-unavailable exit code."""
     try:
-        code = asyncio.run(main())
+        return asyncio.run(command)
     except LabRunBusError as exc:
         click.echo(f"bus: {exc}", err=True)
-        code = 69
-    sys.exit(code)
+        return 69
 
 
 def main() -> None:

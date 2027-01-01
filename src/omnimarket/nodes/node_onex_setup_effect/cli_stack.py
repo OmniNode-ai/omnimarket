@@ -16,10 +16,11 @@ import json
 import math
 import re
 import sys
-import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic as _now
+from time import sleep as _sleep
 
 import click
 from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_local_provision import (
@@ -39,6 +40,9 @@ from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine i
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
 #: compose.yaml's own project name: its containers are the stack, not "other" ones.
@@ -48,11 +52,6 @@ _NAMES_SHOWN = 5
 
 #: The services by the names `onex stack logs` takes (amendment 24, AC162).
 SERVICES = {"database": "postgres", "events": "redpanda"}
-#: The most `onex stack start` waits for Docker after starting it: a ceiling for a
-#: Docker that never answers, not the time a start is expected to take (AC159,
-#: OMN-27473 AC2). The wait ends when the daemon answers; it says it is waiting
-#: every _PROGRESS_S.
-DOCKER_WAIT_S = 600
 _PROGRESS_S = 10
 #: The word a person types to remove the stack's data (AC163).
 RESET_WORD = "reset"
@@ -327,20 +326,13 @@ def status_command(json_output: bool) -> None:
         click.echo(_words("stack_status_no_services"))
 
 
-def _now() -> float:
-    return time.monotonic()
-
-
-def _sleep(seconds: float) -> None:
-    time.sleep(seconds)
-
-
-def _engine(operation: str, timeout: int = 30) -> tuple[int, str, str]:
+def _engine(operation: str, timeout: int | None = None) -> tuple[int, str, str]:
     """One Docker engine call through node_docker_engine_effect (amendment 26):
     exit code, the program's own text, stdout."""
     result = HandlerDockerEngine().handle(
         ModelDockerEngineRequest(
-            operation=EnumDockerEngineOperation(operation), timeout_s=timeout
+            operation=EnumDockerEngineOperation(operation),
+            timeout_s=Limits.engine(timeout),
         )
     )
     return result.code, result.detail, result.output
@@ -378,7 +370,7 @@ class StackError(Exception):
         self.problem = problem
 
 
-def _engine_answer(timeout: int = 30) -> tuple[str | None, str]:
+def _engine_answer(timeout: int | None = None) -> tuple[str | None, str]:
     """Whether Docker answers (None) or why not (missing, permission or
     unavailable), with Docker's own text for the log."""
     code, err, _ = _engine("state", timeout=timeout)
@@ -433,7 +425,7 @@ def docker_can_quit() -> bool:
 
 def _left(deadline: float) -> int:
     """Whole seconds left before ``deadline``, at least 1: each Docker call in the
-    wait gets only the time left, so the wait never passes DOCKER_WAIT_S by more
+    wait gets only the time left, so the wait never passes the deadline by more
     than a second (review w3-rev2 note 1)."""
     return max(1, math.ceil(deadline - _now()))
 
@@ -453,8 +445,8 @@ def ensure_docker(
     *, start: bool, progress: Callable[[str], None] | None = None
 ) -> None:
     """Docker answers and has compose, or a StackError says why. With
-    ``start`` on macOS, Docker Desktop is started and waited for, at most
-    DOCKER_WAIT_S; on Linux onex runs nothing and names the command (AC159)."""
+    ``start`` on macOS, Docker Desktop gets the stored startup deadline.
+    On Linux onex runs nothing and names the command (AC159)."""
     state, said = _engine_answer()
     if state is None:
         _compose_ready()
@@ -472,7 +464,7 @@ def ensure_docker(
         raise StackError(_words("stack_docker_off"), said, problem="unavailable")
     if not docker_can_quit():
         raise StackError(_words("stack_docker_start_linux"), said)
-    deadline = _now() + DOCKER_WAIT_S
+    deadline = _now() + Limits.stack().docker_wait_s
     launcher = "start_desktop" if _desktop_cli() else "open_desktop"
     code, err, out = _engine(launcher, timeout=_left(deadline))
     if code:
@@ -629,7 +621,7 @@ def stop_command(quit_docker: bool, yes: bool, json_output: bool) -> None:
         _finish(json_output, True, f"{note} {_words('stack_docker_quit_linux')}")
         return
     if _desktop_cli():
-        code, err, out = _engine("stop_desktop", timeout=DOCKER_WAIT_S)
+        code, err, out = _engine("stop_desktop", timeout=Limits.stack().docker_wait_s)
     else:
         code, err, out = _engine("quit_desktop_app")
     if code:

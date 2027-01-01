@@ -56,6 +56,7 @@ from pathlib import Path
 
 import click
 
+from omnimarket.cli.cli_code_edit import resolve_onex
 from omnimarket.delegated_test_loop.lab_run_bus import (
     DEFAULT_MAX_COMMAND_AGE_SECONDS,
     FocusedRunHost,
@@ -76,11 +77,16 @@ from omnimarket.delegated_test_loop.loop_ports import (
 from omnimarket.nodes.node_delegated_test_loop_orchestrator import (
     EnumLoopStatus,
     HandlerDelegatedTestLoopOrchestrator,
-    ModelDelegatedTestLoopRequest,
+)
+from omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.handler_delegated_test_loop_orchestrator import (
+    parse_loop_request,
 )
 from omnimarket.nodes.node_focused_test_run_effect import (
     DEFAULT_ALLOWED_OWNERS,
     HandlerLabFocusedTestRunEffect,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
 )
 from omnimarket.nodes.node_push_validation_effect import (
     EnumFocusedTestRunStatus,
@@ -156,7 +162,6 @@ def test_loop_group() -> None:
 @click.option(
     "--source-clone",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    default=None,
     help="A clone holding the fixed ref, for the target excerpt. "
     "Default: <workspace root>/<repository name> when --omnibase-path is given.",
 )
@@ -164,7 +169,6 @@ def test_loop_group() -> None:
     "--omnibase-path",
     envvar="OMNIBASE_PATH",
     type=click.Path(file_okay=False, path_type=Path),
-    default=None,
     help="Workspace root holding the lane declaration (and, for run, the onex "
     "wrapper and the default source clone). Bound to $OMNIBASE_PATH.",
 )
@@ -172,7 +176,6 @@ def test_loop_group() -> None:
     "--onex",
     "onex_path",
     type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
     help="The onex executable each delegate call runs. Default: <workspace "
     "root>/omnibase_infra/scripts/onex when --omnibase-path is given, otherwise "
     "the onex on PATH.",
@@ -184,10 +187,8 @@ def test_loop_group() -> None:
     show_default=True,
     help="The bus the focused runs travel on.",
 )
-@click.option("--lane", default=None, help="The declared lane of the run bus.")
-@click.option(
-    "--kafka-bootstrap", default=None, help="The run bus broker, stated directly."
-)
+@click.option("--lane", help="The declared lane of the run bus.")
+@click.option("--kafka-bootstrap", help="The run bus broker, stated directly.")
 @click.option(
     "--delegate-lane",
     default="dev",
@@ -202,8 +203,6 @@ def test_loop_group() -> None:
 @click.option(
     "--wait-slack",
     type=int,
-    default=900,
-    show_default=True,
     help="Seconds past a run's own timeout to wait for its terminal.",
 )
 def run_command(
@@ -218,13 +217,12 @@ def run_command(
     kafka_bootstrap: str | None,
     delegate_lane: str,
     delegate_in_process: bool,
-    wait_slack: int,
+    wait_slack: int | None,
 ) -> None:
     """Run one delegated test loop and print its compact result."""
+    limits = Limits.test_loop()
     try:
-        request = ModelDelegatedTestLoopRequest.model_validate_json(
-            request_path.read_text()
-        )
+        request = parse_loop_request(request_path.read_text(), limits.timeout_s)
     except ValueError as exc:
         raise click.ClickException(f"unreadable loop request: {exc}") from exc
     if new_correlation:
@@ -237,17 +235,9 @@ def run_command(
         raise click.ClickException(
             "provide --source-clone or --omnibase-path to locate the source clone"
         )
-    if onex_path is not None:
-        resolved_onex = onex_path
-    elif omnibase_path is not None:
-        resolved_onex = omnibase_path / "omnibase_infra" / "scripts" / "onex"
-    else:
-        discovered_onex = shutil.which("onex")
-        if discovered_onex is None:
-            raise click.ClickException(
-                "--onex was not given and the onex executable was not found on PATH"
-            )
-        resolved_onex = Path(discovered_onex)
+    resolved_onex = resolve_onex(onex_path, omnibase_path, shutil.which)
+    if wait_slack is None:
+        wait_slack = limits.wait_slack_s
     host_handler = lab_handler(DEFAULT_ALLOWED_OWNERS) if bus == "inmemory" else None
     delegate_flags = (
         IN_PROCESS_DELEGATE_FLAGS
@@ -259,6 +249,7 @@ def run_command(
             _opener(bus, lane, kafka_bootstrap, omnibase_path),
             host_handler=host_handler,
             wait_slack_seconds=wait_slack,
+            limits=limits,
         ) as bridge:
             ports = DelegatedTestLoopPorts(
                 onex=resolved_onex,
@@ -311,8 +302,6 @@ def summary_line(passed: int, failed: int, errors: int, skipped: int) -> str:
     "--timeout",
     "timeout_seconds",
     type=int,
-    default=300,
-    show_default=True,
     help="Seconds each run may take in its container.",
 )
 @click.option(
@@ -325,7 +314,6 @@ def summary_line(passed: int, failed: int, errors: int, skipped: int) -> str:
     "--omnibase-path",
     envvar="OMNIBASE_PATH",
     type=click.Path(file_okay=False, path_type=Path),
-    default=None,
     help="Workspace root holding the lane declaration. Bound to $OMNIBASE_PATH.",
 )
 @click.option(
@@ -334,13 +322,11 @@ def summary_line(passed: int, failed: int, errors: int, skipped: int) -> str:
     default="kafka",
     show_default=True,
 )
-@click.option("--lane", default=None, help="The declared lane of the run bus.")
-@click.option("--kafka-bootstrap", default=None, help="The broker, stated directly.")
+@click.option("--lane", help="The declared lane of the run bus.")
+@click.option("--kafka-bootstrap", help="The broker, stated directly.")
 @click.option(
     "--wait-slack",
     type=int,
-    default=900,
-    show_default=True,
     help="Seconds past a run's own timeout to wait for its terminal (an "
     "environment image build on the host counts against it).",
 )
@@ -348,19 +334,24 @@ def run_focused_command(
     repo: str,
     commit_sha: str,
     node_ids: tuple[str, ...],
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     state_root: Path,
     omnibase_path: Path | None,
     bus: BusKind,
     lane: str | None,
     kafka_bootstrap: str | None,
-    wait_slack: int,
+    wait_slack: int | None,
 ) -> None:
     """Run existing tests at one commit on the lab host and print the summary."""
     if len(node_ids) > MAX_FOCUSED_NODE_IDS:
         raise click.ClickException(
             f"at most {MAX_FOCUSED_NODE_IDS} node ids per invocation"
         )
+    limits = Limits.test_loop()
+    if wait_slack is None:
+        wait_slack = limits.wait_slack_s
+    if timeout_seconds is None:
+        timeout_seconds = limits.timeout_s
     correlation_id = str(uuid.uuid4())
     try:
         requests = [
@@ -389,6 +380,7 @@ def run_focused_command(
             _opener(bus, lane, kafka_bootstrap, omnibase_path),
             host_handler=host_handler,
             wait_slack_seconds=wait_slack,
+            limits=limits,
         ) as bridge:
             for request in requests:
                 receipt = bridge.run(request)
@@ -464,7 +456,6 @@ def busy_sleep(seconds: float) -> None:
     "--omnibase-path",
     envvar="OMNIBASE_PATH",
     type=click.Path(file_okay=False, path_type=Path),
-    default=None,
     help="Workspace root holding the lane declaration. Bound to $OMNIBASE_PATH.",
 )
 @click.option(
@@ -473,8 +464,8 @@ def busy_sleep(seconds: float) -> None:
     default="kafka",
     show_default=True,
 )
-@click.option("--lane", default=None, help="The declared lane to serve on.")
-@click.option("--kafka-bootstrap", default=None, help="The broker, stated directly.")
+@click.option("--lane", help="The declared lane to serve on.")
+@click.option("--kafka-bootstrap", help="The broker, stated directly.")
 @click.option(
     "--allowed-owner",
     "allowed_owners",

@@ -58,6 +58,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect import (
     HandlerLabPlaceAdmissionEffect,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+    terminal_listener,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
@@ -66,6 +69,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     WorkKind,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
+from omnimarket.nodes.node_overlay_store_read_effect import HandlerCommandLimits
 from omnimarket.protocols.protocol_lab_work_handlers import (
     ProtocolAdvertiseHandler,
     ProtocolWorkHandler,
@@ -470,7 +474,7 @@ class LabWorkCaller:
         bus: ProtocolLabRunBus,
         *,
         topics: ModelLabWorkTopics | None = None,
-        wait_slack_seconds: int = 300,
+        wait_slack_seconds: int | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         placer: handlers.HandlerLabPoolPlace | None = None,
         notice_factory: Callable[[], HandlerLabNoticeUses] = HandlerLabNoticeUses,
@@ -541,16 +545,12 @@ class LabWorkCaller:
         )
 
     def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
-        async def on_message(message: ProtocolBusMessage) -> None:
-            HandlerLabLaneBusEffect.terminal(
-                message.value, topic, self._pending, _uuid_or_none
-            )
-
-        return on_message
+        return terminal_listener(self._pending, topic)
 
     async def dispatch(
         self, request: ModelLabWorkUnitRequest
     ) -> ModelLabWorkUnitReceipt:
+        wait = HandlerCommandLimits.lab_wait(request.timeout_seconds, self._slack)
         # exclude_none: an unset optional field (code_draft on an ordinary unit) stays off the wire, so a pool host still
         # running a request model from before the field existed (extra="forbid") accepts the unit. OMN-19998: h106 and h201
         # refused every J2 canary unit with "code_draft: Extra inputs are not permitted" while the caller sent null.
@@ -563,7 +563,6 @@ class LabWorkCaller:
             asyncio.get_running_loop().create_future()
         )
         self._pending[envelope.envelope_id] = future
-        wait = request.timeout_seconds + self._slack
         try:
             await self._bus.publish(
                 self._topics.command,

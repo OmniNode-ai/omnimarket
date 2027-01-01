@@ -30,7 +30,6 @@ import click
 
 from omnimarket.delegated_test_loop.lane_bus import (
     BusKind,
-    LabRunBusError,
     open_lab_run_bus,
 )
 from omnimarket.lab_work.bus import (
@@ -51,9 +50,13 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
     HandlerLabUnitWaitEffect,
     report_receipt,
+    run_bus_command,
     unsent_exit,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import WorkKind
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 EXIT_NO_HOST = 75
 #: No pool host advertised at all: nothing could be checked. Kept apart from 75 (every host over the
@@ -70,7 +73,6 @@ _bus_options = [
         "--omnibase-path",
         envvar="OMNIBASE_PATH",
         type=click.Path(file_okay=False, path_type=Path),
-        default=None,
         help="Workspace root holding the lane declaration. Bound to $OMNIBASE_PATH.",
     ),
     click.option(
@@ -80,7 +82,7 @@ _bus_options = [
         show_default=True,
     ),
     click.option("--bus-lane", envvar="ONEX_LAB_WORK_BUS_LANE", help="The bus lane."),
-    click.option("--kafka-bootstrap", default=None, help="The broker, named directly."),
+    click.option("--kafka-bootstrap", help="The broker, named directly."),
 ]
 
 _avoid_host_option = click.option(
@@ -157,9 +159,7 @@ lab_work_group = click.Group(
 @click.option(
     "--max-commands", type=int, default=0, help="Stop after this many units (0: serve)."
 )
-@click.option(
-    "--work-root", type=click.Path(file_okay=False, path_type=Path), default=None
-)
+@click.option("--work-root", type=click.Path(file_okay=False, path_type=Path))
 def serve_command(
     omnibase_path: Path | None,
     bus: BusKind,
@@ -213,16 +213,16 @@ def serve_command(
             finally:
                 await host.stop()
 
-    try:
-        asyncio.run(main())
-    except LabRunBusError as exc:
-        raise click.ClickException(f"bus: {exc}") from exc
+    run_bus_command(main())
 
 
 @lab_work_group.command("hosts")
 @_with_bus_options
 @click.option(
-    "--window", type=float, default=0.0, help="Seconds to listen (default 2 cadences)."
+    "--window",
+    type=float,
+    default=0.0,
+    help="Seconds to listen. Zero selects the stored window.",
 )
 @click.option("--json", "as_json", is_flag=True)
 @_avoid_host_option
@@ -237,6 +237,8 @@ def hosts_command(
 ) -> None:
     """Print the newest capacity advertisement of every serving pool host."""
 
+    window = window or Limits.lab_work().window_s
+
     async def main() -> None:
         async with open_lab_run_bus(
             bus=bus,
@@ -247,9 +249,7 @@ def hosts_command(
             caller = LabWorkCaller(opened)
             await caller.start()
             try:
-                ads = await caller.collect(
-                    window or 2 * caller.topics.cadence_seconds + 2
-                )
+                ads = await caller.collect(window)
             finally:
                 await caller.stop()
         heard = rules.newest_per_host(ads)
@@ -268,10 +268,7 @@ def hosts_command(
         if heard and not newest:
             sys.exit(EXIT_NO_HOST)
 
-    try:
-        asyncio.run(main())
-    except LabRunBusError as exc:
-        raise click.ClickException(f"bus: {exc}") from exc
+    run_bus_command(main())
 
 
 @lab_work_group.command("run", context_settings={"ignore_unknown_options": True})
@@ -285,12 +282,10 @@ def hosts_command(
     default="other",
     show_default=True,
 )
-@click.option("--timeout", "timeout_seconds", type=int, default=1800, show_default=True)
+@click.option("--timeout", "timeout_seconds", type=int)
 @click.option("--need", "need_tools", multiple=True, help="A tool the host must have.")
 @_avoid_host_option
-@click.option(
-    "--host", "only_host", default=None, help="Preferred pool host (bar still applies)."
-)
+@click.option("--host", "only_host", help="Preferred pool host (bar still applies).")
 @click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float)
 @click.option("--min-free-gb", "gib", type=float)
@@ -310,7 +305,7 @@ def run_command(
     sha: str,
     lane: str,
     kind: str,
-    timeout_seconds: int,
+    timeout_seconds: int | None,
     need_tools: tuple[str, ...],
     only_host: str | None,
     avoid_hosts: set[str],
@@ -331,6 +326,9 @@ def run_command(
     if "/" not in repo:
         raise click.UsageError("--repo must be owner/name")
 
+    limits = Limits.lab_work()
+    if timeout_seconds is None:
+        timeout_seconds = limits.timeout_s
     err = partial(click.echo, err=True)
 
     async def main() -> int:
@@ -341,10 +339,12 @@ def run_command(
             omni_home=omnibase_path,
         ) as opened:
             waiter = HandlerLabUnitWaitEffect()
-            caller = LabWorkCaller(waiter.listen(opened))
+            caller = LabWorkCaller(
+                waiter.listen(opened), wait_slack_seconds=limits.wait_slack_s
+            )
             await caller.start()
             try:
-                await caller.collect(window or 2 * caller.topics.cadence_seconds + 2)
+                await caller.collect(window or limits.window_s)
                 place = partial(
                     caller.place,
                     max_load_per_core=max_load_per_core,
@@ -387,11 +387,7 @@ def run_command(
                 await caller.stop()
         return report_receipt(outcome.receipt, click.echo, err, EXIT_NOT_RUN)
 
-    try:
-        code = asyncio.run(main())
-    except LabRunBusError as exc:
-        raise click.ClickException(f"bus: {exc}") from exc
-    sys.exit(code)
+    sys.exit(run_bus_command(main()))
 
 
 lab_work_group.add_command(judge_command)

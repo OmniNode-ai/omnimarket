@@ -62,6 +62,9 @@ from omnimarket.nodes.node_delegated_test_prompt_compute import (
     ModelFailureContext,
     build_prompt_bundle,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_push_validation_effect import (
     ModelFocusedTestRunReceipt,
     ModelFocusedTestRunRequest,
@@ -75,7 +78,6 @@ from omnimarket.nodes.node_pytest_failure_digest_compute import (
     digest_pytest_run,
 )
 
-_DELEGATE_TIMEOUT_SECONDS = 900
 _HOST_BUSY_BACKOFF_SECONDS = 30
 _WHOLE_FAILURE_FIELDS = tuple(
     f for f in ModelRunDigest.model_fields if f.startswith(("whole_", "problem_"))
@@ -97,13 +99,8 @@ def deployed_lane_delegate_flags(lane: str) -> tuple[str, ...]:
 
 
 def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=_DELEGATE_TIMEOUT_SECONDS,
-        check=False,
-    )
+    timeout = Limits.test_loop().delegate_s
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
 
 
 class DelegatedTestLoopPorts:
@@ -264,7 +261,7 @@ class DelegatedTestLoopPorts:
             focused = self._loop_dir / "focused"
             focused.mkdir(exist_ok=True)
             (focused / f"{receipt_id}.json").write_text(
-                json.dumps(receipt.model_dump(mode="json"), indent=1)
+                receipt.model_dump_json(indent=1)
             )
         return ModelRunReceipt(
             receipt_id=receipt_id,

@@ -17,14 +17,16 @@ from __future__ import annotations
 
 import base64
 import logging
-import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Final
 
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import JsonValue
 
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelScmCommandLimits
 from omnimarket.models.scm import (
     EnumScmLocalRead,
     ModelScmLocalReadRequest,
@@ -35,30 +37,30 @@ logger = logging.getLogger(__name__)
 
 _HEX_OBJECT: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{7,40}$")
 _OID: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
-# The environment names that point git at a repository other than the clone.
-_GIT_LOCATION_ENV: Final[frozenset[str]] = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
-)
 _FIELD_SEPARATOR: Final[str] = "\x1f"
 _RECORD_SEPARATOR: Final[str] = "\x1e"
 _COMMIT_FORMAT: Final[str] = _FIELD_SEPARATOR.join(("%H", "%P", "%an", "%aI", "%cI"))
 COMMIT_LIST_LIMIT: Final[int] = 250
 
 
-def _git(clone: Path, *args: str, timeout: int = 30) -> bytes | None:
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+def _git(clone: Path, *args: str, timeout: int | None = None) -> bytes | None:
+    if timeout is None:
+        timeout = read_limits("scm_command_limits", ModelScmCommandLimits).git_s
     try:
         done = subprocess.run(
             ["git", "-C", str(clone), *args],
             capture_output=True,
             timeout=timeout,
-            check=False,
-            env=env,
+            env=scrub_git_location_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("git %s in %s failed: %s", args[0], clone, exc)
         return None
     return done.stdout if done.returncode == 0 else None
+
+
+# The state handler wraps this byte reader with its own text-returning _git.
+git_bytes = _git
 
 
 def _text(out: bytes | None) -> str | None:

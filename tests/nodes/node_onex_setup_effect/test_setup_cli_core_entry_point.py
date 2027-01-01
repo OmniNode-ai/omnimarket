@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
 from omnimarket.nodes.node_onex_setup_effect import cli
 from omnimarket.nodes.node_onex_setup_effect.models import ModelOnexSetupRequest
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
@@ -57,11 +57,11 @@ def test_every_name_the_setup_cli_imports_from_the_core_run_modules_exists(
     )
 
 
-def test_the_setup_cli_reaches_the_hosted_run_with_the_contract_timeout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_setup_cli_reaches_the_hosted_run_with_the_stored_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operating_limits_store: LimitsStore
 ) -> None:
     contract_path = Path(str(resources.files(cli.NODE_PACKAGE) / "contract.yaml"))
-    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    operating_limits_store.records["setup_command_limits"] = {"timeout_s": 859}
     calls: list[tuple[Any, ...]] = []
 
     def _hosted_run(
@@ -81,6 +81,6 @@ def test_the_setup_cli_reaches_the_hosted_run_with_the_contract_timeout(
     node_id, path, payload, timeout = calls[0]
     assert node_id == cli.NODE_NAME
     assert path == contract_path
-    assert timeout == int(contract["descriptor"]["timeout_ms"]) // 1000
+    assert timeout == 859
     assert payload["unattended"] is True
     assert "key" not in payload

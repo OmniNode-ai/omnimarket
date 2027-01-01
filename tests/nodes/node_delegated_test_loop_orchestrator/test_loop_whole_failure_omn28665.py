@@ -164,6 +164,7 @@ def _request() -> ModelDelegatedTestLoopRequest:
         prefix_ref="2" * 40,
         criterion="c",
         target_path="src/a/b.py",
+        timeout_seconds=300,
         test_path=TEST_PATH,
     )
 

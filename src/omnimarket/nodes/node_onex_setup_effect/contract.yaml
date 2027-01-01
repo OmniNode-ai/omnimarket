@@ -196,7 +196,6 @@ descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: true
-  timeout_ms: 7200000
   runtime_profiles: [effects]
   # OMN-23413: this node installs Claude Code with its vendor script, and manages its plugins; neither is a model call
   # (canonical-inference gate, model-cli-shellout carve-out).

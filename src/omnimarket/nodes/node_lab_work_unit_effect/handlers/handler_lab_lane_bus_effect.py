@@ -4,9 +4,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -69,24 +67,6 @@ class HandlerLabLaneBusEffect:
         """Bind the resolved lane on the opened transport; the opener writes it once."""
         vars(bus)["lane"] = lane
         return cast(ProtocolOpenedLane, bus)
-
-    @staticmethod
-    def terminal(
-        value: bytes,
-        topic: str,
-        pending: dict[uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]],
-        parse_id: Callable[[object], uuid.UUID | None],
-    ) -> None:
-        try:
-            raw = json.loads(value)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return
-        if not isinstance(raw, dict):
-            return
-        parent = parse_id(raw.get("parent_envelope_id"))
-        future = pending.get(parent) if parent else None
-        if future is not None and not future.done():
-            future.set_result((topic, raw))
 
     def handle(self, request: ModelLabLaneBusRequest) -> ModelLabLaneBusResult:
         return ModelLabLaneBusResult(lane=request.lane)

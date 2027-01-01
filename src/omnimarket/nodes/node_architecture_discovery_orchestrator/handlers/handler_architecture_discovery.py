@@ -174,3 +174,25 @@ class HandlerArchitectureDiscovery:
             ),
             adjudication=adjudication,
         )
+
+
+def discovery_request(
+    overlay_text: str,
+    date: str,
+    workspace: str,
+    write_state: bool,
+    profiles: str,
+    fences: list[str],
+) -> ModelDiscoveryRequest:
+    """Read caller facts only. The broker comes from the node's declared overlay."""
+    overlay = yaml.safe_load(overlay_text)
+    if isinstance(overlay, dict):
+        overlay.pop("event_bus", None)
+    return ModelDiscoveryRequest(
+        date=date,
+        workspace_path=workspace,
+        write_state=write_state,
+        profiles=json.loads(profiles),
+        fences=tuple(fences),
+        overlay=overlay,
+    )

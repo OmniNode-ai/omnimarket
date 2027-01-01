@@ -47,6 +47,9 @@ from omnibase_core.event_bus.util_consumer_group import derive_service_group_id
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 from omnimarket.nodes.node_push_validation_effect import (
     EnumFocusedTestRunStatus,
     ModelFocusedTestRunReceipt,
@@ -371,7 +374,7 @@ class FocusedRunBusCaller:
         bus: ProtocolLabRunBus,
         *,
         topics: ModelFocusedRunTopics | None = None,
-        wait_slack_seconds: int = 900,
+        wait_slack_seconds: int | None = None,
     ) -> None:
         # Imported here: the protocol module imports this one for ProtocolLabRunBus.
         from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
@@ -382,16 +385,22 @@ class FocusedRunBusCaller:
         # its own, so it reads them from the log end and leaves nothing on the broker.
         self._bus = require_ungrouped(bus)
         self._topics = topics or load_focused_run_topics()
-        self._slack = wait_slack_seconds
-        self._pending: dict[uuid.UUID, asyncio.Future[dict[str, object]]] = {}
-        self._pending_topic: dict[uuid.UUID, str] = {}
+        self._slack = Limits.test_slack(wait_slack_seconds)
+        self._pending: dict[
+            uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]
+        ] = {}
         self._unsubscribes: list[Callable[[], Awaitable[None]]] = []
 
     async def start(self) -> None:
+        # Import after the protocol module has finished loading this bus.
+        from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+            terminal_listener,
+        )
+
         for topic in (self._topics.success, self._topics.failure):
             self._unsubscribes.append(
                 await self._bus.subscribe_ungrouped(
-                    topic, self._terminal_handler(topic)
+                    topic, terminal_listener(self._pending, topic)
                 )
             )
 
@@ -399,27 +408,6 @@ class FocusedRunBusCaller:
         for unsubscribe in self._unsubscribes:
             await unsubscribe()
         self._unsubscribes.clear()
-
-    def _terminal_handler(
-        self, topic: str
-    ) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
-        async def on_message(message: ProtocolBusMessage) -> None:
-            try:
-                raw = json.loads(message.value)
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return
-            if not isinstance(raw, dict):
-                return
-            parent = _uuid_or_none(raw.get("parent_envelope_id"))
-            if parent is None:
-                return
-            future = self._pending.get(parent)
-            if future is None or future.done():
-                return
-            self._pending_topic[parent] = topic
-            future.set_result(raw)
-
-        return on_message
 
     async def run(
         self, request: ModelFocusedTestRunRequest
@@ -429,7 +417,7 @@ class FocusedRunBusCaller:
             correlation_id=uuid.UUID(request.correlation_id),
             event_type=event_type_for(self._topics.command),
         )
-        future: asyncio.Future[dict[str, object]] = (
+        future: asyncio.Future[tuple[str, dict[str, object]]] = (
             asyncio.get_running_loop().create_future()
         )
         self._pending[envelope.envelope_id] = future
@@ -440,7 +428,7 @@ class FocusedRunBusCaller:
                 request.correlation_id.encode("utf-8"),
                 _envelope_bytes(envelope),
             )
-            raw = await asyncio.wait_for(future, timeout=wait)
+            topic, raw = await asyncio.wait_for(future, timeout=wait)
         except TimeoutError:
             return self._infra_error(
                 request,
@@ -450,7 +438,6 @@ class FocusedRunBusCaller:
             )
         finally:
             self._pending.pop(envelope.envelope_id, None)
-        topic = self._pending_topic.pop(envelope.envelope_id, self._topics.success)
         payload = raw.get("payload")
         if topic == self._topics.failure or not isinstance(payload, dict):
             detail = (

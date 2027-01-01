@@ -55,7 +55,6 @@ inputs:
     type: int
     description: "Per-node test timeout in seconds"
     required: false
-    default: 120
 
 outputs:
   nodes_run:
@@ -86,6 +85,8 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  callers:
+    - path: pyproject.toml
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.integration-test-runner-start.v1
 

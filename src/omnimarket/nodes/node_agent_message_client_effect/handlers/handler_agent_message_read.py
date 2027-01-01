@@ -5,8 +5,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from importlib import resources
+from pathlib import Path
+
+import yaml
 
 from omnimarket.enums.enum_agent_message_kind import TARGETED_KINDS
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.models.model_operating_limits import ModelCommandTimeout
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
     READ_WINDOW,
     check_recipient,
@@ -121,3 +127,43 @@ class HandlerAgentMessageRead:
             unverified=report.unverified,
             rejections=report.rejections,
         )
+
+
+def client_settings(
+    block: str,
+    overlay: Path | None,
+    record: str,
+    timeout_key: str,
+    refusal: type[ValueError],
+) -> dict[str, object]:
+    """Read a client configuration. An overlay cannot replace a measured timeout."""
+
+    def mapping(text: str, source: str) -> dict[str, object]:
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError:
+            raise refusal(f"{source} is not YAML") from None
+        if not isinstance(document, dict):
+            raise refusal(f"{source} is not a mapping")
+        return document
+
+    contract = resources.files(
+        "omnimarket.nodes.node_agent_message_client_effect"
+    ).joinpath("contract.yaml")
+    declared = mapping(contract.read_text(encoding="utf-8"), "contract.yaml").get(block)
+    if not isinstance(declared, dict):
+        raise refusal(f"contract.yaml declares no {block} block")
+    merged: dict[str, object] = dict(declared)
+    if overlay is not None:
+        try:
+            text = overlay.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise refusal(
+                f"cannot read the settings file {overlay}: {exc.strerror}"
+            ) from None
+        merged.update(mapping(text, str(overlay)))
+    try:
+        merged[timeout_key] = read_limits(record, ModelCommandTimeout).timeout_s
+    except LimitsUnreadError as exc:
+        raise refusal(str(exc)) from exc
+    return merged

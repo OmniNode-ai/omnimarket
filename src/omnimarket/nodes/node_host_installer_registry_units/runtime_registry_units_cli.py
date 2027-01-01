@@ -16,7 +16,6 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 import yaml
@@ -26,6 +25,9 @@ from pydantic import ValidationError
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelRegistryUnitsRequest,
     ModelRegistryUnitsResult,
+)
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
 )
 
 
@@ -49,15 +51,15 @@ def _fill_placeholders(template: str, values: Mapping[str, str]) -> str:
 
 def run_request(request: ModelRegistryUnitsRequest) -> ModelRegistryUnitsResult:
     """Run one request through the node's contract with an in-memory event bus."""
-    with TemporaryDirectory(prefix="host-registry-unit-") as scratch:
-        input_path = Path(scratch) / "request.json"
-        input_path.write_text(request.model_dump_json(), encoding="utf-8")
+    with Limits.runtime_input(
+        request, "registry_units_command_limits", "host-registry-unit-"
+    ) as (input_path, timeout_s):
         runtime = RuntimeLocal(
             workflow_path=Path(__file__).with_name("contract.yaml"),
             input_path=input_path,
-            state_root=Path(scratch) / "runtime",
+            state_root=input_path.parent / "runtime",
             backend_overrides={"event_bus": "inmemory"},
-            timeout=600,
+            timeout=timeout_s,
         )
         runtime.run()
         if runtime.handler_result is None:

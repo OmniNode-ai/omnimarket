@@ -9,6 +9,8 @@ and nothing else. The contract declares the HTTP transport this handler uses.
 import httpx
 from pydantic import ValidationError
 
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelPrStateCommandLimits
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -22,8 +24,6 @@ UNREACHABLE = "projection_unreachable"
 REFUSED = "projection_refused"
 MALFORMED = "projection_page_malformed"
 UNCONFIGURED = "projection_client_unset"
-
-DEFAULT_REQUEST_TIMEOUT_SECONDS = 10.0
 
 
 def open_projection_client(base_url: str) -> httpx.Client:
@@ -42,9 +42,13 @@ class HandlerPrStatePageSource:
     def __init__(
         self,
         client: httpx.Client | None = None,
-        timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        timeout_seconds: float | None = None,
     ) -> None:
         self._client = client
+        if client is not None and timeout_seconds is None:
+            timeout_seconds = read_limits(
+                "pr_state_command_limits", ModelPrStateCommandLimits
+            ).request_s
         self._timeout_seconds = timeout_seconds
 
     def handle(self, request: ModelPrStatePageRequest) -> ModelPrStatePageResult:

@@ -84,6 +84,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_stored_sign_in import (
     ModelStoredSignIn,
 )
+from omnimarket.nodes.node_overlay_store_read_effect import (
+    HandlerCommandLimits as Limits,
+)
 
 __all__ = [
     "LONG_LIVED_OFFER",
@@ -410,7 +413,6 @@ def _refreshed(
     "--timeout",
     "timeout_seconds",
     type=float,
-    default=300.0,
     hidden=True,
     help="Seconds to wait for the browser sign-in.",
 )
@@ -435,7 +437,7 @@ def login_command(
     no_browser: bool,
     with_code: bool,
     again: bool,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     api_key_stdin: bool,
     create_token: bool,
 ) -> None:
@@ -517,7 +519,10 @@ def login_command(
                     f"Opening your browser to sign in to {environment.display_name}..."
                 )
                 session = service.sign_in_with_browser(
-                    open_browser=webbrowser.open, timeout_seconds=timeout_seconds
+                    open_browser=webbrowser.open,
+                    timeout_seconds=Limits.timeout(
+                        "login_command_limits", timeout_seconds
+                    ),
                 )
                 if session is None:
                     click.echo("No browser could be opened; signing in with a code.")
@@ -896,7 +901,6 @@ def _settings_view(
     "--environment",
     "new_environment",
     type=click.Choice(_ENVIRONMENT_CHOICES),
-    default=None,
     help=(
         "Switch environment (dev is the OmniNode development service). "
         "Each environment keeps its own sign-in."

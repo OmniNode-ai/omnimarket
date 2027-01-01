@@ -31,6 +31,8 @@ event_bus:
   publish_topics: [onex.evt.omnimarket.lane-dispatch-completed.v1]
 terminal_event: onex.evt.omnimarket.lane-dispatch-completed.v1
 runtime_dispatch:
+  callers:
+    - path: pyproject.toml
   command_topic: onex.cmd.omnimarket.lane-dispatch-requested.v1
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-dispatch-completed.v1

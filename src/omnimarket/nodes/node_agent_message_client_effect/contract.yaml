@@ -137,7 +137,7 @@ concord_relay:
   peer_label: Hermes                # how a posted message names its source
   recipient_allowlist: []           # Concord agent ids a bus message may name; empty sends nothing
   interval_seconds: 15              # under Concord's 90 second pull lease
-  command_timeout_seconds: 60
+  # Command timeout from concord_command_limits in the settings store.
   max_message_chars: 4000           # a longer bus message is refused
   max_messages_per_hour: 30         # per direction; over it a bus message is refused, a Concord message waits
   lookback_seconds: 3600            # how late a topic message may arrive and still be read
@@ -176,7 +176,7 @@ agent_wake:
   safety_pass_seconds: 300          # a read with no signal, in case a record was missed
   lookback_seconds: 3600
   turn_address: ""                  # unix:<path> or tcp:<host>:<port> of the turn socket
-  turn_timeout_seconds: 600
+  # Turn timeout from agent_wake_command_limits in the settings store.
   prompt_preamble: >
     A message has arrived for you on the agent message bus. Read it and answer it. Reply with the text of your
     answer only, in plain words; it is sent back to the sender for you. Do not send it yourself.

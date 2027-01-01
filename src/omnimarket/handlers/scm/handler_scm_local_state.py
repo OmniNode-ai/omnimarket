@@ -29,18 +29,23 @@ import json
 import logging
 import os
 import re
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal
 
 from pydantic import JsonValue
 
-from omnimarket.handlers.scm.handler_scm_local_git import HandlerScmLocalGit
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.handlers.scm.handler_scm_local_git import (
+    HandlerScmLocalGit,
+    _text,
+    git_bytes,
+)
 from omnimarket.models.model_github_gateway_io import (
     ModelPrHead,
     ModelPrHeadsResult,
 )
+from omnimarket.models.model_operating_limits import ModelScmCommandLimits
 from omnimarket.models.scm import (
     EnumScmLocalRead,
     ModelScmLocalReadRequest,
@@ -63,7 +68,6 @@ _OID = re.compile(r"^[0-9a-f]{40}$")
 # Base branches whose first-parent history names merged PRs, beside the
 # clone's default branch.
 _PR_BASES: Final[tuple[str, ...]] = ("dev", "main")
-LS_REMOTE_TIMEOUT_S: Final[int] = 120
 # The facts a pr-view answer carries (``node_id`` is the GraphQL node id the
 # merge-queue enqueue mutation takes); the watcher's PR body is left out (it can
 # be 64 KiB and `onex scm pr-view --source bus` returns it through pr_text).
@@ -141,19 +145,8 @@ def _parse_stamp(text: JsonValue) -> datetime | None:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
-def _git(clone: Path, *args: str, timeout: int = 30) -> str | None:
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(clone), *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.warning("git %s in %s failed: %s", args[0], clone, exc)
-        return None
-    return done.stdout if done.returncode == 0 else None
+def _git(clone: Path, *args: str, timeout: int | None = None) -> str | None:
+    return _text(git_bytes(clone, *args, timeout=timeout))
 
 
 class HandlerScmLocalState:
@@ -462,7 +455,9 @@ class HandlerScmLocalState:
             "origin",
             "refs/pull/*/head",
             "refs/heads/*",
-            timeout=LS_REMOTE_TIMEOUT_S,
+            timeout=read_limits(
+                "scm_command_limits", ModelScmCommandLimits
+            ).ls_remote_s,
         )
         if remote is None:
             return self._unanswered(
@@ -580,7 +575,9 @@ class HandlerScmLocalState:
                 "--first-parent",
                 "--format=%H%x09%s",
                 f"refs/remotes/origin/{base}",
-                timeout=LS_REMOTE_TIMEOUT_S,
+                timeout=read_limits(
+                    "scm_command_limits", ModelScmCommandLimits
+                ).ls_remote_s,
             )
             for line in (out or "").splitlines():
                 sha, _, subject = line.partition("\t")
