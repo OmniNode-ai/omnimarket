@@ -1,6 +1,6 @@
 name: node_superseded_run_cancel_effect
 version: "1.0.0"
-description: "Cancels queued and in-progress CI runs superseded by a later PR head or by a merge-queue exit, decided from the run list and the queue read alone (OMN-17427)"
+description: "Cancels queued and in-progress CI runs superseded by a later PR head or by a merge-queue exit, decided from the run list and the queue read alone (OMN-17427); frees a run that waits behind an older one and restarts a cancelled run at the live head (OMN-28167)"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:
   onex.nodes:

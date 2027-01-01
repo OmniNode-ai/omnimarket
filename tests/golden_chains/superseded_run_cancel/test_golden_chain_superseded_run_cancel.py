@@ -150,7 +150,7 @@ class _GithubFake:
             return ModelGithubHttpResponse(
                 status=self.list_status, headers={}, body={"message": "boom"}
             )
-        runs = self.by_status[query["status"][0]]
+        runs = self.by_status.get(query["status"][0], [])
         return ModelGithubHttpResponse(
             status=200, headers={}, body={"workflow_runs": runs}
         )

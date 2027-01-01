@@ -9,7 +9,8 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Cancels the CI runs a later push or a queue exit left behind, on every
-  landing-controller tick. Reads one repository's queued and in-progress
+  landing-controller tick, frees a run that waits behind an older one, and starts
+  a cancelled run at a change's live head again. Reads one repository's pending, queued and in-progress
   workflow runs and, after them, the merge queue of each base branch a
   merge_group run builds for. A pull_request run is superseded when its head
   differs from the head of the PR's newest pull_request run in the same run
@@ -18,7 +19,12 @@ description: >
   queue read. The decision uses the run list and the queue read and nothing
   else, so a run on the PR's current head is never selected. Each cancelled
   run produces one SupersededRunCancelled event with repo, run id and reason.
-  A run list that cannot be read cancels nothing.
+  A run list that cannot be read cancels nothing. A pending run that has waited
+  longer than run_rules.cancel_after_seconds gets each older queued or
+  in-progress run of its workflow and PR cancelled, by force past
+  run_rules.force_cancel_after_seconds (OMN-28167). A cancelled pull_request run
+  is started again when its head is the live head of its open PR and no other run
+  of its workflow there is newer or unfinished, up to run_rules.max_attempts.
 
 input_model:
   name: ModelSupersededRunSweepRequest
@@ -35,7 +41,7 @@ handler:
 
 operations:
   - name: list_live_runs
-    description: "GET /repos/{owner}/{repo}/actions/runs?status=queued, then status=in_progress, paged."
+    description: "GET /repos/{owner}/{repo}/actions/runs?status=pending, then status=queued, then status=in_progress, paged."
     transport: rest
   - name: read_merge_queue
     description: "GraphQL read of the entries (merge-group commits) of a base branch's merge queue, once per base a merge_group run builds for."
@@ -43,6 +49,23 @@ operations:
   - name: cancel_run
     description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel for each superseded run."
     transport: rest
+
+  - name: force_cancel_run
+    description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel for a run a newer one still waits behind after a cancel."
+    transport: rest
+  - name: list_cancelled_runs
+    description: "GET /repos/{owner}/{repo}/actions/runs?status=cancelled, the newest page; then, for a run that may be started again, its pull request and the runs of its head."
+    transport: rest
+  - name: rerun_run
+    description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs, or /rerun when GitHub refuses it, for a cancelled run at the live head."
+    transport: rest
+
+# The held-run and restart limits (OMN-28167). max_changes_read bounds the pull requests one sweep reads for a restart.
+run_rules:
+  cancel_after_seconds: 300
+  force_cancel_after_seconds: 600
+  max_attempts: 3
+  max_changes_read: 20
 
 # `onex run-node` publishes the command and waits for the sweep-completed event;
 # the landing controller calls it once per repository each tick.
@@ -90,6 +113,8 @@ github_identity:
       actions: read
   personal_operations:
     cancel_run: "Actions: Read and write (repository)"
+    force_cancel_run: "Actions: Read and write (repository)"
+    rerun_run: "Actions: Read and write (repository)"
 
 secrets:
   GITHUB_TOKEN:
@@ -127,7 +152,7 @@ published_events:
     description: "One superseded run was cancelled: repo, run id, reason, head, and the PR's current head or the base branch."
   - event_type: "SupersededRunSweepCompleted"
     topic: onex.evt.omnimarket.superseded-run-sweep-completed.v1
-    description: "One sweep of a repository finished: runs read, runs cancelled, cancels GitHub refused, merge_group runs not judged, or the run-list read error."
+    description: "One sweep of a repository finished: runs read, runs cancelled, cancels GitHub refused, cancelled runs started again, merge_group runs not judged, or the run-list read error."
 
 handler_routing:
   routing_strategy: "payload_type_match"
@@ -142,6 +167,14 @@ handler_routing:
         module: "omnimarket.models.superseded_run.model_superseded_run_sweep"
       topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
       description: "One repository's superseded-run sweep; answered by one completed event and one cancelled event per cancelled run."
+
+    - operation: "superseded_run.decide_line"
+      handler:
+        name: "HandlerRunLineDecide"
+        module: "omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_run_line_decide"
+      input_model: "omnimarket.nodes.node_superseded_run_cancel_effect.models.model_run_line.ModelRunLineRequest"
+      output_model: "omnimarket.nodes.node_superseded_run_cancel_effect.models.model_run_line.ModelRunLineDecision"
+      description: "Pure, called in process by the sweep: the waiting runs to free and the cancelled live runs to start again."
 
 metadata:
   transport_type: kafka
