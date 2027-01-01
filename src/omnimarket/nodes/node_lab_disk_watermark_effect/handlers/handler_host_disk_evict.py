@@ -18,6 +18,7 @@ from omnimarket.models.model_host_disk_orchestrator import (
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelHostDiskEvictInput,
+    ModelHostDiskRemovalRecord,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_disk_folder_checks import (
     ProtocolHeldPaths,
@@ -33,7 +34,8 @@ class HandlerHostDiskEvict:
 
     A command for another host, past its deadline, for a class with no root here, or made of anything but folders is
     refused whole, and so is any command while the ledger cannot be read or no folder checks are wired. In practice
-    mode nothing is removed.
+    mode nothing is removed. Where the input names a records file, each removal and would-removal is appended to it
+    first, and a folder whose record cannot be written is kept.
     """
 
     #: The clock the deadline is read against.
@@ -112,6 +114,15 @@ class HandlerHostDiskEvict:
             function(failed)
 
         shutil.rmtree(path, onexc=make_writable)
+
+    @staticmethod
+    def append_record(records_file: Path, record: ModelHostDiskRemovalRecord) -> None:
+        """Append one record as a JSON line and sync it to the drive."""
+        records_file.parent.mkdir(parents=True, exist_ok=True)
+        with records_file.open("a", encoding="utf-8") as stream:
+            stream.write(record.model_dump_json() + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
 
     def handle(
         self, request: ModelHostDiskEvictInput
@@ -209,6 +220,27 @@ class HandlerHostDiskEvict:
             if why:
                 notes.append(f"{name}: kept, {why}")
                 continue
+            if request.records_file is not None:
+                record = ModelHostDiskRemovalRecord(
+                    host_name=command.host_name,
+                    drive=str(
+                        next(p for p in (path, *path.parents) if os.path.ismount(p))
+                    ),
+                    class_name=command.class_name,
+                    path=str(path),
+                    bytes=target.bytes,
+                    reason=str(target.reason),
+                    owner=checks.job_of(name, settings.job_name_patterns),
+                    practice_mode=evict.practice_mode,
+                    recorded_at=self.now(),
+                    run_id=evict.run_id,
+                    idempotency_key=evict.idempotency_key,
+                )
+                try:
+                    self.append_record(Path(request.records_file), record)
+                except OSError as exc:
+                    errors.append(f"{name}: kept, not recorded ({type(exc).__name__})")
+                    continue
             if not evict.practice_mode:
                 try:
                     self.delete(path)

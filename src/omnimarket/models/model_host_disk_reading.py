@@ -84,6 +84,8 @@ class ModelDiskClassReading(_Frozen):
     unreadable_process_count: int = Field(ge=0, default=0)
     #: The declared volume the class's root lies on; "" when not stated or on no declared volume.
     volume_path: str = Field(default="", exclude_if=lambda v: not v)
+    #: The folder the entries of a filesystem class lie in, so an alarm can name one by its path; "" when not stated.
+    root_path: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class ModelHostDiskVolume(_Frozen):

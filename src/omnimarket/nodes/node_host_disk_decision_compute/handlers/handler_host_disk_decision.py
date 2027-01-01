@@ -24,6 +24,9 @@ With ``policy.fill`` set, the folder classes it names are decided by how full th
 
 A folder a process holds, one with own work or not checked for it, one on the keep list and one of a job not reported
 ended is never a target.
+
+A work or job folder (``worktrees``, ``lab_run``) that no job name or run id owns is never a target, whatever its size;
+one of the policy's ``large_folder_bytes`` or more also alarms and fails the pass (OMN-28937).
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import datetime
+from typing import NamedTuple
 
 from omnimarket.models.model_host_disk_decision import (
     REASON_PRIORITY,
@@ -147,6 +151,11 @@ def decide_host_disk(request: ModelHostDiskDecisionRequest) -> ModelHostDiskDeci
         )
         if policy.fill is None:
             continue
+        alarms.extend(
+            _unowned_alarm(host, reading, folder, age, floor)
+            for folder in _unowned_folders(policy.fill, reading)
+            if folder.bytes >= policy.fill.large_folder_bytes
+        )
         for vol in reading.volumes:
             commands.extend(
                 _fill_commands(
@@ -178,6 +187,94 @@ def decide_host_disk(request: ModelHostDiskDecisionRequest) -> ModelHostDiskDeci
     )
 
 
+#: The classes whose entries are work and job folders, which are only ever removed for an owner.
+_OWNED_CLASSES: tuple[DiskClassName, ...] = ("lab_run", "worktrees")
+
+
+class _UnownedFolder(NamedTuple):
+    class_name: DiskClassName
+    stem: str
+    root_path: str
+    volume_path: str
+    bytes: int
+    age_seconds: int | None
+
+
+def _unowned_folders(
+    fill: ModelHostDiskFillPolicy, reading: ModelHostDiskHostReading
+) -> list[_UnownedFolder]:
+    """The work and job folder units of the fill classes that no job name or run id owns, of any size.
+
+    A run folder and its context folders are one unit. A unit with an owned member, a name on the keep list or one
+    under an open claim is not unowned. Held, own-work and unchecked folders are: being kept gives them no owner.
+    """
+    ended = frozenset(reading.ended_jobs)
+    open_jobs = frozenset(reading.open_jobs)
+    out: list[_UnownedFolder] = []
+    for class_reading in reading.classes:
+        if (
+            class_reading.class_name not in fill.classes
+            or class_reading.class_name not in _OWNED_CLASSES
+            or class_reading.status != "read"
+        ):
+            continue
+        units: dict[str, list[ModelDiskGroup]] = {}
+        for group in class_reading.groups:
+            stem = _unit_stem(group.package, fill.companion_suffixes)
+            units.setdefault(stem, []).append(group)
+        for stem, members in sorted(units.items()):
+            if any(
+                folder_owner(m.package, fill.job_name_patterns, ended) is not None
+                or m.package in open_jobs
+                or any(re.fullmatch(p, m.package) for p in fill.keep_name_patterns)
+                for m in members
+            ):
+                continue
+            ages = [
+                m.newest_use_age_seconds
+                for m in members
+                if m.newest_use_age_seconds is not None
+            ]
+            out.append(
+                _UnownedFolder(
+                    class_name=class_reading.class_name,
+                    stem=stem,
+                    root_path=class_reading.root_path,
+                    volume_path=class_reading.volume_path,
+                    bytes=sum(m.bytes for m in members),
+                    age_seconds=min(ages) if len(ages) == len(members) else None,
+                )
+            )
+    return out
+
+
+def _unowned_alarm(
+    host: str,
+    reading: ModelHostDiskHostReading,
+    folder: _UnownedFolder,
+    reading_age: int,
+    floor: int,
+) -> ModelHostDiskAlarm:
+    path = f"{folder.root_path or folder.class_name}/{folder.stem}"
+    age = "unknown" if folder.age_seconds is None else f"{folder.age_seconds}s"
+    return ModelHostDiskAlarm(
+        host_name=host,
+        kind=EnumHostDiskAlarmKind.UNOWNED_LARGE_FOLDER,
+        detail=(
+            f"host {host} keeps {path}, a folder with no owner: "
+            f"{folder.bytes} bytes, age {age}"
+        ),
+        floor_free_bytes=floor,
+        reading_age_seconds=reading_age,
+        reading_read_at=reading.read_at,
+        volume_path=folder.volume_path,
+        folder_path=path,
+        folder_bytes=folder.bytes,
+        folder_age_seconds=folder.age_seconds,
+        idempotency_key=f"{host}|{path}|{EnumHostDiskAlarmKind.UNOWNED_LARGE_FOLDER}",
+    )
+
+
 def _unit_stem(name: str, suffixes: tuple[str, ...]) -> str:
     for suffix in suffixes:
         if suffix and name.endswith(suffix) and len(name) > len(suffix):
@@ -194,6 +291,7 @@ def _fill_commands(
 ) -> list[ModelHostDiskCommand]:
     """One command per folder class of the fill rule, targets in the order the rule chose them."""
     ended = frozenset(reading.ended_jobs)
+    unowned = {(u.class_name, u.stem) for u in _unowned_folders(fill, reading)}
     volume_paths = {v.path for v in reading.volumes}
     units: dict[tuple[str, str], list[ModelHostDiskFillFolder]] = {}
     kept_units: set[tuple[str, str]] = set()
@@ -236,7 +334,7 @@ def _fill_commands(
             )
     unit_folders: list[ModelHostDiskFillFolder] = []
     for (_, stem), members in units.items():
-        if (members[0].class_name, stem) in kept_units:
+        if (members[0].class_name, stem) in kept_units | unowned:
             continue
         ages = [m.age_seconds for m in members if m.age_seconds is not None]
         unit_folders.append(
@@ -532,8 +630,18 @@ def decide_pass_outcome(
 def decide_run_passes(
     run: ModelHostDiskRunCompleted,
 ) -> tuple[ModelHostDiskRunCompleted, tuple[ModelHostDiskAlarm, ...]]:
-    """The run record with one pass outcome per filled host, and the alarm of every failed pass."""
-    if run.decision is None or not run.decision.fills:
+    """The run record with one pass outcome per filled host, and the alarm of every pass that freed nothing.
+
+    A large folder with no owner fails its volume's pass and the run; its alarm was raised by the decision.
+    """
+    if run.decision is None:
+        return run, ()
+    unowned = {
+        (a.host_name, a.volume_path)
+        for a in run.decision.alarms
+        if a.kind is EnumHostDiskAlarmKind.UNOWNED_LARGE_FOLDER
+    }
+    if not run.decision.fills and not unowned:
         return run, ()
     passes: list[ModelHostDiskPassOutcome] = []
     alarms: list[ModelHostDiskAlarm] = []
@@ -552,8 +660,11 @@ def decide_run_passes(
             outcomes=run.results,
             volume_path=fill.volume_path,
         )
+        full = outcome.status == "failed"
+        if (fill.host_name, fill.volume_path) in unowned:
+            outcome = outcome.model_copy(update={"status": "failed"})
         passes.append(outcome)
-        if outcome.status == "failed":
+        if full:
             alarms.append(
                 ModelHostDiskAlarm(
                     host_name=fill.host_name,
@@ -569,7 +680,7 @@ def decide_run_passes(
         "passes": tuple(passes),
         "alarms_sent": (*run.alarms_sent, *alarms),
     }
-    if alarms:
+    if alarms or unowned:
         update["outcome"] = EnumHostDiskRunOutcome.FAILED
     return run.model_copy(update=update), tuple(alarms)
 
