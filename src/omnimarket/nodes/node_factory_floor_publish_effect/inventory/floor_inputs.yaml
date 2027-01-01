@@ -279,6 +279,16 @@ inputs:
     producer: node_floor_delegation_effect itself (the routes stage writes the delegations per hour by route between cycles)
     replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-route-reads.v1, status: new}
     ticket: OMN-23381
+  - id: delegation_tracker_document
+    order: 23
+    class: output
+    where: .claude_scratch/factory-floor/delegation-tracker.json
+    read_by: [node_factory_floor_publish_effect]
+    steps: [delegation_tracker, floor_projections, publish]
+    producer: node_floor_delegation_effect, one step of the publish; the page reads its projection, never this file
+    replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-tracker.v1, status: new}
+    ticket: OMN-23391
+    notes: The publisher serves the tracker from the projection bundle and serves it unread when the projection is absent, older than its bound or not a tracker. The node still writes the file.
   - id: delegation_history_projection_read
     order: 20
     class: ssh
@@ -394,22 +404,12 @@ inputs:
   - id: floor_outputs_and_history
     order: 23
     class: output
-    where: .claude_scratch/factory-floor/floor-simple.json; .claude_scratch/factory-floor/floor-simple-reads.json; .claude_scratch/factory-floor/floor-compare.json; .claude_scratch/factory-floor/history/floor-simple-*.json; .claude_scratch/factory-floor/history/factory-floor-*.json; .claude_scratch/floor-simple-snapshots/*.json; .onex_state/floor-compare/history.jsonl; .onex_state/floor-compare/piece-verdicts.jsonl; .onex_state/floor-compare/backfill-done.json
+    where: .claude_scratch/factory-floor/floor-simple.json; .claude_scratch/factory-floor/floor-simple-reads.json; .claude_scratch/factory-floor/floor-compare.json; .claude_scratch/factory-floor/delegation-tracker.json; .claude_scratch/factory-floor/history/floor-simple-*.json; .claude_scratch/factory-floor/history/factory-floor-*.json; .claude_scratch/floor-simple-snapshots/*.json; .onex_state/floor-compare/history.jsonl; .onex_state/floor-compare/piece-verdicts.jsonl; .onex_state/floor-compare/backfill-done.json
     read_by: [node_floor_compare_effect, node_factory_floor_publish_effect]
     steps: [floor_simple, floor_compare, delegation_tracker, publish]
     producer: the floor nodes themselves
     replacement: {node: node_floor_compare_effect, topic: onex.snapshot.projection.floor-history.v1, status: new}
     ticket: NEED-CHILD-TICKET:floor-record-projection
-  - id: delegation_tracker_document
-    order: 23
-    class: output
-    where: .claude_scratch/factory-floor/delegation-tracker.json
-    read_by: [node_factory_floor_publish_effect]
-    steps: [delegation_tracker, floor_projections, publish]
-    producer: node_floor_delegation_effect, one step of the publish; the page reads its projection, never this file
-    replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-tracker.v1, status: new}
-    ticket: OMN-23391
-    notes: The publisher serves the tracker from the projection bundle and serves it unread when the projection is absent, older than its bound or not a tracker. The node still writes the file.
   # ---- state the floor keeps for its own next cycle, config and the page ---------------------------------------------------------------
   - id: publish_outputs
     order: 23
