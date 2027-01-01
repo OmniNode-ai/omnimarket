@@ -137,13 +137,12 @@ class TestHandlerCodeEmbeddingEffect:
         handler = _handler(repo, qdrant)
 
         with patch(
-            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.HandlerCodeEmbeddingEffect._resolve_embedding_effect"
         ) as mock_client_cls:
             mock_http = AsyncMock()
             mock_response = MagicMock()
-            mock_response.raise_for_status = MagicMock()
-            mock_response.json.return_value = {"data": [{"embedding": fake_embedding}]}
-            mock_http.post = AsyncMock(return_value=mock_response)
+            mock_response.embeddings = [MagicMock(vector=fake_embedding)]
+            mock_http.execute = AsyncMock(return_value=mock_response)
             mock_http.__aenter__ = AsyncMock(return_value=mock_http)
             mock_http.__aexit__ = AsyncMock(return_value=None)
             mock_client_cls.return_value = mock_http
@@ -180,10 +179,10 @@ class TestHandlerCodeEmbeddingEffect:
         handler = _handler(repo, qdrant)
 
         with patch(
-            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.httpx.AsyncClient"
+            "omnimarket.nodes.node_code_embedding_effect.handlers.handler_code_embedding_effect.HandlerCodeEmbeddingEffect._resolve_embedding_effect"
         ) as mock_client_cls:
             mock_http = AsyncMock()
-            mock_http.post = AsyncMock(side_effect=Exception("Connection refused"))
+            mock_http.execute = AsyncMock(side_effect=Exception("Connection refused"))
             mock_http.__aenter__ = AsyncMock(return_value=mock_http)
             mock_http.__aexit__ = AsyncMock(return_value=None)
             mock_client_cls.return_value = mock_http

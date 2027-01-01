@@ -809,6 +809,7 @@ node_effect_backends_check_compute = "omnimarket.nodes.node_effect_backends_chec
 node_effect_backends_load_effect = "omnimarket.nodes.node_effect_backends_load_effect"
 node_effect_bypass_ratchet_compute = "omnimarket.nodes.node_effect_bypass_ratchet_compute"
 node_effect_bypass_scan_effect = "omnimarket.nodes.node_effect_bypass_scan_effect"
+node_embedding_request_effect = "omnimarket.nodes.node_embedding_request_effect"
 node_emit_daemon = "omnimarket.nodes.node_emit_daemon"
 node_enola_graph_effect = "omnimarket.nodes.node_enola_graph_effect"
 node_entropy_experiment_orchestrator = "omnimarket.nodes.node_entropy_experiment_orchestrator"
@@ -2155,6 +2156,10 @@ projection_request_noop = "omnimarket.nodes.node_projection_request_noop_compute
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
 # Registers ProtocolMcpRegistryReader, which the /mcp mount (node_mcp_server_effect) declares as a dependency.
 mcp_registry_reader = "omnimarket.nodes.node_mcp_server_effect.plugin:PluginMcpToolReader"
+
+# Registers ProtocolEmbeddingEffect, which the embedding places of node_code_embedding_effect and
+# node_antipattern_match_effect resolve (OMN-28882).
+embedding_request_effect = "omnimarket.nodes.node_embedding_request_effect.handlers.handler_embedding_request_effect:PluginEmbeddingRequestEffect"
 
 # The runtime-bus forwarder omnibase_core's RuntimeLocal calls after a run on a runtime-local in-memory bus
 # (OMN-24003). Exactly one provider may register: two would let install order pick.
