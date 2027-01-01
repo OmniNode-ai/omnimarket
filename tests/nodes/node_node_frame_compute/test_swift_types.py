@@ -61,6 +61,15 @@ _SWIFT = r"""// SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 public enum EnumParcelState: String, Codable, CaseIterable, Equatable, Sendable {
     case onTheWay = "on the way"
     case `default` = "say \"hi\" \\ \u{E9}\u{A}"
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let word = try value.decode(String.self)
+        guard let found = Self(rawValue: word), found.rawValue.utf8.elementsEqual(word.utf8) else {
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "no word of this list")
+        }
+        self = found
+    }
 }
 
 public struct ModelParcelPlace: Codable, Equatable, Sendable {
@@ -181,7 +190,7 @@ _ENUM = _HEADER + "class EnumA(StrEnum):\n"
             handler_node_frame_swift._TYPE_FORM,
         ),
         (
-            _RECORD + "    a: Annotated[str, Field(min_length=1)]\n",
+            _RECORD + "    a: Annotated[str, Field(min_length=2)]\n",
             "ModelA",
             "a",
             handler_node_frame_swift._TYPE_FORM,

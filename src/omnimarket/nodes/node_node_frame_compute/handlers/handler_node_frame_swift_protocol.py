@@ -30,6 +30,7 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
 )
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_swift import (
     ModelNodeFrameSwiftRequest,
+    ModelSwiftUnion,
 )
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_swift_protocol import (
     ModelNodeFrameSwiftProtocolRequest,
@@ -107,16 +108,20 @@ def wire_manifest(
     contract: ModelSwiftContract,
     records: tuple[ModelFrameRecord, ...],
     enums: tuple[ModelFrameEnum, ...],
+    unions: tuple[ModelSwiftUnion, ...] = (),
 ) -> str:
     """
     Everything of a contract that another side can see, as one line of JSON. Two contracts that send and read the same
     have the same text, whatever their descriptions, the order of their fields, the names of their records, enums and
-    enum members, and the records and enums of the module that neither model reaches.
+    enum members, and the records and enums of the module that neither model reaches. A member's record is not in
+    `records`; it is found in its union only.
     An object with these keys: "name" contract.name; "major" contract.contract_version.major; "command_topic" the one
     subscribed topic; "terminal_event" contract.terminal_event; "operation" the name of the one operation; "input" and
     "output" the FORM of its two models, each found by the part after the last dot.
     FORM of a record: an object with one key per field, its value the list [FORM of the field's type, presence].
-    FORM of an enum: the sorted list of its members' texts. FORM of any other type: its name, as the text it is.
+    FORM of an enum: the sorted list of its members' texts. FORM of a union: an object with two keys, "by" the union's
+    tag and "of" an object with one key per member, the member's word, its value the FORM of the member's record.
+    FORM of any other type: its name, as the text it is.
     A record or an enum is written out at every place where it is used and its own name stands nowhere.
     The field's type is taken without a trailing " | None". presence is "required" without that ending, "nullable" with
     it and no default (default is None), "optional" with it and a default.
@@ -124,19 +129,31 @@ def wire_manifest(
     """
     by_name = {record.name: record for record in records}
     enum_by_name = {enum.name: enum for enum in enums}
+    union_by_name = {union.name: union for union in unions}
+
+    def record_form(record: ModelFrameRecord) -> dict[str, list[object]]:
+        return {
+            field.name: [
+                form(field.type.removesuffix(" | None")),
+                "required"
+                if not field.type.endswith(" | None")
+                else "nullable"
+                if field.default is None
+                else "optional",
+            ]
+            for field in record.fields
+        }
 
     def form(type_name: str) -> object:
         if type_name in by_name:
+            return record_form(by_name[type_name])
+        if type_name in union_by_name:
+            union = union_by_name[type_name]
             return {
-                field.name: [
-                    form(field.type.removesuffix(" | None")),
-                    "required"
-                    if not field.type.endswith(" | None")
-                    else "nullable"
-                    if field.default is None
-                    else "optional",
-                ]
-                for field in by_name[type_name].fields
+                "by": union.tag,
+                "of": {
+                    member.word: record_form(member.record) for member in union.members
+                },
             }
         if type_name in enum_by_name:
             return sorted(text for _, text in enum_by_name[type_name].members)
@@ -274,14 +291,18 @@ class HandlerNodeFrameSwiftProtocol:
         )
         if types.refusals:
             return _refused(types.refusals[0])
-        records = tuple(record.name for record in types.records)
+        records = (
+            *(record.name for record in types.records),
+            *(union.name for union in types.unions),
+        )
         refusal = contract_refusal(contract, request.models_module, records)
         if refusal is not None:
             return _refused(refusal)
-        for name in (*records, *(enum.name for enum in types.enums)):
+        ends = (end.record.name for union in types.unions for end in union.members)
+        for name in (*records, *(enum.name for enum in types.enums), *ends):
             if name.startswith(stem):
                 return _refused(ModelFrameRefusal(method=name, reason=_TAKEN))
-        manifest = wire_manifest(contract, types.records, types.enums)
+        manifest = wire_manifest(contract, types.records, types.enums, types.unions)
         shape = hashlib.sha256(manifest.encode()).hexdigest()
         return ModelNodeFrameSwiftProtocolResult(
             types_source=types.swift_source,

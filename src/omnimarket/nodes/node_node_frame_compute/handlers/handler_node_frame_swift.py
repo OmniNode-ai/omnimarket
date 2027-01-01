@@ -31,6 +31,8 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_swift import (
     ModelNodeFrameSwiftRequest,
     ModelNodeFrameSwiftResult,
+    ModelSwiftUnion,
+    ModelSwiftUnionMember,
 )
 
 _SCALARS: Final[Mapping[str, str]] = {"str": "String", "bool": "Bool", "int": "Int64"}
@@ -109,6 +111,7 @@ _TAKEN_TYPES: Final = frozenset(
         "Date",
         "Decodable",
         "Decoder",
+        "DecodingError",
         "Dictionary",
         "Double",
         "Encodable",
@@ -121,6 +124,7 @@ _TAKEN_TYPES: Final = frozenset(
         "Int64",
         "IntegerLiteralType",
         "Never",
+        "NonEmptyText",
         "Optional",
         "Protocol",
         "Self",
@@ -144,6 +148,43 @@ _TWICE: Final = "two names with one Swift form"
 _ONLY: Final = "only imports, records and enums"
 _ONE_TEXT: Final = "a text that Swift reads as the text of an earlier member"
 _NOT_AN_ENUM: Final = "an enum is a StrEnum of text values"
+_UNION_FORM: Final = 'a union is RootModel[Annotated[A | B, Field(discriminator="tag")]] with a docstring and nothing else'
+_UNION_MEMBER: Final = "a union's member is a closed record declared above it, once"
+_MEMBER_FORM: Final = 'an end of a union is strict, forbids extra fields and has one tag: Literal["word"] without a default'
+_MEMBER_ALONE: Final = "a closed record that is no end of a union"
+# Where the source binds the names of the two forms; anything else of the same name is not the form.
+_UNION_ORIGINS: Final[Mapping[str, str]] = {
+    "Annotated": "typing",
+    "BaseModel": "pydantic",
+    "ConfigDict": "pydantic",
+    "Field": "pydantic",
+    "Literal": "typing",
+    "RootModel": "pydantic",
+}
+_NON_EMPTY: Final = "Annotated[str, Field(min_length=1)]"
+_NON_EMPTY_SWIFT: Final = """/// A text with at least one character: no other value can be made or read.
+public struct NonEmptyText: Codable, Equatable, Sendable {
+    public let text: String
+
+    public init?(_ text: String) {
+        guard !text.unicodeScalars.isEmpty else { return nil }
+        self.text = text
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        guard let read = Self(try value.decode(String.self)) else {
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "a text without a character")
+        }
+        self = read
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(self.text)
+    }
+}
+"""
 
 
 def swift_name(name: str) -> str | None:
@@ -218,8 +259,18 @@ def swift_enum_text(enum: ModelFrameEnum) -> str | ModelFrameRefusal:
     Text, each line ended by "\\n":
     public enum NAME: String, Codable, CaseIterable, Equatable, Sendable {
         case SWIFTNAME = LITERAL
+    (empty line)
+        public init(from decoder: any Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            let word = try value.decode(String.self)
+            guard let found = Self(rawValue: word), found.rawValue.utf8.elementsEqual(word.utf8) else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "no word of this list")
+            }
+            self = found
+        }
     }
-    One case line per member in order, four spaces deep, LITERAL from swift_literal(the member's text).
+    One case line per member in order, four spaces deep, LITERAL from swift_literal(the member's text). The decoder is
+    the same for every enum: Swift alone would take a text that only looks like a word of the list.
     """
     seen_names: set[str] = set()
     seen_texts: set[str] = set()
@@ -244,6 +295,19 @@ def swift_enum_text(enum: ModelFrameEnum) -> str | ModelFrameRefusal:
             )
         seen_texts.add(nfc_text)
         lines.append(f"    case {s_name} = {swift_literal(member_text)}")
+    lines.append("")
+    lines.append("    public init(from decoder: any Decoder) throws {")
+    lines.append("        let value = try decoder.singleValueContainer()")
+    lines.append("        let word = try value.decode(String.self)")
+    lines.append(
+        "        guard let found = Self(rawValue: word), found.rawValue.utf8.elementsEqual(word.utf8) else {"
+    )
+    lines.append(
+        '            throw DecodingError.dataCorruptedError(in: value, debugDescription: "no word of this list")'
+    )
+    lines.append("        }")
+    lines.append("        self = found")
+    lines.append("    }")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -375,6 +439,269 @@ def swift_record_text(
     return "".join(line + "\n" for line in lines)
 
 
+def swift_union_text(union: ModelSwiftUnion) -> str | ModelFrameRefusal:
+    """
+    The Swift enum of a union, or the first refusal in member order. Its members' structs are written elsewhere.
+    Refusals, each ModelFrameRefusal(method=union.name, parameter=the member's record.name, reason=...), per member in
+    this order: swift_name(the member's word) is None -> _NAME_FORM; that Swift name was given by an earlier member ->
+    _TWICE; the word is, in the form unicodedata.normalize("NFC", ...), an earlier word in that form -> _ONE_TEXT.
+    CASE is swift_name(the word), RECORD the member's record.name, WORD swift_literal(the word), TAG
+    swift_literal(union.tag), FIELDS the swift_literal of union.tag and then of every Python field name of the record in
+    order, joined by ", ". Text, each line ended by "\\n", a line marked * once per member in order:
+    public enum NAME: Codable, Equatable, Sendable {
+        case CASE(RECORD)                                               *
+    (empty line)
+        private struct CodingKeys: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+    (empty line)
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            let tag = CodingKeys(stringValue: TAG)
+            let word = try values.decode(String.self, forKey: tag)
+            func holds(_ text: String, _ names: [String]) -> Bool {
+                word.utf8.elementsEqual(text.utf8)
+                    && values.allKeys.allSatisfy { key in names.contains { $0.utf8.elementsEqual(key.stringValue.utf8) } }
+            }
+            if holds(WORD, [FIELDS]) {                                  FIRST member
+                self = .CASE(try RECORD(from: decoder))
+            } else if holds(WORD, [FIELDS]) {                           every further member
+                self = .CASE(try RECORD(from: decoder))
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: tag, in: values, debugDescription: "no end of this name, or a field that does not belong to it")
+            }
+        }
+    (empty line)
+        public func encode(to encoder: any Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            let tag = CodingKeys(stringValue: TAG)
+            switch self {
+            case .CASE(let one):                                        *
+                try values.encode(WORD, forKey: tag)                    *
+                try one.encode(to: encoder)                             *
+            }
+        }
+    }
+    In `switch` the three lines of a member stand together. The marks and the blanks before them are not written.
+    """
+    seen_names: set[str] = set()
+    seen_words: set[str] = set()
+    resolved: list[tuple[str, str, str, str]] = []
+    for member in union.members:
+        case = swift_name(member.word)
+        if case is None:
+            return ModelFrameRefusal(
+                method=union.name, parameter=member.record.name, reason=_NAME_FORM
+            )
+        if case in seen_names:
+            return ModelFrameRefusal(
+                method=union.name, parameter=member.record.name, reason=_TWICE
+            )
+        seen_names.add(case)
+        nfc_word = unicodedata.normalize("NFC", member.word)
+        if nfc_word in seen_words:
+            return ModelFrameRefusal(
+                method=union.name, parameter=member.record.name, reason=_ONE_TEXT
+            )
+        seen_words.add(nfc_word)
+        fields = ", ".join(
+            [swift_literal(union.tag)]
+            + [swift_literal(field.name) for field in member.record.fields]
+        )
+        resolved.append((case, member.record.name, swift_literal(member.word), fields))
+    tag = swift_literal(union.tag)
+    lines: list[str] = [f"public enum {union.name}: Codable, Equatable, Sendable {{"]
+    for case, record_name, _word, _fields in resolved:
+        lines.append(f"    case {case}({record_name})")
+    lines.append("")
+    lines.append("    private struct CodingKeys: CodingKey {")
+    lines.append("        let stringValue: String")
+    lines.append("        var intValue: Int? { nil }")
+    lines.append("        init(stringValue: String) { self.stringValue = stringValue }")
+    lines.append("        init?(intValue: Int) { nil }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public init(from decoder: any Decoder) throws {")
+    lines.append("        let values = try decoder.container(keyedBy: CodingKeys.self)")
+    lines.append(f"        let tag = CodingKeys(stringValue: {tag})")
+    lines.append("        let word = try values.decode(String.self, forKey: tag)")
+    lines.append("        func holds(_ text: String, _ names: [String]) -> Bool {")
+    lines.append("            word.utf8.elementsEqual(text.utf8)")
+    lines.append(
+        "                && values.allKeys.allSatisfy { key in names.contains { $0.utf8.elementsEqual(key.stringValue.utf8) } }"
+    )
+    lines.append("        }")
+    for index, (case, record_name, word, fields) in enumerate(resolved):
+        keyword = "if" if index == 0 else "} else if"
+        lines.append(f"        {keyword} holds({word}, [{fields}]) {{")
+        lines.append(f"            self = .{case}(try {record_name}(from: decoder))")
+    lines.append("        } else {")
+    lines.append("            throw DecodingError.dataCorruptedError(")
+    lines.append(
+        '                forKey: tag, in: values, debugDescription: "no end of this name, or a field that does not belong to it")'
+    )
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public func encode(to encoder: any Encoder) throws {")
+    lines.append("        var values = encoder.container(keyedBy: CodingKeys.self)")
+    lines.append(f"        let tag = CodingKeys(stringValue: {tag})")
+    lines.append("        switch self {")
+    for case, _record_name, word, _fields in resolved:
+        lines.append(f"        case .{case}(let one):")
+        lines.append(f"            try values.encode({word}, forKey: tag)")
+        lines.append("            try one.encode(to: encoder)")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _own(
+    names: frozenset[str],
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+    declared: frozenset[str],
+) -> bool:
+    """Whether each of `names` is bound in the source by its one import in _UNION_ORIGINS and by nothing else."""
+    return not names.intersection(declared) and all(
+        imports.get(name) == frozenset({(0, _UNION_ORIGINS[name], name, "")})
+        for name in names
+    )
+
+
+def _is_closed(node: ast.ClassDef) -> bool:
+    """Whether a class says anything about fields it does not declare."""
+    return any(
+        isinstance(part, ast.Assign)
+        and ast.unparse(part.targets[0]) == "model_config"
+        and "extra" in ast.unparse(part.value)
+        for part in node.body
+    )
+
+
+def _read_member(node: ast.ClassDef) -> tuple[str, str, ast.ClassDef] | None:
+    """
+    The tag field, its word and the class without tag and without `extra`, as the record reader knows it; None for
+    a generic class and every other form than: model_config first, exactly strict=True and extra="forbid"; one field
+    that is a Literal of one text without a default, its name given to no other field.
+    """
+    body = node.body[1 if ast.get_docstring(node, clean=False) is not None else 0 :]
+    if node.type_params or ast.unparse(body[0]) not in (
+        "model_config = ConfigDict(strict=True, extra='forbid')",
+        "model_config = ConfigDict(extra='forbid', strict=True)",
+    ):
+        return None
+    tags: list[tuple[ast.stmt, str, str]] = []
+    for part in body[1:]:
+        if (
+            isinstance(part, ast.AnnAssign)
+            and isinstance(part.target, ast.Name)
+            and isinstance(part.annotation, ast.Subscript)
+            and ast.unparse(part.annotation.value) == "Literal"
+        ):
+            word = part.annotation.slice
+            if (
+                part.value is not None
+                or not isinstance(word, ast.Constant)
+                or not isinstance(word.value, str)
+                or any("\ud800" <= ch <= "\udfff" for ch in word.value)
+            ):
+                return None
+            tags.append((part, part.target.id, word.value))
+    if len(tags) != 1:
+        return None
+    line, tag, text = tags[0]
+    rest = [part for part in body[1:] if part is not line]
+    if any(
+        isinstance(part, ast.AnnAssign) and ast.unparse(part.target) == tag
+        for part in rest
+    ):
+        return None
+    strict = ast.parse("model_config = ConfigDict(strict=True)").body
+    return (
+        tag,
+        text,
+        ast.ClassDef(
+            name=node.name,
+            bases=node.bases,
+            keywords=node.keywords,
+            body=[*strict, *rest],
+            decorator_list=node.decorator_list,
+            type_params=[],
+        ),
+    )
+
+
+def _read_union(
+    node: ast.ClassDef, ends: Mapping[str, tuple[str, ModelSwiftUnionMember]]
+) -> ModelSwiftUnion | ModelFrameRefusal:
+    """A class over RootModel as a union of the closed records in `ends`, or the refusal by name."""
+    form = ModelFrameRefusal(method=node.name, reason=_UNION_FORM)
+    base = node.bases[0]
+    if (
+        len(node.bases) != 1
+        or node.keywords
+        or node.decorator_list
+        or node.type_params
+        or len(node.body) != 1
+        or ast.get_docstring(node) is None
+        or not isinstance(base, ast.Subscript)
+        or not isinstance(base.slice, ast.Subscript)
+        or ast.unparse(base.slice.value) != "Annotated"
+        or not isinstance(base.slice.slice, ast.Tuple)
+        or len(base.slice.slice.elts) != 2
+    ):
+        return form
+    choice, field = base.slice.slice.elts
+    if (
+        not isinstance(field, ast.Call)
+        or ast.unparse(field.func) != "Field"
+        or field.args
+        or [key.arg for key in field.keywords] != ["discriminator"]
+        or not isinstance(field.keywords[0].value, ast.Constant)
+        or not isinstance(field.keywords[0].value.value, str)
+    ):
+        return form
+    tag = field.keywords[0].value.value
+    names: list[str] = []
+    while isinstance(choice, ast.BinOp) and isinstance(choice.op, ast.BitOr):
+        names.insert(0, ast.unparse(choice.right))
+        choice = choice.left
+    names.insert(0, ast.unparse(choice))
+    if len(names) < 2:
+        return form
+    for index, name in enumerate(names):
+        if name not in ends or name in names[:index] or ends[name][0] != tag:
+            return ModelFrameRefusal(
+                method=node.name, parameter=name, reason=_UNION_MEMBER
+            )
+    return ModelSwiftUnion(
+        name=node.name, tag=tag, members=tuple(ends[name][1] for name in names)
+    )
+
+
+def _write_record(
+    record: ModelFrameRecord, known: frozenset[str]
+) -> tuple[str | ModelFrameRefusal, bool]:
+    """The struct of a record whose texts of at least one character have their own type, and whether it has one."""
+    fields = tuple(
+        field.model_copy(
+            update={"type": field.type.replace(_NON_EMPTY, "NonEmptyText")}
+        )
+        for field in record.fields
+    )
+    return (
+        swift_record_text(
+            record.model_copy(update={"fields": fields}), known | {"NonEmptyText"}
+        ),
+        fields != record.fields,
+    )
+
+
 def _refused(refusal: ModelFrameRefusal) -> ModelNodeFrameSwiftResult:
     return ModelNodeFrameSwiftResult(refusals=(refusal,))
 
@@ -394,12 +721,17 @@ class HandlerNodeFrameSwift:
                 ModelFrameRefusal(reason=f"the source does not parse: {exc}")
             )
         declared = frozenset(n.name for n in tree.body if isinstance(n, ast.ClassDef))
-        means = form_names(import_table(tree), declared)
+        imports = import_table(tree)
+        means = form_names(imports, declared)
         foreign: dict[str, str] = {}
         known: set[str] = set()
         parts: list[str] = []
         records: list[ModelFrameRecord] = []
         enums: list[ModelFrameEnum] = []
+        unions: list[ModelSwiftUnion] = []
+        ends: dict[str, tuple[str, ModelSwiftUnionMember]] = {}
+        written_names: set[str] = set()
+        filled = False
         for node in tree.body[1 if ast.get_docstring(tree) else 0 :]:
             if isinstance(node, ast.Import | ast.ImportFrom):
                 foreign.update(foreign_names(node))
@@ -411,12 +743,13 @@ class HandlerNodeFrameSwift:
             foreign.pop(node.name, None)
             if (
                 _TYPE_NAME.fullmatch(node.name) is None
-                or node.name in known
+                or node.name in written_names
                 or node.name in _TAKEN_TYPES
             ):
                 return _refused(
                     ModelFrameRefusal(method=node.name, reason="a reserved name")
                 )
+            written_names.add(node.name)
             base_reason = next(
                 filter(None, (foreign_use(base, foreign) for base in node.bases)), None
             )
@@ -430,20 +763,61 @@ class HandlerNodeFrameSwift:
                     )
                 enums.append(enum)
                 written = swift_enum_text(enum)
+                known.add(node.name)
+            elif node.bases and ast.unparse(node.bases[0]).startswith("RootModel"):
+                if not _own(
+                    frozenset({"Annotated", "Field", "RootModel"}), imports, declared
+                ):
+                    return _refused(
+                        ModelFrameRefusal(method=node.name, reason=_UNION_FORM)
+                    )
+                union = _read_union(node, ends)
+                if isinstance(union, ModelFrameRefusal):
+                    return _refused(union)
+                unions.append(union)
+                written = swift_union_text(union)
             else:
-                record, refusal = read_record(node, frozenset(known), foreign, means)
+                end = _read_member(node) if _is_closed(node) else None
+                if _is_closed(node) and (
+                    end is None
+                    or not _own(
+                        frozenset({"BaseModel", "ConfigDict", "Literal"}),
+                        imports,
+                        declared,
+                    )
+                ):
+                    return _refused(
+                        ModelFrameRefusal(method=node.name, reason=_MEMBER_FORM)
+                    )
+                record, refusal = read_record(
+                    node if end is None else end[2], frozenset(known), foreign, means
+                )
                 if refusal is not None or record is None:
                     return _refused(refusal or ModelFrameRefusal(reason=_ONLY))
-                records.append(record)
-                written = swift_record_text(record, frozenset(known))
+                written, has_text = _write_record(record, frozenset(known))
+                filled = filled or has_text
+                if end is None:
+                    records.append(record)
+                    known.add(node.name)
+                else:
+                    ends[node.name] = (
+                        end[0],
+                        ModelSwiftUnionMember(word=end[1], record=record),
+                    )
             if isinstance(written, ModelFrameRefusal):
                 return _refused(written)
             parts.append(written)
-            known.add(node.name)
         if not parts:
             return _refused(ModelFrameRefusal(reason="no record and no enum"))
+        used = {member.record.name for union in unions for member in union.members}
+        for name in ends:
+            if name not in used:
+                return _refused(ModelFrameRefusal(method=name, reason=_MEMBER_ALONE))
+        if filled:
+            parts.insert(0, _NON_EMPTY_SWIFT)
         return ModelNodeFrameSwiftResult(
             swift_source="\n".join((_HEAD, *parts)),
             records=tuple(records),
             enums=tuple(enums),
+            unions=tuple(unions),
         )

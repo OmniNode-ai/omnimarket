@@ -23,6 +23,25 @@ class ModelNodeFrameSwiftRequest(BaseModel):
     models_source: str = Field(min_length=1)
 
 
+class ModelSwiftUnionMember(BaseModel):
+    """One end of a union: the word its tag holds and its other fields."""
+
+    model_config = _STRICT
+
+    word: str
+    record: ModelFrameRecord
+
+
+class ModelSwiftUnion(BaseModel):
+    """A model that is one of several closed records, chosen by the word in its tag field."""
+
+    model_config = _STRICT
+
+    name: str
+    tag: str
+    members: tuple[ModelSwiftUnionMember, ...]
+
+
 class ModelNodeFrameSwiftResult(BaseModel):
     """The Swift text of every declared type with what was read for it, or the refusal and no text."""
 
@@ -31,4 +50,5 @@ class ModelNodeFrameSwiftResult(BaseModel):
     swift_source: str = ""
     records: tuple[ModelFrameRecord, ...] = ()
     enums: tuple[ModelFrameEnum, ...] = ()
+    unions: tuple[ModelSwiftUnion, ...] = ()
     refusals: tuple[ModelFrameRefusal, ...] = ()
