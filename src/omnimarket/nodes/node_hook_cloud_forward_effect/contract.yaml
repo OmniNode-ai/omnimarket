@@ -55,14 +55,13 @@ handler:
   module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward
   class: HandlerHookCloudForward
   input_model: omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay.ModelHookCloudForwardOverlay
-handler_routing:
-  routing_strategy: operation_match
-  default_handler: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward:HandlerHookCloudForward
-  handlers:
-    # The tick releases held records with this one, each by the route of the host that sent it (OMN-28969).
-    - operation: hook_cloud_forward.release
-      handler: {name: HandlerHookCloudForwardRelease, module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward_release}
-      input_model: omnimarket.models.hook_cloud_send.model_hook_cloud_machine.ModelHookCloudReleaseRequest
+# The forwarder tick calls these in process, so the node declares no handler_routing for them: it has no command or
+# terminal topic (OMN-28969).
+in_process_handlers:
+  release:
+    handler:
+      module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward_release
+      class: HandlerHookCloudForwardRelease
 # The source topic is read by partition assignment with offsets on disk, not by a consumer group, and is named in the
 # settings, so it is not a subscription of the runtime; the lab broker login needs READ on that topic only.
 secret_dependencies:
