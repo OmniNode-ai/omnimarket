@@ -4,8 +4,8 @@
 
 Sweep stale temporary entries owned by this user only when no process holds them.
 Preserve session entries, declared lane containers, running containers and compose
-projects with running containers. Prune unused images and cap the build cache;
-prune anonymous volumes only on engines that support anonymous-only pruning.
+projects with running containers. Prune unused images and cap the build cache.
+No volume is ever removed: volumes are outside what this pass may remove (OMN-28934).
 An unreadable census preserves every container while the prunes still run.
 """
 
@@ -106,9 +106,6 @@ TMP_RESERVED = (
     "*.pid",
     "*.lock",
 )
-# Docker 23 made `docker volume prune` anonymous-only; before it, unused named volumes went too.
-ANONYMOUS_ONLY_VOLUME_PRUNE_MAJOR = 23
-
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
@@ -614,8 +611,3 @@ class HandlerLabDiskHygiene:
                 errors.append(
                     f"build_cache exit {proc.returncode}: {_tail(proc.stderr)}"
                 )
-        if (
-            request.prune_anonymous_volumes
-            and major >= ANONYMOUS_ONLY_VOLUME_PRUNE_MAJOR
-        ):
-            self._step("volumes", ["docker", "volume", "prune", "-f"], steps, errors)

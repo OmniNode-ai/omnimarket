@@ -791,6 +791,12 @@ class HandlerLabDiskWatermark:
         An unread ledger reports no job ended and leaves every folder unchecked, so the fill rule takes nothing.
         """
         deadline = self.monotonic() + settings.total_scan_seconds
+        # The folder checks end early enough to leave the borrower search its share of the time (OMN-28934).
+        folder_deadline = deadline
+        if settings.borrower_search_roots:
+            folder_deadline -= (
+                settings.total_scan_seconds * settings.borrower_search_share
+            )
         roots: dict[str, Path] = {
             root.name: Path(root.path) / (root.entries_subdir or "")
             for root in row.class_roots
@@ -833,11 +839,11 @@ class HandlerLabDiskWatermark:
             own: bool | None = None
             cut: list[bool] = []
             in_slice = zlib.crc32(package.encode()) % settings.folder_slices == slot
-            if in_slice and self.monotonic() < deadline:
+            if in_slice and self.monotonic() < folder_deadline:
                 own = self.own_work(
                     roots[class_name] / package,
                     settings,
-                    total_deadline=deadline,
+                    total_deadline=folder_deadline,
                     on_cut=partial(cut.append, True),
                     on_unread=partial(passed.append, True),
                     stores=stores.setdefault((class_name, package, revision), []),
@@ -851,11 +857,17 @@ class HandlerLabDiskWatermark:
             }
         kept: dict[str, int] = {}
         # A folder another clone borrows from is kept and counted; one whose borrowers are not known is kept. The
-        # search comes after the folders, so it takes none of their time, and every pass takes it further.
+        # search comes after the folders and has its own time, so every pass takes it further, also after folder
+        # checks that ran past their end.
+        search_deadline = max(
+            deadline,
+            self.monotonic()
+            + settings.total_scan_seconds * settings.borrower_search_share,
+        )
         borrows = self.read_borrows(
             tuple(roots.values()),
             settings,
-            deadline=deadline,
+            deadline=search_deadline,
             state_file=borrower_search_file,
         )
         for key, verdict in verdicts.items():

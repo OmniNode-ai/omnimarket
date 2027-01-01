@@ -1107,7 +1107,7 @@ def test_job_reading_total_bound_reads_the_largest_first_and_counts_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     checked, lab_run = _read_bounded(
-        tmp_path, monkeypatch, total_seconds=200, seconds_per_folder=150
+        tmp_path, monkeypatch, total_seconds=200, seconds_per_folder=100
     )
     # Three sized folders and the three of the overlay fixture: only the two largest fit in the bound.
     assert checked == ["big", "mid"]

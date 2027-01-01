@@ -29,7 +29,6 @@ class ModelLabDiskHygieneRequest:
     cluster_image_store_max_gb: float = 60.0
     image_unused_hours: int = 48
     exited_container_hours: int = 24
-    prune_anonymous_volumes: bool = True
     tmp_dirs: tuple[Path, ...] = ()
     tmp_stale_hours: int = 24
     dry_run: bool = False

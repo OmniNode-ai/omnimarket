@@ -44,3 +44,4 @@ reading:
     folder_slices: 4  # one pass checks one slice of the folders, so each is reached every 4 passes (OMN-28934)
     # Where another clone may borrow a folder's git objects; with none, every folder holding a git store is kept.
     borrower_search_roots: [/var/lib/host-a/worktrees]
+    borrower_search_share: 0.25

@@ -94,6 +94,10 @@ class ModelJobReadingSettings(_Frozen):
     #: is made, so every such folder is kept. A search that does not fit in one pass goes on in the next; it is complete
     #: once every place was read and every changed one read again, and until then every such folder is kept.
     borrower_search_roots: tuple[NonEmptyStr, ...] = ()
+    #: The share of ``total_scan_seconds`` that is the search's own time: the folder checks end that much early, and the
+    #: search has at least that long from its start, so it moves on in every pass however long the folders take.
+    #: Not used when no search root is declared.
+    borrower_search_share: float = Field(default=0.25, gt=0, lt=1)
 
     @model_validator(mode="after")
     def _patterns_name_a_job(self) -> ModelJobReadingSettings:
