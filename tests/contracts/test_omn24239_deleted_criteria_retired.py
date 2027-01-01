@@ -56,7 +56,9 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
     # damaged package drift in the PR watcher's environment, AC53 each ledger
     # query caller's share of slots and held windows, AC54 the query node's health
     # reading unhealthy while the service is full, AC60 the container-restarts
-    # condition reading pods over the cluster API.
+    # condition reading pods over the cluster API. AC62 is the disk writer
+    # reading criterion: a declared host unit keeps a minute by minute series
+    # of who wrote to the disks.
     assert labels == {
         "AC1",
         "AC2",
@@ -77,4 +79,5 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
         "AC53",
         "AC54",
         "AC60",
+        "AC62",
     }
