@@ -572,6 +572,50 @@ async def test_c15_t_before_the_clouds_list_is_read_still_asks(
     assert only_here.bodies == []
 
 
+async def test_c17_t_waits_for_the_read_that_took_the_place_of_the_first(
+    only_here: _Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second read starts while t waits. The end of the first says nothing about the list."""
+    first, second = _Held(), _Held()
+    holds = [first]
+    read = tui_providers.cloud_places_now
+
+    def slow(here: tuple[str, ...]) -> ModelCloudProviderPlaces:
+        holds[-1].wait()
+        return read(here)
+
+    monkeypatch.setattr(tui_providers, "cloud_places_now", slow)
+    backend = _SlowTest()
+    app = sup.app(backend)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        try:
+            page = await _open(app, pilot)
+            await _until(pilot, first.reached.is_set)
+            await _on(pilot, page, "openrouter")
+            page.query_one("#providers").focus()
+            await pilot.press("t")
+            await _until(
+                pilot,
+                lambda: any(c[:2] == ("models", "test") for c in backend.calls),
+            )
+            await pilot.pause(0.5)
+            holds.append(second)
+            page._read_again()
+            await _until(pilot, second.reached.is_set)
+            first.let_go()
+            await pilot.pause(0.7)
+            assert page._busy
+            assert not _asked(app)
+            second.let_go()
+            await _until(pilot, lambda: _asked(app))
+        finally:
+            first.let_go()
+            second.let_go()
+        await pilot.press("escape")
+        await _done(app, pilot)
+    assert only_here.bodies == []
+
+
 @pytest.mark.parametrize("refreshed", [False, True], ids=["alone", "with_a_refresh"])
 async def test_c16_a_page_opened_before_the_models_are_read_knows_the_cloud(
     refreshed: bool, only_here: _Gateway, monkeypatch: pytest.MonkeyPatch

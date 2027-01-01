@@ -36,7 +36,8 @@ R19 taking over the cloud's list stops half way: a list stays that nobody chose,
 R20 someone else sent the same list a moment earlier, and onex sends the person to a command for
     nothing
 R21 the cloud's order is taken over, and a model chosen before with ``models first`` is still tried
-    first here; or the choice of another provider's model is lost by it
+    first here; or the choice of another provider's model is lost by it; or a choice that no longer
+    counted, because its model had left the list, counts again and changes the provider tried first
 """
 
 from __future__ import annotations
@@ -49,7 +50,10 @@ import httpx
 import pytest
 
 from omnimarket.handlers import handler_model_keys
-from omnimarket.handlers.delegation_first_choice import read_first_choice
+from omnimarket.handlers.delegation_first_choice import (
+    read_first_choice,
+    selected_model_routes,
+)
 from omnimarket.handlers.model_scope_record import write_model_scope
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.local_byok_credential_adapter import (
@@ -59,6 +63,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
 from omnimarket.nodes.node_cloud_provider_sync_effect.handlers import (
     handler_cloud_provider_sync,
 )
+from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     ModelSetupRefusedError,
 )
@@ -198,6 +203,57 @@ def test_the_first_model_of_the_cloud_is_tried_first_here(
     assert "first tried first: c, b, a" in taken.output
     assert _here() == ["c", "b", "a"]
     assert read_first_choice() == then
+
+
+@pytest.mark.parametrize("there", [("i", "h"), ("g", "h")], ids=["gone", "back"])
+def test_a_choice_that_no_longer_counted_stays_without_effect(
+    computer: Computer, lists: dict[str, list[str] | None], there: tuple[str, ...]
+) -> None:
+    """R21: the chosen model was removed here. The cloud's list may still hold it."""
+
+    def tried_first() -> tuple[str | None, str]:
+        route = selected_model_routes("code_generation")[0]
+        return route.backend_id, route.model_id
+
+    lists["openai"] = ["a", "b", "g", "h", "i"]
+    computer.keep_key("gemini", "g", "h")
+    computer.dev.add("gemini", ["h"])
+    usual = tried_first()
+    assert computer.models("first", "gemini", "g").exit_code == 0
+    assert tried_first() != usual
+    assert computer.models("remove", "gemini", "--model", "g").exit_code == 0
+    assert tried_first() == usual
+    row = computer.dev.active("gemini")[0]
+    row["models"], row["version"] = list(there), row["version"] + 1
+
+    taken = computer.models("cloud", "order", "gemini", "--use", "cloud")
+
+    assert taken.exit_code == 0, taken.output
+    assert _here("gemini") == list(there)
+    assert tried_first() == usual
+
+
+def test_a_choice_that_cannot_be_written_leaves_the_list_for_a_second_run(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R19: the disk is full. Nothing is half done, so the same command finishes it later."""
+    computer.models("first", "openai", "b")
+    _changed_there(computer, "c", "b", "a")
+
+    def full(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr(handler_model_setup, "write_first_choice", full)
+        stopped = computer.models("cloud", "order", "openai", "--use", "cloud")
+    assert stopped.exit_code == 1
+    assert "now uses" not in stopped.output
+    assert (_here(), read_first_choice()) == (["b", "a"], ("openai", "b"))
+
+    again = computer.models("cloud", "order", "openai", "--use", "cloud")
+
+    assert again.exit_code == 0, again.output
+    assert (_here(), read_first_choice()) == (["c", "b", "a"], ("openai", "c"))
 
 
 def test_a_change_on_the_web_is_shown_and_used_after_a_yes(computer: Computer) -> None:
@@ -587,6 +643,25 @@ def test_taking_over_the_clouds_list_is_done_whole_or_not_at_all(
     assert result.output.count("first tried first: c, b") == int(whole)
     assert ("This computer now uses the models of cloud dev." in result.output) is whole
     assert computer.sent() == NOTHING
+
+
+@pytest.mark.parametrize("stop", [ModelSetupRefusedError("no"), KeyboardInterrupt()])
+def test_a_list_that_is_not_taken_over_keeps_the_choice(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, stop: BaseException
+) -> None:
+    """R19, R21."""
+    computer.models("first", "openai", "b")
+    _changed_there(computer, "c", "b", "a")
+
+    def stopped(_provider: str, _models: tuple[str, ...]) -> tuple[str, ...]:
+        raise stop
+
+    monkeypatch.setattr(handler_model_keys, "_write_model_list", stopped)
+
+    result = computer.models("cloud", "order", "openai", "--use", "cloud")
+
+    assert result.exit_code == 1, result.output
+    assert (_here(), read_first_choice()) == (["b", "a"], ("openai", "b"))
 
 
 def test_the_same_list_from_someone_else_is_no_conflict(computer: Computer) -> None:
