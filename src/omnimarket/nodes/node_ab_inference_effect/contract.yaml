@@ -43,6 +43,12 @@ descriptor:
   runtime_profiles:
     - effects
 
+# What starts this node.
+runtime_dispatch:
+  on_demand:
+    command: node_ab_compare_orchestrator publishes this command per model; nothing schedules it
+    owner: OmniNode Platform Team
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.ab-inference-requested.v1
