@@ -12,11 +12,13 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import httpcore
 import httpx
 import pytest
 from click.testing import CliRunner
@@ -30,11 +32,16 @@ from omnibase_infra.nodes.node_bus_forwarder_effect.models.model_gateway_https_i
 )
 
 from omnimarket.cli.cli_cloud import cloud_group
+from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
+from omnimarket.nodes.node_own_computer_connect_effect.handlers import (
+    handler_own_computer_cli,
+)
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
     choose_own_computer,
 )
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
     OwnComputerRecord,
+    told_plainly,
 )
 from tests.nodes.node_own_computer_connect_effect.conftest import (
     Computer,
@@ -66,7 +73,7 @@ def test_onex_connect_away_says_so_after_every_way_to_end_it(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         assert cloud.offered() == ["m"]
         if how == "ctrl_c":
             window.types("\x03")
@@ -96,7 +103,7 @@ def test_onex_connect_away_says_so_when_the_model_hangs_and_the_person_leaves(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         cloud.send_task(computer.name, timeout=60)
         assert until(server.asked_now)
         window.types("\x03")
@@ -374,6 +381,43 @@ class _Gateway:
             },
             "Your connected computer was away, so another model answered this task.",
         ),
+        (
+            {
+                "status": "failed",
+                "terminal_failure_code": "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT",
+                "terminal_failure_reason": "no provider key is registered for this tenant. "
+                "Register a provider key and retry. Own machine away: The connected machine was "
+                "away when this request was routed.",
+            },
+            "Your connected computer was away, and this task failed.",
+        ),
+        (
+            {
+                "status": "failed",
+                "terminal_failure_reason": "broken Own machine away: The connected machine "
+                "'onex-1' was away when this request was routed, so it went to another model.",
+            },
+            "Your connected computer was away, and this task failed.",
+        ),
+        (  # a model answered, and the quality check refused the answer
+            {
+                "status": "failed",
+                "result_content": "Paris",
+                "terminal_failure_reason": "broken: the answer is too short. Own machine away: "
+                "The connected machine 'onex-1' was away when this request was routed, so it "
+                "went to another model.",
+            },
+            "Your connected computer was away, and this task failed.",
+        ),
+        (
+            {
+                "status": "completed",
+                "result_content": "Paris",
+                "answering_backend": "customer_local",
+                "target_runtime_id": "onex-1",
+            },
+            "Another computer of this account answered this task.",
+        ),
     ],
 )
 def test_onex_connect_away_says_so_in_one_sentence_for_a_task(
@@ -422,6 +466,42 @@ def test_onex_connect_away_says_so_in_one_sentence_for_a_task(
         shown = json.dumps(printed)
     assert "own-machine" not in shown
     assert "onex-1" not in shown
+    if words == [
+        "delegate",
+        "a task",
+    ]:  # the cause and the next step stay beside that sentence
+        reason = str(ended.get("terminal_failure_reason", ""))
+        for cause in ("Register a provider key and retry.", "broken"):
+            assert (cause in reason) == (cause in shown), shown
+
+
+def test_onex_connect_away_says_so_and_never_guesses_another_computer(
+    computer: Computer,
+) -> None:
+    """The file with this computer's name is damaged, so whose answer it was is unknown."""
+    from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
+        own_computer_lines,
+    )
+
+    receipt = ModelCloudDelegationReceipt.model_construct(
+        target_runtime_id="onex-1111111111111111",
+        own_machine_away=None,
+        **dict.fromkeys(
+            (
+                "terminal_failure_code",
+                "terminal_failure_class",
+                "terminal_failure_reason",
+                "terminal_remediation",
+            )
+        ),
+    )
+    assert own_computer_lines(receipt, computer.onex) == (
+        "Another computer of this account answered this task.",
+    )
+    computer.onex.mkdir(parents=True, exist_ok=True)
+    (computer.onex / "own-computer.json").write_text("{", encoding="utf-8")
+    assert own_computer_lines(receipt, computer.onex) == ()
 
 
 def test_onex_connect_away_says_so_not_while_the_server_is_busy_with_a_task(
@@ -586,7 +666,7 @@ def test_onex_connect_away_says_so_when_the_cloud_did_not_confirm_the_disconnect
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         cloud.refuse["detach"] = 503
         if how == "ctrl_c":
             window.types("\x03")
@@ -881,7 +961,7 @@ def test_onex_connect_away_says_so_when_it_ends_with_a_session_left_open(
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         cloud.send_task(computer.name, timeout=60)
         _broken_while_a_task_runs(cloud, server)
         assert until(lambda: "onex keeps trying" in _words(computer), 10)
@@ -1088,7 +1168,7 @@ def test_onex_connect_away_says_so_in_a_folder_nobody_can_write_while_the_model_
         window = Terminal("connect")
         assert window.reads("Connect?"), window.said
         window.types("y\n")
-        assert window.reads("answers the cloud tasks"), window.said
+        assert window.reads("can answer with"), window.said
         cloud.send_task(computer.name, timeout=60)
         assert until(server.asked_now)
         if not confirmed:
@@ -1259,7 +1339,7 @@ def test_onex_connect_away_says_so_counted_from_the_last_sign_of_life(
     window = Terminal("connect")
     assert window.reads("Connect?"), window.said
     window.types("y\n")
-    assert window.reads("answers the cloud tasks"), window.said
+    assert window.reads("can answer with"), window.said
     window.process.kill()
     window.process.wait(10)
     server.stop()
@@ -1323,7 +1403,7 @@ def test_onex_connect_away_says_so_when_a_new_connect_finds_the_server_stopped(
     window = Terminal("connect")
     assert window.reads("Connect?"), window.said
     window.types("y\n")
-    assert window.reads("answers the cloud tasks"), window.said
+    assert window.reads("can answer with"), window.said
     window.process.kill()
     window.process.wait(10)
     server.stop()
@@ -1383,3 +1463,167 @@ def test_onex_connect_away_says_so_at_once_when_the_sign_in_ends_during_a_look(
         began = time.monotonic()
         assert run.ended(40).reason == "sign_in_ended"
         assert time.monotonic() - began < 12
+
+
+class _LostStop:
+    """A cancel that comes while the next call of ``route`` opens its connection is lost.
+
+    anyio does this: its own cancel, at the moment the connection stands, hides the one from outside.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.route: str | None = None
+        #: Only a call with this in its body.
+        self.holds = b""
+        self.held = 0
+        self.lost = 0
+        chosen: ContextVar[bool] = ContextVar("chosen", default=False)
+        call = httpx.AsyncHTTPTransport.handle_async_request
+        connect = httpcore.AnyIOBackend.connect_tcp
+
+        async def called(
+            transport: httpx.AsyncHTTPTransport, request: httpx.Request
+        ) -> httpx.Response:
+            if (
+                self.route is not None
+                and request.url.path.endswith(f"/{self.route}")
+                and self.holds in request.content
+            ):
+                self.route = None
+                chosen.set(True)
+            return await call(transport, request)
+
+        async def connected(
+            backend: httpcore.AnyIOBackend, *to: Any, **how: Any
+        ) -> httpcore.AsyncNetworkStream:
+            stream = await connect(backend, *to, **how)
+            if chosen.get():
+                chosen.set(False)
+                self.held += 1
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    self.lost += 1
+            return stream
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", called)
+        monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connected)
+
+
+def test_onex_connect_away_says_so_not_when_a_broken_session_loses_its_stop(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cloud refuses the answer, then the pull, and the end of the session is lost in the sender."""
+    stop = _LostStop(monkeypatch)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        tries = cloud.story.count("attach 0")
+        cloud.refuse["batch-ingest"] = 503
+        stop.route = "batch-ingest"
+        task = cloud.send_task(computer.name)
+        assert until(lambda: stop.held, 20)
+        cloud.refuse_once.add("batch-pull")
+        assert until(lambda: cloud.story.count("attach 0") > tries, 20), cloud.story
+        assert stop.lost == 1
+        del cloud.refuse["batch-ingest"]
+        assert until(lambda: cloud.answer_to(task) is not None, 20)
+
+
+@pytest.mark.parametrize("route", ["batch-pull", "heartbeat"])
+def test_onex_connect_away_says_so_when_a_call_loses_its_stop(
+    route: str,
+    computer: Computer,
+    cloud: StandInCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model server stops, and the cloud must hear of it all the same."""
+    stop = _LostStop(monkeypatch)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect(missed_lists=3)
+        cloud.pull_seconds = 20  # as the real one, longer than a session has to end
+        stop.route = route
+        assert until(lambda: stop.held, 20)
+        server.lists = False
+        assert until(lambda: computer.state() == "not_connected")
+        assert stop.lost == 1
+        assert until(lambda: cloud.offered() == [], 2)
+
+
+@pytest.mark.parametrize("route", ["batch-pull", "batch-ingest", "attach", "heartbeat"])
+def test_onex_connect_away_says_so_after_leaving_when_a_call_loses_its_stop(
+    route: str,
+    computer: Computer,
+    cloud: StandInCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connection ends, and the cloud holds no session of this computer any more."""
+    stop = _LostStop(monkeypatch)
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        if route == "attach":  # the one that announces the model
+            stop.route, stop.holds = route, b"served_models"
+        run = computer.connect(wait=route != "attach")
+        if route == "batch-pull":
+            cloud.pull_seconds = 20
+        stop.route = route
+        if route == "batch-ingest":
+            cloud.refuse[route] = 503
+            cloud.send_task(computer.name)
+        assert until(lambda: stop.held, 20)
+        run.stop()
+        run.ended(20)
+        assert stop.lost == 1
+        assert not cloud.sessions
+
+
+def test_onex_connect_away_says_so_and_keeps_the_names_of_failed_checks(
+    computer: Computer,
+) -> None:
+    """The orchestrator writes them behind the refusal, and so behind the words about the computer."""
+    now = datetime.now(UTC).isoformat()
+    told = told_plainly(
+        ModelCloudDelegationReceipt.model_validate(
+            {
+                "workflow_id": str(uuid.uuid4()),
+                "tenant_id": str(uuid.uuid4()),
+                "correlation_id": str(uuid.uuid4()),
+                "workflow_type": "delegation",
+                "submitted_at": now,
+                "completed_at": now,
+                "terminal_model_used": "m",
+                "terminal_total_tokens": 1,
+                "terminal_latency_ms": 1,
+                "result_content": None,
+                "event_count": 1,
+                "projection_row_hash": "a",
+                "terminal_event_hash": "b",
+                "verifier": "v",
+                "status": "failed",
+                "terminal_failure_reason": "no provider key. Own machine away: The connected "
+                "machine was away when this request was routed.; failed_checks=length,tone",
+            }
+        ),
+        computer.onex,
+    )
+    assert told.terminal_failure_reason == (
+        "no provider key.; failed_checks=length,tone"
+    )
+    assert told.own_machine_away == (
+        "Your connected computer was away, and this task failed."
+    )
+
+
+def test_onex_connect_away_says_so_when_it_does_not_end_in_time(
+    computer: Computer, cloud: StandInCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        handler_own_computer_cli, "disconnect_own_computer", lambda _: False
+    )
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        said, failed = handler_own_computer_cli.end_own_computer(computer.onex)
+    assert failed
+    assert said.endswith("then run onex --dev cloud status."), said
