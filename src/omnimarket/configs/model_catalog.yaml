@@ -48,9 +48,26 @@ provider_listing:
   table_seconds: 5
   # Why such a list could not be renewed, in the words of that command.
   refused_words:
-    empty: it names no model
+    empty: it names no model that onex can use
     inconclusive: no usable answer
     rejected: it now asks for a key
+    billing: it asks for payment
+    refused: it refused the request
+    unsupported: onex has no address for its list
+  # What to do then. `other` stands for every reason that is not named.
+  next_steps:
+    # A provider that answers with an error and a computer without a network look the same.
+    inconclusive: "Run onex models refresh-prices again later. If no list can be read, check your internet connection. If only this one fails for days, a newer onex may be needed."
+    models_dev: "Check your internet connection and the free space and rights of the onex folder, then run onex models refresh-prices again."
+    # The command asks without a key, so a key may help after each of these three answers.
+    # onex models add replaces a saved key and its models, so /config comes first.
+    rejected: &with_a_key "onex asked without a key. If onex has your key for it, open onex and pick this provider in /config: that reads the list with your key and leaves your models as they are. If not, onex models add {provider} takes a key and reads the list with it."
+    billing: *with_a_key
+    refused: *with_a_key
+    unsupported: "Only a newer onex can read it."
+    not_kept: "Check the free space and the rights of the onex folder, then run onex models refresh-prices again."
+    too_large: "onex does not keep a list this large. Running the command again helps only when the provider's list gets shorter."
+    other: "Run onex models refresh-prices again later. If only this one fails for days, a newer onex may be needed."
   # Only a regular file up to this size is read; anything else is no listing.
   max_bytes: 33554432
 

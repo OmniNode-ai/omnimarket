@@ -19,12 +19,15 @@ Failure modes, listed before the tests. "Guard" passes on the code before the ch
   P1  guard: "-1" (a price that varies) is read as a price
   P2  guard: one price without the other is read as the price
   P3  the list of one provider prices the same model name of another
-  P4  guard: a damaged kept file stops the task
+  P4  guard: a damaged kept file stops the task, or that no list was read yet
   P5  a refresh that is refused, that lists nothing, or whose list is larger than what
       may be read back, loses the earlier prices
   P6  guard: a stored run is counted again with today's price
   M1  the menu stands still, because each model without a price reads the registry again
-  M2  a refresh that failed is told in a word of the code, or not as an error
+  M2  a refresh that failed is told in a word of the code, or not as an error; or its
+      sentence has no plain date, no next step, or leaves out that no list is kept
+  M3  guard: a stop while a list is written, or two windows that write it at once,
+      leave half a list or none
   P9  "only free models" is set, and a model that is called free and has a price is used;
       or ``onex models list`` calls it free
 P7 (the zero for Reflection AI) is held by test_omn26688_zero_price_unknown.py. The cloud
@@ -33,14 +36,18 @@ record is tested in tests/test_omn26688_live_prices_real_postgres.py.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, get_args
 from unittest.mock import Mock
 
 import httpx
@@ -51,6 +58,7 @@ from omnimarket.cli.cli_secret import models_group
 from omnimarket.handlers import model_catalog
 from omnimarket.handlers.delegation_model_scope import DelegationModelScopeRefusedError
 from omnimarket.handlers.routing import byok_model_discovery, byok_provider_backends
+from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
@@ -496,7 +504,11 @@ def test_ac20_refresh_prices_reads_the_three_public_lists_without_a_key(
     assert sorted(net.urls()) == sorted(wanted)
     for request in net.sent:
         assert not _KEY_HEADERS & {name.lower() for name in request.headers}
-    said = json.loads(done.stdout)["provider_lists"]
+    answer = json.loads(done.stdout)
+    # What a script reads: the next step is told to a person only.
+    assert set(answer) == {"models", "read_at", "error", "provider_lists"}
+    said = answer["provider_lists"]
+    assert all(set(row) == {"error", "read_at"} for row in said.values())
     assert {name: row["error"] for name, row in said.items()} == dict.fromkeys(LISTED)
     assert _cost(_run(state, monkeypatch, "openrouter")) == cost_of(("5", "7"))
 
@@ -560,6 +572,8 @@ def test_ac20_the_row_says_nothing_about_a_list_of_today(net: _Net) -> None:
 _REFUSALS: dict[str, Callable[[], httpx.Response]] = {
     "error 500": lambda: httpx.Response(500, json={"error": {"message": "made up"}}),
     "wants a key": lambda: httpx.Response(401, json={"error": {"message": "made up"}}),
+    "wants money": lambda: httpx.Response(402, json={"error": {"message": "made up"}}),
+    "forbidden": lambda: httpx.Response(403, json={"error": {"message": "made up"}}),
     "not JSON": lambda: httpx.Response(200, text="<html>made up</html>"),
     "empty list": lambda: httpx.Response(200, json={"data": []}),
 }
@@ -568,8 +582,10 @@ _REFUSALS: dict[str, Callable[[], httpx.Response]] = {
 _REFUSAL_WORDS = {
     "error 500": "no usable answer",
     "wants a key": "it now asks for a key",
+    "wants money": "it asks for payment",
+    "forbidden": "it refused the request",
     "not JSON": "no usable answer",
-    "empty list": "it names no model",
+    "empty list": "it names no model that onex can use",
 }
 
 
@@ -607,6 +623,245 @@ def test_ac20_an_empty_answer_in_the_menu_keeps_the_earlier_prices(net: _Net) ->
     model_catalog.list_and_remember_models("openrouter", "made-up-key")
     assert net.urls()[-1][0] == "GET"
     assert _kept("openrouter").read_bytes() == before
+
+
+def test_ac20_a_refused_key_in_the_menu_keeps_the_earlier_prices(net: _Net) -> None:
+    """P5, guard: the menu reads with the key of the user, and that key has ended."""
+    _show_menu("openrouter")
+    before = _kept("openrouter").read_bytes()
+    net.refuse = {"openrouter": _REFUSALS["wants a key"]()}
+    listing = model_catalog.list_and_remember_models("openrouter", "an ended key")
+    assert listing.outcome == "rejected"
+    assert _kept("openrouter").read_bytes() == before
+
+
+def _told(provider: str) -> str:
+    """The sentence of ``onex models refresh-prices`` about this provider's list."""
+    done = CliRunner().invoke(refresh_prices_command, [])
+    assert done.exit_code == 1, done.output
+    (line,) = [x for x in done.stderr.splitlines() if f" of {provider} " in x]
+    return line
+
+
+def test_ac20_every_answer_of_a_provider_has_words() -> None:
+    """M2: none is told with the bare name that the code has for it."""
+    outcomes = set(get_args(ModelByokModelListing.model_fields["outcome"].annotation))
+    assert {"listed", "billing"} < outcomes
+    settings = model_catalog.catalog_config()["provider_listing"]
+    for said in ("refused_words", "next_steps"):
+        assert outcomes - {"listed"} <= set(settings[said])
+
+
+_AGAIN = "run onex models refresh-prices again."
+#: A provider that answers with an error and a computer without a network look the same.
+_NO_ANSWER = (
+    "Run onex models refresh-prices again later. If no list can be read, check your"
+    " internet connection. If only this one fails for days, a newer onex may be needed."
+)
+#: The list was asked for without a key, so the key of the user is what may help.
+#: onex models add replaces a saved key and its models, so it is not for a saved one.
+_WITH_A_KEY = (
+    "onex asked without a key. If onex has your key for it, open onex and pick this"
+    " provider in /config: that reads the list with your key and leaves your models as"
+    " they are. If not, onex models add {} takes a key and reads the list with it."
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "why", "step"),
+    [
+        (
+            "error 500",
+            "no usable answer",
+            _NO_ANSWER,
+        ),
+        ("wants money", "it asks for payment", _WITH_A_KEY.format("openrouter")),
+        ("forbidden", "it refused the request", _WITH_A_KEY.format("openrouter")),
+        ("wants a key", "it now asks for a key", _WITH_A_KEY.format("openrouter")),
+        (
+            "empty list",
+            "it names no model that onex can use",
+            "Run onex models refresh-prices again later. If only this one fails for"
+            " days, a newer onex may be needed.",
+        ),
+    ],
+)
+def test_ac20_a_refusal_names_the_list_that_stays_and_the_next_step(
+    case: str, why: str, step: str, net: _Net
+) -> None:
+    """M2: with an earlier list, and at the first use without one."""
+    net.refuse = {"openrouter": _REFUSALS[case]()}
+    start = f"The model list of OpenRouter could not be renewed ({why}); "
+    assert _told("OpenRouter") == (
+        f"{start}no earlier list is kept, so a run without a charge from the provider"
+        f" counts at the price that onex holds, or its cost stays unknown. {step}"
+    )
+    net.refuse = {}
+    _show_menu("openrouter")
+    then = 1_798_700_000  # 2026-12-31, 06:53:20 UTC
+    os.utime(_kept("openrouter"), (then, then))
+    net.refuse = {"openrouter": _REFUSALS[case]()}
+    assert _told("OpenRouter") == (
+        f"{start}the list read at 2026-12-31, 06:53 UTC, stays in use. {step}"
+    )
+
+
+def test_ac20_the_step_for_a_key_names_the_provider_that_wants_it(net: _Net) -> None:
+    """M2: each of the three lists, not only the first."""
+    for provider, label in (("opencode", "OpenCode"), ("opencode-go", "OpenCode Go")):
+        net.refuse = {provider: _REFUSALS["wants a key"]()}
+        line = _told(f"{label} could")
+        assert line.endswith(_WITH_A_KEY.format(provider))
+
+
+def test_ac20_a_kept_list_is_told_with_a_plain_date(
+    net: _Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2: a date that a person reads, not the form that a program stores."""
+    read = partial(
+        model_catalog.load_models_dev,
+        model_catalog.onex_home(),
+        fetch=Mock(return_value=b"{}"),
+        force=True,
+    )
+    monkeypatch.setattr(model_catalog, "refresh_models_dev", read)
+    done = CliRunner().invoke(refresh_prices_command, [])
+    assert done.exit_code == 0, (done.output, done.exception)
+    date = r"\d{4}-\d\d-\d\d, \d\d:\d\d UTC\."
+    (line,) = [x for x in done.stdout.splitlines() if " of OpenRouter " in x]
+    assert re.fullmatch(f"Kept the model list of OpenRouter read at {date}", line)
+    (models_dev,) = [x for x in done.stdout.splitlines() if " model prices " in x]
+    assert re.fullmatch(f"Kept 0 model prices read at {date}", models_dev)
+
+
+#: models.dev names no cause, so its next step names both that a person can check.
+_MODELS_DEV = (
+    "Check your internet connection and the free space and rights of the onex folder,"
+    f" then {_AGAIN}"
+)
+
+
+def test_ac20_without_a_network_every_list_is_told_and_nothing_is_lost(
+    net: _Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2, P5: no address answers at all."""
+    _show_menu("openrouter")
+    before = _kept("openrouter").read_bytes()
+
+    nobody = Mock(side_effect=httpx.ConnectError("no route to host"))
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", nobody)
+    # The shared setup answers for models.dev; here its own code runs and the fetch fails.
+    read = partial(
+        model_catalog.load_models_dev,
+        model_catalog.onex_home(),
+        fetch=Mock(side_effect=OSError("no route")),
+        force=True,
+    )
+    monkeypatch.setattr(model_catalog, "refresh_models_dev", read)
+    done = CliRunner().invoke(refresh_prices_command, [])
+    assert done.exit_code == 1, done.output
+    assert done.exception is None or isinstance(done.exception, SystemExit)
+    lines = [x for x in done.stderr.splitlines() if "could not be renewed" in x]
+    assert len(lines) == len(LISTED)
+    assert all("(no usable answer)" in line for line in lines)
+    for line in lines:
+        assert line.endswith(_NO_ANSWER)
+    (models_dev,) = [x for x in done.stderr.splitlines() if "models.dev" in x]
+    assert models_dev.endswith(_MODELS_DEV)
+    assert _kept("openrouter").read_bytes() == before
+
+
+def test_ac20_a_list_that_cannot_be_written_names_what_to_check(
+    net: _Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2: the disk is full, for the list and for the copy of models.dev."""
+    full = OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(model_catalog, "write_atomic", Mock(side_effect=full))
+    read = partial(
+        model_catalog.load_models_dev,
+        model_catalog.onex_home(),
+        fetch=Mock(return_value=b"{}"),
+        force=True,
+    )
+    monkeypatch.setattr(model_catalog, "refresh_models_dev", read)
+    done = CliRunner().invoke(refresh_prices_command, [])
+    assert done.exit_code == 1, done.output
+    (models_dev,) = [x for x in done.stderr.splitlines() if "models.dev" in x]
+    assert models_dev.endswith(_MODELS_DEV)
+    line = _told("OpenRouter")
+    assert "(not kept: No space left on device); no earlier list is kept" in line
+    assert line.endswith(
+        f"Check the free space and the rights of the onex folder, then {_AGAIN}"
+    )
+
+
+def test_ac20_a_stop_while_a_list_is_written_leaves_the_earlier_one(
+    net: _Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M3, guard: Ctrl-C after half of the new list."""
+    _show_menu("openrouter")
+    path = _kept("openrouter")
+    before = path.read_bytes()
+    net.models["openrouter"] = {_MODEL: ("5", "7")}
+    real = os.fdopen
+
+    def stopped(fd: int, *args: Any, **kwargs: Any) -> Any:
+        handle = real(fd, *args, **kwargs)
+        if args != ("wb",):
+            return handle
+        write = handle.write
+
+        def half(body: bytes) -> int:
+            write(body[: len(body) // 2])
+            handle.flush()
+            raise KeyboardInterrupt
+
+        stand_in = Mock(wraps=handle)
+        stand_in.__enter__ = Mock(return_value=stand_in)
+        stand_in.__exit__ = Mock(side_effect=lambda *_: handle.close())
+        stand_in.write = half
+        return stand_in
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fdopen", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            model_catalog.list_and_remember_models("openrouter", "a made-up key")
+    assert path.read_bytes() == before
+    assert [
+        one.name for one in path.parent.iterdir() if "models_dev_" in one.name
+    ] == []
+
+
+def test_ac20_two_windows_that_write_a_list_at_once_leave_a_whole_one(
+    net: _Net,
+) -> None:
+    """M3, guard. A third reads all the while, and never finds half a list."""
+    listings = []
+    for price in ("5", "7"):
+        many = {f"vendor/{price}-{number}": (price, price) for number in range(2000)}
+        net.models["openrouter"] = dict(many)
+        listings.append(model_catalog.list_and_remember_models("openrouter", "a key"))
+    whole = {listing.models for listing in listings}
+    assert len(whole) == 2
+    done = threading.Event()
+
+    def write(listing: Any) -> None:
+        while not done.is_set():
+            model_catalog.remember_provider_listing(listing)
+
+    with ThreadPoolExecutor(2) as windows:
+        writing = [windows.submit(write, listing) for listing in listings]
+        try:
+            for _ in range(100):
+                found = model_catalog.recalled_provider_listing("openrouter")
+                assert found is not None
+                assert found[0].models in whole
+        finally:
+            done.set()
+    assert [one.exception() for one in writing] == [None, None]
+    last = model_catalog.recalled_provider_listing("openrouter")
+    assert last is not None
+    assert last[0].models in whole
 
 
 def _limit(monkeypatch: pytest.MonkeyPatch, size: int) -> None:
@@ -658,6 +913,46 @@ def test_ac20_refresh_prices_says_that_a_list_is_too_large(
     assert "OpenRouter" not in done.stdout
     assert "could not be renewed (not kept: the list is too large)" in line
     assert f"the list read at {day}" in line
+    assert line.endswith(
+        " stays in use. onex does not keep a list this large. Running the command again"
+        " helps only when the provider's list gets shorter."
+    )
+
+
+def _with_half_a_character() -> httpx.Response:
+    """A list whose second model has a name that no file can hold."""
+    rows = [{"id": name, "name": name} for name in (_MODEL, "vendor/half-\ud800")]
+    return httpx.Response(200, content=json.dumps({"data": rows}).encode("ascii"))
+
+
+@pytest.mark.parametrize("reader", ["the menu", "models add"])
+def test_ac20_a_list_that_no_file_can_hold_keeps_the_earlier_prices(
+    reader: str, net: _Net
+) -> None:
+    """P5. The menu broke on it; for models add this is a guard."""
+    _add("openrouter")
+    before = _kept("openrouter").read_bytes()
+    net.sent.clear()
+    net.refuse = {"openrouter": _with_half_a_character()}
+    _READERS[reader]()
+    assert ("GET", _models_url("openrouter")) in net.urls()
+    assert _kept("openrouter").read_bytes() == before
+
+
+def test_ac20_refresh_prices_tells_of_a_list_that_no_file_can_hold(net: _Net) -> None:
+    """P5: the other lists are told too, and a script reads no further field."""
+    net.refuse = {"openrouter": _with_half_a_character()}
+    line = _told("OpenRouter")
+    assert "(not kept: a name in it cannot be stored); no earlier list is kept" in line
+    assert line.endswith(
+        " Run onex models refresh-prices again later. If only this one fails for days,"
+        " a newer onex may be needed."
+    )
+    done = _refresh()
+    assert done.exit_code == 1, (done.output, done.exception)
+    said = json.loads(done.stdout)["provider_lists"]
+    assert all(set(row) == {"error", "read_at"} for row in said.values())
+    assert [name for name, row in said.items() if row["error"]] == ["openrouter"]
 
 
 def test_ac20_a_list_of_exactly_the_limit_is_kept(
@@ -692,6 +987,50 @@ def test_ac20_a_damaged_kept_list_costs_the_price_and_not_the_task(
     run = _run(state, monkeypatch, "openrouter")
     assert _cost(run) == cost_of(_FIXED)
     assert _source(run)[0] == "byok_provider_backends"
+
+
+_MODELS_DEV_PRICE = ("3", "6")
+
+
+@pytest.mark.parametrize(
+    ("known", "prices", "source"),
+    [
+        ("fixed", _FIXED, "byok_provider_backends"),
+        ("models.dev", _MODELS_DEV_PRICE, "models.dev"),
+        ("nothing", None, None),
+    ],
+    ids=["fixed price", "models.dev", "no price"],
+)
+def test_ac20_a_run_before_any_list_was_read(
+    known: str,
+    prices: Any,
+    source: str | None,
+    net: _Net,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P4, guard: the task runs, and the next price in the order counts."""
+    if known == "fixed":
+        _fixed(monkeypatch)
+    _add("openrouter")
+    _kept("openrouter").unlink()
+    if known == "models.dev":
+        price_in, price_out = (float(price) for price in _MODELS_DEV_PRICE)
+        model = {"id": _MODEL, "cost": {"input": price_in, "output": price_out}}
+        copy = model_catalog.catalog_config()["models_dev"]["cache_file"]
+        (model_catalog.onex_home() / copy).write_text(
+            json.dumps({"openrouter": {"id": "openrouter", "models": {_MODEL: model}}}),
+            encoding="utf-8",
+        )
+        # The shared setup empties this source; here the made-up copy is really read.
+        monkeypatch.setattr(
+            model_catalog,
+            "pricing_models_dev_index",
+            model_catalog.kept_models_dev_index,
+        )
+    run = _run(state, monkeypatch, "openrouter")
+    assert _cost(run) == (None if prices is None else cost_of(prices))
+    assert _source(run)[0] == source
 
 
 def test_ac20_a_kept_list_of_another_provider_is_not_used(

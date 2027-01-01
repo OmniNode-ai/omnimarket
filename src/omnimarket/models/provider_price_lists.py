@@ -26,6 +26,8 @@ class ModelRenewedPriceList(BaseModel):
     error: str | None
     #: When the list that is kept now was read; None when none is kept.
     read_at: str | None
+    #: What a person can do when it was not renewed. Only the sentence tells it.
+    next_step: str | None = Field(default=None, exclude=True)
 
 
 class ModelPriceListLine(BaseModel):

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import SecretStr
+from pydantic_core import PydanticSerializationError
 
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.handlers.routing.byok_model_discovery import (
@@ -82,6 +83,13 @@ def _settings() -> Mapping[str, Any]:
     return settings
 
 
+def _plain(read_at: str | None) -> str:
+    """A stored time as a person reads it."""
+    if read_at is None:
+        return "an unknown time"
+    return f"{datetime.fromisoformat(read_at).astimezone(UTC):%Y-%m-%d, %H:%M} UTC"
+
+
 def _get_without_key(
     *, url: str, extra_headers: Mapping[str, str] | None = None, **call: Any
 ) -> Any:
@@ -110,10 +118,11 @@ class HandlerProviderPriceLists:
         lists = {name: self._renewed(name) for name in _settings()["public"]}
         index = _catalogue().refresh_models_dev()
         text = (
-            f"Kept {len(index.models)} model prices read at {index.fetched_at}."
+            f"Kept {len(index.models)} model prices read at {_plain(index.fetched_at)}."
             if index.error is None
             else f"{index.error}; delegation calls keep pricing from the earlier copy"
             " or the price list shipped with this install."
+            f" {_settings()['next_steps']['models_dev']}"
         )
         lines = (
             ModelPriceListLine(text=text, failed=index.error is not None),
@@ -136,14 +145,21 @@ class HandlerProviderPriceLists:
             if listing.outcome == "listed" and listing.models
             else str(_settings()["refused_words"].get(refused, refused))
         )
+        reason: str = refused
         if error is None:
             try:
                 self.remember_provider_listing(listing)
             except OSError as exc:
                 error = f"not kept: {exc.strerror or type(exc).__name__}"
+                own = {errno.EFBIG: "too_large", errno.EILSEQ: "other"}
+                reason = own.get(exc.errno or 0, "not_kept")
         kept = self.recalled_provider_listing(provider)
+        steps = _settings()["next_steps"]
+        step = str(steps.get(reason, steps["other"])).format(provider=provider)
         return ModelRenewedPriceList(
-            error=error, read_at=kept[1].isoformat() if kept else None
+            error=error,
+            read_at=kept[1].isoformat() if kept else None,
+            next_step=None if error is None else step,
         )
 
     def _line(self, provider: str, row: ModelRenewedPriceList) -> ModelPriceListLine:
@@ -152,16 +168,18 @@ class HandlerProviderPriceLists:
         label = MODEL_LABELS.get(provider, provider)
         if row.error is None:
             return ModelPriceListLine(
-                text=f"Kept the model list of {label} read at {row.read_at}.",
+                text=f"Kept the model list of {label} read at {_plain(row.read_at)}.",
                 failed=False,
             )
         kept = (
-            f"the list read at {row.read_at} stays in use"
+            f"the list read at {_plain(row.read_at)}, stays in use."
             if row.read_at
-            else "no earlier list is kept"
+            else "no earlier list is kept, so a run without a charge from the"
+            " provider counts at the price that onex holds, or its cost stays unknown."
         )
         return ModelPriceListLine(
-            text=f"The model list of {label} could not be renewed ({row.error}); {kept}.",
+            text=f"The model list of {label} could not be renewed ({row.error}); {kept}"
+            f" {row.next_step}",
             failed=True,
         )
 
@@ -175,11 +193,15 @@ class HandlerProviderPriceLists:
 
         Only a list that was actually read and names a model is kept; a refused,
         failed or empty read leaves the earlier copy as it was. So does a list larger
-        than what is read back: it raises OSError, as a full disk does.
+        than what is read back, or with a name that cannot be stored: both raise
+        OSError, as a full disk does.
         """
         if listing.outcome != "listed" or not listing.models:
             return
-        body = listing.model_dump_json().encode("utf-8")
+        try:
+            body = listing.model_dump_json().encode("utf-8")
+        except PydanticSerializationError as exc:  # Half a character in a name.
+            raise OSError(errno.EILSEQ, "a name in it cannot be stored") from exc
         if len(body) > int(_settings()["max_bytes"]):
             raise OSError(errno.EFBIG, "the list is too large")
         path = self.listing_path(
