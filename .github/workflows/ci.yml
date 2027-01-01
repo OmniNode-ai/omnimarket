@@ -4649,11 +4649,15 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
       - name: Run event chain gate
+        env:
+          # OMN-22977: the delegation chains also run through a throwaway broker the tests start.
+          PIECE15_START_BROKER: "1"
+          PIECE15_REQUIRE_BROKER: "1"
         run: |
           echo "================================================================"
           echo "Event Chain Gate (OMN-16774)"
           echo "Real contracts + real handlers through the real dispatch seam."
-          echo "In-memory bus only: no broker, no database."
+          echo "In-memory bus, plus a throwaway broker for the piece 15 chains; no database."
           echo "A chain that dies into the quarantine sink FAILS here."
           echo "================================================================"
           uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py -v --tb=short
