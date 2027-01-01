@@ -24,9 +24,10 @@ import logging
 import math
 import os
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
-import httpx
+from omnibase_core.container import ModelONEXContainer
+from omnibase_infra.nodes.node_llm_embedding_effect import ModelLlmEmbeddingRequest
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.nodes.node_antipattern_match_effect.models.model_antipattern_match import (
@@ -38,6 +39,7 @@ from omnimarket.nodes.node_antipattern_match_effect.models.model_antipattern_mat
 from omnimarket.nodes.node_antipattern_match_effect.models.model_antipattern_match_response import (
     ModelAntipatternMatchResponse,
 )
+from omnimarket.protocols.protocol_embedding_effect import ProtocolEmbeddingEffect
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +106,17 @@ class HandlerAntipatternMatchEffect:
     is preserved).
     """
 
-    def __init__(self, qdrant_client: Any | None = None) -> None:
+    def __init__(
+        self, container: ModelONEXContainer, qdrant_client: Any | None = None
+    ) -> None:
+        self._container = container
         self._qdrant_client = qdrant_client
+
+    def _resolve_embedding_effect(self) -> ProtocolEmbeddingEffect:
+        effect: ProtocolEmbeddingEffect = self._container.get_service(
+            cast("type[Any]", ProtocolEmbeddingEffect)
+        )
+        return effect
 
     async def handle(
         self, payload: ModelAntipatternMatchRequest
@@ -164,7 +175,9 @@ class HandlerAntipatternMatchEffect:
                     error_message="Qdrant unavailable — no QDRANT_HOST configured.",
                 )
 
-        embedding = await _get_embedding(endpoint, query_text)
+        embedding = await _get_embedding(
+            self._resolve_embedding_effect(), endpoint, query_text
+        )
         if embedding is None:
             logger.warning(
                 "Embedding generation failed (correlation_id=%s)", correlation_id
@@ -284,24 +297,28 @@ def _build_qdrant_client() -> Any | None:
         return None
 
 
-async def _get_embedding(endpoint: str, text: str) -> list[float] | None:
-    """Call embedding endpoint; returns None on any failure."""
+async def _get_embedding(
+    effect: ProtocolEmbeddingEffect, endpoint: str, text: str
+) -> list[float] | None:
+    """Call embedding effect; returns None on any failure."""
     try:
-        async with httpx.AsyncClient(
-            timeout=load_node_timeouts("node_antipattern_match_effect").get(
-                "embedding_request_timeout_seconds"
+        timeout_seconds = load_node_timeouts("node_antipattern_match_effect").get(
+            "embedding_request_timeout_seconds"
+        )
+        response = await effect.execute(
+            ModelLlmEmbeddingRequest(
+                base_url=endpoint,
+                model="embedding",
+                texts=(text,),
+                timeout_seconds=timeout_seconds,
+                max_retries=0,
             )
-        ) as client:
-            response = await client.post(
-                f"{endpoint}/v1/embeddings",
-                json={"input": text, "model": "embedding"},
-            )
-            response.raise_for_status()
-            data = response.json()
-            embedding: list[float] = data["data"][0]["embedding"]
-            return embedding
-    except (httpx.HTTPError, KeyError, IndexError, Exception):
-        logger.warning("Embedding generation failed for endpoint=%r", endpoint)
+        )
+        return [float(v) for v in response.embeddings[0].vector]
+    except Exception:
+        logger.warning(
+            "Embedding generation failed for endpoint=%r", endpoint, exc_info=True
+        )
         return None
 
 

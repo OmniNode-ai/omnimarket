@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 import re
 
-import httpx
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.nodes.node_environment_health_scanner.handlers.handler_environment_health_scanner import (
@@ -17,6 +16,9 @@ from omnimarket.nodes.node_environment_health_scanner.handlers.handler_environme
     ModelHealthFinding,
     ModelSubsystemResult,
     aggregate_status,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    probe_served_models,
 )
 from omnimarket.nodes.node_platform_readiness.handlers.handler_platform_readiness import (
     EnumReadinessStatus,
@@ -46,50 +48,15 @@ def probe_model_endpoints(
 
     for spec in specs:
         models_url = spec.url.rstrip("/") + "/v1/models"
-        try:
-            resp = httpx.get(models_url, timeout=timeout_seconds)
-            if resp.status_code != 200:
-                findings.append(
-                    ModelHealthFinding(
-                        subsystem=EnumSubsystem.MODEL_ENDPOINTS,
-                        severity=EnumHealthFindingSeverity.FAIL,
-                        subject=spec.env_var,
-                        message=f"Endpoint {spec.env_var} ({models_url}) returned HTTP {resp.status_code}",
-                        evidence=f"GET {models_url}",
-                    )
-                )
-                continue
-            try:
-                body = resp.json()
-            except Exception:
-                findings.append(
-                    ModelHealthFinding(
-                        subsystem=EnumSubsystem.MODEL_ENDPOINTS,
-                        severity=EnumHealthFindingSeverity.WARN,
-                        subject=spec.env_var,
-                        message=f"Endpoint {spec.env_var} returned non-JSON body",
-                        evidence=f"GET {models_url}",
-                    )
-                )
-                continue
-            models = body.get("data", [])
-            if not models:
-                findings.append(
-                    ModelHealthFinding(
-                        subsystem=EnumSubsystem.MODEL_ENDPOINTS,
-                        severity=EnumHealthFindingSeverity.WARN,
-                        subject=spec.env_var,
-                        message=f"Endpoint {spec.env_var} returned no models in /v1/models response",
-                        evidence=f'GET {models_url} → {{"data": []}}',
-                    )
-                )
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError) as exc:
+        # The delegation call node reads the list; None covers no reply, a
+        # non-2xx reply, a body with no list and an empty list.
+        if probe_served_models(spec.url, timeout_seconds=timeout_seconds) is None:
             findings.append(
                 ModelHealthFinding(
                     subsystem=EnumSubsystem.MODEL_ENDPOINTS,
                     severity=EnumHealthFindingSeverity.FAIL,
                     subject=spec.env_var,
-                    message=f"Endpoint {spec.env_var} ({models_url}) unreachable: {type(exc).__name__}",
+                    message=f"Endpoint {spec.env_var} ({models_url}) listed no models",
                     evidence=f"GET {models_url}",
                 )
             )
