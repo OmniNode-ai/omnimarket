@@ -10,6 +10,14 @@ delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28762-ac7:
+      - label: AC7
+        criterion_hash: "sha256:5440c88c54bd7aeba37b7d5cef80c5c75b2e0b07ab4e5519f0391ecb187af159"
+        proposed_by: lane=q-rsd-concstart-1225
+        accepted_by: lane=q-rsd-concread2-1556
+        accepted_at: "2027-01-01T21:34:32Z"
 requirements:
   - id: req-omn28762-one-row
     statement: Each Concord message is recorded once.
