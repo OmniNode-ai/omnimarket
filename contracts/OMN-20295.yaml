@@ -21,7 +21,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
   - id: dod-omn20295-market-planted
-    description: A planted direct call in this repository's product tree is refused and the clean sample is accepted. This covers the detector half of AC1 in this repository only, not the hook or CI wiring.
+    description: A planted direct call in this repository's product tree is refused and the clean sample is accepted. The discriminator package as it stands passes the gate with no baseline, which it did not while it held the removed model client. This covers the detector half of AC1 in this repository only, not the hook or CI wiring.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]

@@ -371,3 +371,27 @@ async def test_unsupported_protocol_returns_error_result() -> None:
     assert "grpc" in result.error
     assert result.usage_source == EnumUsageSource.UNKNOWN
     assert result.prompt_tokens == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_default_post_turns_http_error_status_into_error_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+        ModelTransportResponse,
+    )
+
+    def _fake_post(**kwargs: Any) -> ModelTransportResponse:
+        return ModelTransportResponse(
+            status_code=503,
+            json_body={"choices": [{"message": {"content": "error page"}}]},
+            latency_ms=1,
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", _fake_post)
+    handler = HandlerAbInferenceEffect(allowed_endpoint_urls=ALLOWED_ENDPOINTS)
+    result = await handler.handle(_make_request())
+    assert "HTTP 503" in result.error
+    assert result.raw_output == ""

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -33,3 +34,28 @@ def test_planted_call_in_product_code(
         )
     argv = ["--repo", "omnimarket", "--repo-root", str(tmp_path)]
     assert main(argv) == expected
+
+
+def test_repository_discriminator_package_carries_no_direct_call(
+    tmp_path: Path,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    source = repo_root / "src" / "omnimarket" / "delegation" / "swe_discriminator"
+    destination = tmp_path / "src" / "omnimarket" / "delegation" / "swe_discriminator"
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns("__pycache__"))
+    for args in (("init", "-q"), ("add", "src")):
+        subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, env=scrub_git_location_env()
+        )
+    argv = ["--repo", "omnimarket", "--repo-root", str(tmp_path)]
+    assert main(argv) == 0
+    (destination / "planted_call.py").write_text(
+        (SAMPLES / "s5a.py.txt").read_text("utf-8"), encoding="utf-8"
+    )
+    subprocess.run(
+        ["git", "add", "src"],
+        cwd=tmp_path,
+        check=True,
+        env=scrub_git_location_env(),
+    )
+    assert main(argv) == 1

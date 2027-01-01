@@ -296,3 +296,40 @@ async def test_missing_repository_provider_raises_loudly() -> None:
                 llm_endpoint_override="http://test:8001",
             )
         )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_http_error_status_does_not_trigger_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded_urls: list[str] = []
+
+    def _failing_post(**kwargs: Any) -> ModelTransportResponse:
+        endpoint_url = str(kwargs.get("endpoint_url", ""))
+        recorded_urls.append(endpoint_url)
+        request = httpx.Request("POST", endpoint_url)
+        response = httpx.Response(503, text="overloaded", request=request)
+        raise httpx.HTTPStatusError("503", request=request, response=response)
+
+    monkeypatch.setattr(transport, "post_chat_completion", _failing_post)
+    monkeypatch.setattr(transport, "get_served_model_ids", lambda *_, **__: None)
+    monkeypatch.setattr(
+        transport, "probe_served_models", lambda *_, **__: frozenset({"served-model"})
+    )
+    monkeypatch.setenv("LLM_FALLBACK_URL", "http://fallback.invalid:8001")
+    repo = _make_repository_double([_make_entity("HttpErrorThing")])
+    handler = HandlerCodeEnrichmentEffect(
+        container=await _container_with_repository(repo)
+    )
+    result = await handler.handle(
+        ModelCodeEnrichmentRequest(
+            correlation_id="omn-15229-di-004",
+            llm_endpoint_override="http://primary.invalid:8001",
+            batch_size=10,
+        )
+    )
+    assert result.failed_count == 1
+    assert result.enriched_count == 0
+    assert any("primary" in url for url in recorded_urls)
+    assert not any("fallback" in url for url in recorded_urls)
