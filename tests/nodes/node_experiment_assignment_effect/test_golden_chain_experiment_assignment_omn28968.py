@@ -653,6 +653,23 @@ def test_the_contract_publishes_the_trace_and_the_alarm() -> None:
     assert set(published.values()) <= set(contract["event_bus"]["publish_topics"])
 
 
+def test_every_assignment_is_published_on_the_assigned_topic() -> None:
+    contract = yaml.safe_load(
+        (SRC / "node_experiment_assignment_effect/contract.yaml").read_text()
+    )
+    topics = {e["event_type"]: e["topic"] for e in contract["published_events"]}
+    assigned_topic = "onex.evt.omnimarket.experiment-assigned.v1"
+
+    events = Node(_down_store(), lambda: NOW).handle(request("T-1"))
+    assigned = [e for e in events if topics[type(e).__name__] == assigned_topic]
+
+    assert len(assigned) == 1
+    assert isinstance(assigned[0], ModelExperimentAssignmentResult)
+    assert assigned[0].exposure.subject_id == "T-1"
+    assert assigned[0].correlation_id == "c-1"
+    assert contract["terminal_event"] == assigned_topic
+
+
 def test_the_contracts_golden_and_error_cases_run() -> None:
     contract = yaml.safe_load(
         (SRC / "node_experiment_assignment_effect/contract.yaml").read_text()
