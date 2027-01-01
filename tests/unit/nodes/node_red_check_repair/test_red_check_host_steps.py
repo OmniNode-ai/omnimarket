@@ -34,12 +34,14 @@ class Commands:
         verdict: str = "ACCEPT",
         unpinned: str = "",
         push_rc: int = 0,
+        commit_rc: int = 0,
         changed: tuple[str, ...] = ("src/pkg/x.py",),
     ) -> None:
         self.green_after = green_after
         self.verdict = verdict
         self.unpinned = unpinned
         self.push_rc = push_rc
+        self.commit_rc = commit_rc
         self.changed = changed
         self.calls: list[tuple[str, ...]] = []
         self.edits = 0
@@ -55,6 +57,8 @@ class Commands:
                 out, rc = f"{cwd}/src/pkg/x.py:3: AssertionError", 1
         elif call[:2] == ("git", "ls-files"):
             out = "src/pkg/x.py\ntests/test_x.py\n"
+        elif call[:2] == ("git", "commit"):
+            rc, err = self.commit_rc, "hook refused"
         elif call[:2] == ("git", "rev-parse"):
             out = "abc1234\n"
         elif call[:2] == ("git", "push"):
@@ -151,3 +155,11 @@ def test_a_stop_on_the_host_is_named(
     tmp_path: Path, commands: Commands, branch: str, outcome: str
 ) -> None:
     assert run(tmp_path, commands, branch).outcome == outcome
+
+
+def test_a_failed_command_stops_the_push_and_names_it(tmp_path: Path) -> None:
+    commands = Commands(commit_rc=1)
+    state = run(tmp_path, commands)
+    assert state.outcome == "push_failed"
+    assert "git commit exited 1: hook refused" in state.detail
+    assert not any(c[:2] == ("git", "push") for c in commands.calls)

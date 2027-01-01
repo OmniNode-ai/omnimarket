@@ -8,9 +8,10 @@ Every repository below is a real git repository; nothing about git is faked. All
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -90,9 +91,10 @@ def remote(tmp_path: Path) -> Path:
     return bare
 
 
-def clone(remote: Path, where: Path) -> Path:
+def clone(remote: Path, where: Path, *, shared: bool = False) -> Path:
     where.parent.mkdir(parents=True, exist_ok=True)
-    git(where.parent, "clone", "--no-hardlinks", str(remote), str(where))
+    mode = "--shared" if shared else "--no-hardlinks"
+    git(where.parent, "clone", mode, str(remote), str(where))
     return where
 
 
@@ -146,6 +148,141 @@ def test_a_clean_pushed_clone_is_listed(root: Path, remote: Path) -> None:
 
     assert result.removed == (str(root / "done"),)
     assert result.kept_named == ()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("borrower_name", ["a-borrower", "z-borrower"])
+def test_shared_clone_keeps_both_stores_in_either_order(
+    root: Path, remote: Path, borrower_name: str, dry_run: bool
+) -> None:
+    source = clone(remote, root / "source" / "repo")
+    borrower = clone(source, root / borrower_name, shared=True)
+    clone(remote, root / "done")
+    assert git(borrower, "show", "HEAD:kept.txt") == "one"
+    assert git(source, "status", "--porcelain") == ""
+    assert git(borrower, "status", "--porcelain") == ""
+
+    result = run(root, dry_run=dry_run)
+
+    assert result.removed == (str(root / "done"),)
+    assert (root / "done").exists() is dry_run
+    assert "shared" in reasons(result)["source"]
+    assert "shared" in reasons(result)[borrower_name]
+    assert git(borrower, "show", "HEAD:kept.txt") == "one"
+
+
+def test_shared_clone_created_before_removal(root: Path, remote: Path) -> None:
+    source = clone(remote, root / "source")
+    borrower = root / "late"
+    reads = 0
+
+    def references() -> ProcessReferences:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            clone(source, borrower, shared=True)
+        return ProcessReferences()
+
+    result = run(root, dry_run=False, references=references)
+
+    assert reads == 2
+    assert result.removed == ()
+    assert git(borrower, "show", "HEAD:kept.txt") == "one"
+
+
+def test_shared_clone_kept_by_name_in_another_root_protects_its_source(
+    root: Path, remote: Path
+) -> None:
+    source = clone(remote, root / "source" / "with spaces")
+    other = root.parent / ".tmp"
+    other.mkdir()
+    borrower = clone(source, other / "sealed" / "copy", shared=True)
+    objects = borrower / ".git" / "objects"
+    (objects / "info" / "alternates").write_text(
+        os.path.relpath(source / ".git" / "objects", objects) + "\n"
+    )
+    assert git(borrower, "show", "HEAD:kept.txt") == "one"
+    host = row(root)
+    host = host.model_copy(
+        update={"temp_roots": (*host.temp_roots, ModelTempRoot(path=str(other)))}
+    )
+
+    overlay = root.parent / "overlay.yaml"
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "keep": {"name_words": ["sealed"]},
+                "hosts": [host.model_dump(mode="json")],
+            }
+        )
+    )
+    handler = HandlerTempRetention(
+        now=lambda: time.time() + LATER, references=ProcessReferences
+    )
+
+    result = handler.handle(
+        ModelTempRetentionRequest(
+            host_name=host.name, overlay_file=str(overlay), dry_run=False
+        )
+    )
+
+    assert result.removed == ()
+    assert "shared" in reasons(result)["source"]
+    assert "keep list" in reasons(result)["sealed"]
+    assert git(borrower, "show", "HEAD:kept.txt") == "one"
+
+
+def test_shared_clone_borrowing_from_outside_the_roots_is_kept(
+    root: Path, remote: Path
+) -> None:
+    clone(remote, root / "copy", shared=True)
+
+    result = run(root)
+
+    assert result.removed == ()
+    assert "shared" in reasons(result)["copy"]
+
+
+def test_shared_clone_unreadable_alternates_hold_stores_but_not_plain_entries(
+    root: Path, remote: Path
+) -> None:
+    source = clone(remote, root / "source")
+    borrower = clone(source, root / "borrower", shared=True)
+    marker = borrower / ".git" / "objects" / "info" / "alternates"
+    redirected = root.parent / "redirected"
+    marker.rename(redirected)
+    marker.symlink_to(redirected)
+    (root / "done").mkdir()
+
+    result = run(root)
+
+    assert result.removed == (str(root / "done"),)
+    assert "unreadable" in reasons(result)["source"]
+    assert "unreadable" in reasons(result)["borrower"]
+
+
+def test_shared_clone_incomplete_inventory_defers_removal(
+    root: Path, remote: Path
+) -> None:
+    source = clone(remote, root / "a-source")
+    clone(source, root / "borrower", shared=True)
+    clock = iter((0.0, 0.0, 1.0)).__next__
+
+    result = run_pass(
+        row(root),
+        load_bounds(),
+        now=time.time() + LATER,
+        uid=os.getuid(),
+        references=ProcessReferences,
+        used_percent=lambda _path: 10.0,
+        budget_seconds=1.0,
+        clock=clock,
+    )
+
+    assert result.budget_exhausted
+    assert result.deferred_count == 2
+    assert result.removed == ()
+    assert source.is_dir()
 
 
 @pytest.mark.parametrize(
@@ -252,6 +389,7 @@ def test_a_linked_work_tree_is_judged_by_its_own_head(
 )
 @pytest.mark.parametrize("layout", ["outside", "sibling"])
 @pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("shared", [False, True], ids=["standalone", "shared_clone"])
 def test_linked_worktree_unsaved(
     root: Path,
     tmp_path: Path,
@@ -259,8 +397,10 @@ def test_linked_worktree_unsaved(
     spoil: Callable[[Path], object],
     layout: str,
     dry_run: bool,
+    shared: bool,
 ) -> None:
-    main = clone(remote, root / "a-clone" / "repo")
+    origin = clone(remote, root / "source") if shared else remote
+    main = clone(origin, root / "a-clone" / "repo", shared=shared)
     peer = tmp_path / "peer" if layout == "outside" else root / "b-peer"
     git(main, "worktree", "add", "--detach", str(peer))
     spoil(peer)
@@ -275,6 +415,8 @@ def test_linked_worktree_unsaved(
 
     assert result.removed == (str(root / "done"),)
     assert "linked worktree" in reasons(result)["a-clone"]
+    if shared:
+        assert "shared" in reasons(result)["source"]
     assert (root / "done").exists() is dry_run
     after_head = git(peer, "rev-parse", "HEAD")
     after_status = git(peer, "status", "--porcelain")
@@ -523,3 +665,106 @@ def test_name_class() -> None:
     assert name_class("uv") == "uv"
     assert name_class("rdr3-abc") == "rdrN*"
     assert name_class("...") == "..."
+
+
+@pytest.fixture
+def seal() -> Iterator[Callable[[Path], None]]:
+    """Make a folder unreadable for one test and give it back afterwards."""
+    sealed: list[Path] = []
+
+    def make(folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0)
+        sealed.append(folder)
+        if os.access(folder, os.R_OK):
+            pytest.fail(
+                "this user reads a mode 000 folder, so the case cannot be planted"
+            )
+
+    yield make
+    for folder in sealed:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("where", ["held", "held/deep/inside"])
+def test_unreadable_folder_keeps_only_its_own_entry(
+    root: Path,
+    remote: Path,
+    seal: Callable[[Path], None],
+    where: str,
+    dry_run: bool,
+) -> None:
+    clone(remote, root / "done")
+    commit(clone(remote, root / "unpushed"), "local.txt")
+    (clone(remote, root / "uncommitted") / "kept.txt").write_text("two\n")
+    source = clone(remote, root / "source")
+    clone(source, root / "borrower", shared=True)
+    seal(root / where)
+
+    result = run(root, dry_run=dry_run)
+
+    assert result.removed == (str(root / "done"),)
+    assert (root / "done").exists() is dry_run
+    assert "unreadable folder" in reasons(result)["held"]
+    assert "unpushed" in reasons(result)["unpushed"]
+    assert "uncommitted" in reasons(result)["uncommitted"]
+    assert "shared" in reasons(result)["source"]
+    assert "shared" in reasons(result)["borrower"]
+
+
+def test_unreadable_folder_owned_by_another_user_is_named(
+    root: Path,
+    remote: Path,
+    seal: Callable[[Path], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A test cannot create a root owned folder, so one entry reports another owner.
+    clone(remote, root / "done")
+    seal(root / "private")
+    real = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        info = real(path)
+        if path != root / "private":
+            return info
+        # Rebuild the whole result, block count included, with only the owner changed.
+        fields, extra = info.__reduce__()[1]
+        changed = list(fields)
+        changed[stat.ST_UID] = info.st_uid + 1
+        return os.stat_result(changed, extra)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+    result = run(root)
+
+    assert result.removed == (str(root / "done"),)
+    assert "unreadable folder" in reasons(result)["private"]
+    assert result.kept_reasons["owned by another user"] == 1
+
+
+def test_unreadable_folder_of_git_object_metadata_keeps_only_its_entry(
+    root: Path, remote: Path, seal: Callable[[Path], None]
+) -> None:
+    clone(remote, root / "done")
+    held = clone(remote, root / "held")
+    seal(held / ".git" / "objects" / "info")
+
+    result = run(root)
+
+    assert result.removed == (str(root / "done"),)
+    assert "unreadable folder" in reasons(result)["held"]
+
+
+def test_unreadable_alternates_file_still_holds_every_git_store(
+    root: Path, remote: Path
+) -> None:
+    source = clone(remote, root / "source")
+    borrower = clone(source, root / "borrower", shared=True)
+    marker = borrower / ".git" / "objects" / "info" / "alternates"
+    marker.chmod(0)
+
+    result = run(root)
+
+    assert result.removed == ()
+    assert "unreadable" in reasons(result)["source"]

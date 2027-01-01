@@ -328,6 +328,48 @@ def test_a_docker_host_port_collision_selects_a_fresh_port(
     assert str(broker.port) in second_port
 
 
+class _ScriptedPortSocket:
+    """A socket whose bind-to-zero hands out the next scripted port."""
+
+    def __init__(self, ports: list[int]) -> None:
+        self.ports = ports
+
+    def __call__(self, *_: Any) -> _ScriptedPortSocket:
+        return self
+
+    def __enter__(self) -> _ScriptedPortSocket:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def bind(self, _address: tuple[str, int]) -> None:
+        return None
+
+    def getsockname(self) -> tuple[str, int]:
+        return ("127.0.0.1", self.ports.pop(0))
+
+
+# The internal Kafka listener, RPC, admin API, schema registry, HTTP proxy.
+@pytest.mark.parametrize("own_port", [9092, 33145, 9644, 8081, 8082])
+def test_a_port_the_broker_binds_itself_is_never_published(
+    monkeypatch: pytest.MonkeyPatch, own_port: int
+) -> None:
+    """The external listener binds the published number inside the broker
+    container. ``docker run`` succeeds on one of the broker's own ports and the
+    broker then fails to bind, which the port-collision retry never sees."""
+    docker = _FakeDocker()
+    _install(monkeypatch, docker, reachable=True)
+    monkeypatch.setattr(socket, "socket", _ScriptedPortSocket([own_port, 45123]))
+
+    broker = harness.start_redpanda_sasl()
+
+    argv = docker.run_argv()[0]
+    assert broker.port == 45123
+    assert "45123:45123" in argv, argv
+    assert f"{own_port}:{own_port}" not in argv, argv
+
+
 def test_an_unrelated_docker_run_failure_is_not_retried(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

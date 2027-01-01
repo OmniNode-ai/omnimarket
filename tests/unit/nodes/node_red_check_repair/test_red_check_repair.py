@@ -264,23 +264,29 @@ def test_the_reducer_refuses_a_step_out_of_order() -> None:
         _fold(Seen(kind="pushed"))
 
 
-def test_each_observation_moves_the_reducer_to_the_next_contract_state() -> None:
-    seen = [
-        Seen(kind="failure_read", detail="red"),
-        Seen(kind="files_picked", writable=("src/a.py",)),
-        Seen(kind="edit_applied", backend_id="lab-rung"),
-        Seen(kind="test_passed"),
-        Seen(kind="pushed", head_sha="abc1234"),
-        Seen(kind="reading_accepted"),
-        Seen(kind="recorded"),
-    ]
-    assert [_fold(*seen[:count]).state for count in range(len(seen) + 1)] == [
-        "reading_failure",
-        "picking_files",
-        "editing",
-        "testing",
-        "pushing",
-        "second_reading",
-        "recording",
-        "recorded",
-    ]
+_REPAIRED_RUN = (
+    Seen(kind="failure_read", detail="red"),
+    Seen(kind="files_picked", writable=("src/a.py",)),
+    Seen(kind="edit_applied", backend_id="lab-rung"),
+    Seen(kind="test_passed"),
+    Seen(kind="pushed", head_sha="abc1234"),
+    Seen(kind="reading_accepted"),
+    Seen(kind="recorded"),
+)
+
+
+@pytest.mark.parametrize(
+    ("steps_seen", "state"),
+    [
+        (0, "reading_failure"),
+        (1, "picking_files"),
+        (2, "editing"),
+        (3, "testing"),
+        (4, "pushing"),
+        (5, "second_reading"),
+        (6, "recording"),
+        (7, "recorded"),
+    ],
+)
+def test_the_reducer_holds_each_contract_state(steps_seen: int, state: str) -> None:
+    assert _fold(*_REPAIRED_RUN[:steps_seen]).state == state
