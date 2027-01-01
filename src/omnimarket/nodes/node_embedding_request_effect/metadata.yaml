@@ -15,7 +15,8 @@ capabilities:
   requires_secrets: true
   requires_docker: false
   side_effect_class: external_call
-dependencies: []
+dependencies:
+  - "omnibase-infra>=0.32.0"
 authors:
   - OmniNode Platform Team
 license: MIT
