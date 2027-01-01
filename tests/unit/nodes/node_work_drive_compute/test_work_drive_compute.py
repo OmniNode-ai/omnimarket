@@ -533,3 +533,28 @@ def test_work_drive_state_from_rows_recorded_late_row_of_an_older_head(
     answer = ask(rows, now(head=live_head))
     assert (answer.reader.head, answer.reader.writer) == (live_head, writer)
     assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+
+
+def test_work_drive_state_from_rows_no_end_at_the_live_head_folds_the_newest_end() -> (
+    None
+):
+    repaired = row("21:00:00", "r03", lane="fix-one", head=NEXT_HEAD)
+    answer = ask((WRITTEN, repaired), now(head="c" * 40))
+    reader = answer.reader
+    assert (reader.head, reader.writer, reader.since, reader.row_id) == (
+        NEXT_HEAD,
+        "fix-one",
+        "2026-12-30T21:00:00Z",
+        "r03",
+    )
+    assert (answer.step.due, answer.step.reason) == (False, "head_moved")
+
+
+def test_work_drive_state_from_rows_row_that_ends_nothing_does_not_name_the_head() -> (
+    None
+):
+    beat = row(
+        "23:00:00", "r03", kind="STATUS", lane="read-one", outcome=None, head=NEXT_HEAD
+    )
+    answer = ask((WRITTEN, beat), now(head=NEXT_HEAD))
+    assert (answer.reader.head, answer.step.reason) == (HEAD, "head_moved")

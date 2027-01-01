@@ -548,3 +548,180 @@ def test_work_drive_next_step_hold_on_a_surface_holds_no_change() -> None:
     )
     steps = run(node(InMemoryLedger([end("alpha#7"), hold]), page(change_row(7))))[1]
     assert [s.reason for s in steps.changes] == ["reader_due"]
+
+
+def test_work_drive_state_from_rows_claim_after_the_lanes_last_end_counts() -> None:
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9", "outcome=done")
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), earlier, claim]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
+
+
+def test_work_drive_next_step_hold_of_another_change_holds_only_that_one() -> None:
+    hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#8 | wait"
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), end("alpha#8"), hold]),
+            page(change_row(7), change_row(8)),
+        )
+    )[1]
+    assert {s.number: s.reason for s in steps.changes} == {
+        7: "reader_due",
+        8: "held",
+    }
+
+
+def test_work_drive_next_step_release_naming_another_change_lifts_nothing() -> None:
+    hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#7 | wait"
+    other = "2026-12-30T20:50:00Z | RELEASE | lane=owner | re=h1 | pr=alpha#8 | go"
+    steps = run(
+        node(InMemoryLedger([end("alpha#7"), hold, other]), page(change_row(7)))
+    )[1]
+    assert [(s.reason, s.owner) for s in steps.changes] == [("held", "holder")]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_work_drive_state_from_rows_newest_page_row_is_read(
+    newest_first: bool,
+) -> None:
+    older = change_row(7, head_sha="f" * 40, observed_at=NOW - timedelta(seconds=60))
+    newer = change_row(7)
+    rows = (newer, older) if newest_first else (older, newer)
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(*rows)))[1]
+    assert [(s.reason, s.head) for s in steps.changes] == [("reader_due", HEAD)]
+
+
+def test_work_drive_state_from_rows_head_cell_in_capitals_is_the_head() -> None:
+    row = line(
+        "20:22:40",
+        "TERMINAL",
+        "build-one",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD.upper()}",
+    )
+    steps = run(node(InMemoryLedger([row]), page(change_row(7))))[1]
+    assert [(s.reason, s.writer) for s in steps.changes] == [
+        ("reader_due", "build-one")
+    ]
+
+
+def test_work_drive_state_from_rows_claim_before_the_lanes_newest_end_is_over() -> None:
+    """A second claim that is still open makes the pass read the hosts at all."""
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    closing = line("20:40:00", "TERMINAL", "read-one", "ticket=OMN-1")
+    other = line(
+        "20:35:00",
+        "CLAIM",
+        "read-two",
+        "ticket=OMN-2",
+        "host=h1",
+        "run=rlane-read-two-1",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), earlier, claim, other, closing]),
+            page(change_row(7)),
+            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
+
+
+@pytest.mark.parametrize("cells", ["lane=owner", "lane=owner | repo=beta"])
+def test_work_drive_next_step_hold_with_no_id_or_of_another_repository_holds_nothing(
+    cells: str,
+) -> None:
+    named = "pr=alpha#7" if cells == "lane=owner" else "id=h1"
+    hold = f"2026-12-30T20:40:00Z | HOLD | {cells} | {named} | wait"
+    steps = run(node(InMemoryLedger([end("alpha#7"), hold]), page(change_row(7))))[1]
+    assert [s.reason for s in steps.changes] == ["reader_due"]
+
+
+def test_work_drive_state_from_rows_page_row_of_another_repository_is_not_read() -> (
+    None
+):
+    other = change_row(
+        7,
+        "example-org/beta",
+        head_sha="f" * 40,
+        observed_at=NOW + timedelta(seconds=1),
+    )
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7), other)))[1]
+    assert [(s.reason, s.head) for s in steps.changes] == [("reader_due", HEAD)]
+
+
+def test_work_drive_state_from_rows_page_row_with_the_short_name_is_read() -> None:
+    steps = run(node(InMemoryLedger([end("alpha#7")]), page(change_row(7, "alpha"))))[1]
+    assert [s.reason for s in steps.changes] == ["reader_due"]
+
+
+@pytest.mark.parametrize("head", ["", "a1b2c3"])
+def test_work_drive_unread_is_named_page_row_with_no_usable_head(head: str) -> None:
+    steps = run(
+        node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha=head)))
+    )[1]
+    assert [(s.reason, s.head) for s in steps.changes] == [("change_unread", HEAD)]
+
+
+def test_work_drive_state_from_rows_pr_cell_naming_two_changes_counts_for_both() -> (
+    None
+):
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7,alpha#8")]),
+            page(change_row(7), change_row(8)),
+        )
+    )[1]
+    assert [(s.number, s.reason) for s in steps.changes] == [
+        (7, "reader_due"),
+        (8, "reader_due"),
+    ]
+
+
+def test_work_drive_state_from_rows_pr_cell_with_an_owner_keeps_it() -> None:
+    steps = run(
+        node(
+            InMemoryLedger([end("other-org/alpha#7")]),
+            page(change_row(7, "other-org/alpha")),
+        )
+    )[1]
+    assert [(s.repository, s.reason) for s in steps.changes] == [
+        ("other-org/alpha", "reader_due")
+    ]
+
+
+def test_work_drive_state_from_rows_outcome_cell_of_the_writer_is_read() -> None:
+    failed = line(
+        "20:22:40",
+        "TERMINAL",
+        "build-one",
+        "outcome=failed",
+        "pr=alpha#7",
+        f"head={HEAD}",
+    )
+    steps = run(node(InMemoryLedger([failed]), page(change_row(7))))[1]
+    assert [(s.reason, s.owner) for s in steps.changes] == [
+        ("writer_not_finished", "writer")
+    ]
