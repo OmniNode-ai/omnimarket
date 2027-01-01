@@ -50,6 +50,17 @@ def test_the_contract_pairs_each_rung_with_its_host_engine() -> None:
     assert ladder == load_engine_ladder(CONTRACT)
 
 
+def test_omn28945_the_cheapest_rung_declares_its_engine_and_its_fallback() -> None:
+    bounds = load_engine_ladder().cheapest_rung_bounds
+    assert bounds is not None
+    assert (bounds.own_engine, bounds.bounded_kinds, bounds.tries, bounds.then) == (
+        True,
+        ("red-test-fix",),
+        2,
+        "sonnet",
+    )
+
+
 def test_no_source_file_holds_the_retired_constant() -> None:
     token = "ENGINE" + "_LADDER"
     holders = [

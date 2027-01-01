@@ -791,6 +791,16 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_write_guard_allowed_roots_overlay:ModelWriteGuardAllowedRootsOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28857: the work drive pass's declaration: its interval, the window of the record it reads, the outcome words after
+  # which a draft can be read, the repositories and the record read route. With no record the pass does nothing. The value is
+  # the whole document.
+  - overlay_id: node_work_drive_scheduled_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_drive_scheduled_effect.models.model_work_drive_schedule_overlay:ModelWorkDriveScheduleOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27747: the name of the environment variable that holds the lane run receipts directory the lane result sweep reads to close
   # a finished lane's CLAIM. The row holds the variable's name, never a path; the unit environment that sets the variable is its own install.
   - overlay_id: node_lane_result_sweep_effect
@@ -1784,6 +1794,18 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the lab units one serve of a host runs at once (``serve --max-units``), 1 to 64 by the host row's model. It is
+  # raised one measured step at a time and taken back by setting the old number. A serve reads it when it starts, through
+  # the environment file node_host_installer_serve_units writes, so a set alone changes no running serve.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.unit_slots
+    path: hosts/[name={name}]/unit_slots
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: whether a lab host takes Codex work, the ``codex`` cell of its row, true or false.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.codex
+    path: hosts/[name={name}]/codex
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-19513: the machine names a lab host's hook events carry, the whole list of one host's row. The quiet-host alarm
   # attributes an event to the row that declares its name, so a host reached by address alone is named here.

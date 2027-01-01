@@ -820,9 +820,16 @@ def test_an_in_process_retry_checks_the_backend_pin(tree: Path, tmp_path: Path) 
             endpoint_url="https://model.example",
         ),
     )
-    with pytest.raises(DelegatePinViolationError, match="backend 'wrong'"):
+    with pytest.raises(DelegatePinViolationError, match="backend 'wrong'") as left:
         ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert len(seen) == 2
+    # Both calls stay with the error, so the job's trace can name them (OMN-28875).
+    lost = left.value.reply
+    assert lost is not None
+    assert (lost.run_id, lost.ok, lost.cut_off) == (run_id, False, False)
+    assert "was not served there" in lost.invalid_reason
+    assert lost.retried is not None
+    assert lost.retried.cut_off
 
 
 @pytest.mark.parametrize("text", ['{"actions": [{"tool": "ls"}]}', "invalid reply"])

@@ -8,7 +8,7 @@ surface collector is still absent (C17 keeps reading PRECONDITION-ABSENT until i
 temporary directory: its own home, uv tool directory and tool bin directory, a PATH holding only ``uv`` and the system
 directories, and none of the registry-root variables, so the install lands where a customer's would and nothing the host
 carries stands in for it. The customer configures the one documented way, a machine-local overlay file under their home
-written after a negative control that runs with no file at all. Every step runs under ``strace -f -e trace=connect``; the
+written after a negative control that runs with no file at all. Every step runs under ``strace -f -e trace=connect,openat``; the
 model server's own token counter and a deliberate outbound connect are the two positive controls that make a zero proven.
 """
 
@@ -580,7 +580,7 @@ class LocalDelegationCustomerMachine:
                 "-f",
                 "-qq",
                 "-e",
-                "trace=connect",
+                "trace=connect,openat",
                 "-o",
                 str(trace_file),
                 "--",
