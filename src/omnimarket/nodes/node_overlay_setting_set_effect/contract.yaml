@@ -785,6 +785,16 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_write_guard_allowed_roots_overlay:ModelWriteGuardAllowedRootsOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28857: the work drive pass's declaration: its interval, the window of the record it reads, the outcome words after
+  # which a draft can be read, the repositories and the record read route. With no record the pass does nothing. The value is
+  # the whole document.
+  - overlay_id: node_work_drive_scheduled_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_drive_scheduled_effect.models.model_work_drive_schedule_overlay:ModelWorkDriveScheduleOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27747: the name of the environment variable that holds the lane run receipts directory the lane result sweep reads to close
   # a finished lane's CLAIM. The row holds the variable's name, never a path; the unit environment that sets the variable is its own install.
   - overlay_id: node_lane_result_sweep_effect

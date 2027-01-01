@@ -109,8 +109,10 @@ class LaneBriefPreparer:
         #: True once a command was refused or cut short by that end.
         self._cut = False
 
-    def _command(self, argv: list[str]) -> tuple[int, str, str]:
-        timeout = self._settings.command_timeout_seconds
+    def _command(
+        self, argv: list[str], limit: float = 0, **env: str
+    ) -> tuple[int, str, str]:
+        timeout = limit or self._settings.command_timeout_seconds
         clipped = False
         if self._ends_at is not None:
             left = self._ends_at - self._monotonic()
@@ -127,7 +129,7 @@ class LaneBriefPreparer:
                 check=False,
                 timeout=timeout,
                 stdin=subprocess.DEVNULL,
-                env=self._environ,
+                env={**self._environ, **env},
             )
         except subprocess.TimeoutExpired:
             self._cut = self._cut or clipped
@@ -205,19 +207,10 @@ class LaneBriefPreparer:
         unwritten = ModelBriefPrepared(
             path=str(path), passed=False, sha256="", detail=""
         )
-        ledger = self._environ.get(settings.ledger_env, "")
-        if not ledger:
-            return unwritten.model_copy(
-                update={
-                    "detail": f"{settings.ledger_env} is not set: the lane-brief reads the ledger"
-                }
-            )
         lane_brief = [
             sys.executable,
             "-B",
             str(self._root / settings.lane_brief_script),
-            "--ledger",
-            ledger,
         ]
         rc, rules, err = self._command(
             [sys.executable, "-B", str(self._root / settings.rules_block_script)]
@@ -273,6 +266,7 @@ class LaneBriefPreparer:
                     update={"detail": f"brief not written: {exc}"}
                 )
             digest = hashlib.sha256(whole.encode("utf-8")).hexdigest()
+            wait = int(settings.command_timeout_seconds)
             rc, out, err = self._command(
                 [
                     *lane_brief,
@@ -282,7 +276,9 @@ class LaneBriefPreparer:
                     "--lab",
                     "--where",
                     settings.check_where,
-                ]
+                ],
+                wait + settings.command_timeout_seconds,
+                LANE_BRIEF_LAB_WAIT_S=str(wait),
             )
             if rc == 0:
                 return ModelBriefPrepared(
