@@ -4866,6 +4866,11 @@ jobs:
           OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"
           ONEX_POOL_USAGE_VERDICT_TEST_PROFILE: redpanda
         run: uv run --no-sync pytest tests/nodes/node_pool_usage_verdict_compute/test_golden_chain_pool_usage_verdict_compute.py tests/nodes/node_pool_usage_verdict_compute/test_error_chain_pool_usage_verdict_compute.py -q --no-cov --refuse-skips
+      - name: Verify depends-on overlay seams, Redpanda runtime profile (OMN-24537)
+        env:
+          OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"
+          ONEX_DEPENDS_ON_OVERLAY_TEST_PROFILE: redpanda
+        run: uv run --no-sync pytest tests/test_seam_depends_on_overlay.py -q --no-cov --refuse-skips
 
   # ============================================================================
   # JS TOOLCHAIN HERMETIC (OMN-18012 gate 5)

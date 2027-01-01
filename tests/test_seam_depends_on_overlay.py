@@ -9,24 +9,37 @@ this file, not the gate in the dark.
 
 Ticket to prerequisite. A ticket contract declares a sibling ticket under ``context.declared_dependencies``; the lab fill
 generator (not built here) would supply the facts. The seam this tree holds is that the validator reads a ticket contract
-of the shape the tree's ticket-contract renderer writes, and that this consumer supplies no facts for a ticket kind, so a
+of the shape core's ``ModelTicketContract`` writes, and that this consumer supplies no facts for a ticket kind, so a
 ticket dependency declared on a node contract is refused rather than passed.
+
+Both seams cross the in-memory bus and, when ``ONEX_DEPENDS_ON_OVERLAY_TEST_PROFILE=redpanda``, a real broker.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
 import re
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 import yaml
+from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_core.models.depends_on.model_depends_on_check_input import (
     ModelDependsOnCheckInput,
 )
 from omnibase_core.models.depends_on.model_depends_on_facts import ModelDependsOnFacts
 from omnibase_core.models.depends_on.model_depends_on_rules import ModelDependsOnRules
+from omnibase_core.models.event_bus.model_event_message import ModelEventMessage
+from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.validation.checker_depends_on import check_depends_on
 from omnibase_core.validation.validator_depends_on import ValidatorDependsOn
+from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_FILE_NAME,
@@ -40,6 +53,10 @@ from omnimarket.nodes.node_depends_on_overlay_check_effect.models import (
     EnumDependsOnFindingCode,
     ModelDependsOnOverlayCheckCommand,
 )
+from tests.integration.customer_path.redpanda_sasl_harness import (
+    resolve_broker,
+    stop_redpanda,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -47,6 +64,81 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 NODES_ROOT = REPO_ROOT / "src" / "omnimarket" / "nodes"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 NODE_NAME = "node_depends_on_overlay_check_effect"
+CONTRACT_PATH = NODES_ROOT / NODE_NAME / "contract.yaml"
+PROFILE_ENV = "ONEX_DEPENDS_ON_OVERLAY_TEST_PROFILE"
+_PROFILE = os.environ.get(PROFILE_ENV, "inmemory")
+if _PROFILE not in {"inmemory", "redpanda"}:
+    raise ValueError(f"{PROFILE_ENV} must be inmemory or redpanda")
+PROFILES: list[object] = ["inmemory"]
+if _PROFILE == "redpanda":
+    PROFILES.append(pytest.param("redpanda", marks=pytest.mark.kafka))
+
+
+@pytest_asyncio.fixture(params=PROFILES)
+async def profile_bus(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[EventBusInmemory | EventBusKafka]:
+    bus: EventBusInmemory | EventBusKafka
+    broker = None
+    if request.param == "redpanda":
+        broker = resolve_broker()
+    try:
+        if broker is None:
+            bus = EventBusInmemory()
+        else:
+            for key, value in broker.env().items():
+                monkeypatch.setenv(key, value)
+            bus = EventBusKafka(
+                config=ModelKafkaEventBusConfig(
+                    environment="test",
+                    auto_offset_reset="earliest",
+                    dead_letter_topic=None,
+                ).apply_environment_overrides()
+            )
+        await bus.start()
+        try:
+            yield bus
+        finally:
+            await bus.close()
+    finally:
+        if broker is not None:
+            stop_redpanda(broker)
+
+
+async def _bus_round_trip(
+    bus: EventBusInmemory | EventBusKafka,
+    payloads: list[bytes],
+    handle: Callable[[bytes], bytes],
+) -> list[bytes]:
+    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    suffix = uuid4().hex
+    request_topic = (
+        f"{contract['topics']['depends_on_overlay_check_requested']}.it-{suffix}"
+    )
+    reply_topic = (
+        f"{contract['topics']['depends_on_overlay_check_completed']}.it-{suffix}"
+    )
+    replies: list[bytes] = []
+    done = asyncio.Event()
+
+    async def on_request(message: ModelEventMessage) -> None:
+        await bus.publish(reply_topic, key=None, value=handle(message.value))
+
+    async def on_reply(message: ModelEventMessage) -> None:
+        replies.append(message.value)
+        if len(replies) == len(payloads):
+            done.set()
+
+    await bus.subscribe(
+        reply_topic, on_message=on_reply, group_id=f"depends-on-overlay-out-{suffix}"
+    )
+    await bus.subscribe(
+        request_topic, on_message=on_request, group_id=f"depends-on-overlay-in-{suffix}"
+    )
+    for payload in payloads:
+        await bus.publish(request_topic, key=None, value=payload)
+    await asyncio.wait_for(done.wait(), timeout=45)
+    return replies
 
 
 def _rules() -> ModelDependsOnRules:
@@ -220,3 +312,131 @@ def test_seam_failing_control_a_renamed_kind_is_seen_as_unsupplied(
     assert [f.code for f in result.findings] == [
         EnumDependsOnFindingCode.FACTS_UNSUPPLIED
     ]
+
+
+def _declared_names() -> list[str]:
+    document = yaml.safe_load(
+        (NODES_ROOT / "node_lab_sli_schedule_compute" / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    return [entry["name"] for entry in document["metadata"]["declared_dependencies"]]
+
+
+async def test_bus_contract_to_overlay(
+    profile_bus: EventBusInmemory | EventBusKafka, tmp_path: Path
+) -> None:
+    flags = _ci_flags()
+    declared = _declared_names()
+    assert declared
+    absent_root = tmp_path / "absent"
+    (absent_root / "unrelated").mkdir(parents=True)
+    (absent_root / "unrelated" / OVERLAY_FILE_NAME).write_text("a: 1\n", "utf-8")
+    present_root = tmp_path / "present"
+    for name in declared:
+        (present_root / name).mkdir(parents=True)
+        (present_root / name / OVERLAY_FILE_NAME).write_text("a: 1\n", "utf-8")
+
+    def make_command(root: Path) -> bytes:
+        return (
+            ModelDependsOnOverlayCheckCommand(
+                nodes_root=str(NODES_ROOT),
+                node_names=("node_lab_sli_schedule_compute",),
+                overlays_root=str(root),
+                contract_file_name=flags["contract-file"],
+                overlay_file_name=flags["overlay-file"],
+                overlay_kind=flags["overlay-kind"],
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+    def handle(payload: bytes) -> bytes:
+        command = ModelDependsOnOverlayCheckCommand.model_validate_json(payload)
+        return HandlerDependsOnOverlayCheck().handle(command).model_dump_json().encode()
+
+    absent, present = [
+        json.loads(raw)
+        for raw in await _bus_round_trip(
+            profile_bus, [make_command(absent_root), make_command(present_root)], handle
+        )
+    ]
+    assert [finding["code"] for finding in absent["findings"]] == [
+        EnumDependsOnFindingCode.DEPENDENCY_ABSENT.value
+    ]
+    assert any(
+        name in finding["detail"] for finding in absent["findings"] for name in declared
+    )
+    assert present["ok"] is True
+    assert present["dependencies_checked"] == len(declared)
+    for name in declared:
+        assert (
+            find_node_overlay(name, {OVERLAY_ROOTS_ENV: str(present_root)}) is not None
+        )
+
+
+async def test_bus_ticket_to_prerequisite(
+    profile_bus: EventBusInmemory | EventBusKafka,
+) -> None:
+    contract = ModelTicketContract(
+        ticket_id="OMN-1",
+        title="Ticket seam",
+        context={
+            "declared_dependencies": [{"kind": "sibling_ticket", "name": "OMN-2"}]
+        },
+    )
+    payload = yaml.safe_dump(contract.model_dump(mode="json")).encode()
+
+    def make_handle(present: tuple[str, ...]) -> Callable[[bytes], bytes]:
+        def handle(raw: bytes) -> bytes:
+            result = check_depends_on(
+                ModelDependsOnCheckInput(
+                    source_name="contracts/OMN-1.yaml",
+                    text=raw.decode(),
+                    facts=ModelDependsOnFacts(present={"sibling_ticket": present}),
+                    contract=ValidatorDependsOn().contract,
+                )
+            )
+            return json.dumps(
+                {
+                    "issues": [
+                        {"code": issue.code, "message": issue.message}
+                        for issue in result.issues
+                    ],
+                    "dependencies_checked": result.dependencies_checked,
+                }
+            ).encode()
+
+        return handle
+
+    absent = json.loads(
+        (await _bus_round_trip(profile_bus, [payload], make_handle(())))[0]
+    )
+    assert [issue["code"] for issue in absent["issues"]] == [
+        EnumDependsOnFindingCode.DEPENDENCY_ABSENT.value
+    ]
+    assert any("OMN-2" in issue["message"] for issue in absent["issues"])
+    present = json.loads(
+        (await _bus_round_trip(profile_bus, [payload], make_handle(("OMN-2",))))[0]
+    )
+    assert present["issues"] == []
+    assert present["dependencies_checked"] == 1
+
+
+def test_seam_ci_has_exactly_one_redpanda_step_for_this_file() -> None:
+    document = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    steps = [
+        step
+        for job in document["jobs"].values()
+        for step in job.get("steps", [])
+        if isinstance(step, dict)
+    ]
+    matching = [
+        step
+        for step in steps
+        if (step.get("env") or {}).get("ONEX_DEPENDS_ON_OVERLAY_TEST_PROFILE")
+        == "redpanda"
+    ]
+    assert len(matching) == 1
+    assert "tests/test_seam_depends_on_overlay.py" in matching[0]["run"]
+    assert "--refuse-skips" in matching[0]["run"]
