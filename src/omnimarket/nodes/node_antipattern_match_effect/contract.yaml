@@ -159,7 +159,7 @@ dependencies:
 
   - name: "embedding_model"
     dependency_type: "service"
-    description: "OpenAI-compatible embedding endpoint (EMBEDDING_MODEL_URL) — same model as node_antipattern_index_effect"
+    description: "OpenAI-compatible embedding endpoint (EMBEDDING_MODEL_URL)"
     required: true
 
   - name: "ProtocolVectorStore"

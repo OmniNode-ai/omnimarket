@@ -5721,9 +5721,6 @@ entries:
   - path: src/omnimarket/nodes/node_ambiguity_gate/handlers/handler_ambiguity_gate_default.py
     family: O
     content_sha1: e6e25a71afe62b003a3d637d956808649cdc5f1c
-  - path: src/omnimarket/nodes/node_antipattern_index_effect/handlers/handler_antipattern_index_effect.py
-    family: O
-    content_sha1: 5186ebd8a3b0ddd2367f3b950d8f829698b3f815
   - path: src/omnimarket/nodes/node_antipattern_match_effect/models/model_antipattern_match_request.py
     family: O
     content_sha1: 0d9936ee4077a9cb30eb40e64d238d9355d10544
@@ -7182,12 +7179,6 @@ entries:
   - path: src/omnimarket/nodes/node_delegated_test_prompt_compute/models/model_delegated_test_prompt.py
     family: O
     content_sha1: 1f8f9840902efdd50ba49d45218a1b17567a4cea
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/handlers/handler_delegation_ab_runner.py
-    family: O
-    content_sha1: f135f2bdd774788ef8e1740911dd48e0fbc9a82f
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/models/model_delegation_ab_request.py
-    family: O
-    content_sha1: b074fee290d8ab7522985586b4b0827ce0aecba6
   - path: src/omnimarket/nodes/node_delegation_admission_compute/contract.yaml
     family: T
     content_sha1: 3d4004211fce07dedae50ce4fa22e1c16c3998b1
@@ -11085,12 +11076,6 @@ entries:
   - path: src/omnimarket/nodes/node_local_review/models/model_local_review_state.py
     family: O
     content_sha1: df70bd66c7382285ba608b5ba95e8840f1a1d1e5
-  - path: src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py
-    family: O
-    content_sha1: 2d0a0f963f38700ecafbeabcc4db57d63afa333a
-  - path: src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py
-    family: O
-    content_sha1: 9791ad4ba203542258ea93eb46f012fd848c30b9
   - path: src/omnimarket/nodes/node_log_persistence_effect/handlers/handler_log_persistence_effect.py
     family: O
     content_sha1: b2f001a555e63d2ed63c42998e095adc1938b133
@@ -19863,21 +19848,6 @@ entries:
   - path: tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py
     family: M
     content_sha1: ab73283a1a1259af49cf002023d981585be518bc
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 46d6247899a5f384079d919247542fe7ed1deb11
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: 7174a550ce40f5d4f53f4a432e38c1375c4e81f3
-  - path: tests/nodes/node_delegation_ab_runner/test_handler_delegation_ab_runner.py
-    family: M
-    content_sha1: d40ad15cd867f6863a728ca2c36bcae7e0f6bbec
   - path: tests/nodes/node_delegation_acceptance_judge_compute/test_render.py
     family: M
     content_sha1: 66bdbc582996548931e0a40d66d2d5be72158160
@@ -23634,18 +23604,6 @@ entries:
   - path: tests/test_golden_chain_llm_eval_harness.py
     family: M
     content_sha1: c42a6108edb8aa4533f7222264d0d0950be3ca45
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 34b961d11f84be645552bd7cd7709d5c3e91bee0
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 34b961d11f84be645552bd7cd7709d5c3e91bee0
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 5dd8daa2856718981da47f4dbb571a7efc64d0ac
-  - path: tests/test_golden_chain_local_supervisor.py
-    family: M
-    content_sha1: 6283dccd550cd4c9999de86ad10ff4bc2a4de624
   - path: tests/test_golden_chain_nightly_loop_controller.py
     family: M
     content_sha1: 3dc2edac4595ee4a578a7e7b8b3b8d8182d75ceb

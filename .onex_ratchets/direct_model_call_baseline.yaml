@@ -69,12 +69,6 @@ entries:
     target: anthropic
     ticket: OMN-20295
     expires: '2026-12-31'
-  - path: src/omnimarket/nodes/node_antipattern_index_effect/handlers/handler_antipattern_index_effect.py
-    kind: http
-    symbol: _get_embedding
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
   - path: src/omnimarket/nodes/node_build_loop_orchestrator/assemble_live.py
     kind: http
     symbol: LiveBuildDispatchHandler._call_llm
@@ -99,12 +93,6 @@ entries:
     target: http
     ticket: OMN-20295
     expires: '2026-12-31'
-  - path: src/omnimarket/nodes/node_delegation_ab_runner/handlers/handler_delegation_ab_runner.py
-    kind: http
-    symbol: _default_llm_call
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
   - path: src/omnimarket/nodes/node_demo_fanout_orchestrator/handlers/handler_fanout.py
     kind: cli_exec
     symbol: HandlerDemoFanoutOrchestrator._run_claude_cli
@@ -126,12 +114,6 @@ entries:
   - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_model_endpoints.py
     kind: http
     symbol: probe_model_endpoints
-    target: http
-    ticket: OMN-20295
-    expires: '2026-12-31'
-  - path: src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py
-    kind: http
-    symbol: _default_invoker
     target: http
     ticket: OMN-20295
     expires: '2026-12-31'
