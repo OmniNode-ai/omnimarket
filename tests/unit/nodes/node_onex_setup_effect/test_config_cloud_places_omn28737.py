@@ -55,7 +55,11 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_pro
     cloud_container_here,
 )
 from omnimarket.nodes.node_onex_setup_effect import tui_providers
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, ProvidersScreen
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    ModelTuiSelection,
+    OnexTui,
+    ProvidersScreen,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_places import (
     HandlerSetupCloudPlaces,
 )
@@ -565,6 +569,50 @@ async def test_c15_t_before_the_clouds_list_is_read_still_asks(
         assert not _asked(app)
         if end != "esc":
             assert "Tested" in _note(page)
+    assert only_here.bodies == []
+
+
+@pytest.mark.parametrize("refreshed", [False, True], ids=["alone", "with_a_refresh"])
+async def test_c16_a_page_opened_before_the_models_are_read_knows_the_cloud(
+    refreshed: bool, only_here: _Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/config opens at once. Until onex has read the models of this computer, the page
+    knows no provider of it, so it asks again when they come."""
+    asked: list[tuple[str, ...]] = []
+    read = tui_providers.cloud_places_now
+
+    def noted(here: tuple[str, ...]) -> ModelCloudProviderPlaces:
+        places = read(here)
+        asked.append(here)
+        return places
+
+    monkeypatch.setattr(tui_providers, "cloud_places_now", noted)
+    app = sup.app(_SlowTest())
+    load, models = app.load_selection, asyncio.Event()
+
+    async def late() -> ModelTuiSelection:
+        await models.wait()
+        return await load()
+
+    monkeypatch.setattr(app, "load_selection", late)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        page = await _open(app, pilot)
+        await _until(pilot, lambda: asked == [()])
+        assert page.reading
+        if refreshed:
+            page.action_refresh()
+        models.set()
+        await _on(pilot, page, "openrouter")
+
+        def details() -> str:
+            return " ".join(str(page.query_one("#details", Static).render()).split())
+
+        await _until(pilot, lambda: "Only on this computer." in details())
+        page.query_one("#providers").focus()
+        await pilot.press("t")
+        await _until(pilot, lambda: _asked(app))
+        await pilot.press("escape")
+        await _done(app, pilot)
     assert only_here.bodies == []
 
 

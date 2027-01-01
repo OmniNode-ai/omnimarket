@@ -330,7 +330,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         )
         self.call_after_refresh(self.fit_columns)
         self._fill()
-        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._read_again()
         self._look_here()
         self._onex.own_computer.watch(self, self._show_details, self._fill)
         if self._onex.kept_task is not None:
@@ -382,11 +382,14 @@ class ProvidersScreen(_TabbedScreen[None]):
         """The server found on this computer that the row ``key`` is for."""
         return next((s for s in self._found if key == _HERE + s.base_url), None)
 
-    async def _read_keys(self) -> None:
-        """Where the keys are kept, and each one's start and last four (AC62)."""
+    def _read_again(self) -> None:
+        """Read the keys and the cloud's list, in place of a read that still runs."""
         before, self._cloud_read = self._cloud_read, asyncio.Event()
         before.set()  # who waited for it waits for this one now
-        read = self._cloud_read
+        self.run_worker(self._read_keys(self._cloud_read), exclusive=True, group="keys")
+
+    async def _read_keys(self, read: asyncio.Event) -> None:
+        """Where the keys are kept, and each one's start and last four (AC62)."""
         try:
             hosted = [p for p in self._set_up() if _hosted(p)]
             self._stored_here, self._shown_keys = await cli_config_page.read_keys(
@@ -847,7 +850,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note("")
         self.refresh_selection()
-        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._read_again()
         self._look_here()
 
     @_when_built
@@ -1088,6 +1091,8 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _first_read_shown(self) -> None:
         self._fill_from_first()
+        # A page that opened before this read asked for the keys of no provider.
+        self._read_again()
         self._empty_note()
 
     def _empty_note(self) -> None:
@@ -1102,7 +1107,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
         self._fill()
-        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._read_again()
         # A test just run moves Last test (AC72): read what was measured again.
         self._onex.read_usage_again()
 
