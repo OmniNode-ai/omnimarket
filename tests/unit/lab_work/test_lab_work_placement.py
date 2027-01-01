@@ -283,3 +283,19 @@ def test_capacity_refusal_newest_reading_wins_in_either_order_of_arrival() -> No
             if expected_host == "worker-b":
                 verdict = next(v for v in result.verdicts if v.host_name == "worker-a")
                 assert verdict.reason == f"capacity: {refusal}"
+
+
+def test_slot_room_from_pressure_refused_host_keeps_its_reading() -> None:
+    line = "capacity host=h1 cap=1 binding=cpu psi_cpu/io=33.0/27.0 workers=1"
+    busy = _ad("h1", 2.0, 32, running=1).model_copy(update={"slot_cap_record": line})
+    free = _ad("h2", 2.0, 32).model_copy(update={"slot_cap_record": line})
+
+    placement = _place([busy, free], evaluated_at=NOW)
+
+    verdicts = {v.host_name: v for v in placement.verdicts}
+    assert verdicts["h1"].reading == line
+    assert verdicts["h2"].reading == ""
+    only_busy = _place([busy], evaluated_at=NOW)
+
+    assert only_busy.decision is EnumPlacementDecision.REFUSED
+    assert f"reading h1: {line}" in only_busy.describe()
