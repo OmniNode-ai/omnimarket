@@ -1,0 +1,79 @@
+{
+ "skill_name": "node_dod_verify",
+ "node_name": "node_dod_verify",
+ "status": "success",
+ "correlation_id": "25d59b56-d6ae-4423-bcc9-58224c34bb29",
+ "run_id": "28f4743f-b6c6-4446-bad9-6f78dfa23b0a",
+ "exit_code": 0,
+ "result_model": "omnimarket.models.model_dod_verify_state.ModelDodVerifyState",
+ "result": {
+  "ticket_id": "OMN-18960",
+  "status": "verified",
+  "total_checks": 8,
+  "verified_count": 8,
+  "failed_count": 0,
+  "skipped_count": 0,
+  "superseded_count": 0,
+  "non_probative_count": 0,
+  "checks": [
+   {
+    "evidence_id": "dod-omn18960-ac1-red-external-fails-umbrella",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC1"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn18960-ac2-registry-validation-and-expiry",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC2"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn18960-ac3-event-scoping",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC3"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn18960-ac4-report-names-sweep",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC4"
+    ]
+   },
+   {
+    "evidence_id": "dod-omn18960-ac5-real-pre-change-heads",
+    "status": "verified",
+    "proof_class": "behavior",
+    "binds_ac": [
+     "AC5"
+    ]
+   },
+   {
+    "evidence_id": "durable_gate::receipt_tracked",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   },
+   {
+    "evidence_id": "durable_gate::contract_cites_merge_commit",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   },
+   {
+    "evidence_id": "durable_gate::contract_on_occ_main",
+    "status": "verified",
+    "proof_class": "indeterminate",
+    "binds_ac": []
+   }
+  ]
+ }
+}

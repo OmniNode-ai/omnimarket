@@ -41,7 +41,12 @@ description: >
   `ladder` lists every routable model in the order delegation tries it: the
   model chosen first, then the local models, then each key's models. Each rung
   carries its provider, model and cost class: `free`, `paid`, or `unknown` when
-  the catalogue declares no price (never read as free).
+  the catalogue declares no price (never read as free). A price above zero in the
+  provider's own kept model list is `paid`, whatever the model's name says.
+  `onex models refresh-prices` reads the price list of models.dev and, without a
+  key, the public model lists that configs/model_catalog.yaml names
+  (`provider_listing.public`), and keeps them for delegation calls; a failed read
+  leaves the earlier copy in place.
 
 output_model: omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result.ModelModelSetupResult
 
@@ -78,6 +83,20 @@ handler_routing:
         module: omnimarket.nodes.node_model_setup_effect.handlers.handler_endpoint_models
       handler_module: omnimarket.nodes.node_model_setup_effect.handlers.handler_endpoint_models
       event_model: omnimarket.models.model_endpoint_models.ModelEndpointModelsRequest
+    # OMN-26688 AC20: `onex models refresh-prices`.
+    - operation: model_setup.renew_prices
+      handler:
+        name: HandlerProviderPriceLists
+        module: omnimarket.handlers.handler_provider_price_lists
+      handler_module: omnimarket.handlers.handler_provider_price_lists
+      event_model: omnimarket.models.provider_price_lists.ModelProviderPriceListsRequest
+    # OMN-26688 AC14: the plan a key goes under, for the command line and the cloud.
+    - operation: model_setup.choose_plan
+      handler:
+        name: HandlerByokPlanChoice
+        module: omnimarket.handlers.handler_byok_plan_choice
+      handler_module: omnimarket.handlers.handler_byok_plan_choice
+      event_model: omnimarket.models.model_byok_plan_choice.ModelByokPlanChoiceRequest
 
 descriptor:
   node_archetype: effect

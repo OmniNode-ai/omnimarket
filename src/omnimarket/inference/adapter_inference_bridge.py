@@ -27,7 +27,6 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Final, Literal
 
-import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.inference.protocol_config import (
@@ -244,11 +243,7 @@ class AdapterInferenceBridge(ModelInferenceAdapter):
             msg = f"Model route {model_key!r} is missing model_id"
             raise ValueError(msg)
 
-        api_key = str(cfg.get("api_key", "")) or None
-
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        headers: dict[str, str] = {}
 
         raw_temperature = (
             temperature if temperature is not None else cfg.get("temperature", 0.2)
@@ -282,67 +277,50 @@ class AdapterInferenceBridge(ModelInferenceAdapter):
             keys = ", ".join(sorted(reserved_protocol_keys))
             raise ValueError(f"protocol request options cannot override: {keys}")
 
-        payload: dict[str, object] = {
-            "model": model_id,
-            "messages": [
-                {"role": "system", "content": shaped_system_prompt},
-                {"role": "user", "content": shaped_user_prompt},
-            ],
-            "max_tokens": _MAX_TOKENS,
-            "temperature": float(raw_temperature),
-        }
-        payload.update(protocol_request_options)
-        if response_format is not None:
-            payload["response_format"] = response_format.model_dump(mode="json")
+        # Imported here: the delegation node imports modules that import this one.
+        from omnimarket.nodes.node_llm_delegation_call_effect import (
+            HandlerLlmDelegationCall,
+        )
 
-        # OMN-15152 repro #1: a caller-supplied base_url may already carry a
-        # /v1 suffix (e.g. "http://host:port/v1"). Appending "/v1/chat/..."
-        # unconditionally produced ".../v1/v1/chat/completions" -> a 404 that
-        # the orchestrator then silently swallowed into a clean 0-findings
-        # result. Normalize so the suffix is never doubled.
-        normalized_base = base_url.rstrip("/")
-        if normalized_base.endswith("/v1"):
-            url = f"{normalized_base}/chat/completions"
-        else:
-            url = f"{normalized_base}/v1/chat/completions"
-
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            resp = await client.post(
-                url,
-                json=payload,
-                headers=headers,
+        # OMN-15152: a reasoning model's text is read when content is empty.
+        handler = HandlerLlmDelegationCall(accept_reasoning_text=True)
+        result = await asyncio.to_thread(
+            handler.complete_chat,
+            base_url=base_url,
+            model_id=model_id,
+            prompt=shaped_user_prompt,
+            system_prompt=shaped_system_prompt,
+            task_type="inference_bridge",
+            max_tokens=_MAX_TOKENS,
+            temperature=float(raw_temperature),
+            timeout_seconds=timeout_seconds,
+            api_key=str(cfg.get("api_key", "")) or None,
+            extra_headers=headers,
+            response_format=(
+                None
+                if response_format is None
+                else response_format.model_dump(mode="json")
+            ),
+            provider_request_options=protocol_request_options,
+        )
+        if not result.success:
+            msg = f"Model route {model_key!r} call failed: {result.error_message}"
+            raise RuntimeError(msg)
+        if not result.content:
+            msg = (
+                f"Model route {model_key!r} response has no content, reasoning, "
+                "or reasoning_content text"
             )
-            resp.raise_for_status()
-            data = resp.json()
-            message = data["choices"][0]["message"]
-            # OMN-15152 repro #2: some OpenAI-compatible reasoning-model
-            # responses land the actual text in `message.reasoning` or
-            # `message.reasoning_content` and leave `content` empty/absent. A
-            # bare `message["content"]` index then raised an undiagnosable
-            # KeyError('content') that the caller swallowed into a clean
-            # 0-findings result. Tolerate these reasoning-shape responses;
-            # only fail with a clear, specific error when none of the
-            # supported fields carries usable text.
-            content = (
-                message.get("content")
-                or message.get("reasoning")
-                or message.get("reasoning_content")
+            raise ValueError(msg)
+        if on_provenance is not None:
+            on_provenance(
+                ModelInferenceProvenance.from_chat_completion(
+                    {"model": result.served_model_id, "usage": handler.reply_usage},
+                    temperature=float(raw_temperature),
+                    max_tokens=_MAX_TOKENS,
+                )
             )
-            if not content:
-                msg = (
-                    f"Model route {model_key!r} response has no content, reasoning, "
-                    f"or reasoning_content text: {message!r}"
-                )
-                raise ValueError(msg)
-            if on_provenance is not None:
-                on_provenance(
-                    ModelInferenceProvenance.from_chat_completion(
-                        data,
-                        temperature=float(raw_temperature),
-                        max_tokens=_MAX_TOKENS,
-                    )
-                )
-            return str(content)
+        return str(result.content)
 
     async def _call_cli_model(
         self,

@@ -115,20 +115,16 @@ def _container_providing(repository: MagicMock) -> MagicMock:
 
 
 def _patched_embedding_client(embedding: list[float]) -> Any:
-    """Patch httpx.AsyncClient so /v1/embeddings returns *embedding*."""
+    """Patch the resolved embedding effect so it returns *embedding*."""
     ctx = patch(
         "omnimarket.nodes.node_code_embedding_effect.handlers."
-        "handler_code_embedding_effect.httpx.AsyncClient"
+        "handler_code_embedding_effect.HandlerCodeEmbeddingEffect."
+        "_resolve_embedding_effect"
     )
-    mock_client_cls = ctx.__enter__()
-    mock_http = AsyncMock()
-    mock_response = MagicMock()
-    mock_response.raise_for_status = MagicMock()
-    mock_response.json.return_value = {"data": [{"embedding": embedding}]}
-    mock_http.post = AsyncMock(return_value=mock_response)
-    mock_http.__aenter__ = AsyncMock(return_value=mock_http)
-    mock_http.__aexit__ = AsyncMock(return_value=None)
-    mock_client_cls.return_value = mock_http
+    resolve = ctx.__enter__()
+    effect = AsyncMock()
+    effect.execute.return_value = MagicMock(embeddings=[MagicMock(vector=embedding)])
+    resolve.return_value = effect
     return ctx
 
 

@@ -417,6 +417,12 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_customer_model_list"
       class: "HandlerCustomerModelList"
+  # OMN-28794: the workflow asks it which reply's contract evidence a terminal
+  # may carry beside its content.
+  terminal_evidence:
+    handler:
+      module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_terminal_evidence"
+      class: "HandlerTerminalEvidence"
 
 handler_routing:
   routing_strategy: "payload_type_match"

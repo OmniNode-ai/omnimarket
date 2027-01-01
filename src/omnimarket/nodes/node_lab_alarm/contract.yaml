@@ -104,10 +104,12 @@ description: >
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
   When the overlay's container_restarts block declares kubernetes, every container of each listed lab namespace is read too
-  (kubectl get pods through the overlay's argv prefix, read only). It is ALARM for each container killed for its memory limit,
+  (pods are read only, by exactly one of
+  kubectl_command or cluster_api: url, token_path, ca_path). The docker read is optional: lane_manifest, docker_command and
+  timeout_seconds are declared together or not at all, and without them the namespaces alone are read. It is ALARM for each container killed for its memory limit,
   named at once, and for each restarted more often than its declared bound, subject <namespace>/<pod>/<container>; a namespace
   that cannot be read or holds no container is INDETERMINATE, never healthy. Alarms read from any source are delivered even
-  when another source is unreadable, and an ALARM clears no episode. The identity behind the prefix needs get and list on pods.
+  when another source is unreadable, and an ALARM clears no episode. The identity that reads needs get and list on pods.
 
   The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
   read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
@@ -152,7 +154,9 @@ description: >
   of every namespace the overlay names. It is ALARM, one subject per <namespace>/<deployment>, when a Deployment has had fewer
   ready copies than it wants for longer than max_not_ready_seconds of the settings store's record
   node_lab_alarm_deployment_not_ready, timed from the run that first saw it short; INDETERMINATE, never OK, when that bound is
-  unset or a namespace was not read. The identity behind kubectl_command needs list on deployments (apps) in each listed
+  unset or a namespace was not read. With delivery enabled, each scheduled runtime check reads node_lab_alarm_deliver_effect
+  from the live settings store for the owner routes and repeat interval. A delivery read failure fails the run and keeps
+  the first-seen time. A probe never delivers. The identity behind kubectl_command needs list on deployments (apps) in each listed
   namespace and no other right for it; declared as a draft, applied by no script.
 
   The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host

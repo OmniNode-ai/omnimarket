@@ -37,7 +37,7 @@ class ProtocolPlanOwnerMissing(Protocol):
 
 class ProtocolItemReservation(Protocol):
     def reserve(self, key: str) -> bool:
-        """True for the first caller of ``key`` (item, revision, generation), false for every later or racing one.
+        """True for the first caller of ``key`` (item, revision, unowned since, generation), false for every later or racing one.
 
         On the Temporal path this is the engine's workflow-id uniqueness: the owner step for one key is a child
         workflow whose id is the key, so a second start of it, from a rerun, a second tick or a second worker, fails.

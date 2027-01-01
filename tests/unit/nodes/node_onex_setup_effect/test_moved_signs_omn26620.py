@@ -83,14 +83,9 @@ def test_a_shell_conflict_reads_as_before(name: str) -> None:
 
 
 def test_the_cloud_and_metering_sentences_read_as_before() -> None:
-    """MS1, MS2."""
+    """MS1, MS2. How a cloud run ended is said by its cause (OMN-27629 AC7)."""
     assert say("cloud_key_file_empty", path="/k{0}") == (
         "/k{0} is empty — it must contain the onxk_ API key."
-    )
-    ended = say("cloud_run_ended", run="r1", status="failed", code=" (x)", detail="{a}")
-    assert ended == (
-        "delegation r1 reached terminal status 'failed' (x) — {a} The receipt above "
-        "records what the platform did; it was NOT retried."
     )
     title = say("metering_title", window="all")
     assert title == "Local delegation metering — window all"

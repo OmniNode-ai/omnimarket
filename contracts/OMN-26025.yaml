@@ -1,7 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-26025
 title: The reopen-dev bump repins what pins the files it changes, so a cut never leaves dev armed and red
-summary: "The reopen-dev job of the release workflow repins the work contracts that pin the uv.lock hash and raises the pins-test and deploy-probe version floor in the same commit, a CI test applies the job's bump to a copy of the tree and runs the pins test and the release-identity check on it, a clean-install probe of the built wheel runs before the tag step, and a pure handler builds the dev-armed row that fires after 30 minutes. Binding the row to the nightly release-cut tick is not part of this change."
+summary: "The reopen-dev job of the release workflow raises the pins-test and deploy-probe version floor in the same commit (work contracts no longer pin the uv.lock hash), a CI test applies the job's bump to a copy of the tree and runs the pins test and the release-identity check on it, a clean-install probe of the built wheel runs before the tag step, and a pure handler builds the dev-armed row that fires after 30 minutes. Binding the row to the nightly release-cut tick is not part of this change."
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -72,6 +73,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_clean_install_probe_omn26025.py -q --no-cov -p no:randomly -k clean_install_probe_before_tag
         cwd: .
+  - id: dod-omn26025-ac3-probe-on-merged-release-pr
+    description: "The auto-tag job, which tags the release train's merged release pull request, builds the wheel and probes it before its tag step, and a wheel missing a dependency stops the job before that step. The deploy probe reads the same step from the workflow at the checked commit."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_clean_install_probe_omn26025.py -q --no-cov -p no:randomly -k merged_release_pr
+        cwd: .
   - id: dod-omn26025-ac4-dev-armed-row
     description: "The row is built at 31 minutes with an owner and not at 29 or 30, and not once dev is ahead of the tag."
     source: manual
@@ -89,17 +98,20 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/ci/test_reopen_dev_repin_omn26025.py -q --no-cov -p no:randomly -k bump_applied_to_copy_passes
         cwd: .
   - id: dod-omn26025-deploy-probe
-    description: "Hosted-runner source-artifact check read through the GitHub contents API at the exact checkout commit: the release workflow carries the clean-install probe step, the reopen-dev action carries the repin step, and the repin module defines the repin function. This checks the package artifact and does not attest a running deployment; the pre-change artifact has neither step."
+    description: "Hosted-runner source-artifact check read through the GitHub contents API at the exact checkout commit: the release-cut and auto-tag workflows carry the clean-install probe step, the reopen-dev action carries the repin step, and the repin module defines the repin function. This checks the package artifact and does not attest a running deployment; the pre-change artifact has neither step."
     source: manual
     checks:
       - check_type: command
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/.github/workflows/release-cut.yml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'nodes/node_release/runtime_clean_install_probe.py dist/' >/dev/null"
         cwd: .
       - check_type: command
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/.github/workflows/auto-tag-on-merge.yml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'nodes/node_release/runtime_clean_install_probe.py dist/' >/dev/null"
+        cwd: .
+      - check_type: command
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/.github/actions/reopen-dev/action.yml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'nodes/node_release/runtime_work_contract_repin.py --root' >/dev/null"
         cwd: .
       - check_type: command
-        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_release/runtime_work_contract_repin.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c '^def repin_environment_pins' >/dev/null"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_release/runtime_work_contract_repin.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c '^def repin(' >/dev/null"
         cwd: .
   - id: dod-omn26025-integration-proof
     description: 'The pushed head ran the three focused test files of this change on a lab host through the lab work runner and exited 0: the job text on a copy of the tree, the probe on built wheels and the dev-armed row. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'

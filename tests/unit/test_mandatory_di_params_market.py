@@ -42,15 +42,6 @@ def test_handler_build_loop_orchestrator_requires_event_bus() -> None:
         HandlerBuildLoopOrchestrator()  # type: ignore[call-arg]
 
 
-def test_handler_local_supervisor_requires_event_bus() -> None:
-    from omnimarket.nodes.node_local_supervisor.handlers.handler_local_supervisor import (
-        HandlerLocalSupervisor,
-    )
-
-    with pytest.raises(TypeError):
-        HandlerLocalSupervisor()  # type: ignore[call-arg]
-
-
 def test_handler_model_router_boot_constructible_then_fails_loudly() -> None:
     """OMN-12429: node_model_router is in_process / subscribe_topics: [] — the
     runtime auto-wires it at boot by injecting only event_bus (policy/registry

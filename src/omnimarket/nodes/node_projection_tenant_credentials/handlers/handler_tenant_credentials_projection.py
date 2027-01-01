@@ -62,12 +62,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.events.topics import (
     DELEGATE_SKILL_COMPLETED_TOPIC_V1,
     DELEGATE_SKILL_FAILED_TOPIC_V1,
@@ -83,6 +84,10 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
+)
+from omnimarket.models.model_computer_providers import (
+    ModelComputerProvidersLimits,
+    ModelComputerProvidersReportedEvent,
 )
 from omnimarket.models.model_credential_models_changed import (
     SECRET_SHAPED_KEYS,
@@ -119,11 +124,14 @@ from .handler_credential_route_write import (
 
 logger = logging.getLogger(__name__)
 
+COMPUTER_PROVIDERS_TABLE = "tenant_computer_providers"
+
 KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
     {
         "tenant_inference_credentials",
         "delegation_routing_tenant_overlay",
         "tenant_registry_mirror",
+        COMPUTER_PROVIDERS_TABLE,
     }
 )
 
@@ -150,6 +158,143 @@ _OVERLAY_STATE_COLUMNS = (
     "id, tenant_id, task_type, backend_id, provider, endpoint_url, model_name, "
     "secret_ref, timeout_ms, max_tokens, models, version, created_at, updated_at"
 )
+
+
+# OMN-28737 AC10: the list of a signed-in computer. Its statements name only
+# tenant_computer_providers, so a report can never change a saved key or a route.
+
+#: Lists of one account are stored one after the other, so the count below is
+#: exact also when several new computers arrive at the same moment.
+_ONE_LIST_AT_A_TIME = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+
+#: Newer than the stored row, and only while the account shows fewer than the
+#: largest number of other computers.
+_STORE_LIST = f"""
+    INSERT INTO {COMPUTER_PROVIDERS_TABLE} AS stored (
+      tenant_id, computer_id, reported_at, computer_name, providers, signed_out_at
+    )
+    SELECT $1, $2, $3, $4, $5::JSONB, NULL
+    WHERE (
+      SELECT count(*) FROM {COMPUTER_PROVIDERS_TABLE}
+      WHERE tenant_id = $1 AND computer_id <> $2
+        AND signed_out_at IS NULL AND reported_at > $6
+    ) < $7
+    ON CONFLICT (tenant_id, computer_id) DO UPDATE SET
+      reported_at = EXCLUDED.reported_at,
+      computer_name = EXCLUDED.computer_name,
+      providers = EXCLUDED.providers,
+      signed_out_at = NULL
+    WHERE stored.reported_at < EXCLUDED.reported_at
+"""
+
+#: A sign-out changes a row and never makes one. A list and a sign-out of one
+#: computer have one key on the topic, so they keep their order.
+_SIGN_OUT_COMPUTER = f"""
+    UPDATE {COMPUTER_PROVIDERS_TABLE}
+    SET reported_at = $3, signed_out_at = $3, computer_name = NULL,
+        providers = '[]'::JSONB
+    WHERE tenant_id = $1 AND computer_id = $2 AND reported_at < $3
+"""
+
+#: The writer has no right to delete, so an old row stays, without its names.
+_EMPTY_OLD_LISTS = f"""
+    UPDATE {COMPUTER_PROVIDERS_TABLE}
+    SET computer_name = NULL, providers = '[]'::JSONB
+    WHERE tenant_id = $1 AND reported_at < $2 AND computer_name IS NOT NULL
+"""
+
+
+def reported_event(data: dict[str, Any]) -> ModelComputerProvidersReportedEvent | str:
+    """The event, or why it is refused. The reason names fields, never values."""
+    try:
+        return ModelComputerProvidersReportedEvent.model_validate(
+            {k: v for k, v in data.items() if not k.startswith("_")}
+        )
+    except ValidationError as exc:
+        fields = sorted(
+            {str(e["loc"][0]) if e["loc"] else "event" for e in exc.errors()}
+            & {*ModelComputerProvidersReportedEvent.model_fields, "event"}
+        )
+        return f"computer-providers-reported refused: {fields or ['unknown field']}"
+
+
+def _not_installed_yet(exc: Exception) -> str | None:
+    """What of omnibase_infra's migration is missing, by SQLSTATE; None: another error.
+
+    A row that breaks the tenant policy has the SQLSTATE of a missing right. It is
+    another error."""
+    sqlstate = getattr(exc, "sqlstate", None)
+    if sqlstate == "42P01":
+        return "the table is missing"
+    if sqlstate == "42501" and str(exc).startswith("permission denied for"):
+        return "the right to write it is missing"
+    return None
+
+
+async def store_computer_providers(
+    db: AsyncpgAdapter,
+    event: ModelComputerProvidersReportedEvent,
+    *,
+    tenant: str,
+    limits: ModelComputerProvidersLimits,
+) -> None:
+    """Write the row, unless the stored one is as new or newer.
+
+    A list over the largest number of computers is not stored; onex-api refuses it
+    before, as far as its reading of the table is up to date.
+
+    Without the table, or without the right to write it, the list is logged as an
+    error and skipped. This consumer also stores the saved keys, and they must not
+    wait for a list of names; onex sends the full list again. Every other error
+    is raised.
+    """
+    try:
+        await _write_computer_row(db, event, tenant=tenant, limits=limits)
+    except Exception as exc:
+        reason = _not_installed_yet(exc)
+        if reason is None:
+            raise
+    else:
+        return
+    logger.error(
+        "%s: %s. The list of one computer was skipped; "
+        "omnibase_infra's migration and grant must be applied (OMN-28737)",
+        COMPUTER_PROVIDERS_TABLE,
+        reason,
+    )
+
+
+async def _write_computer_row(
+    db: AsyncpgAdapter,
+    event: ModelComputerProvidersReportedEvent,
+    *,
+    tenant: str,
+    limits: ModelComputerProvidersLimits,
+) -> None:
+    key = (tenant, event.computer_id, event.reported_at)
+    if event.signed_out:
+        await db.execute_in_transaction([(_SIGN_OUT_COMPUTER, key)], tenant=tenant)
+        return
+    await db.execute_in_transaction(
+        [
+            (_ONE_LIST_AT_A_TIME, (f"{COMPUTER_PROVIDERS_TABLE}:{tenant}",)),
+            (
+                _STORE_LIST,
+                (
+                    *key,
+                    event.computer_name,
+                    json.dumps([p.model_dump(mode="json") for p in event.providers]),
+                    event.reported_at - timedelta(days=limits.hidden_after_days),
+                    limits.max_computers,
+                ),
+            ),
+            (
+                _EMPTY_OLD_LISTS,
+                (tenant, event.reported_at - timedelta(days=limits.emptied_after_days)),
+            ),
+        ],
+        tenant=tenant,
+    )
 
 
 def _decoded_state_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -395,7 +540,32 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             return await self._apply_overlay_state(data)
         if topic in self._terminal_topics:
             return await self._project_last_used(data, meta)
+        # Read last and only here, so a fault in this section stops no saved key.
+        if (
+            topic in subscribe
+            and topic == self._contract["computer_providers"]["reported_topic"]
+        ):
+            return await self._project_computer_providers(data, meta)
         return False
+
+    async def _project_computer_providers(
+        self, data: dict[str, Any], meta: MessageMeta
+    ) -> bool:
+        """OMN-28737 AC10: store the provider list a signed-in computer reported."""
+        event = reported_event(data)
+        if isinstance(event, str):
+            # Only the names of the refused fields go on: the payload may hold
+            # what may not be stored.
+            return await self._route_malformed_to_dlq({}, event, meta)
+        await store_computer_providers(
+            self.db_for(COMPUTER_PROVIDERS_TABLE, operation="write"),
+            event,
+            tenant=await self._registry_tenant_uuid(event.tenant_id),
+            limits=ModelComputerProvidersLimits.model_validate(
+                self._contract["computer_providers"]["limits"]
+            ),
+        )
+        return True
 
     async def _publish_snapshot_if_available(
         self,

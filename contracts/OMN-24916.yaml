@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24916
 title: The code graph lookup reads the overlay clone the lab host table declares
 summary: A lab host whose overlay clone the lab host table declares beside the registry root could not reach the code graph lookup, because the lane's overlay root named a directory that does not exist there. The lookup verb gains --host, which reads the overlay from the overlay clone the table declares for that host, --retention-versions, the caller's lookup block where the overlay carries none, and the answered commit's time and the read time on its LOOKUP line.
+delivers:
+- AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +19,9 @@ evidence_requirements:
 - kind: tests
   description: The lookup verb from a host whose overlay clone sits beside the registry root, through the node's own CLI on real git clones.
   command: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_graph_effect/test_code_graph_lookup_declared_host.py -q --no-cov -n 0 -p no:randomly
+- kind: tests
+  description: The inventory operation over real git clones lists node contracts and host units with what should run each and the last evidence with its time.
+  command: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_graph_effect/test_code_graph_inventory.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -31,6 +36,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_lookup_declared_host.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24916-ac5-inventory-tests
+  description: The graph reachability change. The inventory operation lists every node contract (nested ones too) and host unit with repository, layer and what should run it, leaves test fixtures out, cites a time for each row with evidence, reads none only when all four evidence sources were read, and reads unread otherwise. The tests fail on the base, which has no inventory.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_inventory.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24916-ac1-integration-proof
   description: Hosted CI holds no registry clones or lab host table, so only the local Done gate runs this check, so it binds no criterion here (the hosted base control refuses a bound item it cannot run); AC1 is bound by the declared-host tests above. On h202, where the overlay has no lookup block until the overlay change that adds it lands (so --retention-versions 3 is passed), it asks the importers of the overlay reader through the overlay clone the lab host table declares for h202 and fails on zero rows or a LOOKUP line with no time.
@@ -47,7 +61,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: sh -c 'n=$(env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect inventory --count nodes) && test "$n" = "$(find $OMNI_HOME/*/src -name contract.yaml -path "*/nodes/node_*" | wc -l)"'
+    check_value: sh -c 'n=$(env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_inventory --repos-root "$OMNI_HOME" --window-days 7 --max-file-bytes 2000000 --count nodes) && test "$n" = "$(find $OMNI_HOME/*/src -name contract.yaml -path "*/nodes/node_*" | wc -l)"'
     cwd: .
 - id: dod-omn24916-reaccept-AC3
   description: "AC3: re-accepted against the live criterion; this PR delivers the lookup reach (AC1, AC5) and not the inventory, so the check is a lab-read Done-gate item that binds no criterion here (the hosted base control refuses a bound one) that fails until the inventory lands. Falsifier: the inventory row for node_idle_slot_fill_effect reads anything other than none."
@@ -55,7 +69,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: sh -c 'env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect inventory --row node_idle_slot_fill_effect | grep -q "last_evidence=none"'
+    check_value: sh -c 'env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_inventory --repos-root "$OMNI_HOME" --window-days 7 --max-file-bytes 2000000 --row node_idle_slot_fill_effect | grep -q "last_evidence=none"'
     cwd: .
 - id: dod-omn24916-reaccept-AC4
   description: "AC4: re-accepted against the live criterion; this PR delivers the lookup reach (AC1, AC5) and not the inventory, so the check is a lab-read Done-gate item that binds no criterion here (the hosted base control refuses a bound one) that fails until the inventory lands. Falsifier: the integration ledger holds fewer NOT RUNNING lines than the inventory has none rows."
@@ -63,5 +77,5 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: sh -c 'test $(grep -c "NOT RUNNING" $OMNI_HOME/docs/tracking/INTEGRATION_LEDGER.md) -ge $(env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect inventory --count none)'
+    check_value: sh -c 'test $(grep -c "NOT RUNNING" $OMNI_HOME/docs/tracking/INTEGRATION_LEDGER.md) -ge $(env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_inventory --repos-root "$OMNI_HOME" --window-days 7 --max-file-bytes 2000000 --count none)'
     cwd: .

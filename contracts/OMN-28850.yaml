@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28850
+title: "The code graph node runs a build made from a public commit"
+summary: >-
+  node_enola_graph_effect pins one build made from one public commit of the code graph tool, by the full commit id and
+  the digest of its binary. A release record is either a published wheel, with both wheel fields, or such a build, with
+  no wheel field; half of either is refused. A build without a wheel is never fetched: the install without a file
+  already on the host is refused and says what to give. A link of kind calls whose target is a class is carried as a
+  hint and never as a proven call, and no finding rests on it alone. The integrated reading on the lab host runs the
+  installed node from the file on the host, and its receipt names the public commit and the binary digest.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28850-source-built-release:
+      - label: AC1
+        criterion_hash: "sha256:b77a955a99b66258039e1d9378e18ff880a453083d9f8291a235cff3918842fc"
+        proposed_by: lane=q-rsd-enolapin-0930
+        accepted_by: lane=q-rsd-enolapinread-1015
+        accepted_at: "2026-12-31T11:26:21Z"
+requirements:
+  - id: req-omn28850-commit-build-pin
+    statement: The node runs one build made from one public commit, and a call to a class is a hint.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the node pins a build made from a public commit by commit and binary digest, installs it from a file already on the host, refuses every other binary, and never tries to fetch a wheel for it -- falsifier: `uv run pytest tests/test_node_enola_graph_effect.py -q -k source_built_release` turns red when a release without a wheel is fetched, a wrong digest is run, or a record with half a wheel is accepted"
+      - id: AC2
+        statement: "AC2: a link of kind calls whose target is a class is returned as a hint and never as a proven call, and no finding rests on it alone -- falsifier: `uv run pytest tests/test_node_enola_graph_effect.py -q -k call_to_a_class_is_a_hint` turns red when an annotation is reported as a call that no longer fits"
+      - id: AC3
+        statement: "AC3: integrated: on the lab host the installed node reads one real repository at one commit with the new build, its receipt names commit and digest, and the counts of facts and links equal a separate run of the binary -- falsifier: the receipt read back on the lab host names another build or another count"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's own test file.
+    command: uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28850-source-built-release
+    description: >-
+      A release built from a public commit is pinned by the full commit id and the binary digest, installed from a file
+      already on the host, never fetched, and half a record is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov -n 0 -p no:randomly -k source_built_release
+        cwd: .
+  - id: dod-omn28850-call-to-a-class-is-a-hint
+    description: >-
+      A link of kind calls whose target is a class comes back as a hint; an annotation, a real construction and a real
+      function call are three cases with three answers, and no finding rests on the hint alone.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov -n 0 -p no:randomly -k call_to_a_class_is_a_hint
+        cwd: .
+  - id: dod-omn28850-real-repository-reading
+    description: >-
+      Integrated: the installed node reads one real repository at one commit with the pinned build, installed from the
+      file already on the host; the receipt read back names the public commit's build and the binary digest, and the
+      counts of facts and links equal a separate run of the same binary on the same commit. The run and the counts are
+      recorded in the change's report and pull-request comment; this check is the reading's own test path.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov -n 0 -p no:randomly -k "call_to_a_class_is_a_hint or the_install_command"
+        cwd: .
+  - id: dod-omn28850-integration-proof
+    description: Run the node's own tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28850 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_enola_graph_effect.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

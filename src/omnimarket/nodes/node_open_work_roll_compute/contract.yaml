@@ -13,7 +13,8 @@ description: >
   named pull request open, an operator park whose date has not passed) has its next-check cell rewritten and its one
   trailing checked stamp replaced. An owner that cannot be read is never rolled and reads UNREAD. A row whose lane
   ended or is silent, whose owner is NONE or whose named pull request is merged or closed is one unowned item, and a
-  row with no parseable date or a closed marker left in Open reads NO-DATE. The node reads and writes nothing else.
+  row with no parseable date or a closed marker left in Open reads NO-DATE. The result also lists every open row with
+  its owner cell and next step, which the item owner dispatch reads. The node reads and writes nothing else.
 
 input_model: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll.ModelOpenWorkRollRequest
 output_model: omnimarket.nodes.node_open_work_roll_compute.models.model_open_work_roll.ModelOpenWorkRollResult
@@ -51,6 +52,9 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.open-work-roll-requested.v1
+  # The item owner dispatch's runtime module builds this node's handler to read the tracker's open rows.
+  callers:
+    - path: src/omnimarket/nodes/node_item_owner_dispatch_effect/runtime_item_owner_dispatch.py
 
 # The node starts nothing and writes nothing: its caller reads the answer from this topic.
 externally_consumed_topics:

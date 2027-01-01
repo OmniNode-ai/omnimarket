@@ -287,6 +287,7 @@ def _in_the_tui(
     monkeypatch.setattr(cli_tui, "HandlerOnexCommand", lambda: backend)
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+    monkeypatch.setattr(cli_tui, "who_and_how", lambda _node: (None, ""))
 
     async def usage() -> Any:
         return no_usage()

@@ -47,7 +47,7 @@ from tests.runtime_local_compat import LocalRuntimeBusAdapter
 
 _HTTP_TARGET = (
     "omnimarket.nodes.node_antipattern_match_effect.handlers."
-    "handler_antipattern_match_effect.httpx.AsyncClient"
+    "handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
 )
 
 # Declared wire strings (contract.yaml -> event_bus). Pinned in the state-coverage
@@ -69,7 +69,9 @@ class _MatchEffectBusHarness:
         qdrant_client: Any,
         embedding_endpoint: str | None = _ENDPOINT,
     ) -> None:
-        self._real = HandlerAntipatternMatchEffect(qdrant_client=qdrant_client)
+        self._real = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant_client
+        )
         self._endpoint = embedding_endpoint
 
     async def handle(
@@ -119,9 +121,8 @@ def _hit(
 def _mock_http(embedding: list[float]) -> AsyncMock:
     mock_http = AsyncMock()
     response = MagicMock()
-    response.raise_for_status = MagicMock()
-    response.json.return_value = {"data": [{"embedding": embedding}]}
-    mock_http.post = AsyncMock(return_value=response)
+    response.embeddings = [MagicMock(vector=embedding)]
+    mock_http.execute = AsyncMock(return_value=response)
     mock_http.__aenter__ = AsyncMock(return_value=mock_http)
     mock_http.__aexit__ = AsyncMock(return_value=None)
     return mock_http
@@ -304,7 +305,7 @@ async def test_embedding_failure_graceful_skip_over_bus(
         harness = _MatchEffectBusHarness(qdrant_client=qdrant)
         with patch(_HTTP_TARGET) as http_cls:
             failing = AsyncMock()
-            failing.post = AsyncMock(side_effect=Exception("connection refused"))
+            failing.execute = AsyncMock(side_effect=Exception("connection refused"))
             failing.__aenter__ = AsyncMock(return_value=failing)
             failing.__aexit__ = AsyncMock(return_value=None)
             http_cls.return_value = failing
