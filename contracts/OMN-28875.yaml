@@ -21,6 +21,8 @@ context:
       - label: AC1
         criterion_hash: "sha256:0409db5635518112d8d7b60a698404339ab5dacfed88a09f13b3a29d4652731b"
         proposed_by: lane=q-rsd-tracelost-0228
+        accepted_by: lane=q-rsd-traceread7-0442
+        accepted_at: "2027-01-01T10:25:43Z"
     dod-omn28875-ledger-row:
       - label: AC2
         criterion_hash: "sha256:ad0234926c3594b5a160830985da5710329e2f2ae433cbd66c4aa1917c16bfa7"
