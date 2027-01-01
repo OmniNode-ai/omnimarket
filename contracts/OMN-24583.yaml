@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24583
 title: The runner group check names the missing field when it refuses GitHub's answer
 summary: node_github_repo_write_effect refuses a runner group answer that lacks name, allows_public_repositories or restricted_to_selected_workflows with reason github_refused and a detail that names no field, so the hourly exposure reading cannot say which field is missing. The refusal detail now names each absent or wrongly typed field and the key names the answer held (names only, never values). The refusal conditions, models, contract and overlay do not change. Second commit (same ticket), the key the handler and the direct reader take from GitHub's body for the workflow restriction is now restricted_to_workflows, the name GitHub's REST answer for an organization runner group carries, where both read the invented name restricted_to_selected_workflows, so a real body was always refused; the model attribute keeps its name.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
