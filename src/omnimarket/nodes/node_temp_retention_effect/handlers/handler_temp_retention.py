@@ -19,6 +19,8 @@ skip: an entry that sits directly under a declared temp directory is removed whe
   object store declared by a clone under any temp root keeps both the borrower and its source.
 
 An entry the keep list or the git check holds is named apart in the report with its reason.
+So is an entry holding a folder that may not be read; that folder does not stop the pass from
+judging the other entries.
 
 The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
 A directory is removed whole and a symlink is removed itself, never its target. A package store is
@@ -326,6 +328,7 @@ class _Scan:
     repositories: list[Path] = field(default_factory=list)
     object_dirs: set[Path] = field(default_factory=set)
     worktree_registry: Path | None = None
+    unreadable_folder: Path | None = None
 
 
 def _scan(
@@ -357,6 +360,7 @@ def _scan(
     repositories: list[Path] = []
     object_dirs: set[Path] = set()
     worktree_registries: set[Path] = set()
+    unreadable_folder: Path | None = None
     stack: list[tuple[Path, tuple[str, ...]]] = (
         [(path, (path.name,))] if stat.S_ISDIR(info.st_mode) else []
     )
@@ -373,7 +377,9 @@ def _scan(
                     )
                     try:
                         child = entry.stat(follow_symlinks=False)
-                    except OSError:
+                    except OSError as exc:
+                        if isinstance(exc, PermissionError):
+                            unreadable_folder = directory
                         newest = float(
                             "inf"
                         )  # an unreadable child counts as just touched
@@ -385,7 +391,9 @@ def _scan(
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append((Path(entry.path), (*parts, entry.name)))
-        except OSError:
+        except OSError as exc:
+            if isinstance(exc, PermissionError):
+                unreadable_folder = directory
             newest = float("inf")
             continue
         # A work tree holds ``.git``; a bare repository holds the three git names itself.
@@ -408,6 +416,7 @@ def _scan(
         repositories=repositories,
         object_dirs=object_dirs,
         worktree_registry=min(worktree_registries, default=None),
+        unreadable_folder=unreadable_folder,
     )
 
 
@@ -571,12 +580,11 @@ def _shared_object_dirs(
     """Find both ends of Git alternates, or return None if the inventory is incomplete.
 
     Only the borrower records the relationship. Include young, busy and protected
-    borrowers in every declared root, independently of removal order.
+    borrowers in every declared root, independently of removal order. A folder below a
+    root that may not be read is passed over: the pass keeps and names its entry, and
+    the inventory goes on for the rest. Every other read error leaves it incomplete.
     """
     shared: set[Path] = set()
-
-    def unreadable(error: OSError) -> None:
-        raise error
 
     try:
         paths = {Path(root.path) for root in roots}
@@ -590,6 +598,11 @@ def _shared_object_dirs(
                 continue
             if not stat.S_ISDIR(mode) or root.resolve() != root:
                 return None
+
+            def unreadable(error: OSError, top: str = str(root)) -> None:
+                if not isinstance(error, PermissionError) or error.filename == top:
+                    raise error
+
             for directory, dirs, files in os.walk(root, onerror=unreadable):
                 _check_deadline(spent, directory)
                 if "HEAD" not in files or "objects" not in dirs or "refs" not in dirs:
@@ -597,7 +610,14 @@ def _shared_object_dirs(
                 # Submodules have their own stores. Skip only the bulk object data.
                 dirs.remove("objects")
                 objects = Path(directory) / "objects"
-                if sources := _alternate_sources(objects, spent):
+                try:
+                    sources = _alternate_sources(objects, spent)
+                except PermissionError:
+                    # An unreadable folder stays with its entry; an unreadable file does not.
+                    if os.access(objects / "info", os.R_OK | os.X_OK):
+                        raise
+                    continue
+                if sources:
                     shared.add(objects)
                     shared.update(sources)
     except ScanBudgetSpentError:
@@ -759,7 +779,10 @@ def _pass_root(
         except OSError:
             continue
         if info.st_uid != uid:
-            _name_kept(out, "owned by another user")
+            if stat.S_ISDIR(info.st_mode) and not os.access(entry, os.R_OK | os.X_OK):
+                _name_kept(out, "owned by another user", entry, "unreadable folder")
+            else:
+                _name_kept(out, "owned by another user")
             continue
         if any(p.fullmatch(entry.name) for p in protected):
             _name_kept(out, "protected name")
@@ -777,6 +800,12 @@ def _pass_root(
             continue
         if scan.locked:
             _name_kept(out, "locked")
+            continue
+        if scan.unreadable_folder is not None:
+            where = scan.unreadable_folder.relative_to(entry.parent)
+            _name_kept(
+                out, "unreadable folder", entry, f"unreadable folder (in {where})"
+            )
             continue
         if scan.newest >= cutoff:
             _name_kept(out, "inside the age window")

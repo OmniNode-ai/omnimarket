@@ -27,7 +27,8 @@ description: >-
   with registered linked worktrees, even when those worktrees are clean or outside the declared root. When a
   clone under any declared temp root borrows objects through Git alternates, the pass keeps both the borrower
   and the source. It checks registrations and sharing again before removal and keeps Git stores when it cannot
-  read the dependencies. Every host, path, window, ceiling and keep-list value is in the node overlay.
+  read the dependencies. An entry holding a folder that may not be read is kept and named, and that folder does
+  not stop the pass from reading dependencies elsewhere. Every host, path, window, ceiling and keep-list value is in the node overlay.
 input_model:
   name: ModelTempRetentionRequest
   module: omnimarket.nodes.node_temp_retention_effect.models.model_temp_retention_request

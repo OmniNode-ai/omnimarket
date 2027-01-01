@@ -8,9 +8,10 @@ Every repository below is a real git repository; nothing about git is faked. All
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -664,3 +665,106 @@ def test_name_class() -> None:
     assert name_class("uv") == "uv"
     assert name_class("rdr3-abc") == "rdrN*"
     assert name_class("...") == "..."
+
+
+@pytest.fixture
+def seal() -> Iterator[Callable[[Path], None]]:
+    """Make a folder unreadable for one test and give it back afterwards."""
+    sealed: list[Path] = []
+
+    def make(folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0)
+        sealed.append(folder)
+        if os.access(folder, os.R_OK):
+            pytest.fail(
+                "this user reads a mode 000 folder, so the case cannot be planted"
+            )
+
+    yield make
+    for folder in sealed:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("where", ["held", "held/deep/inside"])
+def test_unreadable_folder_keeps_only_its_own_entry(
+    root: Path,
+    remote: Path,
+    seal: Callable[[Path], None],
+    where: str,
+    dry_run: bool,
+) -> None:
+    clone(remote, root / "done")
+    commit(clone(remote, root / "unpushed"), "local.txt")
+    (clone(remote, root / "uncommitted") / "kept.txt").write_text("two\n")
+    source = clone(remote, root / "source")
+    clone(source, root / "borrower", shared=True)
+    seal(root / where)
+
+    result = run(root, dry_run=dry_run)
+
+    assert result.removed == (str(root / "done"),)
+    assert (root / "done").exists() is dry_run
+    assert "unreadable folder" in reasons(result)["held"]
+    assert "unpushed" in reasons(result)["unpushed"]
+    assert "uncommitted" in reasons(result)["uncommitted"]
+    assert "shared" in reasons(result)["source"]
+    assert "shared" in reasons(result)["borrower"]
+
+
+def test_unreadable_folder_owned_by_another_user_is_named(
+    root: Path,
+    remote: Path,
+    seal: Callable[[Path], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A test cannot create a root owned folder, so one entry reports another owner.
+    clone(remote, root / "done")
+    seal(root / "private")
+    real = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result:
+        info = real(path)
+        if path != root / "private":
+            return info
+        # Rebuild the whole result, block count included, with only the owner changed.
+        fields, extra = info.__reduce__()[1]
+        changed = list(fields)
+        changed[stat.ST_UID] = info.st_uid + 1
+        return os.stat_result(changed, extra)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+    result = run(root)
+
+    assert result.removed == (str(root / "done"),)
+    assert "unreadable folder" in reasons(result)["private"]
+    assert result.kept_reasons["owned by another user"] == 1
+
+
+def test_unreadable_folder_of_git_object_metadata_keeps_only_its_entry(
+    root: Path, remote: Path, seal: Callable[[Path], None]
+) -> None:
+    clone(remote, root / "done")
+    held = clone(remote, root / "held")
+    seal(held / ".git" / "objects" / "info")
+
+    result = run(root)
+
+    assert result.removed == (str(root / "done"),)
+    assert "unreadable folder" in reasons(result)["held"]
+
+
+def test_unreadable_alternates_file_still_holds_every_git_store(
+    root: Path, remote: Path
+) -> None:
+    source = clone(remote, root / "source")
+    borrower = clone(source, root / "borrower", shared=True)
+    marker = borrower / ".git" / "objects" / "info" / "alternates"
+    marker.chmod(0)
+
+    result = run(root)
+
+    assert result.removed == ()
+    assert "unreadable" in reasons(result)["source"]
