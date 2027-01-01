@@ -17,9 +17,10 @@ from omnimarket.models.rsd_delivery.model_next_step import (
 
 
 class StepName(StrEnum):
-    """The four decisions that answer a word, in no particular order."""
+    """The five decisions that answer a word, in no particular order."""
 
     identity = "identity"
+    orders = "orders"
     state = "state"
     checks = "checks"
     readings = "readings"
@@ -38,6 +39,15 @@ class IdentityWord(StrEnum):
     ticket_not_single = "ticket_not_single"
     owner_ambiguous = "owner_ambiguous"
     passes = "passes"
+
+
+class OrdersWord(StrEnum):
+    """What orders_word answers."""
+
+    no_order = "no_order"
+    orders_unread = "orders_unread"
+    held_by_order = "held_by_order"
+    key_needed = "key_needed"
 
 
 class StateWord(StrEnum):
@@ -112,12 +122,18 @@ class ModelStepWordRow(BaseModel):
     exception: NamedException | None = None
     owner: OwnerSource | None = None
     reason: str | None = None
+    reason_from_order: bool = False
 
     @model_validator(mode="after")
     def _whole_answer(self) -> ModelStepWordRow:
         stops = self.kind is not WordKind.goes_on
-        if stops != (self.owner is not None) or stops != bool(self.reason):
-            raise ValueError(f"row {self.word}: a stopping row has an owner and reason")
+        if stops != (self.owner is not None):
+            raise ValueError(f"row {self.word}: a stopping row has an owner")
+        if int(bool(self.reason)) + int(self.reason_from_order) != int(stops):
+            raise ValueError(
+                f"row {self.word}: a stopping row has exactly one of reason "
+                "and reason_from_order"
+            )
         if (self.kind is WordKind.observations) != (self.step is not None):
             raise ValueError(f"row {self.word}: only observations name a step")
         if (self.kind is WordKind.exception) != (self.exception is not None):

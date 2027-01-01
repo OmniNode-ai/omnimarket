@@ -81,9 +81,14 @@ named_exceptions:
 # Printed with the reason of an answer whose owner comes from the claim and whose claim names none.
 # The owner stays part of the action key. A consumer of the key treats none becoming one name, every
 # other input of the key equal, as the same action taken up; that rule belongs to the consumer.
+# An order fact in the key is the deciding order's kind and text. Owner none becoming one name is the same
+# action taken up only when every other input of the key is equal, the order fact included (both absent,
+# or both the same text); an owner who comes at the same time as a changed order makes two actions. That
+# half belongs to the consumer too.
 owner_none_line: 'owner: none, to be named by the merge owner'
 step_order:
   - identity
+  - orders
   - state
   - checks
   - readings
@@ -143,6 +148,25 @@ step_words:
     exception: source_unread
     owner: none
     reason: 'the claim names more than one owner'
+  - {word: no_order, kind: continue}
+  - word: orders_unread
+    kind: exception
+    observations: []
+    exception: source_unread
+    owner: claim
+    reason: 'the standing orders are not_read'
+  - word: held_by_order
+    kind: exception
+    observations: []
+    exception: draft_held
+    owner: claim
+    reason_from_order: true
+  - word: key_needed
+    kind: exception
+    observations: [merged]
+    exception: adoption_unread
+    owner: none
+    reason_from_order: true
   - {word: open, kind: continue}
   - word: closed
     kind: refusal

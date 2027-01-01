@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 """Handler of node_rsd_delivery_observe_compute.
 
-Six plain decisions each answer one word or one value from a few facts. The contract decides the order
-they are read in (step_order) and the one answer each word stands for (step_words). Three adapters only
-apply that: choose_word, render_step and claim_owner.
+Seven plain decisions each answer one word or one value from a few facts. The contract decides the
+order they are read in (step_order) and the one answer each word stands for (step_words). Adapters only
+apply that and the orders of the record: choose_word, render_step, claim_owner, standing, source_read,
+worker_revision_read and order_fact_of.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
@@ -16,19 +18,28 @@ from typing import Any
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
-from omnimarket.models.rsd_delivery.model_evidence_after_merge import ModelAfterMerge
+from omnimarket.models.rsd_delivery.model_evidence_after_merge import (
+    ModelAfterMerge,
+    WorkerRevisionState,
+)
 from omnimarket.models.rsd_delivery.model_evidence_checks import (
     ModelChecks,
     ModelFailingCheck,
 )
 from omnimarket.models.rsd_delivery.model_evidence_history import ModelHistory
 from omnimarket.models.rsd_delivery.model_evidence_identity import (
+    ChangeState,
     ModelIdentity,
     ModelPeople,
 )
 from omnimarket.models.rsd_delivery.model_evidence_reading import ReadingState
 from omnimarket.models.rsd_delivery.model_evidence_readings import ModelReadings
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
+from omnimarket.models.rsd_delivery.model_evidence_standing_orders import (
+    ModelStandingOrder,
+    ModelStandingOrders,
+    StandingOrderKind,
+)
 from omnimarket.models.rsd_delivery.model_next_step import (
     AnswerKind,
     ModelAnswer,
@@ -41,6 +52,7 @@ from omnimarket.models.rsd_delivery.model_step_words import (
     IdentityWord,
     ModelStepTable,
     ModelStepWordRow,
+    OrdersWord,
     OwnerSource,
     ReadingsWord,
     StateWord,
@@ -49,7 +61,7 @@ from omnimarket.models.rsd_delivery.model_step_words import (
 )
 
 _PACKAGE = "omnimarket.nodes.node_rsd_delivery_observe_compute"
-_WORDS = (IdentityWord, StateWord, ChecksWord, ReadingsWord)
+_WORDS = (IdentityWord, OrdersWord, StateWord, ChecksWord, ReadingsWord)
 
 
 class HandlerRsdDeliveryObserveCompute:
@@ -72,6 +84,9 @@ class HandlerRsdDeliveryObserveCompute:
             if reading.state is ReadingState.read
         }
         head = (next(iter(heads)) if len(heads) == 1 else None) or ""
+        orders = evidence.standing_orders
+        stay_draft = standing(orders, StandingOrderKind.stay_draft)
+        needs_key = standing(orders, StandingOrderKind.needs_key)
         words: dict[StepName, str] = {
             StepName.identity: identity_word(
                 identity=identity,
@@ -79,6 +94,14 @@ class HandlerRsdDeliveryObserveCompute:
                 readings=readings,
                 checks=evidence.checks,
                 history=history,
+            ),
+            StepName.orders: orders_word(
+                state=identity.state,
+                draft=identity.draft,
+                source_read=source_read(orders),
+                stay_draft=stay_draft is not None,
+                needs_key=needs_key is not None,
+                worker_revision_read=worker_revision_read(evidence.after_merge),
             ),
             StepName.state: state_word(
                 identity=identity, people=people, after_merge=evidence.after_merge
@@ -101,17 +124,28 @@ class HandlerRsdDeliveryObserveCompute:
         table = step_table()
         row = choose_word(table, words)
         named = named_check(checks=evidence.checks, head=head)
+        deciding: dict[str, ModelStandingOrder | None] = {
+            OrdersWord.held_by_order: stay_draft,
+            OrdersWord.key_needed: needs_key,
+        }
+        order = deciding.get(row.word)
         step = render_step(
             row,
             table=table,
             people=people,
             after_merge=evidence.after_merge,
             named_check=named,
+            order=order,
         )
         return ModelRsdDeliveryObserveComputeResult(
             answer=ModelAnswer(
                 next_step=step,
-                action_key=action_key(step=step, evidence=evidence, named_check=named),
+                action_key=action_key(
+                    step=step,
+                    evidence=evidence,
+                    named_check=named,
+                    order_fact=order_fact_of(row, order),
+                ),
             )
         )
 
@@ -176,6 +210,50 @@ def claim_owner(people: ModelPeople) -> str | None:
     return candidates.pop() if len(candidates) == 1 else None
 
 
+def standing(
+    orders: ModelStandingOrders, kind: StandingOrderKind
+) -> ModelStandingOrder | None:
+    """The order of this kind that decides: not revoked, the greatest (given_at, source_id).
+
+    None when the source was not read or is stale, or no such order stands.
+    """
+    if not source_read(orders):
+        return None
+    of_kind = [
+        order
+        for order in orders.orders or ()
+        if order.kind is kind and not order.revoked
+    ]
+    return max(
+        of_kind, key=lambda order: (order.given_at, order.source_id), default=None
+    )
+
+
+def source_read(orders: ModelStandingOrders) -> bool:
+    """The state of the orders source is read and it is not stale."""
+    return orders.source.state is ReadingState.read and not orders.source.stale
+
+
+def worker_revision_read(after_merge: ModelAfterMerge) -> bool:
+    """Any recorded worker whose state is not not_read and whose revision is not blank."""
+    return any(
+        worker.state is not WorkerRevisionState.not_read
+        and (worker.revision or "").strip()
+        for worker in after_merge.workers
+    )
+
+
+def order_fact_of(
+    row: ModelStepWordRow, order: ModelStandingOrder | None
+) -> str | None:
+    """The kind and text of the deciding order, only when the row takes its reason from it."""
+    if not row.reason_from_order or order is None:
+        return None
+    return json.dumps(
+        [order.kind.value, order.text], ensure_ascii=True, separators=(",", ":")
+    )
+
+
 def render_step(
     row: ModelStepWordRow,
     *,
@@ -183,21 +261,31 @@ def render_step(
     people: ModelPeople,
     after_merge: ModelAfterMerge,
     named_check: ModelFailingCheck | None,
+    order: ModelStandingOrder | None = None,
 ) -> ModelNextStep:
-    """The whole answer of one stopping row."""
+    """The whole answer of one stopping row.
+
+    A row's own reason is formatted with the named check. A row with reason_from_order takes the
+    deciding order's text as it is: the text is data and is never formatted.
+    """
     owner: str | None = None
     if row.owner is OwnerSource.claim:
         owner = claim_owner(people)
     elif row.owner is OwnerSource.worker and len(after_merge.workers) == 1:
         name = after_merge.workers[0].worker
         owner = name if name.strip() else None
-    reason = row.reason or ""
-    if named_check is not None:
-        reason = reason.format(
-            name=named_check.name,
-            run=named_check.run,
-            attempt=named_check.attempt,
-        )
+    if row.reason_from_order:
+        if order is None:
+            raise ValueError(f"row {row.word} reads an order and none stands")
+        reason = order.text
+    else:
+        reason = row.reason or ""
+        if named_check is not None:
+            reason = reason.format(
+                name=named_check.name,
+                run=named_check.run,
+                attempt=named_check.attempt,
+            )
     if row.owner is OwnerSource.claim and owner is None:
         reason = f"{reason}; {table.owner_none_line}"
     refusal = row.kind is WordKind.refusal
@@ -236,6 +324,26 @@ def identity_word(
     read: never look at the value of the claim, the readings or the proof. An unread
     checks source or an unread history is no reason here. White space counts as empty
     for every id.
+    """
+    raise RuntimeError(
+        "the body of this decision is not written yet: OMN-28849 fills it"
+    )
+
+
+def orders_word(
+    state: ChangeState,
+    draft: bool,
+    source_read: bool,
+    stay_draft: bool,
+    needs_key: bool,
+    worker_revision_read: bool,
+) -> OrdersWord:
+    """Take the first that fits. An order counts only when its source was read. An open
+    change that is a draft: orders_unread when the source was not read,
+    held_by_order when an order to stay a draft stands, otherwise no_order. A merged
+    change: key_needed when the source was read, an order that needs a key stands
+    and no worker revision was read, otherwise no_order. Every other change, also an
+    open one that is ready: no_order.
     """
     raise RuntimeError(
         "the body of this decision is not written yet: OMN-28849 fills it"
@@ -341,15 +449,18 @@ def action_key(
     step: ModelNextStep,
     evidence: ModelEvidenceRecord,
     named_check: ModelFailingCheck | None,
+    order_fact: str | None,
 ) -> str:
-    """The SHA-256 hex digest of one line that joins, with the separator character U+001F,
-    exactly these facts in this order: answer kind; step; exception; owner; repository;
-    number; the head revision when all three heads agree; the merge revision whenever
-    the record names one, also when it contradicts the state; name, run and attempt of
-    the named check when the step is check_red; the number of repairs. A fact that is
-    absent joins as the word none. The line is encoded as UTF-8 with no newline at its
-    end; an enum enters as its exact value and a number as a decimal integer. Nothing
-    else enters: no clock, no request id, no error, no reason text, no order of rows.
+    """The SHA-256 hex digest of one line that joins, with the separator character
+    U+001F, exactly these facts in this order: answer kind; step; exception; owner;
+    repository; number; the head revision when all three heads agree; the merge
+    revision whenever the record names one, also when it contradicts the state;
+    name, run and attempt of the named check when the step is check_red; the number
+    of repairs. A fact that is absent joins as the word none. The line is encoded as
+    UTF-8 with no newline at its end; an enum enters as its exact value and a number
+    as a decimal integer. Nothing else enters: no clock, no request id, no error, no
+    reason text, no order of rows. When an order fact is given it joins as one more,
+    last fact; when none is given nothing is added.
     """
     raise RuntimeError(
         "the body of this decision is not written yet: OMN-28849 fills it"
