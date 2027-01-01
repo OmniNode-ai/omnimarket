@@ -138,7 +138,7 @@ def test_error_without_a_readable_scope_the_numbers_and_queue_age_are_unread_not
     home = build_home(tmp_path)
     run(home, env=environ(home) | {"ONEX_SKILL_OVERLAY_ROOTS": str(roots)})
     doc: ModelFloorSimple = written(home)
-    merges, prs, _slots = doc.numbers
+    merges, prs, _slots = doc.numbers[:3]
     assert (merges.value, merges.read) == ("unread", False)
     assert (prs.value, prs.read) == ("unread", False)
     queue = next(x for x in doc.lab_state if x.id == "queue_age")

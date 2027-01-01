@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -47,6 +48,8 @@ from omnimarket.models.floor_17a import (
     ModelCanaryStatus,
     ModelFloorAlarmLine,
     ModelFloorHealthLine,
+    ModelFloorJobs,
+    ModelFloorMergedToday,
     ModelFloorReceiptInput,
     ModelFloorReceipts,
     ModelFloorSimple,
@@ -77,6 +80,7 @@ from omnimarket.models.floor_17a.model_mvp_launch import (
     ModelMvpLaunchOverlay,
     ModelMvpLaunchRequest,
 )
+from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 from omnimarket.nodes.node_floor_emission_compute.handlers.handler_floor_receipt import (
     HandlerFloorReceipt,
 )
@@ -167,6 +171,7 @@ from omnimarket.nodes.node_product_floor_verdict_compute.handlers.handler_mvp_la
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_row_source,
+    read_queries,
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
@@ -378,6 +383,8 @@ class ModelFloorSimpleRuntime(BaseModel):
     # The joins that read only some nodes of their two pieces (OMN-23083): the node of a piece that runs its own pipeline, with
     # nothing downstream to answer it, is left out of the join that would demand an answer.
     join_chains: tuple[ModelJoinChains, ...] = ()
+    # The hours the front page counts ended and claimed jobs over (OMN-26662).
+    jobs_window_hours: int = Field(gt=0)
     # Where the ledger's rows are read from: the go for rebuild pieces and the events of pieces that write rows.
     ledger: ModelFileLedgerReadRoute | ModelCommandLedgerReadRoute = Field(
         discriminator="route"
@@ -1100,6 +1107,8 @@ class HandlerFloorSimpleTick:
                 ledger.facts.readings if ledger.facts is not None else (),
             ),
             shadows=ledger.facts.shadows if ledger.facts is not None else (),
+            jobs=self._read_jobs(rt, floor_ov, env, now),
+            merged_today=self.merged_today(record),
             handoff_refusals=handoff_refusals_reading(
                 ledger=ledger.facts.handoff if ledger.facts is not None else None,
                 ledger_error=(
@@ -1349,6 +1358,78 @@ class HandlerFloorSimpleTick:
                 source, ov.handoff_refusals.controller_lane
             )
         return read_ledger_facts(source, ov, now)
+
+    def _read_jobs(
+        self,
+        rt: ModelFloorSimpleRuntime,
+        ov: ModelFloorSimpleOverlay,
+        env: Mapping[str, str],
+        now: datetime,
+    ) -> ModelFloorJobs | None:
+        """The window's ended and claimed jobs from the ledger, or ``None`` when either read fails."""
+        try:
+            source = self._ledger_source or build_row_source(rt.ledger, env)
+        except LedgerRouteError:
+            return None
+        if not isinstance(source, ProtocolLedgerBatchRowSource):
+            source = _ConcurrentLedgerSource(
+                source, ov.handoff_refusals.controller_lane
+            )
+        since = now - timedelta(hours=rt.jobs_window_hours)
+        ends, claims = read_queries(
+            source,
+            [
+                ModelLedgerQuery(since=since, until=now, row_type=row_type)
+                for row_type in ("TERMINAL", "CLAIM")
+            ],
+        )
+        if ends.error is not None or claims.error is not None:
+            return None
+        return self.job_counts(ends.rows, claims.rows, now, rt.jobs_window_hours)
+
+    @staticmethod
+    def job_counts(
+        ends: Sequence[ModelLedgerEvidenceRow],
+        claims: Sequence[ModelLedgerEvidenceRow],
+        now: datetime,
+        window_hours: int,
+    ) -> ModelFloorJobs:
+        """Each lane once: how its newest TERMINAL of the window ended, and whether a CLAIM of the window ran with RSD."""
+        since = now - timedelta(hours=window_hours)
+        ended: dict[str, str] = {}
+        for row in sorted(ends, key=lambda r: r.stamp):
+            if row.lane and row.stamp >= since:
+                ended[row.lane] = row.cells.get("outcome") or "unstated"
+        claimed: dict[str, bool] = {}
+        for row in claims:
+            if row.lane and row.stamp >= since:
+                claimed[row.lane] = claimed.get(row.lane, False) or (
+                    row.cells.get("arm") == "rsd"
+                )
+        return ModelFloorJobs(
+            read_at=now,
+            window_hours=window_hours,
+            outcomes=tuple(sorted(Counter(ended.values()).items())),
+            claimed=len(claimed),
+            claimed_rsd=sum(claimed.values()),
+        )
+
+    @staticmethod
+    def merged_today(
+        record: Mapping[str, Any] | None,
+    ) -> ModelFloorMergedToday | None:
+        """The newest day of the record's merged-running count, or ``None`` when the record carries none."""
+        try:
+            section: Any = (record or {})["floor"]["merged_running"]
+            day = section["days"][0]
+            return ModelFloorMergedToday(
+                read_at=parse_time(section["generated_at"]),
+                merged=day["merged"],
+                seen_running=day["running"],
+                evidence_unread=bool(section.get("evidence_unread")),
+            )
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
 
     @staticmethod
     def _receipts(

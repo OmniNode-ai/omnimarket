@@ -93,3 +93,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_front_page_stale_omn26662.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26662-ac1-page-shows-jobs-rsd-and-merges
+  description: 'Part of what the page should show under AC1: how jobs ended in the last day, the RSD share and merges today, each tile with its reading time, and unread rather than zero when the source is not read. The tests fail before the change and pass after it. It does not cover the other missing parts.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_page_job_tiles_omn26662.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

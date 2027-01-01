@@ -189,6 +189,8 @@ runtime:
   # (OMN-26329; the route read the live file and its rolls before). One command runs per query, with this timeout, and an
   # answer over the row limit or with an open cursor is an unread ledger. A ledger that cannot be read draws the go and those
   # events as unread, never as zero.
+  # The hours the front page counts ended and claimed jobs over (OMN-26662).
+  jobs_window_hours: 24
   ledger:
     route: command
     command_env: ONEX_LEDGER_BUS_READ_COMMAND

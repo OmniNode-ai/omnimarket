@@ -259,7 +259,7 @@ function draw(){
   if (doc.readiness) h += `<div class="piece"><b>Ready, not just working:</b> ${esc(doc.readiness.text)}</div>`;
   h += `<section class="now ${uncertain && doc.level === "green" ? "amber" : esc(doc.level)}"><h1>${esc(doc.sentence)}</h1><p>${esc(doc.subline)}</p><p class="age${age > limit ? " old" : ""}">Record read ${ago(age)}, limit ${Math.floor(limit / 60)} min.</p></section>`;
   h += healthRow(doc.health);
-  h += `<div class="nums">` + doc.numbers.map(n => `<div class="num${n.read ? "" : " unread"}" title="${esc(n.basis)}"><b>${esc(n.value)}</b><span>${esc(n.label)}</span></div>`).join("") + `</div>`;
+  h += `<div class="nums">` + doc.numbers.map(n => `<div class="num${n.read ? "" : " unread"}" title="${esc(n.basis)}"><b>${esc(n.value)}</b><span>${esc(n.label)}</span><span> &middot; ${n.read_at ? "read " + clock(n.read_at) : "never read"}</span></div>`).join("") + `</div>`;
   const open = doc.alarms.filter(a => a.delivery !== "delivered");
   if (open.length) h += `<div class="row"><span class="dot red"></span><div><b>${open.length} lab alarms have no delivery receipt</b><small>${open.some(a => a.delivery === "undelivered") ? "No channel has proven delivery; it needs you." : "Waiting for a delivery receipt."} Oldest raised ${ago(Math.max(...open.map(a => Math.floor((Date.now() - Date.parse(a.raised_at)) / 1000))))}.</small></div></div>`;
   const listed = doc.causes.filter(c => c.listed);

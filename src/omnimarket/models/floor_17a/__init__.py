@@ -77,6 +77,10 @@ from omnimarket.models.floor_17a.model_floor_17a import (
     ModelStartCriterion,
     ReadingState,
 )
+from omnimarket.models.floor_17a.model_floor_jobs import (
+    ModelFloorJobs,
+    ModelFloorMergedToday,
+)
 
 __all__ = [
     "Draw",
@@ -96,9 +100,11 @@ __all__ = [
     "ModelFloorCause",
     "ModelFloorCauseIn",
     "ModelFloorHealthLine",
+    "ModelFloorJobs",
     "ModelFloorJoinRow",
     "ModelFloorLabLine",
     "ModelFloorLane",
+    "ModelFloorMergedToday",
     "ModelFloorNumber",
     "ModelFloorPieceRow",
     "ModelFloorReadiness",

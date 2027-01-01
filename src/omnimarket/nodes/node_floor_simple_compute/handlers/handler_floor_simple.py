@@ -680,6 +680,55 @@ class HandlerFloorSimple:
                     "read": bool(slots_ok),
                 }
             ),
+            *HandlerFloorSimple._job_numbers(r, record_ok),
+        )
+
+    @staticmethod
+    def _job_numbers(
+        r: ModelFloorSimpleInput, record_ok: bool
+    ) -> tuple[ModelFloorNumber, ...]:
+        jobs = r.jobs
+        merged = r.merged_today if record_ok else None
+        outcomes = dict(jobs.outcomes) if jobs is not None else {}
+        ended = sum(outcomes.values())
+        done = outcomes.get("done", 0) + outcomes.get("completed", 0)
+        partial, blocked = outcomes.get("partial", 0), outcomes.get("blocked", 0)
+        shared = jobs is not None and jobs.claimed > 0
+        window = f"the last {jobs.window_hours} h" if jobs is not None else ""
+        return (
+            ModelFloorNumber(
+                key="jobs_ended",
+                value=str(ended) if jobs is not None else "unread",
+                label=f"jobs ended in {window}: {done} done, {partial} partial, {blocked} blocked, {ended - done - partial - blocked} other"
+                if jobs is not None
+                else "jobs ended: the ledger is not read",
+                basis="each lane once, by its newest TERMINAL row of the window",
+                read_at=jobs.read_at if jobs is not None else None,
+                read=jobs is not None,
+            ),
+            ModelFloorNumber(
+                key="rsd_share",
+                value=f"{round(100 * jobs.claimed_rsd / jobs.claimed)}%"
+                if jobs is not None and shared
+                else "unread",
+                label=f"of jobs claimed in {window} ran with RSD ({jobs.claimed_rsd} of {jobs.claimed})"
+                if jobs is not None and shared
+                else "RSD share: no claimed job was read",
+                basis="lanes with a CLAIM row in the window, counted as RSD when a claim says arm=rsd",
+                read_at=jobs.read_at if jobs is not None else None,
+                read=shared,
+            ),
+            ModelFloorNumber(
+                key="merged_today",
+                value=str(merged.merged) if merged is not None else "unread",
+                label=f"merged today; {merged.seen_running} seen running on lab dev"
+                + (", some running evidence unread" if merged.evidence_unread else "")
+                if merged is not None
+                else "merged today: the floor record is not read",
+                basis="the newest day of the floor record's merged-running count",
+                read_at=merged.read_at if merged is not None else None,
+                read=merged is not None,
+            ),
         )
 
     # --- the piece rows -----------------------------------------------------------------------------------------------
