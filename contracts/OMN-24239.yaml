@@ -3,6 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
+- AC1
 - AC64
 is_seam_ticket: false
 interface_change: false
