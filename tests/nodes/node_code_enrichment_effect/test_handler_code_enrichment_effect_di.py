@@ -24,6 +24,7 @@ This file lives under ``tests/`` on purpose: the node-local module at
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -45,6 +46,10 @@ from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_r
 from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_result import (
     ModelCodeEnrichmentResult,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
+)
 
 # The real boot-resolvability gate helper — imported, not re-implemented, so a
 # change to the gate's own definition of "resolvable" propagates here.
@@ -52,6 +57,30 @@ from tests.test_handler_routing_boot_resolvable import (
     _KNOWN_INJECTABLE,
     _required_non_injectable_params,
 )
+
+
+@pytest.fixture(autouse=True)
+def _answer_at_the_node_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the delegation node's transport to the ``AsyncClient.post`` double."""
+
+    def _post(
+        *, endpoint_url: str, payload: dict[str, Any], **_: Any
+    ) -> ModelTransportResponse:
+        async def _go() -> httpx.Response:
+            async with httpx.AsyncClient() as client:
+                return await client.post(endpoint_url, json=payload)
+
+        response = asyncio.run(_go())
+        response.raise_for_status()
+        return ModelTransportResponse(
+            status_code=response.status_code, json_body=response.json(), latency_ms=1
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", _post)
+    monkeypatch.setattr(transport, "get_served_model_ids", lambda *_, **__: None)
+    monkeypatch.setattr(
+        transport, "probe_served_models", lambda *_, **__: frozenset({"served-model"})
+    )
 
 
 def _make_entity(entity_name: str = "MyHandler") -> dict[str, Any]:
