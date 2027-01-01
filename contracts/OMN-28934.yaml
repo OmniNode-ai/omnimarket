@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28934"
+title: "The host disk orchestrator's settings and its decision policy can be set in the settings store"
+summary: >-
+  node_overlay_setting_set_effect gains one whole-document row for node_host_disk_orchestrator and one for
+  node_host_disk_decision_compute, each validated by the node's own model. No value is set by this change. The change
+  delivers the lab test reading of this slice (AC2). The declared overlay with its floor and fill marks (AC1) is not
+  delivered here and stays open.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+- id: req-omn28934-ac2
+  statement: the tests of this slice run on a lab host at the resulting commit
+  acceptance:
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice is run
+      and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names the commit'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28934-settable-rows
+  description: Each whole document is stored on an empty store and a document its model refuses writes nothing; the
+    rows do not exist at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28934-integration-proof
+  description: On a lab host, at the pushed sha, the tests of this slice run through the lab work unit. It binds no
+    criterion of its own.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28934 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_host_disk_cleaner_settings_omn28934.py -q --no-cov -p no:randomly
+    cwd: .
