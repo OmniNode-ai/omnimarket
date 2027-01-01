@@ -274,6 +274,20 @@ def test_one_unreadable_table_leaves_the_others_graded(
     assert published == []
 
 
+def test_on_demand_writer_owes_no_row_beside_a_subscribed_writer(
+    tmp_path: Path,
+) -> None:
+    _contract(tmp_path, "alpha", "alpha_rows", topics=("evt.a",))
+    _contract(tmp_path, "alpha_replay", "alpha_rows", topics=())
+    _contract(tmp_path, "beta_replay", "beta_rows", topics=())
+    catalogue = load_declared_tables(tmp_path, writer_group_name=_writer_group_name())
+    assert {t.table_name: [w.node for w in t.writers] for t in catalogue} == {
+        "alpha_rows": ["alpha"],
+        # With no subscribed writer the table stays listed, owed by nothing.
+        "beta_rows": ["beta_replay"],
+    }
+
+
 def test_catalogue_holds_every_declared_write_of_the_shipped_contracts() -> None:
     declared: set[tuple[str, str, str]] = set()
     for path in NODES.glob("*/contract.yaml"):

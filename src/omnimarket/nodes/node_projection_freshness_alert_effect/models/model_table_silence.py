@@ -4,7 +4,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.nodes.node_projection_freshness_alert_effect.models.enum_freshness_state import (
     EnumFreshnessState,
@@ -49,6 +49,18 @@ class ModelDeclaredTable(BaseModel):
     writers: tuple[ModelTableWriter, ...]
     written_at_column: str | None = None
     declaration_error: str | None = None
+
+    @field_validator("writers")
+    @classmethod
+    def _leave_out_on_demand_writers(
+        cls, writers: tuple[ModelTableWriter, ...]
+    ) -> tuple[ModelTableWriter, ...]:
+        """A contract that subscribes to no topic runs on demand and owes no row.
+
+        It is left out when another writer owes rows. A table that only such
+        contracts write keeps them, so it stays listed.
+        """
+        return tuple(w for w in writers if w.owing_topics) or writers
 
     @property
     def relation(self) -> str:
