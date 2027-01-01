@@ -14,12 +14,13 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Thread
-from urllib.request import Request, urlopen
 
 import pytest
 import yaml
 
+from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_engine
+from omnimarket.nodes.node_llm_delegation_call_effect import HandlerLlmDelegationCall
 from omnimarket.nodes.node_onex_install_canary_effect import (
     cli_container_run,
 )
@@ -200,29 +201,20 @@ def stub_url() -> Iterator[str]:
 
 def test_stub_round_trip(stub_url: str, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
-    with urlopen(stub_url + "/v1/models", timeout=5) as response:
-        assert json.load(response) == {
-            "object": "list",
-            "data": [{"id": "canary-stub-model", "object": "model"}],
-        }
-    request = Request(
-        stub_url + "/v1/chat/completions",
-        data=json.dumps({"messages": [{"role": "user", "content": "hello"}]}).encode(),
-        headers={"Content-Type": "application/json"},
+    # The node reads /v1/models and refuses a model the stub does not list, then
+    # posts the chat completion.
+    reply = HandlerLlmDelegationCall().complete_chat(
+        base_url=stub_url,
+        model_id="canary-stub-model",
+        prompt="hello",
+        task_type="install_canary",
+        timeout_seconds=5,
+        max_tokens=16,
     )
-    with urlopen(request, timeout=5) as response:
-        result = json.load(response)
-    assert result["choices"][0]["message"]["content"] == "canary-ok"
-    assert result["model"] == "canary-stub-model"
-    assert result["object"] == "chat.completion"
-    assert all(
-        type(result["usage"][key]) is int
-        for key in (
-            "prompt_tokens",
-            "completion_tokens",
-            "total_tokens",
-        )
-    )
+    assert reply.success, reply.error_message
+    assert reply.content == "canary-ok"
+    assert reply.served_model_id == "canary-stub-model"
+    assert reply.usage_source is EnumUsageSource.MEASURED
     assert "request_count=2" in caplog.text
 
 
