@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -300,3 +301,40 @@ async def test_failed_ledger_open_still_leaves_mark(tmp_path: Path) -> None:
     )
     assert result.status == "failed"
     assert _mark(tmp_path).read_text(encoding="utf-8") == NOW.isoformat()
+
+
+@pytest.mark.parametrize("unreadable", ["not_utf8", "no_read_permission"])
+async def test_starts_when_due_over_a_mark_that_cannot_be_read(
+    tmp_path: Path, unreadable: str
+) -> None:
+    if unreadable == "no_read_permission" and os.geteuid() == 0:
+        pytest.skip("root reads a file without read permission")
+    concord, _ledger, opener, handler = _setup(tmp_path)
+    outbox.outbox_dir(_mark_folder(tmp_path)).mkdir(parents=True, exist_ok=True)
+    mark = _mark(tmp_path)
+    if unreadable == "not_utf8":
+        mark.write_bytes(b"\xff\xfe\x00")
+    else:
+        mark.write_text(NOW.isoformat(), encoding="utf-8")
+        mark.chmod(0)
+    now = NOW + timedelta(seconds=1)
+    result = await handler.handle(
+        _request(EnumConcordLedgerMode.RECORD_WHEN_DUE, concord, tmp_path, now)
+    )
+    assert result.status == "ok"
+    assert not result.not_due
+    assert opener.calls == 1
+    assert mark.read_text(encoding="utf-8") == now.isoformat()
+
+
+async def test_starts_when_due_fails_when_the_mark_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    concord, _ledger, opener, handler = _setup(tmp_path)
+    _mark(tmp_path).mkdir(parents=True)
+    result = await handler.handle(
+        _request(EnumConcordLedgerMode.RECORD_WHEN_DUE, concord, tmp_path, NOW)
+    )
+    assert result.status == "failed"
+    assert "IsADirectoryError" in result.error
+    assert opener.calls == 0

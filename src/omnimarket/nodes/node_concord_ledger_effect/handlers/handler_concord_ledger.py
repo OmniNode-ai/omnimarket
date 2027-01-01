@@ -1006,6 +1006,7 @@ class HandlerConcordLedger:
     def _claim_start(
         self, request: ModelConcordLedgerRequest, settings: ModelConcordLedgerSettings
     ) -> bool:
+        """A mark that cannot be read counts as due; one that cannot be written raises."""
         root = Path(settings.state_root) if settings.state_root else default_state_dir()
         scope = uuid5(
             NAMESPACE_URL,
@@ -1025,21 +1026,16 @@ class HandlerConcordLedger:
                 return False
             mark = folder / "last_start"
             try:
-                text = mark.read_text(encoding="utf-8")
-            except FileNotFoundError:
+                last = datetime.fromisoformat(mark.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
                 due = True
             else:
-                try:
-                    last = datetime.fromisoformat(text.strip())
-                except ValueError:
-                    due = True
-                else:
-                    due = (
-                        last.tzinfo is None
-                        or last > request.now
-                        or request.now - last
-                        >= timedelta(seconds=settings.check_min_age_seconds / 2)
-                    )
+                due = (
+                    last.tzinfo is None
+                    or last > request.now
+                    or request.now - last
+                    >= timedelta(seconds=settings.check_min_age_seconds / 2)
+                )
             if not due:
                 return False
             write_atomic(mark, request.now.isoformat().encode("utf-8"))
