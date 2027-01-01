@@ -1542,9 +1542,10 @@ def test_onex_connect_away_says_so_when_a_call_loses_its_stop(
     with StandInModelServer(["m"]) as server:
         computer.save_server("mine", server.url, ["m"])
         computer.connect(missed_lists=3)
-        cloud.pull_seconds = 20  # as the real one, longer than a session has to end
         stop.route = route
         assert until(lambda: stop.held, 20)
+        # Only now: an earlier pull that nobody watches would hold up the next one for as long.
+        cloud.pull_seconds = 20  # as the real one, longer than a session has to end
         server.lists = False
         assert until(lambda: computer.state() == "not_connected")
         assert stop.lost == 1
@@ -1565,13 +1566,13 @@ def test_onex_connect_away_says_so_after_leaving_when_a_call_loses_its_stop(
         if route == "attach":  # the one that announces the model
             stop.route, stop.holds = route, b"served_models"
         run = computer.connect(wait=route != "attach")
-        if route == "batch-pull":
-            cloud.pull_seconds = 20
         stop.route = route
         if route == "batch-ingest":
             cloud.refuse[route] = 503
             cloud.send_task(computer.name)
         assert until(lambda: stop.held, 20)
+        if route == "batch-pull":
+            cloud.pull_seconds = 20
         run.stop()
         run.ended(20)
         assert stop.lost == 1
