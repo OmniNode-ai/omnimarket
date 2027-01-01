@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "node": "node_provider_price_refresh_effect",
+  "receipts": [
+    {
+      "case_name": "golden_first_tick_renews_every_list",
+      "case_hash": "4f2d7059a15d14b320c37dda82cdc45f1a8b545589462faeb82fc7ba575f2a41",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_first_tick_renews_every_list",
+      "case_hash": "4f2d7059a15d14b320c37dda82cdc45f1a8b545589462faeb82fc7ba575f2a41",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_refusing_database_is_a_failed_run",
+      "case_hash": "9053c5c752c74f5239359d0a041f6720c02977b725c209cd8a3ba50a2fcd4ad6",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_refusing_database_is_a_failed_run",
+      "case_hash": "9053c5c752c74f5239359d0a041f6720c02977b725c209cd8a3ba50a2fcd4ad6",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_unreachable_providers_are_a_failed_run",
+      "case_hash": "aac9264e1f951e8f0a7ebafd2a9e67ccb7c301f1456691eca82b5b70c7307888",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_unreachable_providers_are_a_failed_run",
+      "case_hash": "aac9264e1f951e8f0a7ebafd2a9e67ccb7c301f1456691eca82b5b70c7307888",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

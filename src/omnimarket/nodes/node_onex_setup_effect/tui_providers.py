@@ -41,6 +41,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _KEYS,
     _SERVERS,
     _SETUP_HANDLER,
     _STACK_WIDTH,
@@ -233,6 +234,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         Binding("ctrl+k", "change_key", priority=True, show=False),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
+        Binding("n", "own_computer", show=False),
         Binding("r", "refresh", show=False),
         Binding("x,delete", "remove", show=False),
         # The Details scroll from the list, where the keyboard stays.
@@ -290,9 +292,17 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._fill()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
         self._look_here()
-        app = self.app
-        if isinstance(app, OnexApp) and app.kept_task is not None:
+        self._onex.own_computer.watch(self, self._show_details, self._fill)
+        if self._onex.kept_task is not None:
             self._empty_note()  # what is set up may have been read already
+
+    @property
+    def _onex(self) -> OnexApp:
+        return cast("OnexApp", self.app)
+
+    def action_own_computer(self) -> None:
+        """Connect this computer, so that its own server answers cloud tasks (OMN-28703)."""
+        self._onex.own_computer.press(self.current(), self)
 
     #: The model servers that answered on this computer when last asked (AC190).
     _found: tuple[ModelFoundServer, ...] = ()
@@ -380,25 +390,27 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel = self.query_one("#providers-panel", Panel)
         damaged = panel.has_class("-damaged")
-        if self._stand == "beside" or damaged:
-            panel.styles.height = "100%" if self._stand == "beside" else "auto"
+        beside = self._stand == "beside"
+        if beside or damaged:
+            panel.styles.height = "100%" if beside else "auto"
         if damaged:
             return
         search = self.query_one("#provider-search", Input)
         tight = self._tight
         search.display = not tight or self.focused is search or bool(search.value)
         self.call_after_refresh(self._say_details_below)
-        if self._stand == "beside":
+        if beside:
             return
         table = self.query_one("#providers", _ProviderRows)
         note = self.query_one("#note")
-        said = note.outer_size.height if note.display else 0
+        # Asked, not looked up: a busy computer comes here before a new message is laid out.
+        width = self.query_one("#details-panel").size.width - 5  # as in _show_details
+        said = note.display and note.get_content_height(self.size, self.size, width)
         if self._reading is not None:
             said += self.query_one("#details").outer_size.height
-        said = max(said - _DETAILS_LEAST[self._stand], 0)
-        room = self._room() - said - (tight and search.display)
+        said = max(said - _DETAILS_LEAST[self._stand], 0) + (tight and search.display)
         lines = sum(row.height for row in table.ordered_rows)
-        shown = max(_LIST_LEAST, min(lines, room))
+        shown = max(_LIST_LEAST, min(lines, self._room() - said))
         panel.styles.height = shown + (2 + search.display if tight else 4)
         if shown < lines:  # the bar stays in sight when the list gives rows away
             # Where it is by then: a server that answers meanwhile takes the bar (AC190).
@@ -624,8 +636,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_damaged(self) -> bool:
         """A damaged settings file is said in a red panel in place of the list
         (OMN-26620 AC118); True when it is."""
-        app = self.app
-        sentence = app.settings_damaged if isinstance(app, OnexApp) else None
+        sentence = self._onex.settings_damaged
         self.query_one("#providers-panel", Panel).set_class(bool(sentence), "-damaged")
         self.query_one("#damaged", Static).update(
             Text(sentence or "", style=_style("error"))
@@ -707,10 +718,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         return key
 
     def _last_check(self, provider: str) -> str | None:
-        app = self.app
-        if not isinstance(app, OnexApp):
-            return None
-        usage, mine = app.usage, self._entries_of(provider)
+        usage, mine = self._onex.usage, self._entries_of(provider)
         if not any(e.server_url for e in mine):
             return _when_words(usage.tested_at.get(provider))
         # The provider's newest test can be of a model since removed (AC185).
@@ -725,11 +733,10 @@ class ProvidersScreen(_TabbedScreen[None]):
             return "hint_config_here" if server.models else "hint_config_here_empty"
         if not provider:
             return "hint_config_none"
-        if not self._is_yours(provider):
-            return "hint_config_available"
-        if not _hosted(provider):
-            return "hint_config_local"
-        return "hint_config"
+        yours = self._is_yours(provider)
+        if yours and _hosted(provider):
+            return "hint_config"
+        return self._onex.own_computer.hint(provider, yours)
 
     def _show_details(self) -> None:
         if not self.query("#details"):
@@ -762,28 +769,27 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         panel.border_title = escape(_label(provider))
         added = provider in self._set_up()
-        shown.update(
-            config_details(
-                _label(provider),
-                self._given(provider) if added else [],
-                hosted=_hosted(provider),
-                added=added,
-                last_check=self._last_check(provider),
-                address=self._stored_url(provider) if added else None,
-                # A23 item 20: a provider not added yet says how to get its key
-                # and where the key goes.
-                hint=_hint(provider),
-                host=_key_host(provider) if _hosted(provider) else None,
-                servers=[e.server_url for e in self._entries_of(provider)]
-                if self._stored_url(provider)
-                else self._connected_urls(provider),
-                say=_say,
-                style=_style,
-                stored_here=self._stored_here,
-                shown_key=self._shown_keys.get(provider),
-                **extra,
-            )
+        said = config_details(
+            _label(provider),
+            self._given(provider) if added else [],
+            hosted=_hosted(provider),
+            added=added,
+            last_check=self._last_check(provider),
+            address=self._stored_url(provider) if added else None,
+            # A23 item 20: a provider not added yet says how to get its key
+            # and where the key goes.
+            hint=_hint(provider),
+            host=_key_host(provider) if _hosted(provider) else None,
+            servers=[e.server_url for e in self._entries_of(provider)]
+            if self._stored_url(provider)
+            else self._connected_urls(provider),
+            say=_say,
+            style=_style,
+            stored_here=self._stored_here,
+            shown_key=self._shown_keys.get(provider),
+            **extra,
         )
+        shown.update(self._onex.own_computer.with_state(provider, said))
         self.call_after_refresh(self._say_details_below)
 
     def _connected_urls(self, provider: str) -> list[str | None]:
@@ -805,16 +811,15 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _drop_note(self) -> None:
         """A message goes when the bar moves to another provider, unless something
         still runs or the removal it tells of can be undone."""
-        app = self.app
-        undo = isinstance(app, OnexApp) and app.can_undo()
-        if self._said_on not in (None, self._row_key()) and not (self._busy or undo):
-            self._put_note(self.query_one("#note", Static), "")
+        busy = self._busy or self._onex.can_undo()
+        if self._said_on not in (None, self._row_key()) and not busy:
+            self._note("")
 
     def action_refresh(self) -> None:
         if self._busy:
             self._note(_say("still_working"), "warning")
             return
-        self._put_note(self.query_one("#note", Static), "")
+        self._note("")
         self.refresh_selection()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
         self._look_here()
@@ -860,8 +865,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if char in ("k", "r", "t", "x", "?"):
             return
-        app = self.app
-        if char == "u" and isinstance(app, OnexApp) and app.can_undo():
+        if char == "n" and self._onex.own_computer.offers(self.current()):
+            return
+        if char == "u" and self._onex.can_undo():
             return  # undoes the removal; any other time it starts a search
         self.open_search()
         search.value += char
@@ -898,6 +904,10 @@ class ProvidersScreen(_TabbedScreen[None]):
             self._ask_key(provider, change=False)
 
     def _ask_key(self, provider: str, *, change: bool) -> None:
+        # The window sends a typed key before Save: refused here (OMN-26688 AC7).
+        if words := _lazy(_KEYS).outside_provider_words(provider):
+            self._note(words, "warning")
+            return
         window = KeyScreen(
             provider, change=change, runner=self._runner, list_models=self._list_models
         )
@@ -907,17 +917,14 @@ class ProvidersScreen(_TabbedScreen[None]):
                 self.query_one("#providers").focus()
             elif change:
                 self._store_key(provider, value)
-            elif _hosted(provider):
+            else:
                 # Kept in memory, not stored: onex stores a key with the
                 # models it is for, and those are ticked on the Model tab.
-                self._open_models(
-                    provider, key=SecretStr(value), tested=window.tested_catalog
-                )
-            else:
+                hosted = _hosted(provider)
                 self._open_models(
                     provider,
-                    url=value,
-                    key=window.entered_key,
+                    url=None if hosted else value,
+                    key=SecretStr(value) if hosted else window.entered_key,
                     tested=window.tested_catalog,
                 )
 
@@ -936,22 +943,25 @@ class ProvidersScreen(_TabbedScreen[None]):
         key: SecretStr | None = None,
         tested: TestedCatalog | None = None,
     ) -> None:
-        app = self.app
-        if isinstance(app, OnexApp):
-            app.change_page(
-                partial(app.open_add_models, provider, url=url, key=key, tested=tested)
-            )
+        app = self._onex
+        app.change_page(
+            partial(app.open_add_models, provider, url=url, key=key, tested=tested)
+        )
 
     def action_change_key(self) -> None:
         provider = self.current()
         if self._busy or not provider:
             return
-        if provider in self._set_up() and _hosted(provider):
+        yours = self._is_yours(provider)
+        if yours and _hosted(provider):
             self._ask_key(provider, change=True)
-        elif provider in self._set_up():
-            self._note(_say("key_none_needed", provider=_label(provider)))
-        else:
-            self._note(_say("key_not_yours", provider=_label(provider)))
+            return
+        self._note(
+            _say(
+                "key_none_needed" if yours else "key_not_yours",
+                provider=_label(provider),
+            )
+        )
 
     def _is_yours(self, provider: str | None) -> bool:
         return provider in self._set_up()
@@ -992,7 +1002,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         last = _removes_last_runnable(self._selection.entries, entries)
         # The terminal also guards the last *tested* key, even when untested models remain.
         guarded = last or self._last_ready(provider)
-        turn_off = last and cast("OnexApp", self.app).delegation_on
+        turn_off = last and self._onex.delegation_on
 
         async def remove_confirmed(app: OnexApp) -> Text | str | None:
             if app.delegation_on and not turn_off:
@@ -1032,8 +1042,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _last_ready(self, provider: str) -> bool:
         """True when ``provider`` gives the only ready models, or the CLI said
         it is the last one tasks can use (OMN-26620 amendment 15)."""
-        app = self.app
-        if isinstance(app, OnexApp) and app.last_refused == provider:
+        if self._onex.last_refused == provider:
             return True
         ready = {e.provider for e in self._selection.entries if e.status == "ready"}
         return ready == {provider}
@@ -1044,10 +1053,9 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _empty_note(self) -> None:
         """What to do first, while nothing is set up; a task that waits says so."""
-        app = self.app
         if self._selection.entries:
             return
-        if isinstance(app, OnexApp) and app.kept_task is not None:
+        if self._onex.kept_task is not None:
             self._note(_say("providers_task_kept"))
         elif not self._offered_here():
             self._note(_say("providers_empty"))
@@ -1056,9 +1064,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         # No summary line here: the rows and the Details say it.
         self._fill()
         # A test just run moves Last test (AC72): read what was measured again.
-        app = self.app
-        if isinstance(app, OnexApp):
-            app.read_usage_again()
+        self._onex.read_usage_again()
 
     def action_cancel(self) -> None:
         self._close()

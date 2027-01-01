@@ -126,3 +126,31 @@ def test_an_open_episode_that_recorded_no_names_raises_once_not_every_tick(
         host.tick()
 
     assert len(host.posts("FAILED UNITS")) == 2
+
+
+def test_a_lost_state_file_does_not_post_the_same_units_again(
+    tmp_path: Path,
+) -> None:
+    listing = tmp_path / "failed.txt"
+    host = AlarmHost(tmp_path, failed_units_command=("cat", str(listing)))
+    _units(host, listing, "onex-a.service", "onex-b.service")
+    host.tick()
+
+    # The ledger row of the first message is all that is left of the episode.
+    host.options.delivery_state_file.unlink()
+    host.tick()
+
+    assert len(host.posts("FAILED UNITS")) == 1
+
+
+def test_the_first_message_of_an_episode_calls_no_unit_newly_named(
+    tmp_path: Path,
+) -> None:
+    listing = tmp_path / "failed.txt"
+    host = AlarmHost(tmp_path, failed_units_command=("cat", str(listing)))
+    _units(host, listing, "onex-a.service")
+
+    host.tick()
+
+    assert "not yet named" not in host.posts("FAILED UNITS")[0]
+    assert "not yet named" not in host.ledger.read_text(encoding="utf-8")

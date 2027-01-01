@@ -46,6 +46,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov -p no:randomly --refuse-skips
         cwd: .
+  - id: dod-omn28236-dated-ahead
+    description: "AC873201: a message dated ahead of the reader's clock hides no later message from the Concord relay or the agent hub relay and is carried once, and a saved position ahead of the clock comes back, is kept when the pass fails and repeats no message it had passed. The cases for a missed message fail before the change; some cases for a position brought back pass there too, because they guard the step that brings it back."
+    source: manual
+    binds_ac: [AC873201]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py tests/cli/test_agent_hub_relay.py -q --no-cov -p no:randomly --refuse-skips -k "dated_ahead or brought_back"
+        cwd: .
+  - id: dod-omn28236-clock-steps-back
+    description: "AC873201: when a relay's clock steps back in the middle of a pass, the Concord relay and the agent hub relay save no position later than the clock, a message stamped just before the old position is carried once on the next pass, and nothing already carried is repeated. The cases for a hidden message fail before the change; the cases for a repeat pass there too, because they guard the change itself."
+    source: manual
+    binds_ac: [AC873201]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py tests/cli/test_agent_hub_relay.py -q --no-cov -p no:randomly --refuse-skips -k "steps_back or stepped_back or recovers or every_position"
+        cwd: .
   - id: dod-omn28236-integration-proof
     description: "AC2: on a lab host, at the pushed sha, the relay cases run through the lab work unit."
     source: manual

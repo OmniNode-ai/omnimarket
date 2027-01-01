@@ -424,3 +424,63 @@ def test_golden_chain_event_over_the_declared_topics() -> None:
         )
     )
     assert [f["code"] for f in drifted["findings"]] == ["rendered_text_drift"]
+
+
+def _as_linear_stores_it(body: str) -> str:
+    """Linear keeps only the language word of a fence info string (measured)."""
+    fence = "```" + BLOCK_INFO_STRING
+    assert fence in body
+    return body.replace(fence, "```yaml")
+
+
+def test_parse_reads_the_block_as_linear_stores_it() -> None:
+    parsed = _parse(_as_linear_stores_it(_body("code_only")))
+    assert parsed.findings == ()
+    assert parsed.contract is not None
+    assert parsed.block_fingerprint == parsed.recomputed_fingerprint
+
+
+def test_parse_reads_a_stored_version_line_with_trailing_space() -> None:
+    stored = _as_linear_stores_it(_body("code_only"))
+    spaced = stored.replace("schema_version: 1.1.0\n", "schema_version: 1.1.0 \n")
+    assert spaced != stored
+    assert _parse(spaced).findings == ()
+
+
+def test_parse_reports_an_edit_of_the_block_as_linear_stores_it() -> None:
+    stored = _as_linear_stores_it(_body("code_only"))
+    head, fence, block = stored.partition("```yaml\n")
+    edited = head + fence + block.replace("every fixture", "no fixture")
+    assert edited != stored
+    assert Finding.CONTRACT_NOT_SYNCED.value in _codes(_parse(edited))
+
+
+@pytest.mark.parametrize("fence", ["```json", "```", "```text", "```yaml extra"])
+def test_parse_takes_no_other_fence_for_the_block(fence: str) -> None:
+    body = _body("code_only").replace("```" + BLOCK_INFO_STRING, fence)
+    assert _codes(_parse(body)) == {Finding.CONTRACT_BLOCK_MISSING.value}
+
+
+def test_parse_takes_no_plain_block_after_prose_under_the_heading() -> None:
+    stored = _as_linear_stores_it(_body("code_only"))
+    prose = stored.replace("## Contract\n\n", "## Contract\n\nA session note.\n\n")
+    assert prose != stored
+    assert _codes(_parse(prose)) == {Finding.CONTRACT_BLOCK_MISSING.value}
+
+
+@pytest.mark.parametrize(
+    "version_line",
+    ["schema_version: 1.0.0", "  schema_version: 1.1.0", "version: 1.1.0"],
+)
+def test_parse_takes_a_plain_block_only_when_it_states_the_standard_form(
+    version_line: str,
+) -> None:
+    stored = _as_linear_stores_it(_body("code_only"))
+    other = stored.replace("schema_version: 1.1.0", version_line)
+    assert other != stored
+    assert _codes(_parse(other)) == {Finding.CONTRACT_BLOCK_MISSING.value}
+
+
+def test_parse_takes_no_unclosed_plain_block_without_the_standard_form() -> None:
+    body = "## Contract\n\n```yaml\nticket_id: OMN-1\n"
+    assert _codes(_parse(body)) == {Finding.CONTRACT_BLOCK_MISSING.value}

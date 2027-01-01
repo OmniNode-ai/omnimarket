@@ -37,6 +37,12 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    ModelPrLandingGoalBinding,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_membership import (
+    ModelPrLandingWindowMembership,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -74,6 +80,22 @@ class ModelPrLandingInFlight(BaseModel):
         exclude_if=lambda value: not value,
         description="Keep this dispatch pending but withhold writes after unknown recovery.",
     )
+    goal_binding: ModelPrLandingGoalBinding | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The binding of the command this dispatch sent; absent is unbound.",
+    )
+
+    @model_validator(mode="after")
+    def _binding_names_the_intent(self) -> Self:
+        if (binding := self.goal_binding) is not None and (
+            binding.repository,
+            binding.pr_number,
+            binding.head_sha,
+        ) != (self.intent.repository, self.intent.pr_number, self.intent.head_sha):
+            msg = "goal_binding names another subject than the dispatched intent"
+            raise ValueError(msg)
+        return self
 
 
 class ModelPrLandingAgentNeededKey(BaseModel):
@@ -115,6 +137,11 @@ class ModelPrLandingWorkflowRow(BaseModel):
         default=None,
         description="The reducer's row; None until the first snapshot is applied.",
     )
+    marker_holds: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="Hold words the newest PR read carried; recorded, without force.",
+    )
     reads_issued: int = Field(
         default=0, ge=0, description="The last read id handed out (section 6)."
     )
@@ -135,6 +162,10 @@ class ModelPrLandingWorkflowRow(BaseModel):
         ),
     )
     effect_in_flight: ModelPrLandingInFlight | None = Field(default=None)
+    # Absent from the stored row unless a dispatch was made under a window.
+    window: ModelPrLandingWindowMembership | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     agent_needed_sent: tuple[ModelPrLandingAgentNeededKey, ...] = Field(default=())
     conflict_requested: tuple[ModelPrLandingConflictKey, ...] = Field(
         default=(),

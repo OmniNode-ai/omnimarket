@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-27840
+title: "A lab fill pass sends its lines without waiting for a host to report each one; a later pass reads the reports"
+summary: >-
+  The fill starts each line's placement with the runner's no-placement-wait flag, so a placement answers once the lane is
+  started. A later plan pass reads the reports it already reads (a CLAIM, a no-host or refusal STATUS row) and reopens a
+  line no host reports as never started, after the claim grace the queue contract declares. The other criteria of the
+  ticket concern the lane runner and are not delivered here.
+delivers: [AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27840-send-without-wait
+    statement: A fill pass waits for no host report, and a line never reported is still seen.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a lab fill pass sends its lines without waiting for any lab host to report a line placed; a later pass reads the hosts' reports, and a line that no host ever reports is reopened as never started"
+evidence_requirements:
+  - kind: tests
+    description: The real runner placer against a stand-in runner that waits for a host report unless told not to, then the later plan passes.
+    command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_send_without_wait_omn27840.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27840-send-without-wait
+    description: >-
+      Every line of a pass is placed without waiting for a host report, also when the stored flags ask for a wait; later
+      passes settle the reported lines and reopen the line that was never reported. These tests fail at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_send_without_wait_omn27840.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27840-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's placement
+      command carries the no-wait flag.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_lane_placement.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -- '--start-arg=--no-placement-wait' > /dev/null"
+        cwd: .
+  - id: dod-omn27840-integration-proof
+    description: Run the tests of the lab fill and fill tick packages at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27840 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 4 -p no:randomly'
+        cwd: .

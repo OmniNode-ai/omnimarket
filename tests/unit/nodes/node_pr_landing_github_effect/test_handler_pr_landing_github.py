@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -41,6 +43,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
     EnumPrLandingGithubMode,
     EnumPrLandingGithubOperation,
+    ModelGithubQuotaFloor,
     ModelGithubRunAttempt,
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
@@ -48,9 +51,11 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 )
 from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
+    ModelFixtureScenario,
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -72,18 +77,20 @@ def _cmd(**kw: object) -> ModelPrLandingGithubRequest:
         "head_sha": _HEAD,
     }
     data.update(kw)
-    return ModelPrLandingGithubRequest.model_validate(data)
+    return bound(ModelPrLandingGithubRequest.model_validate(data))
 
 
 def _scenario_cmd(name: str) -> ModelPrLandingGithubRequest:
     scenario = load_scenario(name)
-    return ModelPrLandingGithubRequest.model_validate(
-        {
-            **scenario.command,
-            "correlation_id": _CORRELATION,
-            "operation": scenario.operation,
-            "mode": EnumPrLandingGithubMode.ENFORCE,
-        }
+    return bound(
+        ModelPrLandingGithubRequest.model_validate(
+            {
+                **scenario.command,
+                "correlation_id": _CORRELATION,
+                "operation": scenario.operation,
+                "mode": EnumPrLandingGithubMode.ENFORCE,
+            }
+        )
     )
 
 
@@ -163,8 +170,6 @@ async def test_enqueue_reads_first_then_enqueues_at_the_expected_head() -> None:
     ("scenario", "reason"),
     [
         ("arm_auto_merge_refused_draft", EnumPrLandingGithubFailureReason.DRAFT),
-        ("arm_auto_merge_refused_hold_label", EnumPrLandingGithubFailureReason.HELD),
-        ("arm_auto_merge_refused_hold_title", EnumPrLandingGithubFailureReason.HELD),
         (
             "arm_auto_merge_refused_head_moved",
             EnumPrLandingGithubFailureReason.HEAD_MOVED,
@@ -250,7 +255,7 @@ _MUTATION_OK = ModelGithubHttpResponse(
         )
     ),
 )
-async def test_p1_the_arm_mutation_is_sent_only_when_neither_draft_nor_held(
+async def test_p1_the_arm_mutation_is_sent_only_when_not_draft(
     draft: bool, labels: tuple[str, ...], title: str
 ) -> None:
     transport = _ScriptedTransport(
@@ -264,9 +269,9 @@ async def test_p1_the_arm_mutation_is_sent_only_when_neither_draft_nor_held(
         gate_facts_factory=lambda _: passing_gate_facts(),
         command_pending=pending_command(command),
     ).handle(command)
-    held = bool({"do-not-merge", "WIP"} & set(labels)) or title != "feat: a change"
+    # A hold word in the title or a label stops nothing (OMN-28628).
     mutation_sent = len(transport.sent) == 2
-    assert mutation_sent is (not draft and not held)
+    assert mutation_sent is (not draft)
     assert isinstance(result, ModelPrLandingGithubCompleted) is mutation_sent
 
 
@@ -442,16 +447,64 @@ async def test_the_floor_is_per_resource() -> None:
         clock=lambda: 1_000.0,
         gate_facts_factory=lambda _: passing_gate_facts(),
         command_pending=pending_command(
-            _cmd(
-                operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
-            )
+            bound(
+                _cmd(
+                    operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
+                    pr_node_id=_NODE,
+                ),
+                datetime.fromtimestamp(1_000.0, UTC),
+            ),
+            judged_at=datetime.fromtimestamp(1_000.0, UTC),
         ),
     )
     await handler.handle(_cmd(operation=EnumPrLandingGithubOperation.UPDATE_BRANCH))
     armed = await handler.handle(
-        _cmd(operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE)
+        bound(
+            _cmd(
+                operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
+            ),
+            datetime.fromtimestamp(1_000.0, UTC),
+        )
     )
     assert isinstance(armed, ModelPrLandingGithubCompleted)
+
+
+@pytest.mark.parametrize("from_floor", [-1, 0, 1], ids=["under", "at", "above"])
+@pytest.mark.parametrize(
+    "name",
+    ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"],
+    ids=["arm", "merge", "enqueue"],
+)
+async def test_a_write_is_held_to_the_floor_its_own_policy_read_reported(
+    name: str, from_floor: int
+) -> None:
+    """The reading that arrives with the policy read decides whether the write leaves."""
+    contract = Path(__file__).resolve().parents[4] / (
+        "src/omnimarket/nodes/node_pr_landing_github_effect/contract.yaml"
+    )
+    floor = ModelGithubQuotaFloor.from_contract(contract).min_remaining["graphql"]
+    recorded = load_scenario(name).model_dump(mode="json")
+    recorded["exchanges"][0]["response"]["headers"] = _headers(
+        floor + from_floor, "graphql", reset=4_000_000_000
+    )
+    scenario = ModelFixtureScenario.model_validate(recorded)
+    transport = FakeGithubLandingTransport(scenario)
+    command = _scenario_cmd(name)
+
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
+
+    policy_read, write = (exchange.request for exchange in scenario.exchanges)
+    if from_floor < 0:
+        assert isinstance(result, ModelPrLandingGithubFailed)
+        assert result.reason is EnumPrLandingGithubFailureReason.QUOTA_FLOOR
+        assert transport.sent == [policy_read]
+    else:
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        assert transport.sent == [policy_read, write]
 
 
 async def test_a_response_without_quota_headers_is_refused_not_defaulted() -> None:

@@ -20,6 +20,9 @@ Failure modes, listed before the code:
       fails only later, or refuses one of the ten
   O9 the stored choice drops the address (``onex models add openai_compatible`` with no
      ``--url``), or carries the key on the command line
+  O12 at 140x40 the Local Provider window cuts its hint or an example, or leaves one out
+
+O12 saves its picture as ``local-provider-140x40.svg`` in the run's base folder.
 """
 
 from __future__ import annotations
@@ -43,7 +46,13 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
-from tests.unit.nodes.node_onex_setup_effect.dplus_support import settle, start, until
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
+    screen_text,
+    settle,
+    start,
+    until,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
     _app,
 )
@@ -148,6 +157,29 @@ async def test_o5_the_local_provider_window_asks_no_key() -> None:
         hint = str(screen.query_one("#ks-hint", Static).render())
         assert "optional" not in hint
         assert "OpenAI-Compatible" in hint
+
+
+async def test_o12_the_local_provider_window_shows_its_hint_and_examples_whole(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    made, _backend = _app()
+    async with made.run_test(size=(140, 40)) as pilot:
+        screen = await _window(pilot, made, "local")
+        picture = tmp_path_factory.getbasetemp() / "local-provider-140x40.svg"
+        picture.write_text(made.export_screenshot(), encoding="utf-8")
+        box = screen.query_one("#ks-box").region
+        rows = screen_text(made).splitlines()[box.y : box.bottom]
+        shown = " ".join(" ".join(r[box.x + 1 : box.right - 1] for r in rows).split())
+    assert "Add Local Provider" in shown
+    hint = next(
+        p.hint for p in setup_provider_traits().offered() if p.provider == "local"
+    )
+    assert hint
+    assert hint in shown, shown
+    examples = str(tui_design().words["local_examples"]).strip().splitlines()
+    assert len(examples) >= 5, examples
+    for example in examples:
+        assert " ".join(example.split()) in shown, shown
 
 
 def test_o6_models_add_local_takes_no_key(

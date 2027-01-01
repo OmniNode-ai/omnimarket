@@ -174,9 +174,10 @@ def test_contract_version_is_bumped_for_the_wiring() -> None:
     1.5.0 (OMN-27675): close, comment, retarget and three re-run operations.
     1.6.0 (OMN-28008): an arm or enqueue refuses a moved frozen base.
     1.7.0 (OMN-20866): the final gate can withhold a pending mutation.
+    1.8.0 (OMN-28609): the one-target window.
     """
     contract = _load(_CONTRACT)
-    assert contract["contract_version"] == {"major": 1, "minor": 7, "patch": 0}
+    assert contract["contract_version"] == {"major": 1, "minor": 8, "patch": 0}
 
 
 def test_contract_models_resolve_to_the_seam_models() -> None:

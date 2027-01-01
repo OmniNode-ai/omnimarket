@@ -39,6 +39,15 @@ class ModelSurfaceSubstituteProof(BaseModel):
 
     how: str = Field(..., min_length=1)
     host_classes: tuple[str, ...] = Field(..., min_length=1)
+    focused_tests: bool = Field(
+        default=False,
+        description="The node's tests that the proving run runs at the head are the proof owed before landing.",
+    )
+    after_deploy: str | None = Field(
+        default=None,
+        min_length=1,
+        description="A reading that only a deployed node gives; it stays owed when the change lands.",
+    )
 
 
 class ModelContractLabSurface(BaseModel):

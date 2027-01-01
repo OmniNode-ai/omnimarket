@@ -5,16 +5,17 @@
 ``onex secret register-tenant-key`` used to publish on the message service, which
 a customer does not have. When the CLI is signed in to a gateway (the stored
 dashboard API key ``onex cloud login`` writes) the key and the chosen models go
-to the gateway's ``POST /v1/workflows/tenant-keys``, which writes them under the
-tenant UUID the sign-in resolves to. This module is the client side of that one
-call; the transport is injected so a fake gateway and the dev gateway run the
-same command.
+to ``POST /v1/tenants/me/inference-credentials``, the route the web page saves a
+key with (onex-api). It writes them under the tenant UUID the sign-in resolves to
+and retires the tenant's earlier key of that provider. This module is the client
+side of that one call; the transport is injected so a stand-in and a real gateway
+run the same command.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -38,15 +39,19 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.central_tenant_key_store import (
     CentralStoreRefusedError,
 )
+from omnimarket.nodes.node_inference_credentials.handlers.http_dependencies import (
+    load_routes,
+)
 from omnimarket.projection.credential_publisher import (
     CredentialKeyRefusedError,
     CredentialPlanUndeterminedError,
     CredentialStoreError,
 )
 
-TENANT_KEYS_PATH = "/v1/workflows/tenant-keys"
 _API_KEY_HEADER = "x-api-key"
 _TIMEOUT_SECONDS = 60.0
+#: Reads the answer, or the error in its place, from an address to a key.
+ReadAnswer = Callable[[httpx.Response | httpx.HTTPError, str, str], dict[str, Any]]
 
 
 class GatewayKeyRegistrationError(Exception):
@@ -132,34 +137,30 @@ def parse_expires(expires: str | None) -> datetime | None:
 def register_signed_in(
     signed_in: tuple[str, SecretStr, Any],
     value: str,
+    read_answer: ReadAnswer,
     *,
     provider: str,
     name: str | None,
     model_option: tuple[str, ...],
-    tenant: str | None,
     plan: str | None,
     expected_version: int | None,
     expires_at: datetime | None,
     workspace_id: str | None,
-    base_url: str | None,
-    connection_id: str | None,
 ) -> str:
     """Register through the signed-in gateway; the non-secret view as JSON text."""
     view = register_through_gateway(
         base_url=signed_in[0],
         api_key=signed_in[1],
         http_client=signed_in[2],
+        read_answer=read_answer,
         value=value,
         provider=provider,
         name=name if name is not None else provider,
         models=list(model_option) if model_option else None,
-        tenant=tenant,
         plan=plan,
         expected_version=expected_version,
         expires_at=expires_at,
         workspace_id=workspace_id,
-        base_url_override=base_url,
-        connection_id=connection_id,
     )
     return json.dumps(view)
 
@@ -172,14 +173,12 @@ def register_through_gateway(
     provider: str,
     name: str,
     models: list[str] | None,
-    tenant: str | None = None,
     plan: str | None = None,
     expected_version: int | None = None,
     expires_at: datetime | None = None,
     workspace_id: str | None = None,
-    base_url_override: str | None = None,
-    connection_id: str | None = None,
     http_client: httpx.Client | None = None,
+    read_answer: ReadAnswer,
 ) -> dict[str, Any]:
     """Send the key and models to the gateway and return its non-secret view."""
     payload: dict[str, Any] = {
@@ -187,62 +186,36 @@ def register_through_gateway(
         "name": name,
         "key_value": value,
         "models": models,
-        "tenant": tenant,
         "plan": plan,
         "expected_version": expected_version,
         "expires_at": expires_at.isoformat() if expires_at is not None else None,
         "workspace_id": workspace_id,
-        "base_url": base_url_override,
-        "connection_id": connection_id,
     }
     body = {k: v for k, v in payload.items() if v is not None}
+    # The runtime declares the same route that onex-api serves.
+    path = next(route.path for route in load_routes() if route.operation == "create")
     owns_client = http_client is None
     # The customer's CLI calling the gateway over HTTPS has no bus-mediated
     # transport: this is the one call that opens the socket, injectable for tests.
     client = http_client or httpx.Client(  # no-contract-check: the seam
         timeout=_TIMEOUT_SECONDS
     )
+    answer: httpx.Response | httpx.HTTPError
     try:
-        response = client.post(
-            f"{base_url.rstrip('/')}{TENANT_KEYS_PATH}",
+        answer = client.post(
+            f"{base_url.rstrip('/')}{path}",
             json=body,
             headers={_API_KEY_HEADER: api_key.get_secret_value()},
         )
     except httpx.HTTPError as exc:
-        raise GatewayKeyRegistrationError(
-            f"the gateway could not be reached ({type(exc).__name__}); "
-            "nothing was stored."
-        ) from exc
+        answer = exc
     finally:
         if owns_client:
             client.close()
-    if response.status_code == 201:
-        view = response.json()
-        if isinstance(view, dict):
-            return view
-        raise GatewayKeyRegistrationError("the gateway answered an unreadable view")
-    raise GatewayKeyRegistrationError(_refusal_text(response, base_url))
-
-
-def _refusal_text(response: httpx.Response, origin: str) -> str:
-    detail: object = None
-    try:
-        decoded = response.json()
-        detail = decoded.get("detail") if isinstance(decoded, dict) else None
-    except ValueError:
-        detail = None
-    text = detail if isinstance(detail, str) else f"HTTP {response.status_code}"
-    if response.status_code == 401:
-        text = (
-            f"the gateway at {origin} did not accept this sign-in. A key is valid "
-            "only at the gateway that minted it; run 'onex cloud login "
-            "--base-url <the origin that minted the key>' again"
-        )
-    return f"the gateway refused the key: {text}. Nothing was stored."
+    return read_answer(answer, base_url, value)
 
 
 __all__: list[str] = [
-    "TENANT_KEYS_PATH",
     "GatewayKeyRegistrationError",
     "load_signed_in_gateway",
     "parse_expires",

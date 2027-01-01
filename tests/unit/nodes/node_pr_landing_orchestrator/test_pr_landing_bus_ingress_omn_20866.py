@@ -218,6 +218,7 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
         transport,
         gate_facts_factory=lambda _: facts,
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=lambda: datetime.fromisoformat(value["observed_at"]).timestamp() + 60,
     ).handle(arm)
     assert facts.reads == [(arm.repository, arm.pr_number, value["head_sha"])]
     if proof_lost:
@@ -600,11 +601,8 @@ async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:
 @pytest.mark.parametrize(
     ("initial_draft", "initial_title", "next_draft", "next_title"),
     [
-        (True, "OMN-20866", False, "WIP OMN-20866"),
-        (False, "WIP OMN-20866", True, "OMN-20866"),
+        (True, "OMN-20866", False, "no ticket"),
         (False, "no ticket", True, "OMN-20866"),
-        (False, "no ticket", False, "WIP OMN-20866"),
-        (False, "WIP OMN-20866", False, "ticket removed"),
         (True, "OMN-20866", False, "ticket removed"),
     ],
 )

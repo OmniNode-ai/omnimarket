@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28588
+title: "The queue can start one assigned job through the node-built placer, once, and settles it only on a matching receipt"
+summary: >-
+  A checked model of the queue row: assignment and guarded mark, send, one consume of the launch authority, physical
+  start, claim, receipt and settlement. Its recorded runs are committed with the model and bound by digest. It adds a
+  design case with two attempts per line with a planted version for the retry path, a planted version for a consume
+  after the lease's end, and runs the repairs case at a bound that ends. A case with the audited exit, deaths and
+  verdicts together holds at most one start: a reopen after an audited exit takes a new attempt number. Model only: no code of the placer, the queue
+  or the runner changes. AC2 to AC8 stay open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28588-queue-model:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-rowchecks-0455
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
+    dod-omn28588-exit-and-reopen:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-queuemodelfix-1255
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
+requirements:
+  - id: req-omn28588-queue-model
+    statement: One assigned job is started once and settled only by its own receipt.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a checked model of assignment, guarded mark, send, physical start, claim, receipt and settlement shows at most one physical start per assignment and attempt, that a late answer never settles a newer generation and that a lost answer stays unresolved until it is reconciled, and each broken version named in the model gives its counterexample"
+evidence_requirements:
+  - kind: tests
+    description: Run the tests that bind the recorded model runs.
+    command: uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k placer_start_once
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28588-queue-model
+    description: >-
+      The recorded model runs are for the committed modules and configs, every design case passes the rules of AC1, and
+      every planted or faulty version is refused by the rule named for it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k placer_start_once
+        cwd: .
+  - id: dod-omn28588-exit-and-reopen
+    description: >-
+      The recorded case with the audited exit, deaths and verdicts together passes, the reopened work starts in it, and
+      each version that keeps or gives the attempt number wrongly is refused by its rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k "placer_start_once and exit_and_reopen"
+        cwd: .
+  - id: dod-omn28588-integration-proof
+    description: Run the model's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28588 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k placer_start_once'
+        cwd: .

@@ -236,6 +236,14 @@ class ModelLandingPrFacts(BaseModel):
             "unread: an unread head is never updated on this evidence."
         ),
     )
+    base_repaired: bool = Field(
+        default=False,
+        description=(
+            "A failed check of this head reads success at the base tip, completed after "
+            "this head's run of it failed (OMN-27903). Only then is a head its newest Lab "
+            "line names updated from an older base. False when unread."
+        ),
+    )
     merge_queue: bool = Field(
         default=False,
         description=(
@@ -479,7 +487,9 @@ class ModelLandingWorkerResult(BaseModel):
     fix_head: str | None = Field(
         default=None, pattern=SHA_PATTERN, description="cause_fix_submitted: its head."
     )
-    reason: str | None = Field(default=None, description="cause_not_shared: why.")
+    reason: str | None = Field(
+        default=None, description="Why the worker reported blocked or cause_not_shared."
+    )
     finding_dispositions: tuple[ModelReviewFindingDispositionEntry, ...] = Field(
         default=(),
         description=(

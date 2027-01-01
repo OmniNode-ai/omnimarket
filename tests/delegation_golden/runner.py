@@ -21,8 +21,9 @@ Lane / connection config:
     ONEX_E2E_POSTGRES_USER       default postgres
     ONEX_E2E_POSTGRES_PASSWORD   required (or POSTGRES_PASSWORD)
     ONEX_E2E_POLL_TIMEOUT_S      override; default is the delegate-skill
-                                 orchestrator's CONTRACT-DECLARED handler
-                                 execution budget plus the projection margin
+                                 bound in force on the measured lane (its own
+                                 budget readings, never less than the contract's)
+                                 plus the projection margin
     ONEX_E2E_PROJECTION_MARGIN_S override; how long after a terminal a row may
                                  take to project
     ONEX_E2E_SUPERSEDED_WAIT_S   override; how long a budget-timeout row is given
@@ -239,7 +240,74 @@ def superseded_terminal_wait_s() -> float:
     )
 
 
-def per_case_timeout_s() -> float:
+# OMN-28158. A lane that holds a stored time budget runs its handler past the packaged contract's bound, and a job with
+# no settings store cannot resolve that record. The lane's own delegate-skill terminals say what bound it applied, and
+# the projection keeps them beside the rows this probe already reads. Only a run that named no timeout shows the
+# lane's own bound, and the newest one per task class is the bound in force.
+_SERVED_BOUND_RELATION = "omninode_internal.delegation_budget_readings"
+_SERVED_BOUND_QUERY = (
+    "SELECT DISTINCT ON (task_type) task_type, execution_timeout_seconds "
+    f"FROM {_SERVED_BOUND_RELATION} "
+    "WHERE task_type = ANY($1::text[]) AND requested_timeout_seconds IS NULL "
+    "AND execution_timeout_seconds IS NOT NULL "
+    "ORDER BY task_type, observed_at DESC"
+)
+
+
+@dataclass(frozen=True)
+class HandlerBound:
+    """How long the handler may hold a case, in seconds from pickup, and who said so."""
+
+    seconds: int
+    source: str
+
+
+async def served_handler_bound(
+    conn: Any, task_types: Iterable[str] | None = None
+) -> HandlerBound:
+    """The longer of the contract bound and the bound the measured lane applied.
+
+    A lane with no reading, or whose readings cannot be read, keeps the contract
+    bound and says which of the two it was.
+    """
+    from omnimarket.inference.task_class_authority import (
+        resolve_task_class_execution_budget,
+    )
+
+    if task_types is None:
+        task_types = {case.task_type for case in load_corpus().integration_cases()}
+    wanted = sorted(set(task_types))
+    contract = handler_cancel_bound_s(wanted)
+    try:
+        rows = await conn.fetch(_SERVED_BOUND_QUERY, wanted)
+    except Exception as exc:
+        log.warning("lane budget readings unreadable: %s", exc)
+        return HandlerBound(
+            contract,
+            f"the packaged contract ({_SERVED_BOUND_RELATION} unreadable: "
+            f"{type(exc).__name__})",
+        )
+    served = max(
+        (
+            int(row["execution_timeout_seconds"])
+            + resolve_task_class_execution_budget(
+                row["task_type"]
+            ).terminal_delivery_margin_seconds
+            for row in rows
+        ),
+        default=None,
+    )
+    if served is None:
+        return HandlerBound(
+            contract,
+            f"the packaged contract (no reading in {_SERVED_BOUND_RELATION})",
+        )
+    if served <= contract:
+        return HandlerBound(contract, "the packaged contract")
+    return HandlerBound(served, f"the lane's {_SERVED_BOUND_RELATION}")
+
+
+def per_case_timeout_s(bound_s: int | None = None) -> float:
     """The per-case projection deadline, derived from the bound that BINDS.
 
     OMN-18349, second correction. The first correction replaced a hardcoded
@@ -258,12 +326,16 @@ def per_case_timeout_s() -> float:
     The two declared bounds disagreeing is a real finding and is NOT resolved
     here; this function simply reads the one that terminalises the case.
 
+    ``bound_s`` is the bound ``served_handler_bound`` read from the measured lane;
+    without it the packaged contract's bound is used.
+
     ``ONEX_E2E_POLL_TIMEOUT_S`` overrides the whole computation for a local run.
     """
     override = os.environ.get("ONEX_E2E_POLL_TIMEOUT_S", "").strip()
     if override:
         return float(override)
-    return float(handler_cancel_bound_s()) + projection_margin_s()
+    bound = handler_cancel_bound_s() if bound_s is None else bound_s
+    return float(bound) + projection_margin_s()
 
 
 def handler_cancel_bound_s(task_types: Iterable[str] | None = None) -> int:
@@ -683,7 +755,8 @@ async def wait_for_row(
     conn: Any, correlation_id: str, *, timeout: float | None = None
 ) -> dict[str, Any]:
     """Poll delegation_events for the terminal row of this correlation_id."""
-    timeout = per_case_timeout_s() if timeout is None else timeout
+    bound = await served_handler_bound(conn)
+    timeout = per_case_timeout_s(bound.seconds) if timeout is None else timeout
     deadline = time.monotonic() + timeout
     while True:
         row = await _fetch_row(conn, correlation_id)
@@ -693,10 +766,7 @@ async def wait_for_row(
             raise TimeoutError(
                 f"no delegation_events row for correlation_id={correlation_id!r} "
                 f"within {timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). "
-                "The broker accepted the command, so either no runtime on this "
-                "lane consumes the delegate-skill command topic, or the "
-                "delegation did not terminalise inside the declared handler "
-                "execution budget."
+                f"{_missing_row_reading(bound)}"
             )
         await asyncio.sleep(POLL_INTERVAL_S)
 
@@ -1013,7 +1083,8 @@ async def wait_for_rows(
     Returns the rows that arrived, each settled (see ``settle_row``); ids absent
     from the mapping did not terminalise in time.
     """
-    timeout = per_case_timeout_s() if timeout is None else timeout
+    if timeout is None:
+        timeout = per_case_timeout_s((await served_handler_bound(conn)).seconds)
     deadline = time.monotonic() + timeout
     found: dict[str, dict[str, Any]] = {}
     outstanding = list(correlation_ids)
@@ -1034,17 +1105,24 @@ async def wait_for_rows(
     return found
 
 
+def _missing_row_reading(bound: HandlerBound) -> str:
+    """What a missing row does and does not say, naming the bound waited for."""
+    return (
+        f"The probe used a handler bound of {bound.seconds}s from {bound.source}, "
+        "plus the projection margin. The broker accepted the command; the run "
+        "may still be running under a larger stored bound, or has not been "
+        "picked up or projected."
+    )
+
+
 def _timed_out_result(
-    case: ModelCorpusCase, correlation_id: str, timeout: float
+    case: ModelCorpusCase, correlation_id: str, timeout: float, bound: HandlerBound
 ) -> CaseResult:
     """The scoreboard row for a case whose projection never arrived."""
     message = (
         f"no delegation_events row for correlation_id={correlation_id!r} within "
-        f"{timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). The broker accepted "
-        "the command, so either no runtime on this lane consumes the "
-        "delegate-skill command topic, or the delegation produced no terminal "
-        "at all -- not even the cancellation the delegate-skill handler "
-        f"commits {handler_cancel_bound_s([case.task_type])}s after pickup."
+        f"{timeout}s (lane={_LANE} pg={PG_HOST}:{PG_PORT}). "
+        f"{_missing_row_reading(bound)}"
     )
     return CaseResult(
         case_id=case.id,
@@ -1114,12 +1192,21 @@ async def run_corpus(corpus: ModelCorpus | None = None) -> Scoreboard:
     topic = _command_topic()
     started = datetime.now(UTC).isoformat()
 
-    timeout = per_case_timeout_s()
     concurrency = lane_serving_concurrency()
 
     conn = await connect_lane_postgres()
     results: list[CaseResult] = []
     try:
+        bound = await served_handler_bound(
+            conn, [case.task_type for case in corpus.integration_cases()]
+        )
+        timeout = per_case_timeout_s(bound.seconds)
+        log.info(
+            "per-case deadline %ss: handler bound %ss from %s",
+            timeout,
+            bound.seconds,
+            bound.source,
+        )
         for wave in corpus_waves(list(corpus.integration_cases()), concurrency):
             published: list[tuple[ModelCorpusCase, str]] = []
             for case in wave:
@@ -1147,7 +1234,9 @@ async def run_corpus(corpus: ModelCorpus | None = None) -> Scoreboard:
             for case, correlation_id in published:
                 row = rows.get(correlation_id)
                 if row is None:
-                    results.append(_timed_out_result(case, correlation_id, timeout))
+                    results.append(
+                        _timed_out_result(case, correlation_id, timeout, bound)
+                    )
                     continue
                 results.append(_result_from_row(case, correlation_id, row))
     finally:

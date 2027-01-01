@@ -4,7 +4,22 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ModelPoolFocusedRun(BaseModel):
+    """The pool run's focused tests: the tests phase text, what it ran, and where."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tests: str
+    test_files: tuple[str, ...] = Field(
+        ...,
+        description="The ``<repo>:<path>`` entries the tests phase was handed, as its ``TESTS`` parameter holds them.",
+    )
+    host: str = Field(..., min_length=1)
+    host_class: str = Field(..., min_length=1)
+    log_path: str = Field(..., min_length=1)
 
 
 class ModelPoolRunRequest(BaseModel):
@@ -14,3 +29,4 @@ class ModelPoolRunRequest(BaseModel):
 
     clone: str
     probe: str
+    focused_run: ModelPoolFocusedRun | None = None
