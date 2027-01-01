@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The one `rsd-job:` line of a job order, read before placement.
 
-A code job names a repository or a `fix-site:` or `creates:` line. It carries one line outside fences and quotes::
+A code job names a repository or a `fix-site:` or `creates:` line, alone or as a list item. It carries one line outside fences and quotes::
 
     rsd-job: kind=<kind> ticket=OMN-<n> contract=<value> decision=<value> checks=<value>
     rsd-job: none why=<words>
@@ -26,6 +26,8 @@ KINDS: tuple[str, ...] = (
 )
 CODE_EXTENSIONS: tuple[str, ...] = (".py", ".ts", ".tsx", ".js", ".sh")
 TICKET_RE = re.compile(r"^OMN-[0-9]+$")
+#: A site line as the order check reads it: alone on its line or as a list item.
+SITE_RE = re.compile(r"[ \t]*(?:[-*][ \t]+)?(?:fix-site|creates):", re.IGNORECASE)
 EXAMPLE = "rsd-job: kind=decision ticket=OMN-123 contract=contracts/OMN-123.yaml decision=decide checks=pytest"
 
 
@@ -107,11 +109,9 @@ class HandlerRsdJobLine:
     @staticmethod
     def _has_code_file(visible: list[str]) -> bool:
         for line in visible:
-            stripped = line.strip()
-            lowered = stripped.lower()
-            if lowered.startswith("fix-site:") or lowered.startswith("creates:"):
-                for token in stripped.split():
-                    cleaned = token.strip(".,;:'\"()[]")
+            if SITE_RE.match(line):
+                for token in line.split():
+                    cleaned = token.strip(".,;:'\"()[]`")
                     if cleaned.lower().endswith(CODE_EXTENSIONS):
                         return True
         return False
@@ -121,11 +121,9 @@ class HandlerRsdJobLine:
         counting: list[str] = []
         site_lines: list[str] = []
         for line in visible:
-            stripped = line.strip()
-            lowered = stripped.lower()
-            if lowered.startswith("rsd-job:"):
+            if line.strip().lower().startswith("rsd-job:"):
                 counting.append(line)
-            elif lowered.startswith("fix-site:") or lowered.startswith("creates:"):
+            elif SITE_RE.match(line):
                 site_lines.append(line)
         is_code_job = bool(request.repo and request.repo.strip()) or bool(site_lines)
         if not is_code_job and not counting:
