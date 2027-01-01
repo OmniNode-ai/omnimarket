@@ -49,12 +49,13 @@ from tests.test_omn17426_savings_aggregate_views_per_tenant import (
 pytestmark = pytest.mark.integration
 
 #: The line of steps that replaces the savings views, in apply order. The seed
-#: holds no experiment run and no priced BYOK pair, so 106 and 107 leave every
+#: holds no experiment run and no priced BYOK pair, so 106, 107 and 108 leave every
 #: served value as the previous definitions served it.
 _LINE = (
     "105_savings_views_read_one_tenant.sql",
     "106_savings_views_exclude_experiment.sql",
     "107_delegation_savings_byok_price.sql",
+    "108_savings_views_match_experiment_by_customer.sql",
 )
 _OLD_SUFFIX = "_before"
 _VIEWS = (SAVINGS, OVERVIEW)

@@ -13653,7 +13653,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/097_savings_overview_all_runs.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/100_savings_overview_token_directions.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/105_savings_views_read_one_tenant.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/106_savings_views_exclude_experiment.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/106_savings_views_exclude_experiment.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/108_savings_views_match_experiment_by_customer.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13900,7 +13901,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/105_savings_views_read_one_tenant.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/106_savings_views_exclude_experiment.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/107_delegation_savings_byok_price.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/107_delegation_savings_byok_price.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/108_savings_views_match_experiment_by_customer.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13949,7 +13951,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/083_reconcile_delegation_savings_projection_views.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/087_savings_views_read_persisted_provenance.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/093_savings_series_recorded_model.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/106_savings_views_exclude_experiment.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/106_savings_views_exclude_experiment.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/108_savings_views_match_experiment_by_customer.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",

@@ -50,6 +50,11 @@ _VIEWS = (
         "omnimarket.nodes.node_projection_savings",
         "migrations/107_delegation_savings_byok_price.sql",
     ),
+    # OMN-28963: the savings view restated with the customer comparison.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "migrations/108_savings_views_match_experiment_by_customer.sql",
+    ),
     # OMN-26688 AC3 revisions, of the local store only.
     (
         "omnimarket.nodes.node_projection_savings",
