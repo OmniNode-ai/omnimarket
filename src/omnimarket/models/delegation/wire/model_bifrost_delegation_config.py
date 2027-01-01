@@ -5,12 +5,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Final, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    TypeAdapter,
+    model_validator,
+)
 
 from omnimarket.enums.enum_deployment_fact_kind import EnumDeploymentFactKind
 from omnimarket.models.delegation.model_deployment_fact_marker import deployment_fact
@@ -463,6 +471,13 @@ class EnumQuotaScope(StrEnum):
     MODEL = "model"
 
 
+#: The coming key of a code rule: the IANA zone of a reset that states no offset.
+NAIVE_RESET_TIMEZONE_KEY: Final[str] = "naive_reset_timezone"
+_NAIVE_RESET_TIMEZONE: Final[TypeAdapter[ZoneInfo | None]] = TypeAdapter(
+    ZoneInfo | None
+)
+
+
 class ModelQuotaCodeRule(BaseModel):
     """One provider error code and the disposition it maps to."""
 
@@ -480,11 +495,6 @@ class ModelQuotaCodeRule(BaseModel):
             "X-RateLimit-Reset from response or error.metadata.headers. "
             "Anything else falls back to the cooldown."
         ),
-    )
-    naive_reset_timezone: ZoneInfo | None = Field(
-        default=None,
-        exclude_if=lambda zone: zone is None,
-        description="IANA zone for reset timestamps without an offset. Accepted here first; no rule declares it yet.",
     )
     fallback_cooldown_seconds: int = Field(
         default=0,
@@ -512,6 +522,21 @@ class ModelQuotaCodeRule(BaseModel):
             "request hit the pay-as-you-go surface (OMN-6790)."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_forthcoming_zone(cls, data: Any) -> Any:
+        """Check the coming zone key, then drop it (OMN-24676).
+
+        Readers first: the field is not declared here, so no rule can carry it to a
+        reader installed before this one. An unknown zone is refused, never dropped.
+        """
+        if not isinstance(data, Mapping) or NAIVE_RESET_TIMEZONE_KEY not in data:
+            return data
+        _NAIVE_RESET_TIMEZONE.validate_python(data[NAIVE_RESET_TIMEZONE_KEY])
+        return {
+            key: value for key, value in data.items() if key != NAIVE_RESET_TIMEZONE_KEY
+        }
 
 
 class ModelQuotaProviderRule(BaseModel):

@@ -42,9 +42,9 @@ emergency_bypass:
 dod_evidence:
   - id: dod-omn24676-zone-key-accepted
     description: >-
-      The optional naive_reset_timezone key validates into a ZoneInfo, an unknown zone name is refused, and
-      packaged rules dump without the key and match the legacy consumer schema fixture. The test file is red
-      on the base model, which lacks the field.
+      The optional naive_reset_timezone key is accepted, checked as a zone and left out of the rule, an unknown
+      zone name is refused, and packaged rules dump without the key and match the legacy consumer schema
+      fixture. The test file is red on the base model, which refuses the key.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC7]

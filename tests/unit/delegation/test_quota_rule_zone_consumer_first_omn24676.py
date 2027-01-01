@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: MIT
 """Prove the optional naive_reset_timezone key is accepted consumer-first.
 
-A rule may declare the IANA zone for reset timestamps without an offset,
-but no packaged rule declares it yet, so dumps of packaged rules must not
-carry the key and must still validate against the legacy consumer schema.
+A rule may come with the IANA zone for reset timestamps without an offset.
+This reader checks the zone and drops it without declaring the field, so no
+rule can carry the key to a reader installed before this one.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -38,21 +37,29 @@ def _rule(**kwargs: object) -> ModelQuotaCodeRule:
     )
 
 
-def test_naive_reset_timezone_validates_and_holds_zone() -> None:
-    rule = _rule(naive_reset_timezone="Asia/Shanghai")
-    assert rule.naive_reset_timezone == ZoneInfo("Asia/Shanghai")
-
-
-def test_missing_naive_reset_timezone_defaults_to_none_and_is_excluded() -> None:
-    rule = _rule()
-    assert rule.naive_reset_timezone is None
+@pytest.mark.parametrize("zone", ["Asia/Shanghai", "UTC", None])
+def test_naive_reset_timezone_is_accepted_and_never_emitted(zone: str | None) -> None:
+    rule = _rule(naive_reset_timezone=zone)
+    assert rule == _rule()
     assert "naive_reset_timezone" not in rule.model_dump(mode="json")
     assert "naive_reset_timezone" not in rule.model_dump_json()
 
 
-def test_unknown_naive_reset_timezone_is_refused() -> None:
+def test_the_zone_is_not_declared_so_an_older_reader_never_meets_it() -> None:
+    assert "naive_reset_timezone" not in ModelQuotaCodeRule.model_fields
+
+
+def test_a_key_nobody_announced_is_still_refused() -> None:
     with pytest.raises(ValidationError):
-        _rule(naive_reset_timezone="Not/AZone")
+        _rule(naive_reset_zone="Asia/Shanghai")
+    with pytest.raises(ValidationError):
+        _rule(naive_reset_timezone="UTC", naive_reset_zone="Asia/Shanghai")
+
+
+@pytest.mark.parametrize("zone", ["Not/AZone", "", 8])
+def test_unknown_naive_reset_timezone_is_refused(zone: object) -> None:
+    with pytest.raises(ValidationError):
+        _rule(naive_reset_timezone=zone)
 
 
 def test_packaged_rules_dump_without_key_and_match_legacy_schema() -> None:
