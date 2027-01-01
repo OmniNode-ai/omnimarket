@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.models.floor_history_request import (
     ModelHistoryPolicy,
 )
+from omnimarket.models.floor_projection import ModelFloorProjectionDeclaration
 
 # A name placed unquoted in a shell command or a SQL literal: no quote, space or shell character.
 SAFE_NAME = r"^[A-Za-z0-9_.:@-]+$"
@@ -39,6 +40,7 @@ class ModelHistoryContractRuntime(_Frozen):
     ssh_connect_timeout_seconds: int = Field(gt=0)
     # A stamped report names its time in the file name: <report id>-YYYY-MM-DDTHHMMZ.md
     stamp_pattern: str = Field(min_length=1)
+    history_projection: ModelFloorProjectionDeclaration
 
 
 class ModelHistoryDatabase(_Frozen):

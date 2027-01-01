@@ -192,6 +192,16 @@ class ModelFloorProjectionPublishOverlay(_Frozen):
         return self
 
 
+class ModelFloorProjectionDeclaration(_Frozen):
+    """A contract's declaration of one document a node publishes as a floor projection."""
+
+    topic: str = Field(min_length=1)
+    overlay_id: str = Field(min_length=1)
+    projection_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    # Bytes left under the producer's request limit for each record's key and headers.
+    headroom_bytes: int = Field(gt=0)
+
+
 class ModelFloorProjectionPublishRequest(_Frozen):
     """One publication pass of a producer: the directory its source lives in."""
 

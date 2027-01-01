@@ -9,6 +9,8 @@ when the projection cannot be read and a previous file exists, the previous file
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -18,6 +20,11 @@ from pathlib import Path
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
+from omnimarket.handlers.floor_projection import (
+    max_record_bytes,
+    publish_with_overlay,
+    split_envelope,
+)
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -35,6 +42,10 @@ from omnimarket.models.floor_history_request import (
     ModelBackendSettings,
     ModelHistoryRequest,
     ModelImportedExperiment,
+)
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionEnvelope,
+    ModelFloorProjectionPublishOverlay,
 )
 from omnimarket.nodes.node_floor_delegation_effect.handlers.adapter_delegation_sources import (
     CommandRunner,
@@ -146,6 +157,37 @@ class HandlerFloorDelegationHistory:
                 )
         return found, notes
 
+    def _publish(self, document: str, as_of: datetime) -> str:
+        """Send the history with its own time; "" when sent, else why not. Unsent, the projection ages (OMN-23391)."""
+        declared = self._rt.history_projection
+        try:
+            overlay = load_store_setting(
+                declared.overlay_id, ModelFloorProjectionPublishOverlay, self._environ
+            )
+        except Exception as exc:  # no record, or an invalid one: nothing is sent
+            return str(exc)
+        envelope = ModelFloorProjectionEnvelope(
+            projection_id=declared.projection_id,
+            as_of=as_of,
+            producer=declared.overlay_id,
+            payload=json.loads(document),
+        )
+
+        async def send() -> bool:
+            sent = True
+            limit = max_record_bytes(declared.headroom_bytes)
+            for part in split_envelope(envelope, limit):
+                sent = await publish_with_overlay(
+                    overlay, self._environ, declared.topic, part
+                )
+            return sent
+
+        try:
+            sent = asyncio.run(send())
+        except Exception as exc:  # the broker being down is a reading, not a crash
+            return f"publish failed ({type(exc).__name__})"
+        return "" if sent else "the overlay names no broker"
+
     def handle(
         self, request: ModelFloorDelegationHistoryRequest
     ) -> ModelFloorDelegationHistoryResult:
@@ -213,7 +255,11 @@ class HandlerFloorDelegationHistory:
                 ok=False,
                 detail=f"projection unread, previous file kept: {projection.reason}",
             )
-        write_atomic(target, document.model_dump_json(indent=1).encode())
+        text = document.model_dump_json(indent=1)
+        write_atomic(target, text.encode())
+        # The floor publish serves the projection, so only a document from a successful read is sent.
+        reason = self._publish(text, now) if projection.ok else ""
+        unsent = f"; not published: {reason}" if reason else ""
         return ModelFloorDelegationHistoryResult(
             ok=projection.ok,
             wrote=str(target),
@@ -222,7 +268,8 @@ class HandlerFloorDelegationHistory:
                 f"{document.counts.experiments} experiments"
                 if projection.ok
                 else f"projection unread, no previous file: {projection.reason}"
-            ),
+            )
+            + unsent,
             models=document.counts.models,
             series=document.counts.series,
             experiments=document.counts.experiments,

@@ -236,12 +236,13 @@ inputs:
   - id: delegation_window
     order: 18
     class: ssh
-    where: .onex_state/delegation-report/delegation-window.json, written from the lab projection's delegation_events by psql over ssh and docker exec
+    where: .onex_state/delegation-report/delegation-window.json, written by the producer from the lab projection's delegation_events; the publish serves the projection, not this file
     read_by: [node_factory_floor_publish_effect]
     steps: [publish]
     producer: the delegation read in the publish handler (HandlerDelegationReport)
-    replacement: {node: node_projection_delegation, topic: onex.snapshot.projection.delegation-window.v1, status: new}
-    ticket: NEED-CHILD-TICKET:floor-delegation-window-projection
+    replacement: {node: node_factory_floor_publish_effect, topic: onex.snapshot.projection.floor-delegation-window.v1, status: new}
+    ticket: OMN-23391
+    notes: Published with the database's time; older than the reader's bound it is served unread.
   - id: process_health_sources
     order: 19
     class: jsonl
@@ -286,8 +287,8 @@ inputs:
     read_by: [node_floor_delegation_history_effect]
     steps: [delegation_history]
     producer: node_projection_delegation (the table), read by the delegation_history step
-    replacement: {node: node_projection_delegation, topic: onex.snapshot.projection.delegation-history-counts.v1, status: new}
-    ticket: NEED-CHILD-TICKET:floor-delegation-history-projection
+    replacement: {node: node_floor_delegation_history_effect, topic: onex.snapshot.projection.floor-delegation-history.v1, status: new}
+    ticket: OMN-23391
   - id: delegation_history_experiment_reports
     order: 20
     class: ssh
@@ -305,8 +306,9 @@ inputs:
     read_by: [node_factory_floor_publish_effect]
     steps: [delegation_history, publish]
     producer: node_floor_delegation_history_effect itself (kept between cycles; the previous file stays when the projection cannot be read)
-    replacement: {node: node_floor_delegation_history_effect, topic: onex.snapshot.projection.delegation-history.v1, status: new}
-    ticket: NEED-CHILD-TICKET:floor-delegation-history-projection
+    replacement: {node: node_floor_delegation_history_effect, topic: onex.snapshot.projection.floor-delegation-history.v1, status: new}
+    ticket: OMN-23391
+    notes: The node keeps the file between cycles and publishes the document only when its read succeeded; the publish serves the projection, not this file.
   - id: cost_throughput_output
     order: 20
     class: own_state

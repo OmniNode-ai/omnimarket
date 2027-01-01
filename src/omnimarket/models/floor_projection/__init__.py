@@ -11,6 +11,7 @@ from omnimarket.models.floor_projection.model_floor_emissions import (
 )
 from omnimarket.models.floor_projection.model_floor_projection import (
     ModelFloorProjectionBundle,
+    ModelFloorProjectionDeclaration,
     ModelFloorProjectionEntry,
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
@@ -33,6 +34,7 @@ __all__ = [
     "ModelFloorEmissionsOverlay",
     "ModelFloorEmissionsPublishResult",
     "ModelFloorProjectionBundle",
+    "ModelFloorProjectionDeclaration",
     "ModelFloorProjectionEntry",
     "ModelFloorProjectionEnvelope",
     "ModelFloorProjectionPublishOverlay",

@@ -75,7 +75,13 @@ handler_routing:
     output_model: omnimarket.models.seam_reading.model_seam_emitter.ModelSeamEmitterInsufficient
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  publish_topics:
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    - onex.snapshot.projection.floor-delegation-window.v1
+externally_consumed_topics:
+  # The publish reads it back through node_floor_projection_read_effect.
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.floor-delegation-window.v1
 
 # Declared producer of the seam family's count and window-close events (view_seam_read graph). The publish effect emits the sender side of the publish seams once the steps that build them land.
 published_events:
@@ -188,6 +194,15 @@ runtime:
   # The publisher reads the lab projection through the existing delegation_health overlay.
   # Both windows share one database clock and snapshot; unread reads replace stale counts.
   delegation_relpath: .onex_state/delegation-report/delegation-window.json
+  # OMN-23391: delegation.json and delegation-history.json are served from these projections, never from the local files.
+  projection_reads_relpath: .onex_state/floor-projection/projection-reads.json
+  # The delegation window as a floor projection: a read window is sent with the database's time.
+  window_projection:
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.floor-delegation-window.v1
+    overlay_id: floor_delegation_window_projection
+    projection_id: delegation_window
+    headroom_bytes: 65536
   # Which plans are lines is the factory floor effect's overlay. This node reads that overlay's plan_path_contains
   # to tell the page which lines are declared, so a declared line with no plan is drawn as unread.
   lines_overlay:
@@ -673,3 +688,18 @@ metadata:
   related_tickets:
   - OMN-21733
   - OMN-21682
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-delegation-window.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-delegation-window.v1, operation: DESCRIBE}
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The factory floor publish unit runs the node's own module; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one run of the installed unit read from its journal"
+    host_classes: [lab]

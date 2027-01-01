@@ -194,7 +194,9 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
     assert sorted(p.name for p in site.iterdir()) == [
         "apple-touch-icon.png",
         "compare.html",
+        "delegation-history.json",
         "delegation.html",
+        "delegation.json",
         "detail.html",
         "factory-floor.json",
         "favicon-32.png",
@@ -237,6 +239,8 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
         "compare.html",
         "delegation.html",
         "publish-status.json",
+        "delegation-history.json",
+        "delegation.json",
         "factory-floor.json",
     )
     # The snapshot goes first and the live record last of the copies; the listing for pruning follows, and the final
@@ -244,6 +248,8 @@ def test_atomic_publish_writes_both_files_and_leaves_no_temporary(
     assert [
         c[0][-1].count("factory-floor.json") > 0 for c in ssh.calls if c[0][0] == "ssh"
     ] == [
+        False,
+        False,
         False,
         False,
         False,
@@ -684,7 +690,9 @@ def test_process_health_is_published_beside_the_record_when_it_is_a_series(
         "compare.html",
         "delegation.html",
         "publish-status.json",
+        "delegation-history.json",
         "process-health.json",
+        "delegation.json",
         "factory-floor.json",
     )
     status = json.loads((tmp_path / "site/publish-status.json").read_text())
@@ -719,32 +727,6 @@ def test_declared_lines_without_an_overlay_are_published_as_unread_with_no_path(
     status = json.loads((tmp_path / "site/publish-status.json").read_text())
     assert status["lines_declared"]["state"] == "unread"
     assert "/" not in status["lines_declared"]["reason"]
-
-
-def test_delegation_counts_are_published_only_when_they_are_a_window_with_outcomes(
-    tmp_path: Path,
-) -> None:
-    request = _request(tmp_path)
-    source = Path(request.home or "") / load_runtime().delegation_relpath
-    source.parent.mkdir(parents=True)
-    source.write_text(
-        json.dumps(
-            {
-                "generated_at": "2026-10-31T12:00:00Z",
-                "outcomes": [{"label": "completed", "count": 3, "tone": "ok"}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    result = HandlerFactoryFloorPublish(LocalSsh()).handle(request, environ={})
-    assert result.delegation_published is True
-    assert "delegation.json" in result.published
-    source.write_text("[]", encoding="utf-8")
-    again = HandlerFactoryFloorPublish(LocalSsh()).handle(request, environ={})
-    assert again.delegation_published is False
-    assert "delegation.json" not in again.published
-    status = json.loads((tmp_path / "site/publish-status.json").read_text())
-    assert status["delegation"] == "absent"
 
 
 def test_cli_refusal_exits_two(

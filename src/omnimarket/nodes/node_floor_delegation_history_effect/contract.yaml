@@ -66,7 +66,13 @@ runtime_dispatch:
 
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  publish_topics:
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    - onex.snapshot.projection.floor-delegation-history.v1
+externally_consumed_topics:
+  # The floor publish reads it through node_floor_projection_read_effect.
+  # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+  - onex.snapshot.projection.floor-delegation-history.v1
 
 runtime:
   home_env: OMNI_HOME
@@ -83,7 +89,29 @@ runtime:
   projection_read_timeout_seconds: 40
   report_read_timeout_seconds: 25
   ssh_connect_timeout_seconds: 10
+  # The history document as a floor projection, sent when the projection read succeeded (OMN-23391).
+  history_projection:
+    # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+    topic: onex.snapshot.projection.floor-delegation-history.v1
+    overlay_id: floor_delegation_history_projection
+    projection_id: delegation_history
+    headroom_bytes: 65536
   stamp_pattern: '(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})Z'
 
 metadata:
   transport_type: local
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-delegation-history.v1, operation: WRITE}
+      # onex-topic-allow: a projection snapshot topic has the projection's own name form.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-delegation-history.v1, operation: DESCRIBE}
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A step of the factory floor publish runs the node's own module; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one run of the installed unit read from its journal"
+    host_classes: [lab]

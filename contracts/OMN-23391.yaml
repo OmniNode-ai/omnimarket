@@ -6,6 +6,14 @@ summary: "The floor publish read the overlay store's fleet from a file that one 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: "req-omn23391-inventory"
+    statement: "An inventory names every input the floor reads, with the node and topic that would replace each file."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an inventory names every input the floor reads, whether it comes from a bus projection or a local file, and the node and topic that would replace each file -- falsifier: the inventory omits an input the publisher's step list reads"
+      - id: "AC2"
+        statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
 evidence_requirements:
   - kind: "tests"
     description: "The projection reader, the producer's publication, the floor's overlay store row and the inventory test pass, with the named breaks."
@@ -61,3 +69,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn23391-delegation-projection"
+    description: "AC1, delegation window and history rows: the inventory names the node and snapshot topic each is served from, and the publish serves them only from those projections inside the reader's bound, unread otherwise."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_floor_input_inventory.py tests/nodes/node_factory_floor_publish_effect/test_delegation_projection_served.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
