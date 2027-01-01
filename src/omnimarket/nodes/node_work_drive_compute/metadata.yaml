@@ -1,0 +1,23 @@
+name: node_work_drive_compute
+version: "1.0.0"
+description: "Pure compute node that says whether a reader is due for one change — no I/O, no bus."
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_work_drive_compute: "omnimarket.nodes.node_work_drive_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "deterministic", "work-record", "review"]
+pack: "build-loop"
+display_name: "Work Drive Compute"
+node_role: "compute"
