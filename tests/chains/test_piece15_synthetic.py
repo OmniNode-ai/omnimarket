@@ -17,7 +17,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.config.settings import get_settings
+from omnimarket.models.delegation_bus_probe import decode_probe_issued_at
 from omnimarket.models.model_reading import (
     EnumCellOp,
     EnumReadingVerdict,
@@ -30,6 +33,16 @@ from omnimarket.models.model_reading import (
     ModelReadingSource,
     ModelReadingSourceRows,
 )
+from omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge import (
+    HandlerDelegationBusProbeJudge,
+)
+from omnimarket.nodes.node_delegation_bus_probe_judge_effect.models import (
+    ModelBoardProbeResult,
+    ModelDelegationBusProbeTerminal,
+)
+from omnimarket.nodes.node_delegation_bus_probe_trigger_effect.handlers.handler_delegation_bus_probe_trigger import (
+    HandlerDelegationBusProbeTrigger,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -41,6 +54,13 @@ from omnimarket.nodes.node_delegation_synthetic_probe_compute.models.model_deleg
     EnumSyntheticProbeVerdict,
     ModelSyntheticProbeRequest,
     ModelSyntheticProbeResult,
+)
+from omnimarket.nodes.node_projection_board_probe_results.handlers.board_probe_results_fold import (
+    HandlerProjectionBoardProbeResults,
+)
+from omnimarket.nodes.node_projection_board_probe_results.models import (
+    EnumBoardProbeOutcome,
+    ModelBoardProbeResultPayload,
 )
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     HandlerReadingCompute,
@@ -407,3 +427,143 @@ async def test_the_cost_of_the_run_the_orchestrator_produced_is_judged_unchanged
     terminal = next(e for e in events if e.event_type == "ModelDelegationCompleted")
     result = judge(cid, events, issued_at=T0)
     assert result.cost_usd == terminal.payload.cumulative_attempt_cost
+
+
+# The task the runtime really issues: node_delegation_bus_probe_trigger_effect sends it on
+# the runtime tick and node_delegation_bus_probe_judge_effect grades the terminal into the
+# board probe row. The tests above judge the ledger-row rule; these drive the issued path.
+
+LANE_TENANT = "6a0c1d33-1d0e-4a3f-9c2f-3b7d2f9a1c04"
+
+
+@pytest.fixture
+def lane_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "onex_tenant_id", "")
+    monkeypatch.setenv("ONEX_LANE_CHAIN_TENANT_IDS", LANE_TENANT)
+
+
+def tick(now: datetime) -> ModelRuntimeTick:
+    return ModelRuntimeTick(
+        now=now,
+        tick_id=uuid4(),
+        sequence_number=1,
+        scheduled_at=now,
+        correlation_id=uuid4(),
+        scheduler_id="test",
+        tick_interval_ms=1000,
+    )
+
+
+def now_hour() -> datetime:
+    # The orchestrator measures a request's age against the wall clock, so the ticks are current.
+    return datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+async def run_issued_task(
+    request: ModelDelegationRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    drop_result: bool = False,
+    drop_cost: bool = False,
+) -> ModelDelegationBusProbeTerminal:
+    """Serve the issued request with the real orchestrator; return what the judge is handed."""
+    real_uuid4 = b.uuid4
+    ids = iter([request.correlation_id])
+    # The chain driver mints its own workflow id; hand it the issued one first.
+    monkeypatch.setattr(b, "uuid4", lambda: next(ids, None) or real_uuid4())
+    cid, run = await b.drive(
+        [
+            lambda h, _c: h.handle_delegation_request(request),
+            lambda h, c: h.handle_routing_decision(
+                b.routing_decision(c, tier_name="free_local")
+            ),
+            lambda h, c: h.handle_inference_response(
+                b.inference_ok(c).model_copy(update={"content": "### ANSWER\npong"})
+            ),
+            lambda h, c: h.handle_gate_result(b.gate_result(c, passed=True)),
+        ]
+    )
+    monkeypatch.setattr(b, "uuid4", real_uuid4)
+    assert cid == request.correlation_id
+    completed = [e for e in run.events if e.event_type == "ModelDelegationCompleted"]
+    assert completed, [(e.event_type, str(e.payload)[:900]) for e in run.events]
+    terminal = completed[0].payload
+    body = terminal.model_dump(mode="json")
+    # The test route: what the observer of the terminal is handed, with a part dropped.
+    if drop_result:
+        body["content"] = ""
+    if drop_cost:
+        del body["cumulative_attempt_cost"]
+    return ModelDelegationBusProbeTerminal.model_validate(
+        {
+            **body,
+            "_topic": "onex.evt.omnibase-infra.delegation-completed.v1",
+            "_observed_at": decode_probe_issued_at(cid) + SIMULATED_ELAPSED,
+        }
+    )
+
+
+def board_reading(
+    terminal: ModelDelegationBusProbeTerminal,
+) -> tuple[ModelBoardProbeResult, EnumBoardProbeOutcome]:
+    result = HandlerDelegationBusProbeJudge().handle(terminal)
+    assert result is not None
+    payload = ModelBoardProbeResultPayload.model_validate(
+        result.model_dump(mode="json")
+    )
+    return result, HandlerProjectionBoardProbeResults().handle(payload).row.outcome
+
+
+async def test_the_runtime_issues_a_task_every_hour_and_it_returns_result_and_cost(
+    lane_tenant: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trigger = HandlerDelegationBusProbeTrigger()
+    assert trigger.interval_seconds <= RULES.cadence_seconds
+    start = now_hour()
+    issued: list[ModelDelegationRequest] = []
+    for minute in range(120):
+        request = trigger.handle(tick(start + timedelta(minutes=minute)))
+        if request is not None:
+            issued.append(request)
+    hours = {decode_probe_issued_at(r.correlation_id).hour for r in issued}
+    assert hours == {start.hour, (start + HOUR).hour}
+    terminal = await run_issued_task(issued[-1], monkeypatch)
+    result, outcome = board_reading(terminal)
+    assert outcome is EnumBoardProbeOutcome.PASS
+    cost = terminal.payload["cumulative_attempt_cost"]
+    assert f"cost_usd={cost:.6f}" in result.evidence_items
+
+
+@pytest.mark.parametrize(
+    ("drop", "reason", "case"),
+    [
+        ({"drop_result": True}, "result-dropped", 1),
+        ({"drop_cost": True}, "cost-missing", 2),
+    ],
+)
+async def test_drop_result_flips_the_board_reading_of_the_issued_task(
+    lane_tenant: None,
+    monkeypatch: pytest.MonkeyPatch,
+    drop: dict[str, bool],
+    reason: str,
+    case: int,
+) -> None:
+    # A short interval: the orchestrator refuses a request emitted long before it is served.
+    trigger = HandlerDelegationBusProbeTrigger(interval_seconds=5)
+    # A probe id is made from its issue second, so each case issues at its own seconds.
+    start = datetime.now(UTC) - timedelta(seconds=trigger.interval_seconds + case * 10)
+    first = trigger.handle(tick(start))
+    assert first is not None
+    _, before = board_reading(await run_issued_task(first, monkeypatch))
+    assert before is EnumBoardProbeOutcome.PASS
+
+    # The next tick that is due sends the task again; this time the route drops a part.
+    second = trigger.handle(tick(start + timedelta(seconds=trigger.interval_seconds)))
+    assert second is not None
+    result, after = board_reading(await run_issued_task(second, monkeypatch, **drop))
+    assert after is EnumBoardProbeOutcome.FAIL
+    assert result.reasons == [reason]
+    # Read on the terminal itself, inside the bound of the task that was dropped.
+    assert (
+        result.finished_at - decode_probe_issued_at(second.correlation_id)
+    ).total_seconds() <= RULES.bound_seconds

@@ -4,13 +4,14 @@
 
 handle takes a delegation-completed or delegation-failed delivery. A delivery whose correlation id is not a bus probe's
 returns None (the runtime publishes nothing). A probe's terminal is judged from typed fields only: completed, quality
-passed, content holding the expected word and a latency inside the bound is PASS; a failed terminal, a quality failure, a
-missing answer or a late answer is FAIL with its own reason. A probe whose terminal never arrives has no event to judge; the
+passed, content holding the expected word, a cost and a latency inside the bound is PASS; a failed terminal, a quality
+failure, a missing answer, a missing cost or a late answer is FAIL with its own reason. A probe whose terminal never arrives has no event to judge; the
 board's freshness reading of the projection is what turns that silence red.
 """
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -29,6 +30,13 @@ _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 def _rules(contract_path: Path) -> dict[str, object]:
     raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     return dict(raw["probe_rules"])
+
+
+def _cost(value: object) -> float | None:
+    """The terminal's cost as a usable amount; a free run's zero is a cost, an absent one is not."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
 
 
 class HandlerDelegationBusProbeJudge:
@@ -67,6 +75,9 @@ class HandlerDelegationBusProbeJudge:
             and str(rules["expected_substring"]).lower() not in content.lower()
         ):
             reasons.append("wrong-answer")
+        cost = _cost(payload.get("cumulative_attempt_cost"))
+        if completed and cost is None:
+            reasons.append("cost-missing")
         bound_seconds = int(str(rules["bound_seconds"]))
         elapsed = (
             float(latency_ms) / 1000.0
@@ -90,6 +101,7 @@ class HandlerDelegationBusProbeJudge:
                 f"topic={request.topic or 'unknown'}",
                 f"model_used={payload.get('model_used') or 'none'}",
                 f"elapsed_s={elapsed:.1f}",
+                f"cost_usd={'none' if cost is None else format(cost, '.6f')}",
                 f"issued_at={issued_at.isoformat()}",
             ],
             finished_at=observed_at,

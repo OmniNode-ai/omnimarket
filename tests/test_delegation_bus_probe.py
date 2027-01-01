@@ -98,6 +98,7 @@ def _good(correlation_id: UUID) -> ModelDelegationBusProbeTerminal:
         quality_passed=True,
         latency_ms=4200,
         model_used="m",
+        cumulative_attempt_cost=0.0,
     )
 
 
@@ -157,6 +158,11 @@ def test_green_terminal_reads_pass_and_the_projection_keeps_it() -> None:
             _COMPLETED,
             {"content": "pong", "quality_passed": True, "latency_ms": 700_000},
             "over-bound",
+        ),
+        (
+            _COMPLETED,
+            {"content": "pong", "quality_passed": True, "latency_ms": 1},
+            "cost-missing",
         ),
     ],
 )
