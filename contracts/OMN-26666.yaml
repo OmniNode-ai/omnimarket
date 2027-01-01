@@ -13,6 +13,8 @@ context:
       - label: AC6
         criterion_hash: "sha256:6027b7226937ed2c88b980ad43f0d969d8c9d3a0f0d74d6e6e51bb7b492e332e"
         proposed_by: lane=q-rsd-preparecommit-1650
+        accepted_by: lane=q-rsd-prepread-1740
+        accepted_at: '2027-01-01T23:15:30Z'
 requirements:
 - id: req-omn26666-lane-push-node
   statement: A lane hands its commits to one node, which applies every push check and answers pushed, refused or moved.
