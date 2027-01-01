@@ -37,7 +37,16 @@ def step_owner(reason: str) -> str:
         return "holder"
     if reason == "change_unread":
         return "observer"
-    if reason in ("read", "closed"):
+    if reason == "author_unread":
+        return "observer"
+    if reason in (
+        "read",
+        "closed",
+        "accepted_by_record",
+        "author_not_ours",
+        "repository_left_out",
+        "left_out_by_decision",
+    ):
         return "nobody"
     raise ValueError(f"unknown reason: {reason}")
 
@@ -64,6 +73,7 @@ class HandlerWorkDriveCompute:
             rows=request.rows,
             now=request.now,
         )
+        step_due_value = owner_rule(request, step_due_value)
         answer_value = answer(
             reader_needed=reader_needed_value,
             step_due=step_due_value,
@@ -71,6 +81,9 @@ class HandlerWorkDriveCompute:
             repository=request.repository,
             number=request.number,
             generation=request.generation,
+        )
+        answer_value = answer_value.model_copy(
+            update={"accepted_head": accepted_head(request)}
         )
         return ModelWorkDriveComputeResult(
             answer=answer_value,
@@ -282,6 +295,50 @@ def writer_step(
     if lane_holds(rows):
         return ModelStepDue(due=False, reason="claimed")
     return ModelStepDue(due=True, reason=reason)
+
+
+def change_keys(repository: str, number: int) -> frozenset[str]:
+    """The two ways a record may name one change: with the repository's short name and with its full name."""
+    short = repository.rsplit("/", 1)[-1]
+    return frozenset({f"{short}#{number}", f"{repository}#{number}"})
+
+
+def accepted_head(request: ModelWorkDriveComputeRequest) -> str | None:
+    """The head the record names as accepted for this change, the last one where it names several."""
+    keys = change_keys(request.repository, request.number)
+    found = None
+    for entry in request.accepted_heads:
+        change, _, head = entry.partition("@")
+        if change in keys and head:
+            found = head
+    return found
+
+
+def owner_rule(
+    request: ModelWorkDriveComputeRequest, step_due: ModelStepDue
+) -> ModelStepDue:
+    """Take out of the plan what is not ours to move: left out by name, another's change, or an accepted head.
+
+    A left-out repository or change is named whatever its step. The author and the accepted head are asked
+    only of a due step, so every other change keeps the reason it had.
+    """
+    repository = request.repository
+    if {repository, repository.rsplit("/", 1)[-1]} & request.left_out_repositories:
+        return ModelStepDue(due=False, reason="repository_left_out")
+    if change_keys(repository, request.number) & request.left_out_changes:
+        return ModelStepDue(due=False, reason="left_out_by_decision")
+    if not step_due.due:
+        return step_due
+    if request.planned_authors is not None:
+        if not request.now.author:
+            return ModelStepDue(due=False, reason="author_unread")
+        if request.now.author not in request.planned_authors:
+            return ModelStepDue(due=False, reason="author_not_ours")
+    accepted = accepted_head(request)
+    head = request.now.head
+    if accepted and head and same_revision(head, accepted):
+        return ModelStepDue(due=False, reason="accepted_by_record")
+    return step_due
 
 
 def answer(

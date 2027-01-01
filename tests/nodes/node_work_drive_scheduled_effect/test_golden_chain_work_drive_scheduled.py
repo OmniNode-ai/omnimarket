@@ -157,6 +157,7 @@ def overlay_declaration() -> ModelWorkDriveScheduleOverlay:
         window_seconds=172800,
         ended_with_draft=frozenset({"done"}),
         repositories=("example-org/alpha", "example-org/beta"),
+        planned_authors=frozenset({"writer"}),
         ledger_read=ModelCommandLedgerReadRoute(
             route="command", command_env="UNUSED", timeout_seconds=1, row_limit=1
         ),
@@ -534,9 +535,11 @@ def watched(
     failing: str = "lint",
     base: str = "dev",
     draft: bool = True,
+    author: str | None = "writer",
 ) -> dict[str, dict[str, object]]:
     return {
         "facts": {
+            **({} if author is None else {"author": author}),
             "state": "OPEN",
             "draft": draft,
             "base": base,
@@ -1287,3 +1290,84 @@ def test_work_drive_unread_is_named_the_given_latch_hears_the_refusal() -> None:
     )
     assert handler.handle(tick()) is None
     assert len(heard) == 1
+
+
+def test_work_drive_next_step_only_our_own_accounts_changes_are_planned(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        **{
+            "alpha#7": watched(7),
+            "alpha#8": watched(8, author="a-colleague"),
+            "alpha#9": watched(9, author=None),
+        },
+    )
+    lines = [end("alpha#7"), end("alpha#8"), end("alpha#9")]
+    steps = run(
+        watcher_node(InMemoryLedger(lines), path, planned_authors=frozenset({"writer"}))
+    )[1]
+    assert {s.number: (s.reason, s.owner, s.due) for s in steps.changes} == {
+        7: ("reader_due", "reader", True),
+        8: ("author_not_ours", "nobody", False),
+        9: ("author_unread", "observer", False),
+    }
+    assert steps.counts == {
+        "author_not_ours": 1,
+        "author_unread": 1,
+        "reader_due": 1,
+    }
+
+
+def test_work_drive_next_step_a_record_that_names_no_author_plans_nothing(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]), path, planned_authors=frozenset()
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("author_not_ours", False)]
+
+
+def test_work_drive_next_step_left_out_repository_and_change_are_named(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7), "beta#3": watched(3)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7"), end("beta#3")]),
+            path,
+            left_out_repositories=frozenset({"beta"}),
+            left_out_changes=frozenset({"alpha#7"}),
+        )
+    )[1]
+    assert {s.number: (s.reason, s.due) for s in steps.changes} == {
+        3: ("repository_left_out", False),
+        7: ("left_out_by_decision", False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("accepted", "expected", "named"),
+    [
+        (HEAD[:8], ("accepted_by_record", "nobody", False), HEAD[:8]),
+        ("ffffffff", ("reader_due", "reader", True), "ffffffff"),
+    ],
+)
+def test_work_drive_next_step_accepted_head_of_the_record_counts_as_decided(
+    tmp_path: Path, accepted: str, expected: tuple[str, str, bool], named: str
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            accepted_heads=(f"alpha#7@{accepted}",),
+        )
+    )[1]
+    (step,) = steps.changes
+    assert (step.reason, step.owner, step.due) == expected
+    # A head that moved past the accepted one is listed with both.
+    assert (step.head, step.accepted_head) == (HEAD, named)

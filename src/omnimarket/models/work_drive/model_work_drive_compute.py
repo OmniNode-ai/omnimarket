@@ -69,6 +69,8 @@ class ModelChangeNow(BaseModel):
     holds: tuple[str, ...] | None
     #: Whether a required check of this head is red; None when that was not read.
     required_red: bool | None = None
+    #: The account that wrote the change; None when that was not read.
+    author: str | None = None
 
 
 class ModelStepDue(BaseModel):
@@ -89,6 +91,8 @@ class ModelWorkDriveAnswer(BaseModel):
     step: ModelStepDue
     owner: str
     obligation_id: str | None
+    #: The head the record names as accepted for this change, or None.
+    accepted_head: str | None = None
 
 
 class ModelWorkDriveComputeRequest(BaseModel):
@@ -102,6 +106,13 @@ class ModelWorkDriveComputeRequest(BaseModel):
     repository: str
     number: int
     generation: int
+    #: The accounts whose changes are planned; None applies no author rule.
+    planned_authors: frozenset[str] | None = None
+    #: Repositories and changes (name#number) that are never planned.
+    left_out_repositories: frozenset[str] = frozenset()
+    left_out_changes: frozenset[str] = frozenset()
+    #: Heads already decided as accepted, each name#number@head.
+    accepted_heads: tuple[str, ...] = ()
 
 
 class ModelWorkDriveComputeResult(BaseModel):

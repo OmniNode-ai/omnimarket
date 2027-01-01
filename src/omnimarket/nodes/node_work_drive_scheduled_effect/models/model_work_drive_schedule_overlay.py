@@ -31,6 +31,13 @@ class ModelWorkDriveScheduleOverlay(ModelScheduleDeclaration):
     watcher_state_env: str | None = None
     #: A watcher state whose last tick is older than this is unread; declared with the variable that names the file.
     watcher_max_age_seconds: int | None = Field(default=None, gt=0)
+    #: The accounts whose changes are planned. A record that names none plans nothing.
+    planned_authors: frozenset[str] = frozenset()
+    #: Repositories and changes (name#number) that are never planned.
+    left_out_repositories: frozenset[str] = frozenset()
+    left_out_changes: frozenset[str] = frozenset()
+    #: Heads already decided as accepted, each name#number@head; a moved head is listed with both.
+    accepted_heads: tuple[str, ...] = ()
     ledger_read: Annotated[
         ModelFileLedgerReadRoute | ModelCommandLedgerReadRoute,
         Field(discriminator="route"),

@@ -30,6 +30,8 @@ class ModelWorkDriveStep(BaseModel):
     refusals: int = 0
     #: Whether a row of the window names the change; a change nobody worked in the window is listed and never placed.
     named_in_rows: bool = True
+    #: The head the record names as accepted, or None; it may differ from the head.
+    accepted_head: str | None = None
 
 
 class ModelWorkDriveSteps(BaseModel):

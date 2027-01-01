@@ -46,6 +46,7 @@ def work_drive_gate(_ctx: BindingContext) -> ScheduleGate:
             window_seconds=86400,
             ended_with_draft=frozenset({"done"}),
             repositories=("example-org/alpha",),
+            planned_authors=frozenset({"writer"}),
             ledger_read=ModelCommandLedgerReadRoute(
                 route="command", command_env="UNUSED", timeout_seconds=1, row_limit=1
             ),

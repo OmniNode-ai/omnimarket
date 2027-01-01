@@ -181,6 +181,7 @@ def _reading(record: Mapping[str, Any], settings: Mapping[str, Any]) -> ChangeRe
         else bool(red_required),
         red_contexts=red_required,
         ticket=_ticket_of(str(facts.get("title", ""))),
+        author=str(facts.get("author") or "") or None,
     )
 
 
@@ -374,6 +375,7 @@ def _page_reading(
             required_red=None if row.required_verdict == "NONE" else red,
             red_contexts=row.red_contexts if red else (),
             ticket=_ticket_of(row.title),
+            author=row.author or None,
         ),
         judgement.fresh,
     )
@@ -394,6 +396,7 @@ def _state_of(
         fresh=fresh,
         holds=holds,
         required_red=reading.required_red,
+        author=reading.author,
     )
 
 
@@ -423,6 +426,7 @@ def _listed(
         red_contexts=reading.red_contexts if reading else (),
         refusals=_refusals(rows),
         named_in_rows=bool(rows),
+        accepted_head=answer.accepted_head,
     )
 
 
@@ -439,6 +443,7 @@ def _step_line(step: ModelWorkDriveStep) -> str:
             f"ticket={step.ticket or '-'}",
             f"writer={step.writer or '-'}",
             f"since={step.since or '-'}",
+            *((f"accepted={step.accepted_head[:8]}",) if step.accepted_head else ()),
         )
     )
 
@@ -645,6 +650,10 @@ class HandlerWorkDriveScheduled:
                 repository=change[0],
                 number=change[1],
                 generation=0,
+                planned_authors=overlay.planned_authors,
+                left_out_repositories=overlay.left_out_repositories,
+                left_out_changes=overlay.left_out_changes,
+                accepted_heads=overlay.accepted_heads,
             )
             answer = self._compute.handle(asked).answer
             if answer.step.due and change in unread_changes:
