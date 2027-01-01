@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from omnimarket.models.rsd_delivery.model_evidence_after_merge import UseReading
 from omnimarket.models.rsd_delivery.model_evidence_checks import CheckVerdict
-from omnimarket.models.rsd_delivery.model_next_step import AnswerKind
+from omnimarket.models.rsd_delivery.model_evidence_identity import ChangeState
+from omnimarket.models.rsd_delivery.model_next_step import (
+    AnswerKind,
+    NamedException,
+)
 
 from .support import (
     EVEN_LATER,
@@ -22,6 +26,7 @@ from .support import (
     failing,
     history,
     identity,
+    merged_record,
     people,
     proof,
     read,
@@ -180,13 +185,13 @@ def test_action_key_follows_the_facts_07_the_owner_changes_the_key() -> None:
 def test_action_key_follows_the_facts_08_the_merge_revision_changes_the_key() -> None:
     """Another merge revision on the merged path gives another key."""
     merged_one = record(
-        identity_part=identity(merge_revision="d" * 40),
+        identity_part=identity(state=ChangeState.merged, merge_revision="d" * 40),
         after_merge_part=after_merge(
             workers=[worker(revision="d" * 40)], use_state=UseReading.read
         ),
     )
     merged_two = record(
-        identity_part=identity(merge_revision="b" * 40),
+        identity_part=identity(state=ChangeState.merged, merge_revision="b" * 40),
         after_merge_part=after_merge(
             workers=[worker(revision="b" * 40)], use_state=UseReading.read
         ),
@@ -203,14 +208,14 @@ def test_action_key_follows_the_facts_09_the_rows_never_enter_the_key() -> None:
         readings_part=readings(rows=[reader_row("lane-b"), reader_row("lane-a")]),
     )
     assert ask(one).action_key == ask(two).action_key
-    unused_use = record(
+    unused_use = merged_record(
         after_merge_part=after_merge(
             workers=[worker()],
             use_state=UseReading.read,
             uses=[use(attested_by="lane-writer")],
         ),
     )
-    no_use = record(
+    no_use = merged_record(
         after_merge_part=after_merge(
             workers=[worker()],
             use_state=UseReading.none_yet,
@@ -218,3 +223,13 @@ def test_action_key_follows_the_facts_09_the_rows_never_enter_the_key() -> None:
         ),
     )
     assert ask(unused_use).action_key == ask(no_use).action_key
+
+
+def test_action_key_follows_the_facts_10_a_merge_on_an_open_change_enters_the_key() -> (
+    None
+):
+    """A merge revision recorded for an open change is a contradiction and still keys."""
+    one = record(identity_part=identity(merge_revision="d" * 40))
+    two = record(identity_part=identity(merge_revision="b" * 40))
+    assert ask(one).next_step.exception is NamedException.head_disagrees
+    assert ask(one).action_key != ask(two).action_key

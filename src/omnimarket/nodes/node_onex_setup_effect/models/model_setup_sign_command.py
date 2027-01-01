@@ -4,22 +4,29 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-__all__ = ["ModelSetupSignCommand", "ModelSetupSignCommandResult"]
+__all__ = [
+    "LOGGED_LINES",
+    "LOGIN_ARGV",
+    "ModelSetupSignCommand",
+    "ModelSetupSignCommandResult",
+]
+
+#: The sign-in that shows its link and its code.
+LOGIN_ARGV: Final[tuple[str, ...]] = ("login", "--code")
+#: How much of a command's output is kept for the DEBUG log.
+LOGGED_LINES: Final = 20
 
 
 class ModelSetupSignCommand(BaseModel):
-    """The command of the TUI and the arguments of onex that run it."""
+    """The command of the TUI."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     command: Literal["login", "logout"]
-    argv: tuple[str, ...]
-    #: How much of its output is kept for the DEBUG log.
-    kept_lines: int
 
 
 class ModelSetupSignCommandResult(BaseModel):
@@ -31,3 +38,5 @@ class ModelSetupSignCommandResult(BaseModel):
     words: str
     #: The words when it is the second failure in a row; the same when the cause is known.
     words_again: str
+    #: What `onex logout` says of a connection of this computer that may go on; empty without one.
+    own_computer: str = ""

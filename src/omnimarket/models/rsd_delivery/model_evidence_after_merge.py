@@ -43,6 +43,8 @@ class ModelWorkerRevision(BaseModel):
     state: WorkerRevisionState
     revision: str | None
     observed_at: AwareDatetime
+    contains_merge: bool | None = None
+    adopted_at: AwareDatetime | None = None
 
 
 class ModelRealUse(BaseModel):
@@ -70,3 +72,4 @@ class ModelAfterMerge(BaseModel):
     workers: tuple[ModelWorkerRevision, ...]
     use_state: UseReading
     uses: tuple[ModelRealUse, ...]
+    expected_job: str | None = None

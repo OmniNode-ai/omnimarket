@@ -10,6 +10,7 @@ its amendments before any decision body existed.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from omnimarket.models.rsd_delivery.model_evidence_after_merge import (
     ModelAfterMerge,
@@ -42,6 +43,11 @@ from omnimarket.models.rsd_delivery.model_evidence_readings import (
     ReaderVerdict,
 )
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
+from omnimarket.models.rsd_delivery.model_evidence_standing_orders import (
+    ModelStandingOrder,
+    ModelStandingOrders,
+    StandingOrderKind,
+)
 from omnimarket.models.rsd_delivery.model_next_step import (
     ModelRsdDeliveryObserveComputeRequest,
 )
@@ -60,6 +66,10 @@ WRITER = "lane-writer"
 OWNER = "lane-owner"
 READER = "lane-reader"
 WORKER = "worker-run"
+JOB = "job-7"
+
+#: A builder argument left out: the field is filled with what a source that read it would hold.
+DERIVED: Any = object()
 
 
 def read(
@@ -129,6 +139,9 @@ def failing(
     source_name: str | None = "checks-page",
     digest_kind: str | None = "junit",
     red_outcome: str | None = "FAILED_CALL",
+    job: str | None = "check-job",
+    facts_job: str | None = DERIVED,
+    facts_head: str | None = DERIVED,
 ) -> ModelFailingCheck:
     return ModelFailingCheck(
         name=name,
@@ -139,6 +152,9 @@ def failing(
         cause_source=source_name,
         digest_kind=digest_kind,
         red_outcome=red_outcome,
+        job=job,
+        facts_job=job if facts_job is DERIVED else facts_job,
+        facts_head=head if facts_head is DERIVED else facts_head,
     )
 
 
@@ -203,19 +219,26 @@ def worker(
     state: WorkerRevisionState = WorkerRevisionState.read,
     revision: str | None = MERGE,
     at: datetime = LATER,
+    contains_merge: bool | None = DERIVED,
+    adopted_at: datetime | None = DERIVED,
 ) -> ModelWorkerRevision:
     return ModelWorkerRevision(
         worker=worker_name,
         state=state,
         revision=revision,
         observed_at=at,
+        # OLD_HEAD is the one invented revision that does not contain the merge.
+        contains_merge=(None if revision is None else revision != OLD_HEAD)
+        if contains_merge is DERIVED
+        else contains_merge,
+        adopted_at=at if adopted_at is DERIVED else adopted_at,
     )
 
 
 def use(
     worker_name: str = WORKER,
     merge: str = MERGE,
-    job: str = "job-7",
+    job: str = JOB,
     at: datetime = EVEN_LATER,
     attested_by: str = READER,
     outcome: UseOutcome = UseOutcome.qualifies,
@@ -234,11 +257,13 @@ def after_merge(
     workers=(),
     use_state: UseReading = UseReading.none_yet,
     uses=(),
+    expected_job: str | None = JOB,
 ) -> ModelAfterMerge:
     return ModelAfterMerge(
         workers=tuple(workers),
         use_state=use_state,
         uses=tuple(uses),
+        expected_job=expected_job,
     )
 
 
@@ -254,6 +279,40 @@ def history(
     )
 
 
+def standing_order(
+    source_id: str = "order-1",
+    kind: StandingOrderKind = StandingOrderKind.stay_draft,
+    text: str = "stay a draft until the reader has answered",
+    given_at: datetime = AT,
+    revoked: bool = False,
+    source_revision: str = "1",
+    repo: str = "example/factory",
+    number: int = 51,
+) -> ModelStandingOrder:
+    return ModelStandingOrder(
+        repo=repo,
+        number=number,
+        source_revision=source_revision,
+        source_id=source_id,
+        kind=kind,
+        text=text,
+        given_at=given_at,
+        revoked=revoked,
+    )
+
+
+def standing_orders(
+    orders=(),
+    source: ModelSourceReading | None = None,
+) -> ModelStandingOrders:
+    """Read and empty when a case says nothing about orders; none when not read."""
+    source = source if source is not None else read("orders")
+    return ModelStandingOrders(
+        source=source,
+        orders=None if source.state is ReadingState.not_read else tuple(orders),
+    )
+
+
 def record(
     repo: str = "example/factory",
     number: int = 51,
@@ -263,6 +322,7 @@ def record(
     readings_part: ModelReadings | None = None,
     after_merge_part: ModelAfterMerge | None = None,
     history_part: ModelHistory | None = None,
+    orders_part: ModelStandingOrders | None = None,
 ) -> ModelEvidenceRecord:
     return ModelEvidenceRecord(
         repo=repo,
@@ -275,6 +335,7 @@ def record(
         else readings(rows=[reader_row()]),
         after_merge=after_merge_part if after_merge_part is not None else after_merge(),
         history=history_part if history_part is not None else history(),
+        standing_orders=orders_part if orders_part is not None else standing_orders(),
     )
 
 

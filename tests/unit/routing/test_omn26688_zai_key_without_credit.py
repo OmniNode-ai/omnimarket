@@ -38,6 +38,17 @@ F12. The person is not told, before the key is saved, that only a Standard API K
      may be used and why, by ``onex secret set`` or by ``onex models add``. Or another
      provider's key gets that sentence.
 
+A plan that the person names (``--plan general_api``, or ``plan`` in the cloud) says
+where the key goes. It does not say what kind of key it is.
+
+F13. With a named plan Z.AI is not asked, so a key that it marks with 1315, or that
+     answers only on the Coding Plan address, is saved.
+F14. With a named plan the person is not told that credit is missing.
+F15. A named plan no longer saves a key when Z.AI is busy or not reached. onex itself
+     names ``--plan`` as the way out of that case.
+F16. With a named plan the person reads that onex tries to find the plan, or that credit
+     is missing although the address of that plan did not say so.
+
 The stand-in for Z.AI sits below the real HTTP client: the model list, the
 one-token request, the reading of the answer, the command and the cloud intake
 are the shipped code. No request leaves this process.
@@ -560,13 +571,98 @@ def test_ac13_the_setup_step_names_the_missing_credit(
         assert words not in said, said
 
 
+# --- a plan that the person names -------------------------------------------
+
+#: Z.AI's two answers that mean "a Coding Plan key", the general address first.
+_PLAN_KEYS = [
+    pytest.param(PLAN_KEY, _unreachable, id="general-marks-it"),
+    pytest.param(NO_CREDIT, PLAN_KEY, id="plan-address-marks-it"),
+    pytest.param(NO_CREDIT, _answers, id="only-the-plan-address-answers"),
+]
+_NO_CLEAR_ANSWER = [
+    pytest.param(TOO_MANY, TOO_MANY, id="too-many-requests"),
+    pytest.param(_unreachable, _unreachable, id="not-reached"),
+    pytest.param(NO_CREDIT, _unreachable, id="plan-address-not-reached"),
+]
+
+
+@pytest.mark.parametrize(("general", "coding"), _PLAN_KEYS)
+def test_ac14_a_named_plan_does_not_save_a_plan_key(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+
+    done = _secret_set("--plan", "general_api")
+
+    assert done.exit_code != 0, done.output
+    assert _stored() == []
+    assert "That key is a z.ai GLM Coding Plan key" in done.output
+
+
+@pytest.mark.parametrize(
+    "coding",
+    [
+        pytest.param(NO_CREDIT, id="both-addresses-say-it"),
+        pytest.param(_unreachable, id="plan-address-not-reached"),
+        pytest.param(WRONG_KEY, id="plan-address-refuses-the-key"),
+    ],
+)
+def test_ac13_a_named_plan_says_that_credit_is_missing(
+    zai: FakeZai, coding: Answer
+) -> None:
+    zai.coding = coding
+
+    done = _secret_set("--plan", "general_api")
+
+    assert done.exit_code == 0, done.output
+    assert _REF in _stored()
+    assert "Z.AI accepted your key, but this account has no credit" in done.output
+    _never_called_wrong(done.output)
+
+
+@pytest.mark.parametrize(("general", "coding"), _NO_CLEAR_ANSWER)
+def test_ac14_a_named_plan_still_saves_when_zai_gives_no_clear_answer(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+
+    done = _secret_set("--plan", "general_api")
+
+    assert done.exit_code == 0, done.output
+    assert resolve_local_byok_credential_plan("glm") == "general_api"
+    assert _REF in _stored()
+
+
+@pytest.mark.parametrize(
+    ("general", "coding"),
+    [
+        pytest.param(_answers, NO_CREDIT, id="a-normal-key"),
+        pytest.param(TOO_MANY, TOO_MANY, id="too-many-requests"),
+        pytest.param(_unreachable, _unreachable, id="not-reached"),
+        pytest.param(WRONG_KEY, NO_CREDIT, id="only-the-plan-address-says-it"),
+    ],
+)
+def test_ac13_a_named_plan_says_only_what_the_general_address_said(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+
+    done = _secret_set("--plan", "general_api")
+
+    assert done.exit_code == 0, done.output
+    assert "no credit" not in done.output
+    assert "find what kind of key it is" in done.output
+
+
 # --- the cloud intake -------------------------------------------------------
 
 
-async def _register(store: AsyncMock, bus: AsyncMock) -> str | None:
+async def _register(
+    store: AsyncMock, bus: AsyncMock, plan: str | None = None
+) -> str | None:
     saved = await register_inference_credential(
         ModelInferenceCredentialCreateRequest(
-            name="k", provider="glm", key_value=_KEY, models=[_MODEL]
+            name="k", provider="glm", key_value=_KEY, models=[_MODEL], plan=plan
         ),
         tenant_id="t1",
         secret_store=store,
@@ -613,3 +709,32 @@ async def test_ac13_the_cloud_intake_still_saves_no_other_key(
 
     store.set_secret.assert_not_awaited()
     bus.publish_envelope.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("general", "coding"), _PLAN_KEYS)
+async def test_ac14_the_cloud_saves_no_plan_key_under_a_named_plan(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+    store, bus = AsyncMock(), AsyncMock(spec=EventBusKafka)
+
+    with pytest.raises(ByokPlanNotPermittedError):
+        await _register(store, bus, "general_api")
+
+    store.set_secret.assert_not_awaited()
+    bus.publish_envelope.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("general", "coding"),
+    [*_NO_CLEAR_ANSWER, pytest.param(_answers, _answers, id="a-normal-key")],
+)
+async def test_ac14_the_cloud_still_saves_under_a_named_plan(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+    store, bus = AsyncMock(), AsyncMock(spec=EventBusKafka)
+
+    assert await _register(store, bus, "general_api") == "general_api"
+
+    store.set_secret.assert_awaited_once()

@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from omnimarket.models.rsd_delivery.model_evidence_record import ModelEvidenceRecord
 
@@ -106,6 +107,18 @@ class ModelRsdDeliveryObserveComputeRequest(BaseModel):
 
     evidence: ModelEvidenceRecord
     request_id: str
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def decode_wire_evidence(cls, value: object) -> object:
+        """The bus hands over decoded JSON. Keep strict JSON rules on the nested record."""
+        if not isinstance(value, dict):
+            return value
+        try:
+            wire = json.dumps(value, allow_nan=False)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("evidence is not JSON") from exc
+        return ModelEvidenceRecord.model_validate_json(wire, strict=True)
 
 
 class ModelRsdDeliveryObserveComputeResult(BaseModel):

@@ -190,6 +190,9 @@ class RecordedGatewayTransport:
             )
 
     # The GraphQL-era reads are not part of these scenarios.
+    def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
+        raise RecordedTransportMismatchError("fetch_open_prs is not recorded")
+
     def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
         raise RecordedTransportMismatchError("fetch_open_pr_summaries is not recorded")
 

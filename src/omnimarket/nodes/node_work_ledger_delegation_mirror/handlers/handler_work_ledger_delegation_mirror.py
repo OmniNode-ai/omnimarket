@@ -3,6 +3,7 @@
 """Map a delegation terminal to one canonical append request."""
 
 import re
+from collections.abc import Mapping
 from datetime import UTC
 from typing import Literal
 from urllib.parse import quote
@@ -11,7 +12,11 @@ from uuid import NAMESPACE_URL, uuid5
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
+from omnibase_core.enums.enum_delegation_traffic_class import EnumDelegationTrafficClass
 
+from omnimarket.models.boundary_failure_terminal import (
+    PUBLISHER_MALFORMED_FAILURE_CLASS,
+)
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.delegation_failed_check_names import (
     failed_check_names,
@@ -22,6 +27,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
+    terminal_event_time,
 )
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
@@ -49,8 +55,82 @@ class HandlerWorkLedgerDelegationMirror:
     def handler_category(self) -> Literal["COMPUTE"]:
         return "COMPUTE"
 
+    def handle_payload(
+        self,
+        payload: Mapping[str, object],
+        *,
+        completed_topic: bool,
+        command_topic: str,
+    ) -> ModelWorkLedgerAppendRequest:
+        """Recognize a command refusal before validating ordinary run fields."""
+        status = payload.get("status")
+        if (status == "completed") != completed_topic:
+            raise ValueError("delegation terminal status disagrees with topic")
+        if status == "failed" and not payload.get("task_type"):
+            failure_class = payload.get("failure_class")
+            code = payload.get("failure_code")
+            if (
+                failure_class != PUBLISHER_MALFORMED_FAILURE_CLASS
+                or payload.get("origin_topic") != command_topic
+            ):
+                # The host reports consume failures separately. They can share
+                # a correlation with the run whose terminal still needs its row.
+                detail = " ".join(
+                    quote(value, safe="-_.")
+                    for value in (failure_class, code)
+                    if isinstance(value, str) and value.strip()
+                )
+                raise ValueError(
+                    f"delegation boundary failure: {detail or 'missing task_type'}"
+                )
+            # Only the ledger needs a row. Keep the original terminal taskless
+            # for the customer projection and copy no run or tenant attributes.
+            refusal = ModelDelegateSkillTerminalProjection.from_payload(
+                {
+                    "status": "failed",
+                    "correlation_id": payload.get("correlation_id"),
+                    "emitted_at": terminal_event_time(payload),
+                    "task_type": "unreported",
+                    "attempts_count": 0,
+                    "terminal_failure_cause": EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+                    "terminal_failure_reason": code
+                    if isinstance(code, str) and code.strip()
+                    else None,
+                }
+            )
+            return self._append_request(
+                refusal,
+                [
+                    "task_type=unreported",
+                    "customer_run=false",
+                    f"traffic_class={self._refusal_traffic_class(payload)}",
+                ],
+            )
+        return self.handle(ModelDelegateSkillTerminalProjection.from_payload(payload))
+
+    @staticmethod
+    def _refusal_traffic_class(payload: Mapping[str, object]) -> str:
+        """Read only a declared class, even if the rest of the request is invalid."""
+        for source in (payload.get("request"), payload):
+            if not isinstance(source, Mapping):
+                continue
+            provenance = source.get("provenance")
+            if isinstance(provenance, Mapping) and "traffic_class" in provenance:
+                source = provenance
+            if "traffic_class" in source:
+                value = source["traffic_class"]
+                if isinstance(value, str) and value in EnumDelegationTrafficClass:
+                    return value
+                return "unknown"
+        return "unknown"
+
     def handle(
         self, request: ModelDelegateSkillTerminalProjection
+    ) -> ModelWorkLedgerAppendRequest:
+        return self._append_request(request, self._run_dimensions(request))
+
+    def _append_request(
+        self, request: ModelDelegateSkillTerminalProjection, dimensions: list[str]
     ) -> ModelWorkLedgerAppendRequest:
         # The run, rather than the delivery envelope or time, is the identity.
         # Both terminal topics share it, including re-enveloped redeliveries.
@@ -77,7 +157,7 @@ class HandlerWorkLedgerDelegationMirror:
             f"req={request_id}",
             "via=bus:delegation",
         ]
-        cells.extend(self._run_dimensions(request))
+        cells.extend(dimensions)
         if request.ticket_id and ticket_id_refusal(request.ticket_id) is None:
             cells.append(f"ticket={request.ticket_id}")
         # A returned-to-caller disposition deliberately preserves the caller's

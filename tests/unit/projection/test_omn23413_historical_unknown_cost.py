@@ -407,14 +407,20 @@ def _attempt(
     }
 
 
+@pytest.mark.parametrize("listed_price", [3, 0])
 def test_a_billed_unpriced_rejected_attempt_makes_the_whole_run_unknown(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    models_dev_home: Path,
+    listed_price: float,
 ) -> None:
     # Operator ruling 23413-G6 (2026-11-22): a Beam attempt answered HTTP 200
     # and was rejected, then a free attempt answered. The writer stored the run
     # at 0, with the free tier's record, because it counts the unpriced attempt
     # as 0; the Beam call was billed at a price no source states, so the whole
-    # run's cost is unknown.
+    # run's cost is unknown. A zero that models.dev lists for Beam is no such
+    # price (OMN-26688 AC17); for the other provider it is one.
+    _keep_a_copy(monkeypatch, models_dev_home, _models_dev(listed_price))
     answer = _attempt(
         "cheap_frontier",
         "gemini-flash-lite",
@@ -459,6 +465,17 @@ def test_a_billed_unpriced_rejected_attempt_makes_the_whole_run_unknown(
                     answer,
                 ],
             },
+            "billed-elsewhere": {
+                **free_run,
+                "attempt_history": [
+                    {
+                        **beam,
+                        "backend_id": "byok-openrouter",
+                        "model_id": "vendor/model",
+                    },
+                    answer,
+                ],
+            },
             "no-history": free_run,
             "damaged-history": {**free_run, "attempt_history": {"not": "a ladder"}},
         },
@@ -467,6 +484,7 @@ def test_a_billed_unpriced_rejected_attempt_makes_the_whole_run_unknown(
         "billed-unpriced": _UNKNOWN_SPEND,
         "refused": _FREE,
         "billed-free": _FREE,
+        "billed-elsewhere": _UNKNOWN_SPEND if listed_price else _FREE,
         "no-history": _FREE,
         "damaged-history": _FREE,
     }
@@ -479,19 +497,49 @@ def models_dev_home(tmp_path: Path) -> Path:
 
 
 def _models_dev(price: float, *, output: float | None = None) -> dict[str, object]:
-    # The shape of https://models.dev/api.json, reduced to the one model.
+    # The shape of https://models.dev/api.json, reduced to one model of two providers.
     cost = {"input": price, "output": price if output is None else output}
-    return {"reflection": {"models": {"Beam-1.0-501B-A23B": {"cost": cost}}}}
+    return {
+        "reflection": {"models": {"Beam-1.0-501B-A23B": {"cost": cost}}},
+        "openrouter": {"models": {"vendor/model": {"cost": cost}}},
+    }
 
 
-def test_a_historical_beam_row_is_priced_from_a_live_models_dev_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, models_dev_home: Path
+def _keep_a_copy(
+    monkeypatch: pytest.MonkeyPatch, home: Path, document: dict[str, object]
+) -> None:
+    """A fresh copy of models.dev in ``home``, which the read then uses."""
+    from omnimarket.handlers import model_catalog
+
+    cache = home / str(model_catalog.catalog_config()["models_dev"]["cache_file"])
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: home)
+
+
+@pytest.mark.parametrize(
+    ("backend", "model", "zero_is_a_price"),
+    [
+        ("byok-openrouter", "vendor/model", True),
+        ("byok-reflection", "Beam-1.0-501B-A23B", False),
+    ],
+)
+def test_a_historical_row_is_priced_from_a_live_models_dev_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    models_dev_home: Path,
+    backend: str,
+    model: str,
+    zero_is_a_price: bool,
 ) -> None:
     # Operator ruling 23413-G7 (2026-11-22; AC34 and AC35 stay as written):
     # with no price from the provider, a run is priced from models.dev's price
     # for that provider and model, read live into a copy never older than the
     # configured age, never from the price list committed with the install
     # (omnimarket#6497), which lists Beam at [0, 0] and is in play here.
+    # Changed for one kind of provider (OMN-26688 AC17, 2026-12-30): where the
+    # provider's row says that a models.dev zero means "not known", as Reflection
+    # AI's does, that zero makes no run free. For every other provider G7 stands.
     from omnimarket.handlers import model_catalog
 
     settings = model_catalog.catalog_config()["models_dev"]
@@ -499,14 +547,10 @@ def test_a_historical_beam_row_is_priced_from_a_live_models_dev_read(
     monkeypatch.setattr(
         model_catalog, "pricing_models_dev_index", model_catalog.shipped_pricing_index
     )
-    beam = {"cost_tier_name": "cheap_cloud", "model_name": "Beam-1.0-501B-A23B"}
+    run = {"cost_tier_name": "cheap_cloud", "model_name": model}
     rows: dict[str, dict[str, object]] = {
-        "by-delegated-to": {**beam, "delegated_to": "byok-reflection"},
-        "by-backend-id": {
-            **beam,
-            "delegated_to": "Beam-1.0-501B-A23B",
-            "backend_id": "byok-reflection",
-        },
+        "by-delegated-to": {**run, "delegated_to": backend},
+        "by-backend-id": {**run, "delegated_to": model, "backend_id": backend},
     }
 
     def scenario(
@@ -536,8 +580,9 @@ def test_a_historical_beam_row_is_priced_from_a_live_models_dev_read(
         store.mkdir()
         return _served(store, rows), len(fetched)
 
-    free = {"by-delegated-to": _FREE, "by-backend-id": _FREE}
     unknown = {"by-delegated-to": _UNKNOWN_SPEND, "by-backend-id": _UNKNOWN_SPEND}
+    free = {"by-delegated-to": _FREE, "by-backend-id": _FREE}
+    at_zero = free if zero_is_a_price else unknown
     # A served read runs two queries (the window, then its freshness), and
     # models.dev is read at most once per query, never once per row: the first
     # query's fetch leaves a fresh copy the second reuses, and a failed fetch
@@ -556,8 +601,8 @@ def test_a_historical_beam_row_is_priced_from_a_live_models_dev_read(
         # Only the shipped price list: unknown.
         "shipped-only": scenario("shipped-only", None),
     } == {
-        "live": (free, 1),
-        "kept": (free, 0),
+        "live": (at_zero, 1),
+        "kept": (at_zero, 0),
         "expired": (unknown, 1),
         "priced": (unknown, 1),
         "input-free": (unknown, 1),
@@ -632,6 +677,7 @@ def test_a_fresh_models_dev_copy_that_cannot_be_parsed_is_read_again(
 ) -> None:
     # Review of bc576d96: a cached copy younger than its age but not JSON gave
     # an empty index, so every Beam run read unknown until the copy aged out.
+    # Shown on a provider whose models.dev zero is a price (OMN-26688 AC17).
     from omnimarket.handlers import model_catalog
 
     settings = model_catalog.catalog_config()["models_dev"]
@@ -647,7 +693,12 @@ def test_a_fresh_models_dev_copy_that_cannot_be_parsed_is_read_again(
     monkeypatch.setattr(model_catalog, "_onex_home", lambda: models_dev_home)
     monkeypatch.setattr(model_catalog, "_fetch", fetch)
 
-    assert (_served(tmp_path, _BEAM_ROWS)["beam"], len(fetched)) == (_FREE, 1)
+    run: dict[str, object] = {
+        "cost_tier_name": "cheap_cloud",
+        "model_name": "vendor/model",
+        "delegated_to": "byok-openrouter",
+    }
+    assert (_served(tmp_path, {"run": run})["run"], len(fetched)) == (_FREE, 1)
     assert json.loads(cache.read_text(encoding="utf-8")) == _models_dev(0)
 
 

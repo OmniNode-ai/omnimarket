@@ -398,6 +398,16 @@ projection_api:
         - tenant_id
       tenant_column: tenant_id
 
+# OMN-26688: what a run cost, or that nobody knows it. Called in this process by both savings writers and by the
+# delegation record, never from the bus.
+in_process_handlers:
+  - operation: run_savings_cost
+    handler:
+      name: HandlerRunSavingsCost
+      module: omnimarket.nodes.node_projection_savings.handlers.handler_run_savings_cost
+    input_model: omnimarket.nodes.node_projection_savings.handlers.handler_run_savings_cost.ModelRunSavingsCostRequest
+    output_model: omnimarket.nodes.node_projection_savings.handlers.handler_run_savings_cost.ModelRunSavingsCost
+
 metadata:
   transport_type: kafka
   delegate_skill_baseline_model_source: pricing_manifest

@@ -46,6 +46,20 @@ def test_rsd_delivery_three_examples_verified() -> None:
 
 
 def test_rsd_delivery_three_examples_keep_the_recorded_key() -> None:
-    """The preview's saved output of one observation: same step under the same key."""
-    result = project(load("recorded-request"))
+    """The preview's saved output holds for a caller that claims the whole history.
+
+    The recording itself starts at one revision and claims none, so the claim and
+    its source are added here.
+    """
+    data = load("recorded-request")
+    data["delivery"]["repair_history"] = "from_start"
+    data["delivery"]["history_source"] = "test claim: these events are the history"
+    result = project(data)
     assert result.model_dump(mode="json") == load("recorded-result")
+
+
+def test_rsd_delivery_three_examples_recorded_request_as_it_is() -> None:
+    result = project(load("recorded-request"))
+    assert result.repairs is None
+    assert result.next_action
+    assert result.next_action.command == "diagnose_cause"

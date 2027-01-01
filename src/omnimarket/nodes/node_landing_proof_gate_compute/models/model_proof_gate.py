@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.models.lab_line_proof import ModelLabProofComment
+from omnimarket.models.model_proof_gate_reading import (
+    ModelLedgerNotice,
+    ModelProofGateRequest,
+    ModelProofText,
+)
 from omnimarket.nodes.node_landing_proof_gate_compute.models.enum_proof_gate import (
     EnumProofAnswer,
     EnumProofCode,
@@ -44,39 +48,6 @@ class ModelProofGatePolicy(BaseModel):
         str  # a regex template with {repo} and {number}: a row names the pull request
     )
     ledger_days: int  # how many days of ledger files are read
-
-
-class ModelProofText(BaseModel):
-    """What the proof reader read of one pull request."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    author: str | None
-    is_cross_repository: bool | None
-    body: str
-    comments: tuple[ModelLabProofComment, ...] = ()  # oldest first
-    files: tuple[str, ...] = ()
-
-
-class ModelLedgerNotice(BaseModel):
-    """An open HOLD row or do-not-land message naming the pull request, not lifted by a RELEASE."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    row_id: str
-    rtype: str
-    ts: str
-
-
-class ModelProofGateRequest(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    repo: str
-    number: int
-    base: str
-    head: str
-    # False when the caller has no ledger to give (a hosted workflow); the result then says the ledger was not checked
-    check_ledger: bool = True
 
 
 class ModelProofReason(BaseModel):

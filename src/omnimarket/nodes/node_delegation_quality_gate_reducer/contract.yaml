@@ -279,7 +279,9 @@ numeric_grounding:
   # as in 31,000. In [3,5], in rgb(255,0,0) and in the CSV row 17,29 it parts two
   # numbers. Nor does it join the pieces that the pattern below names, as in 1e5,300.
   # What has the thousands form still counts: (80,443) as 80443 and utf-8,100 as 8100.
-  policy_version: "numeric-grounding.v5"
+  # v6: a count of the input's own markdown headings is honest when the
+  # headings at the shallowest level with enough of them prove it (headings).
+  policy_version: "numeric-grounding.v6"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -383,6 +385,21 @@ numeric_grounding:
       - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:count(?:ing)?|deriv(?:e|ed|ing)|comput(?:e|ing)|new numbers?|other numbers?)\\b"
       - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:add(?:ing)?|invent(?:ing)?|introduc(?:e|ing)|mak(?:e|ing) up)\\b[^.\\n]{0,30}\\b(?:numbers?|figures?|counts?)\\b"
       - '\bno (?:new|added|extra|derived|invented) (?:numbers?|figures?|counts?)\b'
+    # Headings: a count of the input's own markdown headings, read outside
+    # fenced code blocks, at the shallowest level with at least min_items.
+    # material_block_pattern is the material a request carries: "only counts
+    # the numbers" inside it is not the request forbidding a count.
+    headings:
+      material_block_pattern: '(?ms)^<document>[ \t]*$.*?^</document>[ \t]*$'
+      heading_pattern: '^ {0,3}(?P<marks>#{1,6})[ \t]+(?P<title>\S.*?)[ \t#]*$'
+      fence_pattern: '(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)'
+      # A numbered label counts once per distinct number.
+      label_pattern: '^(?P<noun>[^\W\d_]+)(?:_[^\W_]|[ \t]+(?P<number>\d+(?:\.\d+)*[A-Za-z]?))'
+      # The one word between a number and a wrapper noun. Of "a/b" the first is
+      # read; "non-a" and "a-specific" are words of their own and do not match.
+      kind_pattern: '^\W*(?P<kind>[^\W\d_]+)(?=/|\W*$)'
+      nouns: [section, heading]
+      wrapper_nouns: [module, component, description, specification]
   # Same convention as identifier grounding: a response may state a number it
   # could not check, provided it says so right after it.
   unverified_markers:

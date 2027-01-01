@@ -86,6 +86,7 @@ _NODE_SOURCE_FILES = [
     _NODE_DIR / "token_resolver.py",
     _NODE_DIR / "__main__.py",
     _NODE_DIR / "handlers" / "handler_github_repo_gateway.py",
+    _NODE_DIR / "handlers" / "handler_pr_changed_paths.py",
     _NODE_DIR / "handlers" / "handler_merged_pr_read.py",
 ]
 _CONTRACT_PATH = _NODE_DIR / "contract.yaml"
@@ -158,6 +159,9 @@ class _StubTransport:
         self._open_prs = open_prs if open_prs is not None else _OPEN_PRS
         self._branch_protection = branch_protection
         self._pr_detail = pr_detail if pr_detail is not None else _PR_DETAIL
+
+    def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
+        raise AssertionError("fetch_open_prs is not recorded")
 
     def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
         return self._open_prs
@@ -302,6 +306,7 @@ def test_protocol_b_no_read_function_calls_another() -> None:
     # The merged_pr read lives in its own handler file (OMN-28603).
     sources = (
         _NODE_DIR / "read_operations.py",
+        _NODE_DIR / "handlers" / "handler_pr_changed_paths.py",
         _NODE_DIR / "handlers" / "handler_merged_pr_read.py",
     )
     read_defs = [

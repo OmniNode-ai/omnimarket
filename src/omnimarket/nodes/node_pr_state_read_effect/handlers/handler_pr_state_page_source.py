@@ -85,6 +85,7 @@ class HandlerPrStatePageSource:
                     "topic": body["topic"],
                     "rows": rows,
                     "truncated": body["truncated"],
+                    "latest_event_at": body.get("latest_event_at"),
                     "cursor": max(
                         (str(row["observed_at"]) for row in rows), default=None
                     ),

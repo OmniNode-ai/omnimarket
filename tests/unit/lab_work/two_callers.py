@@ -45,6 +45,8 @@ class Ended:
 class _Bus(EventBusInmemory):
     def __init__(self) -> None:
         super().__init__(environment="local", group="lab-work-two-callers-test")
+        #: The host and both callers are on one lane: the host marks its notices with it.
+        self.lane = "bus-one"
         self.opened = 0
         self.closed = 0
         self.on_publish: Callable[[str, bytes], Awaitable[None]] | None = None
