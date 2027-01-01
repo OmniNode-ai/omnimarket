@@ -1,0 +1,74 @@
+schema_version: 1.0.0
+ticket_id: OMN-28973
+title: A write that happens only on request is declared as such and the declared table check reads it
+summary: 'The declared table catalogue reads runtime_dispatch.on_demand. A writer that subscribes to no topic
+  and declares an on_demand command and owner writes on request only and owes no topic. A writer with no
+  owing topic and no such declaration is still refused by the shipped-contracts test.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+requirements:
+- id: req-omn28973-on-request-write
+  statement: A write that happens only on request is declared as such and read by the silence catalogue.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: isolated: the silence catalogue reads an on-request write declaration, and a subscribed
+      writer without an owing topic still fails -- falsifier: the test stays red on dev, or a planted subscribed
+      writer without a topic passes'
+  - id: AC2
+    statement: 'AC2: integrated: on a lab host at the resulting commit or reading, the pytest of this slice
+      is run and its output is read back -- falsifier: pytest on the lab host fails, or no lab run row names
+      the commit'
+evidence_requirements:
+- kind: tests
+  description: The declared table silence tests pass at the pushed head.
+  command: uv run pytest tests/test_omn19513_declared_table_silence.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28973-ac1
+  description: Every shipped write has an owing topic or an on-request declaration, and a planted writer with
+    neither is reported.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19513_declared_table_silence.py::test_catalogue_holds_every_declared_write_of_the_shipped_contracts
+      tests/test_omn19513_declared_table_silence.py::test_only_a_declared_on_request_write_owes_no_topic -q
+      --no-cov
+    cwd: .
+- id: dod-omn28973-ac2
+  description: 'Hosted proxy for AC2: the whole test file passes. The lab run at the pushed head is read and
+    named in the pull request.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19513_declared_table_silence.py -q --no-cov
+    cwd: .
+- id: dod-omn28973-deploy-head-content
+  description: Deploy-gate evidence read from the pushed head on GitHub; the head carries the on-request reading.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_freshness_alert_effect/handlers/load_declared_tables.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'on_request=document.get' > /dev/null
+    cwd: .
+- id: dod-omn28973-integration-proof
+  description: The test file runs on a lab host at the pushed head; only the local Done gate runs this unbound
+    check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git
+      rev-parse HEAD)" --lane dod-integration-proof-28973 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run
+      --frozen pytest tests/test_omn19513_declared_table_silence.py -q --no-cov
+    cwd: .

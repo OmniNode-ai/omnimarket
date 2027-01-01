@@ -4,7 +4,13 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+)
 
 from omnimarket.nodes.node_projection_freshness_alert_effect.models.enum_freshness_state import (
     EnumFreshnessState,
@@ -37,6 +43,20 @@ class ModelTableWriter(BaseModel):
     node: str
     consumer_names: tuple[str, ...]
     owing_topics: tuple[str, ...]
+    on_request: bool = False
+
+    @field_validator("on_request", mode="before")
+    @classmethod
+    def _read_declaration(cls, dispatch: object, info: ValidationInfo) -> bool:
+        """True only for a writer owing no topic whose contract block
+        ``runtime_dispatch.on_demand`` names a command and an owner."""
+        run = dispatch.get("on_demand") if isinstance(dispatch, dict) else None
+        return bool(
+            not info.data.get("owing_topics")
+            and isinstance(run, dict)
+            and run.get("command")
+            and run.get("owner")
+        )
 
 
 class ModelDeclaredTable(BaseModel):
