@@ -4,13 +4,13 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28849"
 title: >-
   The next step decision is cut into words a lab model can write: the closed
-  words, the contract table and order, the two adapters and the owner resolver,
-  and six unfilled frames
+  words, the contract table and order, the adapters and the owner resolver,
+  the standing orders of the record, and seven unfilled frames
 summary: >-
   This change cuts the next-step decision of node_rsd_delivery_observe_compute
-  into six plain decisions whose frames node_node_frame_compute writes and whose
+  into seven plain decisions whose frames node_node_frame_compute writes and whose
   bodies are unwritten. The contract holds the order of the decisions and one
-  row for every word; three adapters apply them. It writes no body and asks no
+  row for every word; adapters apply them and the standing orders. It writes no body and asks no
   model: the two function checks that need a body stay red until one is placed.
 delivers: ["AC1"]
 is_seam_ticket: false
