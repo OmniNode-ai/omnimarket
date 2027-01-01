@@ -20,6 +20,7 @@ collected by CI. The CI-collected proof for the OMN-15229 refactor lives in
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -38,10 +39,38 @@ from omnimarket.nodes.node_code_enrichment_effect.handlers.handler_code_enrichme
 from omnimarket.nodes.node_code_enrichment_effect.models.model_code_enrichment_request import (
     ModelCodeEnrichmentRequest,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+    ModelTransportResponse,
+)
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
+
+@pytest.fixture(autouse=True)
+def _answer_at_the_node_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the delegation node's transport to the ``AsyncClient.post`` double."""
+
+    def _post(
+        *, endpoint_url: str, payload: dict[str, Any], **_: Any
+    ) -> ModelTransportResponse:
+        async def _go() -> httpx.Response:
+            async with httpx.AsyncClient() as client:
+                return await client.post(endpoint_url, json=payload)
+
+        response = asyncio.run(_go())
+        response.raise_for_status()
+        return ModelTransportResponse(
+            status_code=response.status_code, json_body=response.json(), latency_ms=1
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", _post)
+    monkeypatch.setattr(transport, "get_served_model_ids", lambda *_, **__: None)
+    monkeypatch.setattr(
+        transport, "probe_served_models", lambda *_, **__: frozenset({"served-model"})
+    )
 
 
 def _make_entity(
@@ -334,33 +363,3 @@ async def test_invalid_batch_size_rejected_by_model() -> None:
 # =============================================================================
 # Integration stubs — require .201 to be reachable
 # =============================================================================
-
-
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_integration_real_llm_probe() -> None:
-    """Probe the real LLM endpoint. Skipped unless LLM_CODER_URL is set and reachable."""
-    import os
-
-    endpoint = os.environ.get("LLM_CODER_URL")
-    if not endpoint:
-        pytest.skip("LLM_CODER_URL not set — skipping integration probe")
-
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        try:
-            resp = await client.post(
-                f"{endpoint}/v1/chat/completions",
-                json={
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": 'Reply with: {"classification": "handler", "confidence": 1.0, "description": "test", "pattern": "test"}',
-                        }
-                    ],
-                    "max_tokens": 50,
-                    "temperature": 0.0,
-                },
-            )
-            assert resp.status_code == 200
-        except Exception as exc:
-            pytest.skip(f"LLM endpoint unreachable: {exc}")

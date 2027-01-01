@@ -162,7 +162,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 46,
-    "table": 176,
+    "table": 177,
     "view": 13
   },
   "relations": [
@@ -11077,6 +11077,63 @@
     },
     {
       "accessor_nodes": [
+        "node_provider_price_refresh_effect",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_provider_price_refresh_effect/migrations/0001_create_provider_price_lists.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_provider_price_refresh_effect/contract.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
+      ],
+      "indexes": [],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (provider, model_id)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_provider_price_refresh_effect",
+      "name": "provider_price_lists",
+      "owner_declaration": "node_provider_price_refresh_effect",
+      "partitioning": [],
+      "producer": "node_provider_price_refresh_effect",
+      "readers": [
+        "node_model_setup_effect",
+        "node_provider_price_refresh_effect",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
+        "node_provider_price_refresh_effect",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_projection_provider_quota",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -14047,8 +14104,8 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 159,
-    "source_declared_tables": 176
+    "source_created_tables": 160,
+    "source_declared_tables": 177
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
@@ -14064,7 +14121,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 159 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 160 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

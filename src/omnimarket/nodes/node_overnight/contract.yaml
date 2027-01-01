@@ -108,12 +108,40 @@ event_bus:
     - onex.cmd.omnimarket.overnight-start.v1
     # Session failure event emitted by consumer on unhandled exception
     - onex.evt.omnimarket.overnight-session-failed.v1
+    # One per skill dispatch_item: node_llm_delegation_call_effect runs the session.
+    - onex.cmd.omnimarket.delegation-target-execute.v1
+
+# How a skill dispatch_item is run. The terminal topic is read by request_id while
+# the phase waits; it is not in subscribe_topics because it starts no run. The
+# deployment overlay (delegation_adapters) gives the call site its claude-code
+# model and its allowed workspace roots; without them the delegation node refuses
+# the session and the item fails.
+skill_session:
+  call_site: lab_job
+  # The longest session a delegation target request accepts.
+  max_session_seconds: 10800
+  terminal_topic: onex.evt.omnimarket.delegation-target-completed.v1
 
 # What starts the node today: a person or a session runs its command line.
 runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_overnight --contract-file <contract.yaml>
     owner: OmniNode Platform Team
+
+# Called by the overnight handler itself; it subscribes to nothing.
+in_process_handlers:
+  skill_session:
+    handler:
+      module: omnimarket.nodes.node_overnight.handlers.handler_overnight
+      class: HandlerSkillSession
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-target-execute.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-target-execute.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-target-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-target-completed.v1, operation: DESCRIBE}
 
 handler_routing:
   routing_strategy: operation_match

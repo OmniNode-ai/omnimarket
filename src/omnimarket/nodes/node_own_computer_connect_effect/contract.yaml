@@ -3,7 +3,7 @@
 ---
 # ONEX Node Contract - this computer answers its account's cloud tasks (OMN-28703)
 #
-# The onex CLI uses this node, and the onex TUI will use the same functions of its handlers, so the
+# The onex CLI and the /config page of the onex TUI use the same functions of its handlers, so the
 # two cannot show a different state.
 name: node_own_computer_connect_effect
 contract_name: node_own_computer_connect_effect
@@ -69,7 +69,7 @@ event_bus:
 dependency_ownership:
   container: "Built by create_own_computer_container in the onex CLI or TUI process; no shared runtime constructs these handlers."
 runtime_dispatch:
-  external_trigger: "onex cloud connect builds the handler in process and holds it until the person stops it."
+  external_trigger: "onex cloud connect, or n on a model server's row of /config in the onex TUI, builds the handler in process and holds it until the person ends it."
   on_demand:
     command: "onex cloud connect"
     owner: OmniNode Platform Team

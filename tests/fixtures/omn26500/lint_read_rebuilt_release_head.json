@@ -1,0 +1,59 @@
+{
+  "lint_read": {
+    "argv": [
+      "scm",
+      "commit-check-runs",
+      "OmniNode-ai/omnimarket",
+      "--head-sha",
+      "7001fae88defd4c6273fda37f7b4e2a6e8b72dda",
+      "--check-name",
+      "lint"
+    ],
+    "read_at": "2026-12-31T16:48:37Z",
+    "correlation_id": "d8c5dc35-aeef-4818-970f-f1210f339892",
+    "result": {
+      "total_count": 1,
+      "truncated": false,
+      "operation": "commit_check_runs",
+      "repo": "OmniNode-ai/omnimarket",
+      "head_sha": "7001fae88defd4c6273fda37f7b4e2a6e8b72dda",
+      "check_name": "lint",
+      "check_runs": [
+        {
+          "id": 137691158635,
+          "name": "lint",
+          "app_slug": "github-actions",
+          "status": "completed",
+          "conclusion": "success",
+          "head_branch": null,
+          "started_at": "2026-11-23T12:25:52Z",
+          "completed_at": "2026-11-23T12:45:13Z"
+        }
+      ]
+    }
+  },
+  "release_pr_read": {
+    "argv": [
+      "scm",
+      "pr-view",
+      "OmniNode-ai/omnimarket#6616"
+    ],
+    "read_at": "2026-12-31T16:48:42Z",
+    "correlation_id": "4a7b1796-cd88-40ca-b9f2-3998656ec632",
+    "result": {
+      "repo": "OmniNode-ai/omnimarket",
+      "pr_number": 6616,
+      "title": "chore: release omnimarket 0.4.325 (OMN-18595)",
+      "state": "closed",
+      "merged": true,
+      "head_ref": "automation/release-0.4.325-omn-18595",
+      "head_sha": "7001fae88defd4c6273fda37f7b4e2a6e8b72dda"
+    }
+  },
+  "train_change": {
+    "repo": "OmniNode-ai/omnibase_infra",
+    "pr_number": 6172,
+    "merge_commit_sha": "fc92f97ed5a3f3f3e07f5438ea8352ba7810d540",
+    "committed_at": "2026-11-23T06:14:32Z"
+  }
+}
