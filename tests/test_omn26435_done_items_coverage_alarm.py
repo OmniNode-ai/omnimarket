@@ -85,7 +85,7 @@ class _FakeCursor:
             ],
             [],
         ]
-        self._fetchone_results: list[tuple] = [(NOW,), (0,)]
+        self._fetchone_results: list[tuple] = [(NOW,), (0,)] * 2  # two checks
         self._fetchall_index = 0
         self._fetchone_index = 0
 

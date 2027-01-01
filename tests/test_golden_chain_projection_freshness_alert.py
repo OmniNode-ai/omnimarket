@@ -55,12 +55,14 @@ def test_supply_and_demand_have_governed_read_declarations() -> None:
         for table in alert["db_io"]["db_tables"]
     }
     owners = {
-        "supply": "node_projection_claude_hook_events",
-        "demand": "node_projection_work_events",
+        "claude_hook_events": "node_projection_claude_hook_events",
+        "work_events": "node_projection_work_events",
+        "provider_price_lists": "node_provider_price_refresh_effect",
     }
     for check in alert["freshness_checks"]:
-        for kind, owner in owners.items():
+        for kind in ("supply", "demand"):
             table = tables[check[kind]["relation"]]
+            owner = owners[table["name"]]
             assert table["access"] == "read"
             assert table["database_ref"] == "application"
             owner_tables = _contract(owner)["db_io"]["db_tables"]

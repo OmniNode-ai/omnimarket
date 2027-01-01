@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import contextvars
 import importlib
+import os
 import queue
+import socket
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
@@ -26,6 +28,7 @@ from omnimarket.nodes.node_provider_price_refresh_effect.models import (
 
 # psycopg2 ships no type stubs; load it as Any rather than suppress the import.
 psycopg2: Any = importlib.import_module("psycopg2")
+_extras: Any = importlib.import_module("psycopg2.extras")
 
 _CONTRACT = yaml.safe_load(
     resources.files("omnimarket.nodes.node_provider_price_refresh_effect")
@@ -45,7 +48,7 @@ _WRITE = """
     INSERT INTO omninode_internal.provider_price_lists
         (provider, model_id, input_usd_per_million, output_usd_per_million,
          context_tokens, max_output_tokens, read_at)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
+    VALUES %s
     ON CONFLICT (provider, model_id) DO UPDATE SET
         input_usd_per_million = EXCLUDED.input_usd_per_million,
         output_usd_per_million = EXCLUDED.output_usd_per_million,
@@ -53,6 +56,9 @@ _WRITE = """
         max_output_tokens = EXCLUDED.max_output_tokens,
         read_at = EXCLUDED.read_at
 """
+
+# The last two are the computer's own: no free handle, no new thread.
+_FAILURES = (psycopg2.Error, OSError, RuntimeError)
 
 
 def _address() -> str:
@@ -86,6 +92,24 @@ def _address() -> str:
 
 
 @contextmanager
+def _in_time(conn: Any) -> Iterator[None]:
+    """Cuts the line when the server has not answered in time, so that the wait ends.
+
+    The server's own limit does not help when the server says nothing any more. The line
+    is a second handle on the same socket: the first one's number may be reused.
+    """
+    with socket.socket(fileno=os.dup(conn.fileno())) as line:
+        limit = threading.Timer(_SECONDS, line.shutdown, (socket.SHUT_RDWR,))
+        limit.daemon = True
+        limit.start()
+        try:
+            yield
+        finally:
+            limit.cancel()
+            limit.join()
+
+
+@contextmanager
 def _connected(dsn: str) -> Iterator[Any]:
     """One connection for one call; a peer that vanished is given up, not waited for."""
     with closing(
@@ -96,7 +120,7 @@ def _connected(dsn: str) -> Iterator[Any]:
             tcp_user_timeout=_SECONDS * 1000,
         )
     ) as conn:
-        with conn, conn.cursor() as cur:
+        with _in_time(conn), conn, conn.cursor() as cur:
             cur.execute("SET statement_timeout = %s", (_SECONDS * 1000,))
         yield conn
 
@@ -125,10 +149,10 @@ class HandlerProviderPriceStore:
                     for provider, models in request.lists.items():
                         try:
                             self._write(conn, provider, models, request.read_at)
-                        except (psycopg2.Error, ValueError) as exc:
+                        except (*_FAILURES, ValueError) as exc:
                             refused[provider] = type(exc).__name__
                 return ModelProviderPriceStoreResult(refused=refused)
-            except psycopg2.Error as exc:
+            except _FAILURES as exc:
                 why = type(exc).__name__
         return ModelProviderPriceStoreResult(
             refused=dict.fromkeys(request.lists or ("database",), why)
@@ -136,7 +160,7 @@ class HandlerProviderPriceStore:
 
     def _newest_reads(self, conn: Any, now: datetime) -> ModelProviderPriceStoreResult:
         """A time after ``now`` is left out: it was written while a clock was ahead."""
-        with conn.cursor() as cur:
+        with _in_time(conn), conn.cursor() as cur:
             cur.execute(_NEWEST, (now,))
             return ModelProviderPriceStoreResult(newest_reads=dict(cur.fetchall()))
 
@@ -147,8 +171,10 @@ class HandlerProviderPriceStore:
         models: Sequence[ModelProviderListedPrice],
         read_at: datetime,
     ) -> None:
-        rows = [
-            (
+        """One statement for the whole list, so its length does not use up the limit.
+        It may name a model only once; the last one counts."""
+        rows = {
+            model.model_id: (
                 provider,
                 model.model_id,
                 model.input_usd_per_million,
@@ -158,9 +184,11 @@ class HandlerProviderPriceStore:
                 read_at,
             )
             for model in models
-        ]
-        with conn, conn.cursor() as cur:
-            cur.executemany(_WRITE, rows)
+        }
+        with _in_time(conn), conn, conn.cursor() as cur:
+            _extras.execute_values(
+                cur, _WRITE, list(rows.values()), page_size=max(1, len(rows))
+            )
 
 
 __all__ = ["HandlerProviderPriceStore"]

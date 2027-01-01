@@ -271,6 +271,80 @@ def test_absent_supply_alerts_without_inventing_an_age() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("hours", "providers", "state"),
+    [
+        (12.9, 3, EnumFreshnessState.FRESH),
+        (13.1, 3, EnumFreshnessState.STALE),
+        (13.1, 1, EnumFreshnessState.STALE),
+        (None, 0, EnumFreshnessState.IDLE),
+    ],
+    ids=[
+        "two reads missed, less than an hour ago",
+        "two reads missed and an hour gone",
+        "one provider left",
+        "never switched on",
+    ],
+)
+def test_the_price_timer_that_stops_is_told(
+    hours: float | None, providers: int, state: EnumFreshnessState
+) -> None:
+    """The shipped check of the price lists (OMN-26688): prices are read every six hours."""
+    publisher = _Publisher()
+    age = None if hours is None else round(hours * 3600)
+    result = HandlerProjectionFreshnessAlert(
+        reader=_Reader(age=age, active=providers),
+        event_publisher=publisher,
+        clock=_Clock(),
+    ).handle(ModelFreshnessTrigger())
+    found = {v.check_id: v.state for v in result.verdicts}
+    assert found["provider_price_lists"] is state
+    told = [
+        text
+        for _, payload in publisher.calls
+        if "provider_price_lists" in (text := json.loads(payload)["text"])
+    ]
+    assert len(told) == (state is EnumFreshnessState.STALE)
+
+
+def test_a_dark_price_table_leaves_the_done_items_alarm_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check of the done items is the next one, and it gets a new connection."""
+    boundary = importlib.import_module("omnimarket.projection.postgres_read_database")
+    connections: list[MagicMock] = []
+    done = f"{NOW - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ} | TERMINAL | lane=alpha"
+    ledger = [(f"{done} | ticket=OMN-1 | outcome=done | finished",)]
+
+    def connect(_dsn: str) -> MagicMock:
+        connection = MagicMock(closed=0)
+        cursor = connection.cursor.return_value.__enter__.return_value
+
+        def execute(sql: str, *_: object) -> None:
+            if "provider_price_lists" in sql:
+                raise RuntimeError("the table is dark")
+            cursor.fetchone.return_value = (NOW,) if "max(" in sql else (0,)
+            cursor.fetchall.return_value = ledger if "TERMINAL" in sql else []
+
+        cursor.execute.side_effect = execute
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(boundary, "connect_read_only", connect)
+    publisher = _Publisher()
+    result = HandlerProjectionFreshnessAlert(
+        reader=PostgresFreshnessReader(dsn="test-dsn", now=lambda: NOW),
+        event_publisher=publisher,
+        clock=_Clock(),
+    ).handle(ModelFreshnessTrigger())
+    states = {v.check_id: v.state for v in result.verdicts}
+    assert states["provider_price_lists"] is EnumFreshnessState.UNKNOWN
+    assert [v.state for v in result.coverage_verdicts] == [EnumFreshnessState.STALE]
+    assert len(publisher.calls) == 1
+    connections[0].close.assert_called_once()
+    assert len(connections) == 2
+
+
 def test_two_ticks_in_one_interval_read_once() -> None:
     clock = _Clock()
     reader = _Reader()
@@ -280,10 +354,11 @@ def test_two_ticks_in_one_interval_read_once() -> None:
     second = handler.handle(ModelFreshnessTrigger())
     assert not second.evaluated
     assert second.verdicts == second.deliveries == ()
-    assert len(reader.calls) == 1
+    checks = load_freshness_config(CONTRACT_PATH)[2]
+    assert reader.calls == list(checks)
     clock.value += second.check_interval_seconds
     assert handler.handle(ModelFreshnessTrigger()).evaluated
-    assert len(reader.calls) == 2
+    assert reader.calls == [*checks, *checks]
 
 
 @pytest.mark.parametrize("active", [0, 1])
@@ -564,7 +639,7 @@ def test_checks_are_generic_and_one_dark_source_does_not_abort_the_rest(
 ) -> None:
     raw = yaml.safe_load(CONTRACT_PATH.read_text())
     second = dict(raw["freshness_checks"][0], check_id="another_projection")
-    raw["freshness_checks"].append(second)
+    raw["freshness_checks"] = [raw["freshness_checks"][0], second]
     reader = MagicMock()
     reader.read.side_effect = [RuntimeError("first source dark"), _Reader().observation]
     publisher = _Publisher()

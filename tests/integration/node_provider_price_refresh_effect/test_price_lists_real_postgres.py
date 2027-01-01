@@ -18,6 +18,11 @@ Failure modes, listed before the tests:
   D9  the cloud's secret store does not name the address, and the node finds none; its
       server is silent, and the node waits without an end; or it raises an error of
       another kind, and the read is lost without a word
+  D10 a server that says nothing after the login holds the node without an end
+  D11 the alarm for a stopped timer asks the table for something that it does not have
+  D12 a long list is lost although the database answers, only slowly
+  D13 guard: a model that a list names twice costs the whole list
+  D14 the computer has no free handle or thread, and the read is lost without a word
 """
 
 from __future__ import annotations
@@ -25,8 +30,10 @@ from __future__ import annotations
 import os
 import socket
 import threading
+import time
 import uuid
 from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -44,6 +51,12 @@ from omnibase_infra.validation.omninode_internal_live_acl import declared_acl
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.secret_store_resolver import (
     clear_secret_store_resolver_cache,
+)
+from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.freshness_reader import (
+    PostgresFreshnessReader,
+)
+from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.load_freshness_config import (
+    load_freshness_config,
 )
 from omnimarket.nodes.node_provider_price_refresh_effect.handlers import (
     handler_provider_price_store,
@@ -338,3 +351,170 @@ def test_an_error_of_the_secret_store_is_a_refusal(
         handler_provider_price_store, "resolve_api_key_loop_safe", refuse
     )
     assert _refusal() == {"database": "InfraUnavailableError"}
+
+
+@contextmanager
+def _silent_from(
+    word: bytes | None, dsn: str, *, delay: float = 0.0
+) -> Iterator[tuple[int, threading.Event]]:
+    """A stand-in for the server: its port, and whether it is silent by now. It passes on
+    what both sides say, each time after ``delay`` seconds, until ``word`` comes; then it
+    says nothing and stays connected."""
+    with closing(psycopg2.connect(dsn)) as conn:
+        host, port = conn.info.host, conn.info.port
+    lines: list[socket.socket] = []
+    silent = threading.Event()
+
+    def pass_on(source: socket.socket, target: socket.socket) -> None:
+        try:
+            while data := source.recv(65536):
+                if word and word in data:
+                    silent.set()
+                    return
+                time.sleep(delay)
+                target.sendall(data)
+        except OSError:
+            return
+
+    def take(listener: socket.socket) -> None:
+        try:
+            while True:
+                client, _ = listener.accept()
+                if host.startswith("/"):
+                    server = socket.socket(socket.AF_UNIX)
+                    server.connect(f"{host}/.s.PGSQL.{port}")
+                else:
+                    server = socket.create_connection((host, port))
+                lines.extend((client, server))
+                for pair in ((client, server), (server, client)):
+                    threading.Thread(target=pass_on, args=pair, daemon=True).start()
+        except OSError:
+            return
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        threading.Thread(target=take, args=(listener,), daemon=True).start()
+        try:
+            yield listener.getsockname()[1], silent
+        finally:
+            for line in lines:
+                line.close()
+
+
+@pytest.mark.parametrize(
+    ("word", "lists"),
+    [
+        (b"statement_timeout", False),
+        (b"max(read_at)", False),
+        (b"INSERT INTO", True),
+    ],
+    ids=["right after the login", "reading", "writing"],
+)
+def test_a_server_that_goes_silent_is_given_up(
+    database: str, monkeypatch: pytest.MonkeyPatch, word: bytes, lists: bool
+) -> None:
+    """D10."""
+    _migrate(database)
+    monkeypatch.setattr(handler_provider_price_store, "_SECONDS", 3)
+    rows = {
+        "openrouter": (_price("m", "1", "2"),),
+        "opencode": (_price("m", "1", "2"),),
+    }
+    request = ModelProviderPriceStoreRequest(
+        read_at=_MONDAY, lists=rows if lists else {}
+    )
+    answers: list[dict[str, str]] = []
+    with _silent_from(word, database) as (port, silent):
+        monkeypatch.setenv(_ENV, f"{database} host=127.0.0.1 port={port}")
+        call = threading.Thread(
+            target=lambda: answers.append(
+                HandlerProviderPriceStore().handle(request).refused
+            ),
+            daemon=True,
+        )
+        started = time.monotonic()
+        call.start()
+        call.join(timeout=15)
+        waited = time.monotonic() - started
+        assert silent.is_set(), "the stand-in was never asked"
+        assert not call.is_alive(), "the node still waits for the silent server"
+    assert waited < 10
+    assert set(answers[0]) == (set(rows) if lists else {"database"})
+    assert _stored(database) == []
+
+
+def test_a_slow_database_keeps_a_long_list(
+    database: str, store: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D12. The limit is for a server that does not answer, not for the length of a list."""
+    _migrate(database)
+    monkeypatch.setattr(handler_provider_price_store, "_SECONDS", 3)
+    models = [_price(f"m{number}", "1", "2") for number in range(1000)]
+    with _silent_from(None, database, delay=0.005) as (port, _):
+        monkeypatch.setenv(_ENV, f"{database} host=127.0.0.1 port={port}")
+        assert store.write({"openrouter": models}, _MONDAY) == {}
+    assert len(_stored(database)) == 1000
+
+
+def test_a_model_that_a_list_names_twice_costs_nothing(
+    database: str, store: _Store
+) -> None:
+    """D13, guard. The last one counts."""
+    _migrate(database)
+    twice = [_price("m", "1", "2"), _price("n", "3", "4"), _price("m", "5", "6")]
+    assert store.write({"openrouter": twice}, _MONDAY) == {}
+    prices = {row[1]: row[2] for row in _stored(database)}
+    assert prices == {"m": Decimal(5), "n": Decimal(3)}
+
+
+@pytest.mark.parametrize(
+    ("owner", "name", "error"),
+    [
+        (os, "dup", OSError("Too many open files")),
+        (threading.Timer, "start", RuntimeError("can't start new thread")),
+    ],
+    ids=["no handle", "no thread"],
+)
+def test_a_computer_without_room_is_a_refusal(
+    database: str,
+    store: _Store,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: Any,
+    name: str,
+    error: Exception,
+) -> None:
+    """D14: from the start, and only for the second of two lists."""
+    _migrate(database)
+    real, room = getattr(owner, name), 0
+
+    def limited(*args: Any) -> Any:
+        nonlocal room
+        room -= 1
+        if room < 0:
+            raise error
+        return real(*args)
+
+    monkeypatch.setattr(owner, name, limited)
+    assert _refusal() == {"database": type(error).__name__}
+    lists = {n: [_price("m", "1", "2")] for n in ("openrouter", "opencode")}
+    room = 2  # The setting after the login, and the first list.
+    assert store.write(lists, _MONDAY) == {"opencode": type(error).__name__}
+    assert [row[:2] for row in _stored(database)] == [("openrouter", "m")]
+
+
+def test_the_alarm_reads_the_newest_time_of_the_table(
+    database: str, store: _Store
+) -> None:
+    """D11. An empty table has no provider, so the alarm stays quiet until the first read."""
+    _migrate(database)
+    contract = _NODE.parent / "node_projection_freshness_alert_effect/contract.yaml"
+    checks = {check.check_id: check for check in load_freshness_config(contract)[2]}
+    reader = PostgresFreshnessReader(dsn=os.environ[_ENV], now=lambda: _TUESDAY)
+    try:
+        empty = reader.read(checks["provider_price_lists"])
+        refused = store.write({"openrouter": [_price("m", "1", "2")]}, _MONDAY)
+        kept = reader.read(checks["provider_price_lists"])
+    finally:
+        reader.close()
+    assert refused == {}
+    assert (empty.supply_newest_at, empty.demand_distinct_active) == (None, 0)
+    assert (kept.supply_newest_at, kept.demand_distinct_active) == (_MONDAY, 1)

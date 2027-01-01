@@ -60,6 +60,21 @@ freshness_checks:
       # Both projections run on runtime-main. Its outage stops both tables, so
       # work_events activity is context, never a prerequisite for this alarm.
       min_distinct: 0
+  # The price node reads every six hours: two missed reads and one hour more (OMN-26688).
+  - check_id: provider_price_lists
+    max_age_seconds: 46800
+    supply:
+      relation: omninode_internal.provider_price_lists
+      timestamp_column: read_at
+    demand:
+      relation: omninode_internal.provider_price_lists
+      timestamp_column: read_at
+      distinct_column: provider
+      # The table's own rows of a year arm the alarm: it is quiet where the price
+      # node was never switched on, and a node that stopped stays an alarm, also
+      # one that was switched off on purpose, until the table is emptied.
+      window_seconds: 31536000
+      min_distinct: 1
 
 coverage_checks:
   - check_id: done_items_coverage
@@ -108,6 +123,12 @@ db_io:
       migration: "0000_create_done_items.sql"
       access: read
       role: done_items
+    - name: provider_price_lists
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_provider_price_lists.sql"
+      access: read
+      role: provider_price_lists
 
 secrets:
   SLACK_CHANNEL_ID:

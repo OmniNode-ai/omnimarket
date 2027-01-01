@@ -266,6 +266,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/projection/test_omn26688_writers_may_read_prices.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26688-price-timer-alarm
+  description: 'The part of AC20 that tells when the price timer stops: the node that watches the age of the projections also looks at the table of the price lists, and posts when the newest read is older than 13 hours, which is two missed reads and one hour more. It is quiet while the table is empty. The tests use the shipped check with a made-up reader, clock and message sender. At the merge base that check does not exist, so this item fails there. The limit for a database that says nothing any more, and the reading of the real table, are tested in tests/integration/node_provider_price_refresh_effect/test_price_lists_real_postgres.py, which needs a real database and is skipped where there is none, so it is no evidence here. Not proved here: that the alarm node runs in the cloud and that its message reaches Slack there.'
+  source: manual
+  binds_ac:
+  - AC20
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19513_projection_freshness_alert.py -k price_timer -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
   source: manual
