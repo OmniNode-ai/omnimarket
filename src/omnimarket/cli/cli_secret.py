@@ -153,6 +153,9 @@ from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold impo
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
+)
 from omnimarket.projection.credential_publisher import (
     CredentialStoreError,
     ModelInferenceCredentialCreateRequest,
@@ -819,18 +822,15 @@ def _read_model_key(provider: str) -> str:
     label = _MODEL_LABELS[provider]
     if _stdin_is_tty():
         row = resolve_byok_provider_backend(provider)
-        key_page = (
-            row.key_page if row and row.key_page else "the endpoint's own key page"
-        )
-        value = getpass(
-            f"Paste your {label} API key ({key_page}; input is hidden): "
-        ).strip()
+        key_page = (row and row.key_page) or "the endpoint's own key page"
+        value = getpass(f"Paste your {label} API key ({key_page}; input is hidden): ")
     else:
-        value = sys.stdin.read().strip()
-    if not value:
+        value = sys.stdin.read()
+    if not (value := value.strip()):
         raise click.ClickException(f"no {label} key was entered; nothing was stored.")
+    SENT_KEY_REMOVAL.refuse_unusable(value, click.ClickException)
     looks = key_looks_like(value, provider)
-    if looks is not None and looks != provider:
+    if looks not in (None, provider):
         raise click.ClickException(
             f"that looks like a key for {_MODEL_LABELS.get(looks, looks)}, not {label}. "
             "Nothing was stored."
@@ -1003,7 +1003,7 @@ def default_model(provider: str) -> None:
                 listed_default_model(provider, lambda: _read_model_key(provider))
             )
         except model_keys.ModelKeyRefusedError as refusal:
-            click.echo(str(refusal), err=True)
+            click.echo(refusal, err=True)
             sys.exit(1)
         return
     request = ModelModelSetupRequest(operation="default_model", provider=provider)
