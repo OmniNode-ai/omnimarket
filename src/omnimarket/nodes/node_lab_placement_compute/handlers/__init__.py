@@ -16,6 +16,7 @@ from .handler_lab_lane_priority import (
     priority_class_args,
     read_red_checks,
 )
+from .handler_lab_notice_uses import HandlerLabNoticeUses
 from .handler_lab_place_admission import HandlerNodeLabPlaceAdmission
 from .handler_lab_placement import (
     HandlerLabPlacement,
@@ -37,6 +38,7 @@ from .handler_lab_unit_wait import HandlerNodeLabUnitWait
 __all__ = [
     "HandlerLabAdmission",
     "HandlerLabLanePriority",
+    "HandlerLabNoticeUses",
     "HandlerLabPlacement",
     "HandlerLabPluginParity",
     "HandlerLabPoolPlace",

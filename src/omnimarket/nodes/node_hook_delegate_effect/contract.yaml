@@ -62,6 +62,12 @@ handler_routing:
     handler:
       name: HandlerPromptDelegate
       module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate
+  - operation: cloud_run_end
+    input_model: omnimarket.nodes.node_hook_delegate_effect.models.model_cloud_run_end.ModelCloudRunEnd
+    output_model: omnimarket.nodes.node_hook_delegate_effect.models.model_cloud_run_end.CloudOutcome
+    handler:
+      name: HandlerCloudRunEnd
+      module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_cloud_run_end
 event_bus:
   subscribe_topics: []
   publish_topics: []

@@ -117,6 +117,33 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_file_tools_second_call_omn28736.py -q
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-nightly-run
+  description: The nightly delegation run repeats the tests of this ticket, of OMN-26992 and of OMN-28191. The cases read the
+    workflow's command and fail when one of these tests leaves it or is moved. They fail at the parent of this change. A red night
+    shows on GitHub only; nobody is paged. It keeps the tests of these criteria running; their proof is in the items above.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/chains/fault_suite/test_nightly_workflow_omn19450.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-plain-words
+  description: A person reads in plain words which chosen model answered and why the ones before it did not. When an answer comes
+    after the time limit, or the limit passes before the next model is asked, the reason names every model that was asked. Two tasks
+    at once keep their own record. A small terminal shows the whole sentence. The cases of the plain words and of the time limit
+    fail at the parent of this change.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_receipt_names_refused_models_omn28736.py tests/unit/delegation/test_customer_model_list_omn28736.py tests/unit/nodes/node_onex_setup_effect/test_model_list_small_terminal_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28736-integration-proof
   description: Run the four test files at the pushed revision on a lab worker. It binds no criterion.
   source: manual

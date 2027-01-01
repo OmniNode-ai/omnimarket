@@ -76,6 +76,13 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28581: the hosts the registry unit sweep may install on. With no record it installs nothing anywhere.
+  - overlay_id: host_units_reach
+    loader_asserted: false
+    key: install_hosts
+    path: install_hosts
+    document_model: "omnimarket.models.overlay_documents.model_host_units_reach_overlay:ModelHostUnitsReachOverlay"
+    first_document: {}
   # OMN-28609: the lander's one-target window. No record means the lander writes as it does without the setting.
   - overlay_id: landing_window
     loader_asserted: false
@@ -2490,6 +2497,15 @@ settable_settings:
     key: targets
     path: targets
     document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  # OMN-25981: the item owner dispatcher's whole record (bounds, ledger commands, lane and brief settings, schedule). No key
+  # has a default, so the first set writes all of it and the model refuses a partial one.
+  - overlay_id: node_item_owner_dispatch_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_item_owner_dispatch_effect.overlay:ModelItemOwnerOverlay"
+    first_document: {}
+    whole_document: true
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

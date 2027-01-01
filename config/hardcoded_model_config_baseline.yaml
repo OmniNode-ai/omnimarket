@@ -11603,9 +11603,6 @@ entries:
     content_sha1: 0048e2ecb7dd7faa1106d455be5eb3400e36f526
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
     family: O
-    content_sha1: a61f6d136a4827a6fb14612ba184a741c78f0faa
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
-    family: O
     content_sha1: bea26b044e293989e0f4044ae32904e50ecbf3a8
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_welcome_cards.py
     family: O

@@ -49,7 +49,9 @@ from omnimarket.handlers.host_drain_mark import HostDrainMark
 from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
+from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabNoticeUses
 from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    HandlerLabLaneBusEffect,
     HandlerLabWorkUnitEffect,
     HostAdvertiser,
 )
@@ -67,9 +69,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     WorkKind,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
-from omnimarket.nodes.node_overlay_store_read_effect import (
-    HandlerCommandLimits as Limits,
-)
+from omnimarket.nodes.node_overlay_store_read_effect import HandlerCommandLimits
 from omnimarket.protocols.protocol_lab_work_handlers import (
     ProtocolAdvertiseHandler,
     ProtocolWorkHandler,
@@ -477,6 +477,7 @@ class LabWorkCaller:
         wait_slack_seconds: int | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         placer: handlers.HandlerLabPoolPlace | None = None,
+        notice_factory: Callable[[], HandlerLabNoticeUses] = HandlerLabNoticeUses,
     ) -> None:
         self._bus = require_ungrouped(bus)
         self._placer = placer or handlers.HandlerLabPoolPlace()
@@ -484,6 +485,8 @@ class LabWorkCaller:
         self._slack = wait_slack_seconds
         self._now = now
         self._ads: list[ModelHostCapacityAdvertisement] = []
+        self._decide = notice_factory().handle
+        self._wait_allowed = False
         self._pending: dict[
             uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]
         ] = {}
@@ -501,12 +504,8 @@ class LabWorkCaller:
         topics, subscribe = self._topics, self._bus.subscribe_ungrouped
         self._unsubscribes += [
             await subscribe(topics.capacity, self._on_ad),
-            await subscribe(
-                topics.success, terminal_listener(self._pending, topics.success)
-            ),
-            await subscribe(
-                topics.failure, terminal_listener(self._pending, topics.failure)
-            ),
+            await subscribe(topics.success, self._terminal(topics.success)),
+            await subscribe(topics.failure, self._terminal(topics.failure)),
         ]
 
     async def stop(self) -> None:
@@ -515,20 +514,22 @@ class LabWorkCaller:
         self._unsubscribes.clear()
 
     async def _on_ad(self, message: ProtocolBusMessage) -> None:
-        try:
-            raw = json.loads(message.value)
-            ad = ModelHostCapacityAdvertisement.model_validate(raw.get("payload", raw))
-        except (
-            UnicodeDecodeError,
-            json.JSONDecodeError,
-            ValidationError,
-            AttributeError,
-        ):
-            return
-        self._ads.append(ad)
+        self._ads.extend(HandlerLabLaneBusEffect.heard(message.value))
+
+    @property
+    def lane(self) -> str | None:
+        return getattr(self._bus, "lane", None)
+
+    def begin_wait(self, asked: bool) -> bool:
+        self._wait_allowed = HandlerLabLaneBusEffect.notice_uses(
+            self._decide, self.lane, asked, self._ads
+        ).notice_uses.wait_allowed
+        return self._wait_allowed
 
     def advertisements(self) -> list[ModelHostCapacityAdvertisement]:
-        return list(self._ads)
+        return HandlerLabLaneBusEffect.selected(
+            self._decide, self.lane, self._wait_allowed, self._ads
+        )
 
     async def collect(self, window: float) -> list[ModelHostCapacityAdvertisement]:
         """Listen for one window; every live host advertises once per cadence."""
@@ -538,15 +539,18 @@ class LabWorkCaller:
     def place(self, **stated: object) -> models.ModelPlacement:
         """Place a unit over the advertisements heard so far. ``stated`` is the caller's fields of the placement
         request; a bar it leaves out is the shared admission limit (OMN-28225)."""
-        heard = {"advertisements": tuple(self._ads), "evaluated_at": self._now()}
+        heard = {"advertisements": self.advertisements(), "evaluated_at": self._now()}
         return self._placer.handle(
             models.ModelLabPoolPlaceRequest.model_validate({**stated, **heard})
         )
 
+    def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
+        return terminal_listener(self._pending, topic)
+
     async def dispatch(
         self, request: ModelLabWorkUnitRequest
     ) -> ModelLabWorkUnitReceipt:
-        wait = Limits.lab_wait(request.timeout_seconds, self._slack)
+        wait = HandlerCommandLimits.lab_wait(request.timeout_seconds, self._slack)
         # exclude_none: an unset optional field (code_draft on an ordinary unit) stays off the wire, so a pool host still
         # running a request model from before the field existed (extra="forbid") accepts the unit. OMN-19998: h106 and h201
         # refused every J2 canary unit with "code_draft: Extra inputs are not permitted" while the caller sent null.
