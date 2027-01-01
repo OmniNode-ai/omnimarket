@@ -433,6 +433,7 @@ def _decide_class(
             for g in class_reading.groups
             if g.newest_use_age_seconds is not None
             and g.held_copies == 0
+            and not g.scan_unreached
             and (g.package, g.revision) not in protected
         ),
         key=lambda g: (-(g.newest_use_age_seconds or 0), g.package, g.revision),

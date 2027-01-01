@@ -80,6 +80,9 @@ class ModelJobReadingSettings(_Frozen):
     #: Past this time a folder counts as not checked, and is kept.
     folder_scan_seconds: int = Field(gt=0)
     git_timeout_seconds: int = Field(gt=0)
+    #: The time one host's whole job reading may take, the ledger reads included (OMN-28934). Folders are checked
+    #: largest first; one not reached in this time is kept, counted as unread and never a candidate.
+    total_scan_seconds: int = Field(gt=0)
     #: Folder names not searched for repositories.
     skip_folder_names: tuple[NonEmptyStr, ...] = ()
     companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)

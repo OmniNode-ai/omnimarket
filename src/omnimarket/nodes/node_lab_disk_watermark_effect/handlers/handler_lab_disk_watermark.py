@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -773,41 +775,65 @@ class HandlerLabDiskWatermark:
 
         An unread ledger reports no job ended and leaves every folder unchecked, so the fill rule takes nothing.
         """
+        deadline = self.monotonic() + settings.total_scan_seconds
         roots: dict[str, Path] = {
             root.name: Path(root.path) / (root.entries_subdir or "")
             for root in row.class_roots
         }
-        names = tuple(
-            group.package
+        checked_classes = tuple(
+            reading
             for reading in classes
             if reading.class_name in settings.classes and reading.status == "read"
-            for group in reading.groups
+        )
+        names = tuple(
+            group.package for reading in checked_classes for group in reading.groups
         )
         found = self.jobs(names, settings)
         if found is None:
             return classes, (), ()
-        checked = tuple(
-            reading.model_copy(
-                update={
-                    "groups": tuple(
-                        group.model_copy(
-                            update={
-                                "own_work": self.own_work(
-                                    roots[reading.class_name] / group.package, settings
-                                )
-                            }
-                        )
-                        if not group.held_copies
-                        else group
-                        for group in reading.groups
-                    )
-                }
-            )
-            if reading.class_name in settings.classes and reading.status == "read"
-            else reading
-            for reading in classes
+        # One order over every class, so the total time goes to the folders that hold the most first.
+        order = sorted(
+            (-group.bytes, reading.class_name, group.package, group.revision)
+            for reading in checked_classes
+            for group in reading.groups
+            if not group.held_copies
         )
-        return checked, found[0], found[1]
+        verdicts: dict[tuple[str, str, str], dict[str, bool | None]] = {}
+        for _, class_name, package, revision in order:
+            own: bool | None = None
+            cut: list[bool] = []
+            if self.monotonic() < deadline:
+                own = self.own_work(
+                    roots[class_name] / package,
+                    settings,
+                    total_deadline=deadline,
+                    on_cut=partial(cut.append, True),
+                )
+            else:
+                cut.append(True)
+            verdicts[(class_name, package, revision)] = {
+                "own_work": own,
+                "scan_unreached": bool(cut),
+            }
+        checked = []
+        for reading in classes:
+            if reading in checked_classes:
+                groups = tuple(
+                    group.model_copy(
+                        update=verdicts.get(
+                            (reading.class_name, group.package, group.revision), {}
+                        )
+                    )
+                    for group in reading.groups
+                )
+                reading = reading.model_copy(
+                    update={
+                        "groups": groups,
+                        "unread_folders": sum(g.scan_unreached for g in groups),
+                    }
+                )
+            checked.append(reading)
+        return tuple(checked), found[0], found[1]
 
     @staticmethod
     def _on_volumes(
@@ -918,33 +944,35 @@ class HandlerLabDiskWatermark:
 
     @staticmethod
     def read_repo_work(
-        repository: Path, folder: Path, timeout: float
+        repository: Path,
+        folder: Path,
+        timeout: float,
+        *,
+        time_left: Callable[[], float] = lambda: math.inf,
     ) -> tuple[bool, int, int, int]:
         """(readable, changed, untracked, unpushed) of one repository found under ``folder``.
 
         Every ref counts when the git directory goes away with the folder; a linked work tree of a clone that stays
         counts only the commits of its own HEAD.
         """
+
+        def ask(*args: str) -> str:
+            left = time_left()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(("git", *args), 0.0)
+            return HandlerLabDiskWatermark._git(repository, min(timeout, left), *args)
+
         try:
             common = Path(
-                HandlerLabDiskWatermark._git(
-                    repository,
-                    timeout,
+                ask(
                     "rev-parse",
                     "--path-format=absolute",
                     "--git-common-dir",
                 )
             ).resolve()
             changed = untracked = 0
-            if (
-                HandlerLabDiskWatermark._git(
-                    repository, timeout, "rev-parse", "--is-bare-repository"
-                )
-                != "true"
-            ):
-                lines = HandlerLabDiskWatermark._git(
-                    repository,
-                    timeout,
+            if ask("rev-parse", "--is-bare-repository") != "true":
+                lines = ask(
                     "status",
                     "--porcelain",
                     "--untracked-files=all",
@@ -955,17 +983,13 @@ class HandlerLabDiskWatermark:
             owns_git_data = common.is_relative_to(folder.resolve())
             revisions = ["--all"] if owns_git_data else []
             try:
-                HandlerLabDiskWatermark._git(
-                    repository, timeout, "rev-parse", "--verify", "--quiet", "HEAD"
-                )
+                ask("rev-parse", "--verify", "--quiet", "HEAD")
                 revisions.append("HEAD")
             except subprocess.CalledProcessError:
                 pass
             unpushed = (
                 int(
-                    HandlerLabDiskWatermark._git(
-                        repository,
-                        timeout,
+                    ask(
                         "rev-list",
                         "--count",
                         *revisions,
@@ -1042,9 +1066,19 @@ class HandlerLabDiskWatermark:
             return None
         return self.ended_and_open_jobs(tuple(terminal), claims)
 
-    def own_work(self, folder: Path, settings: ModelJobReadingSettings) -> bool | None:
-        """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed."""
-        deadline = self.monotonic() + settings.folder_scan_seconds
+    def own_work(
+        self,
+        folder: Path,
+        settings: ModelJobReadingSettings,
+        *,
+        total_deadline: float = math.inf,
+        on_cut: Callable[[], None] = lambda: None,
+    ) -> bool | None:
+        """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed.
+
+        ``total_deadline`` is the monotonic time the whole job reading ends at; no git question runs past it.
+        """
+        deadline = min(self.monotonic() + settings.folder_scan_seconds, total_deadline)
         unreadable: list[OSError] = []
         repos: list[tuple[bool, int, int, int]] = []
         loose_files = False
@@ -1063,7 +1097,10 @@ class HandlerLabDiskWatermark:
             if ".git" in names or ".git" in files or bare:
                 repos.append(
                     self.read_repo_work(
-                        Path(current), folder, settings.git_timeout_seconds
+                        Path(current),
+                        folder,
+                        settings.git_timeout_seconds,
+                        time_left=lambda: total_deadline - self.monotonic(),
                     )
                 )
             names[:] = [
@@ -1071,9 +1108,12 @@ class HandlerLabDiskWatermark:
                 for n in names
                 if n != ".git" and n not in settings.skip_folder_names and not bare
             ]
-        return self.own_work_verdict(
+        verdict = self.own_work_verdict(
             complete and not unreadable, tuple(repos), loose_files
         )
+        if verdict is None and self.monotonic() >= total_deadline:
+            on_cut()
+        return verdict
 
     def process_references(self) -> ProtocolHeldPaths | None:
         """What the live processes hold now; None when it cannot be read."""

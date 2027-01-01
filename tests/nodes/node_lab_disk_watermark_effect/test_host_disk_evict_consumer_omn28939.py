@@ -99,6 +99,7 @@ def _overlay(tmp_path: Path, runs: Path, evict: dict[str, object] | None) -> str
                 "ledger_reader": "host-retention",
                 "ledger_window_hours": 720,
                 "folder_scan_seconds": 60,
+                "total_scan_seconds": 200,
                 "git_timeout_seconds": 30,
             },
         },
