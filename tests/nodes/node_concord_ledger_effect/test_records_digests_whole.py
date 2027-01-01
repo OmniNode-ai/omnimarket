@@ -4,11 +4,16 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
 import string
+from collections.abc import Callable
 
 import pytest
+from omnibase_infra.utils.util_dlq_credential_redaction import (
+    CREDENTIAL_FIELD_NAME_FRAGMENTS,
+)
 
 from omnimarket.nodes.node_concord_ledger_effect.handlers.handler_concord_ledger import (
     withhold_logins,
@@ -65,7 +70,7 @@ def test_records_digests_whole_withheld(text: str) -> None:
 
 
 def test_records_digests_whole_secret_on_previous_line_does_not_count() -> None:
-    text = "token\n" + _made_up(_HEX, 40, 301)
+    text = "token\nfrozen " + _made_up(_HEX, 40, 301)
     assert withhold_logins(text) == (text, 0)
 
 
@@ -162,6 +167,17 @@ def test_records_digests_whole_digits_that_are_no_line_number_are_withheld(
         "the token (2) - ",
         "the secret key:\n",
         "the secret is due:\n",
+        "token\n",
+        "the dbpass\r\n\r\n",
+        "The token is gone. Look at ",
+        "The secretkey is gone. Look at ",
+        "mytokenvalue frozen ",
+        "the signing key (approx. 1) ",
+        "the signing key (resp. Anna's) ",
+        "the tokenizer ",
+        "the pass-word is ",
+        "pass_phrase ",
+        "the to-ken is ",
     ],
 )
 def test_records_digests_whole_secret_named_in_the_sentence_is_withheld(
@@ -173,6 +189,57 @@ def test_records_digests_whole_secret_named_in_the_sentence_is_withheld(
     assert value not in result
 
 
+#: The grid: an owner, how it is joined, the noun, its ending, what stands before the value, the value.
+#: The version before digests were recorded whole withholds each of these values.
+_OWNERS = ("", "my", "db", "root", "stripe", "encrypt", "priv", "x")
+_NOUNS = (
+    "key keys pass pw pwd password passwd passphrase secret token credential creds auth "
+    "authorization bearer jwt hmac"
+)
+_TAILS = ("", "2", "value", "hash", "_id")
+_BEFORE = (
+    *(" ", "=", ": ", " is ", "\n", "=\n", "` is `", " - ", " (approx. 1) "),
+    *(" (resp. Anna's) ", ", e.g. ", ": see v2. ", " that we gave to Anna. It is "),
+)
+_SHAPES = (_made_up(_HEX, 40, 403), _made_up(_HEX, 64, 404), "A1" * 20, "b2C3" * 16)
+
+
+def _secret_names() -> list[str]:
+    names = [*CREDENTIAL_FIELD_NAME_FRAGMENTS]
+    for noun in _NOUNS.split():
+        for owner in _OWNERS:
+            for tail in _TAILS:
+                names += [owner + noun + tail, (owner + noun + tail).upper()]
+                if owner:
+                    names += [f"{owner}_{noun}{tail}", f"{owner}-{noun}{tail}"]
+                    names += [owner + noun.capitalize() + tail]
+    return names
+
+
+def _recorded(withhold: Callable[[str], tuple[str, int]]) -> list[str]:
+    """The cases of the grid whose value ``withhold`` lets through."""
+    return [
+        f"{name}{before}"
+        for name, before, value in itertools.product(_secret_names(), _BEFORE, _SHAPES)
+        if value in withhold(f"the {name}{before}{value}")[0]
+    ]
+
+
+def test_records_digests_whole_no_secret_name_lets_its_value_through() -> None:
+    assert _recorded(withhold_logins) == []
+
+
+def test_records_digests_whole_the_grid_finds_one_name_that_gets_through() -> None:
+    def leaky(text: str) -> tuple[str, int]:
+        return (text, 0) if text.startswith("the dbpw ") else withhold_logins(text)
+
+    assert set(_recorded(leaky)) == {"dbpw ", "dbpw - ", "dbpw (approx. 1) "} | {
+        "dbpw (resp. Anna's) ",
+        "dbpw is ",
+        "dbpw that we gave to Anna. It is ",
+    }
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -181,13 +248,13 @@ def test_records_digests_whole_secret_named_in_the_sentence_is_withheld(
         "https://example.org/key/blob/" + _made_up(_HEX, 40, 503),
         "keys.json sha256=" + _made_up(_HEX, 64, 504),
         "2,195 tokens in, 3,531 out, frozen " + _made_up(_HEX, 64, 505),
-        "The token is gone. Look at " + _made_up(_HEX, 40, 506),
-        "monkey and tokenizer " + _made_up(_HEX, 40, 507),
+        "The commit is gone. Look at " + _made_up(_HEX, 40, 506),
+        "monkey, donkey and upward " + _made_up(_HEX, 40, 507),
         "hotkey, turkey and keyword " + _made_up(_HEX, 40, 509),
         "2,195 inputtokens, frozen " + _made_up(_HEX, 64, 510),
-        "The secretkey is gone. Look at " + _made_up(_HEX, 40, 511),
+        "keyboard, bypass, passed and author " + _made_up(_HEX, 40, 511),
         "the secretkey rule, commit " + _made_up(_HEX, 40, 512),
-        "mytokenvalue frozen " + _made_up(_HEX, 40, 513),
+        "the credit for a compass and a mickey " + _made_up(_HEX, 40, 513),
     ],
 )
 def test_records_digests_whole_named_commit_or_digest_stays(text: str) -> None:
