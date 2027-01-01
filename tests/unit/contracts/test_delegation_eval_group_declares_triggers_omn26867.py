@@ -32,7 +32,6 @@ DECLARED = (
     "node_delegation_gate_eval_compute",
 )
 DEAD_CANDIDATES = (
-    "node_delegation_ab_runner",
     "node_delegation_acceptance_judged_replay_compute",
     "node_delegation_arm_compare_compute",
     "node_delegation_availability_report_compute",

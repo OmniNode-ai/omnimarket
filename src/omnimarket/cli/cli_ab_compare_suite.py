@@ -7,17 +7,20 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import subprocess
 import sys
 import time
 import uuid
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import click
-import httpx
+
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect import HandlerLlmDelegationCall
 
 if TYPE_CHECKING:
     from omnimarket.nodes.node_ab_compare_orchestrator.handlers.handler_ab_compare_orchestrator import (
@@ -88,38 +91,6 @@ def _load_tasks(tasks: tuple[str, ...], tasks_file: Path | None) -> list[str]:
     return loaded
 
 
-def _curl_post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
-    command = [
-        "curl",
-        "-sS",
-        "--fail-with-body",
-        "--connect-timeout",
-        "5",
-        "--max-time",
-        "120",
-        "-H",
-        "Content-Type: application/json",
-        "-d",
-        "@-",
-        url,
-    ]
-    result = subprocess.run(
-        command,
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        timeout=125,
-        check=False,
-    )
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        raise RuntimeError(f"curl exited {result.returncode}: {detail[:300]}")
-    data = json.loads(result.stdout)
-    if not isinstance(data, dict):
-        raise TypeError("curl response JSON was not an object")
-    return data
-
-
 async def _run_suite_async(
     *,
     tasks: list[str],
@@ -164,93 +135,37 @@ async def _call_registry_model_direct(
         ModelComparisonRow,
     )
 
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": task},
-    ]
-    payload: dict[str, Any] = {
-        "model": model.model_id_resolved,
-        "messages": messages,
-        "max_tokens": max_tokens,
-    }
-
     started = time.monotonic()
-    url = f"{model.endpoint_url.rstrip('/')}/v1/chat/completions"
-    data: dict[str, Any]
-    try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(
-                url,
-                json=payload,
-                headers=(
-                    {"Authorization": f"Bearer {model.api_key}"}
-                    if model.api_key
-                    else None
-                ),
+    reply = await asyncio.to_thread(
+        HandlerLlmDelegationCall().complete_chat,
+        base_url=model.endpoint_url,
+        model_id=model.model_id_resolved,
+        prompt=task,
+        system_prompt=system_prompt,
+        task_type="ab_compare",
+        max_tokens=max_tokens,
+        timeout_seconds=float(
+            packaged_contract_value(
+                "omnimarket.nodes.node_ab_compare_orchestrator",
+                "timeouts",
+                "llm_call_timeout_seconds",
             )
-            response.raise_for_status()
-            raw_data = response.json()
-            if not isinstance(raw_data, dict):
-                latency_ms = int((time.monotonic() - started) * 1000)
-                return ModelComparisonRow(
-                    model_key=model.model_id,
-                    display_name=model.display_name,
-                    latency_ms=latency_ms,
-                    error="InvalidResponse: unexpected body type",
-                )
-            data = raw_data
-    except httpx.ConnectError:
-        if model.api_key:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            return ModelComparisonRow(
-                model_key=model.model_id,
-                display_name=model.display_name,
-                latency_ms=latency_ms,
-                error="ConnectError: direct HTTP connection failed",
-            )
-        try:
-            data = _curl_post_json(url, payload)
-        except Exception as exc:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            return ModelComparisonRow(
-                model_key=model.model_id,
-                display_name=model.display_name,
-                latency_ms=latency_ms,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-    except Exception as exc:
-        latency_ms = int((time.monotonic() - started) * 1000)
-        return ModelComparisonRow(
-            model_key=model.model_id,
-            display_name=model.display_name,
-            latency_ms=latency_ms,
-            error=f"{type(exc).__name__}: {exc}",
-        )
-
+        ),
+        api_key=model.api_key,
+    )
     latency_ms = int((time.monotonic() - started) * 1000)
-    choices = cast(object, data.get("choices"))
-    if not isinstance(choices, list) or not choices:
+    if not reply.success:
+        failure = reply.failure_class.value if reply.failure_class else "unknown"
         return ModelComparisonRow(
             model_key=model.model_id,
             display_name=model.display_name,
             latency_ms=latency_ms,
-            error="InvalidResponse: missing choices",
-        )
-    choice = choices[0]
-    if not isinstance(choice, dict):
-        return ModelComparisonRow(
-            model_key=model.model_id,
-            display_name=model.display_name,
-            latency_ms=latency_ms,
-            error="InvalidResponse: malformed choice",
+            error=f"{failure}: {reply.error_message}",
         )
 
-    usage = cast(dict[str, Any], data.get("usage") or {})
-    prompt_tokens = int(usage.get("prompt_tokens", 0))
-    completion_tokens = int(usage.get("completion_tokens", 0))
-    total_tokens = int(usage.get("total_tokens", prompt_tokens + completion_tokens))
-    message = choice.get("message") or {}
-    generated_text = str(message.get("content") or choice.get("text") or "")
+    prompt_tokens = reply.tokens_in
+    completion_tokens = reply.tokens_out
+    generated_text = reply.content or ""
     quality = (
         _run_quality_check(generated_text) if quality_check and generated_text else ""
     )
@@ -260,7 +175,7 @@ async def _call_registry_model_direct(
         display_name=model.display_name,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        total_tokens=total_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
         cost_usd=_calculate_cost(model, prompt_tokens, completion_tokens),
         latency_ms=latency_ms,
         quality=quality,
