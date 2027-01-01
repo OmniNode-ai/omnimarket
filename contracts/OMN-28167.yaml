@@ -4,8 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC122: on a host that switches it on, a lab worker cannot write outside its own folders and the
-  paths declared for the host; Linux refuses the write and the guard's end record names it. It is installed on no host.
+  This change delivers AC122: on a host that switches it on, a lab worker or a lab work unit cannot write outside its own
+  folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's log
+  names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
 delivers: ["AC122"]
 is_seam_ticket: false
 interface_change: false
@@ -476,7 +477,9 @@ dod_evidence:
   - id: "dod-omn28167-write-fence"
     description: >-
       The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
-      and named in the end record, and the declared paths stay writable. The file fails at the merge base.
+      and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
+      whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
+      merge base.
     source: "manual"
     binds_ac: ["AC122"]
     checks:

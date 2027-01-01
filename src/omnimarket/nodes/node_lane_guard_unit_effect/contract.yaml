@@ -64,7 +64,11 @@ handler_routing:
 # OMN-28167: the write fence of a lane. It is switched on for a host by the lane environment variable
 # ONEX_LANE_WRITE_FENCE, a JSON word list the guard program puts before the lane's command (python -m
 # ...runtime_lane_write_fence --), and by the host's row of the settings record lane_write_fence, which
-# holds the shared folders and the temp root. A host with no row runs unfenced and says so.
+# holds the shared folders, the temp root and a path on the system drive. A host with no row runs unfenced and says so.
+# Nothing is started while one path of the list lies on the system drive, so the list cannot give that drive back. A lab
+# work unit takes the same fence from the same variable of its serve's environment; its runner adds --host, --store-root
+# and --temp-dir before the last "--", because a unit may set HOME and every other variable itself. Give the
+# interpreter -I in the word list, so a unit's PYTHONPATH or working folder does not choose the fence's code.
 write_fence:
   settings_overlay_id: lane_write_fence
   store_snapshot_root: $HOME/.local/state/onex/overlay-store
@@ -73,7 +77,9 @@ write_fence:
   report_env: ONEX_LANE_WRITE_FENCE_REPORT
   fenced_env: ONEX_LANE_WRITE_FENCED
   # {cwd} is the folder the lane starts in (its run folder), {lane} its name; $VAR is the lane's own.
-  own_paths: ["{cwd}", "{cwd}.ctx", "$OMNI_HOME/omni_worktrees/{lane}"]
+  # A path whose variable is not set is left out. lane_paths are given only to a guard unit, which has a lane name.
+  own_paths: ["{cwd}", "$PYTEST_DEBUG_TEMPROOT"]
+  lane_paths: ["{cwd}.ctx", "$OMNI_HOME/omni_worktrees/{lane}"]
   device_paths:
     - /dev/null
     - /dev/zero

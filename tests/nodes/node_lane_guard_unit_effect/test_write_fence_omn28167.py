@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,10 +38,13 @@ from omnimarket.nodes.node_lane_guard_unit_effect import (
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
+from tests.helpers.lab_test_harness_fakes import REPO, make_origin
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 LANE = "fence-lane"
 HOST = "fencehost"
+# a file system no test folder lies on: a test machine may have one drive for everything
+NO_DRIVE = "/proc"
 PREFIX = [
     sys.executable,
     "-m",
@@ -76,12 +84,13 @@ class Lab:
             written_at=now,
         )
 
-    def fenced_host(self, *also: str) -> None:
+    def fenced_host(self, *also: str, system_drive: str = NO_DRIVE) -> None:
         self.settings(
             {
                 HOST: {
                     "writable": [str(self.shared), *also],
                     "temp_root": str(self.root / "temp"),
+                    "system_drive": system_drive,
                 }
             }
         )
@@ -104,6 +113,7 @@ class Lab:
             PYTHONDONTWRITEBYTECODE="1",
             OUT=str(self.outside),
             SHARED=str(self.shared),
+            PYTEST_DEBUG_TEMPROOT=str(self.root / "pytest-temp"),
         )
         if fence:
             env["ONEX_LANE_WRITE_FENCE"] = json.dumps(PREFIX)
@@ -408,6 +418,7 @@ async def test_the_settings_command_stores_the_row_the_guard_fences_with(
                 "value": {
                     "writable": [str(lab.shared)],
                     "temp_root": str(lab.root / "temp"),
+                    "system_drive": NO_DRIVE,
                 },
                 "actor": ACTOR,
             }
@@ -420,6 +431,15 @@ async def test_the_settings_command_stores_the_row_the_guard_fences_with(
     assert not (lab.outside / "new").exists()
     assert record is not None
     assert record.refused_writes == (str(lab.outside / "new"),)
+
+
+def test_the_lanes_own_pytest_folder_is_writable(lab: Lab) -> None:
+    lab.fenced_host()
+    done, record = lab.guard('echo x > "$PYTEST_DEBUG_TEMPROOT/new"')
+
+    assert done.returncode == 0, done.stderr
+    assert (lab.root / "pytest-temp" / "new").is_file()
+    assert record is None
 
 
 def test_a_host_with_no_row_runs_unfenced_and_says_so(lab: Lab) -> None:
@@ -461,3 +481,127 @@ def test_the_lane_name_is_read_from_the_unit() -> None:
     )
 
     assert lane_of("onexlane-q-one-1630-e67b2e") == "q-one-1630"
+
+
+SYSTEM_DRIVE = "/dev/shm"  # a second file system, in the place of a host's system drive
+
+
+@pytest.fixture
+def on_system_drive(lab: Lab) -> Iterator[str]:
+    folder = tempfile.mkdtemp(prefix="omn28167-", dir=SYSTEM_DRIVE)
+    assert os.stat(folder).st_dev != os.stat(lab.root).st_dev
+    yield folder
+    shutil.rmtree(folder)
+
+
+def test_a_listed_path_on_the_system_drive_starts_nothing_and_is_named(
+    lab: Lab, on_system_drive: str
+) -> None:
+    not_made_yet = f"{on_system_drive}/deep/folder"
+    link = lab.root / "looks-like-data"
+    link.symlink_to(on_system_drive)
+    lab.fenced_host(not_made_yet, str(link), system_drive=SYSTEM_DRIVE)
+    done, _record = lab.guard("echo x > started")
+
+    assert done.returncode == os.EX_CONFIG, done.stderr
+    assert f"on the system drive: {not_made_yet}, {link};" in done.stderr
+    assert not (lab.run / "started").exists()
+    assert not Path(not_made_yet).exists()
+
+
+def test_a_temp_root_on_the_system_drive_starts_nothing(
+    lab: Lab, on_system_drive: str
+) -> None:
+    lab.settings(
+        {
+            HOST: {
+                "writable": [str(lab.shared)],
+                "temp_root": f"{on_system_drive}/temp",
+                "system_drive": SYSTEM_DRIVE,
+            }
+        }
+    )
+    done, _record = lab.guard("echo x > started")
+
+    assert done.returncode == os.EX_CONFIG, done.stderr
+    assert not (lab.run / "started").exists()
+    assert not Path(on_system_drive, "temp").exists()
+
+
+def test_a_row_without_its_system_drive_starts_nothing(lab: Lab) -> None:
+    row = {"writable": [str(lab.shared)], "temp_root": str(lab.root / "temp")}
+    lab.settings({HOST: row})
+    done, _record = lab.guard("echo x > started")
+
+    assert done.returncode == os.EX_CONFIG, done.stderr
+    assert not (lab.run / "started").exists()
+
+
+def _unit(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, *assignments: str, fence: bool = True
+) -> tuple[str, int | None]:
+    """Run one real lab work unit whose command writes outside and in its own places; return its log and exit code."""
+    from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+        ModelLabWorkUnitRequest,
+    )
+    from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
+        LocalShellLabWorkExecutor,
+    )
+
+    url, sha = make_origin(lab.root)
+    account = SimpleNamespace(pw_dir=str(lab.home))
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: account)
+    monkeypatch.setenv("PYTHONPATH", str(Path(omnimarket.__file__).parents[1]))
+    monkeypatch.delenv("ONEX_LANE_GUARD", raising=False)
+    monkeypatch.delenv("ONEX_LANE_WRITE_FENCE", raising=False)
+    if fence:
+        monkeypatch.setenv("ONEX_LANE_WRITE_FENCE", json.dumps(PREFIX))
+    script = (
+        f'echo x > "{lab.outside}/new"; echo x > in-tree && echo x > "$TMPDIR/in-temp"'
+        ' && echo x > "$PYTEST_DEBUG_TEMPROOT/in-pytest" && echo own-places-written'
+    )
+    receipt = LocalShellLabWorkExecutor(lab.root / "work", url_base=url).run(
+        ModelLabWorkUnitRequest(
+            work_unit_id="unit-fence",
+            target_host=HOST,
+            repo=REPO,
+            commit_sha=sha,
+            argv=["env", *assignments, "/bin/sh", "-c", script],
+            kind="other",
+            lane="unit-test",
+        ),
+        HOST,
+    )
+    return f"{receipt.detail}\n{receipt.output_tail}", receipt.exit_code
+
+
+@pytest.mark.parametrize(
+    "assignments",
+    [
+        ("A=1",),
+        ("HOME=/nowhere", "ONEX_HOST_NAME=another"),
+        ("ONEX_LANE_WRITE_FENCED=1", "ONEX_LANE_WRITE_FENCE=[]"),
+    ],
+    ids=["plain", "another-home-and-host", "says-it-is-fenced"],
+)
+def test_a_lab_work_unit_is_fenced_whatever_its_own_environment_says(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, assignments: tuple[str, ...]
+) -> None:
+    lab.fenced_host()
+    log, code = _unit(lab, monkeypatch, *assignments)
+
+    assert not (lab.outside / "new").exists(), log
+    assert f"refused a write outside the lane's paths: {lab.outside}/new" in log
+    assert "own-places-written" in log
+    assert code == 0, log
+
+
+def test_a_lab_work_unit_without_the_hosts_switch_runs_as_before(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab.fenced_host()
+    log, code = _unit(lab, monkeypatch, fence=False)
+
+    assert (lab.outside / "new").is_file(), log
+    assert "LANE-GUARD-FENCE" not in log
+    assert code == 0, log

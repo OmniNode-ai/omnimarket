@@ -28,6 +28,9 @@ class ModelLaneWriteFenceHost(BaseModel):
     temp_root: StoredPath = Field(
         description="A short folder that holds one temp folder per running lane."
     )
+    system_drive: StoredPath = Field(
+        description="A path on the host's system drive. Nothing is started while a path it may write lies on that drive."
+    )
 
 
 class ModelLaneWriteFenceOverlay(BaseModel):

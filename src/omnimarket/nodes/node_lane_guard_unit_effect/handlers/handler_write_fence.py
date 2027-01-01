@@ -12,7 +12,8 @@ it decides nothing. A socket file's bind and a write made through io_uring are r
 
 Where the lane may write: its own folders (the contract's ``own_paths``), the device files of ``device_paths``, the
 host's row of the settings record ``lane_write_fence``, and a temp folder of its own made under that row's
-``temp_root`` and removed at the end.
+``temp_root`` and removed at the end. None of these may lie on the system drive the row names: a path there is named
+and the command is not started.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import stat
 import struct
 import sys
 import tempfile
+from argparse import ArgumentParser
 from collections import deque
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
@@ -467,6 +469,22 @@ def _expanded(path: str, lane: str, cwd: str) -> str:
     return os.path.expandvars(path.replace("{cwd}", cwd).replace("{lane}", lane))
 
 
+def _drive_of(path: str) -> int:
+    """The device a path lies on, or will lie on once it is made."""
+    real = os.path.realpath(path)
+    while not os.path.exists(real):
+        real = os.path.dirname(real)
+    return os.stat(real).st_dev
+
+
+def refuse_system_drive(paths: Sequence[str], system_drive: str) -> None:
+    """Refuse the start when a path lies on the system drive. A folder bound there from a data drive does not."""
+    drive = os.stat(system_drive).st_dev
+    held = [path for path in paths if _drive_of(path) == drive]
+    if held:
+        raise ValueError(f"on the system drive: {', '.join(held)}")
+
+
 def fenced_paths(
     declared: ModelWriteFenceDeclaration,
     row: ModelLaneWriteFenceHost,
@@ -476,28 +494,27 @@ def fenced_paths(
     """Everything one lane may write besides its temp folder. Its own folders are made first: a folder that does
     not exist cannot be granted, and its parent is not the lane's to write. The home folder, and any folder that
     holds it (the whole disk among them), is refused as a grant."""
+    named = (*declared.own_paths, *(declared.lane_paths if lane else ()))
     own = [
         path
-        for path in (_expanded(p, lane, cwd) for p in declared.own_paths)
+        for path in (_expanded(p, lane, cwd) for p in named)
         if os.path.isabs(path) and "$" not in path
     ]
-    paths = [
-        *own,
-        *declared.device_paths,
-        *(_expanded(p, lane, cwd) for p in row.writable),
-    ]
+    listed = [_expanded(p, lane, cwd) for p in row.writable]
+    paths = [*own, *declared.device_paths, *listed]
     home = os.path.realpath(os.path.expandvars("$HOME")) + os.sep
     for path in paths:
         if home.startswith(os.path.realpath(path).rstrip(os.sep) + os.sep):
             raise ValueError(f"{path} is too wide to grant")
+    refuse_system_drive([*own, *listed], row.system_drive)
     for path in own:
         os.makedirs(path, exist_ok=True)
     return tuple(paths)
 
 
 def lane_of(unit: str) -> str:
-    """The lane of a guard unit ``onexlane-<lane>-<id>``."""
-    return unit.removeprefix("onexlane-").rsplit("-", 1)[0] or "lane"
+    """The lane of a guard unit ``onexlane-<lane>-<id>``, or "" for a command no guard started."""
+    return unit.removeprefix("onexlane-").rsplit("-", 1)[0]
 
 
 def build_container(
@@ -534,23 +551,34 @@ def run(
     environ: Mapping[str, str],
     handler_class: type[HandlerWriteFence],
 ) -> int:
-    """The call the guard program makes before a lane's command: ``-- <command>``."""
+    """The call the guard program makes before a lane's command: ``[options] -- <command>``. The options are what a
+    unit runner knows of its host, for a command whose own environment may say otherwise."""
     words = list(argv)
-    command = words[words.index("--") + 1 :] if "--" in words else words
+    at = words.index("--") if "--" in words else 0
+    command = words[at + 1 :] if "--" in words else words
+    parser = ArgumentParser(allow_abbrev=False)
+    for option in ("--host", "--store-root", "--temp-dir"):
+        parser.add_argument(option, default="")
+    given = parser.parse_args(words[:at])
     if not command:
         sys.stderr.write("usage: -- <command>\n")
         return os.EX_USAGE
     declared = load_declaration()
-    if environ.get(declared.fenced_env):  # already inside a fence, which holds
+    # already inside a fence, which holds; a unit's word for it is not taken
+    if environ.get(declared.fenced_env) and not given.host:
         os.execvp(command[0], command)
-    host = environ.get(declared.host_name_env) or os.uname().nodename.split(".")[0]
+    host = (
+        given.host
+        or environ.get(declared.host_name_env)
+        or os.uname().nodename.split(".")[0]
+    )
     said: dict[str, object] = {"host": host, "fenced": False}
     temp_dir = ""
     try:
         record = read_snapshot_overlay(
             declared.settings_overlay_id,
             ModelLaneWriteFenceOverlay,
-            os.path.expandvars(declared.store_snapshot_root),
+            given.store_root or os.path.expandvars(declared.store_snapshot_root),
         )
         row = record.hosts.get(host) if record else None
         if row is None:
@@ -560,9 +588,10 @@ def run(
         lane = lane_of(environ.get(declared.unit_env, ""))
         cwd = os.getcwd()
         writable = fenced_paths(declared, row, lane, cwd)
-        temp_root = _expanded(row.temp_root, lane, cwd)
+        temp_root = given.temp_dir or _expanded(row.temp_root, lane, cwd)
+        refuse_system_drive([temp_root], row.system_drive)
         os.makedirs(temp_root, exist_ok=True)
-        temp_dir = tempfile.mkdtemp(prefix="lane-", dir=temp_root)
+        temp_dir = given.temp_dir or tempfile.mkdtemp(prefix="lane-", dir=temp_root)
     except (StoreSnapshotUnusableError, OSError, ValueError) as exc:
         sys.stderr.write(
             f"LANE-GUARD-FENCE-REFUSED {type(exc).__name__}: {exc}; the command was not started\n"
@@ -581,7 +610,8 @@ def run(
             )
         )
     finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        if not given.temp_dir:  # its runner removes the one it gave
+            shutil.rmtree(temp_dir, ignore_errors=True)
     if result.refusal:
         sys.stderr.write(f"LANE-GUARD-FENCE-REFUSED {result.refusal}\n")
         return EXIT_REFUSED

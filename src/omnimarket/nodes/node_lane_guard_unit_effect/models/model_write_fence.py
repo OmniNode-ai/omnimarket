@@ -22,6 +22,7 @@ class ModelWriteFenceDeclaration(BaseModel):
     min_landlock_abi: int = Field(ge=1)
     poll_ms: int = Field(ge=1)
     own_paths: tuple[str, ...] = Field(min_length=1)
+    lane_paths: tuple[str, ...] = ()
     device_paths: tuple[str, ...] = Field(min_length=1)
 
 
