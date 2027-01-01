@@ -102,3 +102,27 @@ async def test_one_hosts_volumes_are_replaced_and_its_other_rows_kept() -> None:
     host = row["document"]["hosts"][0]
     assert [v["path"] for v in host["volumes"]] == ["/", "/data", "/volume"]
     assert host["admission_floor_gb"] == 10
+
+
+async def test_one_hosts_failing_volumes_are_declared_and_its_volumes_kept() -> None:
+    document: dict[str, JsonValue] = {"hosts": [_host(["/", "/data"])]}
+    record = ModelOverlayStoreRecord(
+        overlay_id=WATERMARK,
+        digest=document_digest(document),
+        document=document,
+        source_ref=f"{WATERMARK}@abc123",
+        loaded_by="loader",
+        loaded_at=LIVE_LOADED_AT,
+    ).model_dump(mode="json")
+    handler, bus, _ = build({WATERMARK: record})
+    result = await handler.handle(
+        req(
+            WATERMARK,
+            "hosts.host-a.failing_volumes",
+            [{"path": "/bad", "reason": "read errors"}],
+        )
+    )
+    row = json.loads(bus.on(result.loaded_topic)[-1][1])
+    host = row["document"]["hosts"][0]
+    assert host["failing_volumes"] == [{"path": "/bad", "reason": "read errors"}]
+    assert [v["path"] for v in host["volumes"]] == ["/", "/data"]

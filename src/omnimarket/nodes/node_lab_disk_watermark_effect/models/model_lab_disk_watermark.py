@@ -149,6 +149,17 @@ class ModelDayVerdictSettings(_Frozen):
     ticket: NonEmptyStr
 
 
+class ModelFailingVolume(_Frozen):
+    path: NonEmptyStr
+    reason: NonEmptyStr
+
+    @model_validator(mode="after")
+    def _reason_has_no_separator(self) -> Self:
+        if "|" in self.reason or "\n" in self.reason or "\r" in self.reason:
+            raise ValueError("reason must not contain '|' or a newline")
+        return self
+
+
 class ModelWatermarkHost(_Frozen):
     name: NonEmptyStr
     scheduler: Literal["systemd-user"]
@@ -158,6 +169,9 @@ class ModelWatermarkHost(_Frozen):
     #: admission floor has already refused, so the handler refuses such an overlay.
     admission_floor_gb: float = Field(gt=0)
     volumes: tuple[ModelWatermarkVolume, ...] = Field(min_length=1)
+    #: Mounted drives with errors: named by an alarm, never read or cleaned (OMN-24239).
+    failing_volumes: tuple[ModelFailingVolume, ...] = ()
+
     #: The class roots this host declares; a class with no root here is read as an unread class, never from a default.
     class_roots: tuple[ModelClassRoot, ...] = ()
     docker: ModelDockerReader | None = None
@@ -166,6 +180,14 @@ class ModelWatermarkHost(_Frozen):
     sudden_drop: ModelSuddenDrop | None = None
     #: Set on the one host that writes the lab's daily disk verdict.
     day_verdict: ModelDayVerdictSettings | None = None
+
+    @model_validator(mode="after")
+    def _failing_not_watched(self) -> Self:
+        watched = {volume.path for volume in self.volumes}
+        overlap = watched & {volume.path for volume in self.failing_volumes}
+        if overlap:
+            raise ValueError(f"failing volume also watched: {sorted(overlap)}")
+        return self
 
 
 class ModelLabDiskWatermarkOverlay(_Frozen):

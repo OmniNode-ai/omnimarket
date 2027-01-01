@@ -3,7 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC60
+- AC64
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,11 @@ context:
       accepted_by: lane=q-fwread9244-2230
       accepted_at: '2026-12-27T00:10:22Z'
 requirements:
+- id: req-omn24239-declared-failing-drive
+  statement: A drive declared as failing is named by the disk alarm in words and is not read.
+  acceptance:
+  - id: AC64
+    statement: 'AC64: isolated: a drive the lab disk watermark settings declare as failing is named by a disk alarm in words with the declared reason, is not read, and is not reported as undeclared -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_failing_volume_omn24239.py -q fails at the merge base and passes on the change'
 - id: req-omn24239-restarts-from-pods
   statement: The container-restarts condition can read pods with no docker daemon and no kubectl.
   acceptance:
@@ -430,4 +435,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts_pods_omn24239.py -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn24239-declared-failing-drive
+  description: A drive declared as failing is named by the disk alarm with its declared reason and is not read, and the settings door declares the key. The new cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC64
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_failing_volume_omn24239.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_archive_root_and_volumes_omn28081.py -q --no-cov -n 0
     cwd: .

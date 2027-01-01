@@ -603,8 +603,18 @@ class HandlerLabDiskWatermark:
                 )
                 for dead in reading.dead_cleanup_units
             ),
+            # OMN-24239: a drive declared as failing is said in words, and is never read.
+            *(
+                DiskFault(
+                    f"failing:{bad.path}",
+                    f"{bad.path} on {row.name} is declared as a failing drive: {bad.reason}; it is not read, written or cleaned",
+                )
+                for bad in row.failing_volumes
+            ),
             *undeclared_volume_faults(
-                row.name, self.mounts(), (volume.path for volume in row.volumes)
+                row.name,
+                self.mounts(),
+                [v.path for v in row.volumes] + [v.path for v in row.failing_volumes],
             ),
         ]
         if persist:
