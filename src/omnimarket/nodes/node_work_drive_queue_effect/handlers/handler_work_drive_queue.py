@@ -54,6 +54,9 @@ from omnimarket.nodes.node_work_drive_queue_effect.container.container_work_driv
     UMBRELLA_TICKETS,
     WORK_QUEUE,
 )
+from omnimarket.nodes.node_work_drive_queue_effect.models.model_planner_delegation_request import (
+    ModelPlannerDelegationRequest,
+)
 from omnimarket.nodes.node_work_drive_queue_effect.models.model_work_drive_queued import (
     ModelWorkDriveCriteria,
     ModelWorkDriveException,
@@ -243,7 +246,7 @@ def _delegation_request(
             f"Limits: {limits}. {_RULES}",
         ]
     )
-    return ModelDelegateSkillRequest(
+    return ModelPlannerDelegationRequest(
         prompt=prompt,
         task_type=kind.task_type,
         source="claude-code",

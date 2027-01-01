@@ -95,7 +95,7 @@ published_events:
   - event_type: ModelWorkDriveQueued
     topic: onex.evt.omnimarket.work-drive-queued.v1
     description: "What one pass sent to delegation, what it left and what it raised."
-  - event_type: ModelDelegateSkillRequest
+  - event_type: ModelPlannerDelegationRequest
     topic: onex.cmd.omnimarket.delegate-skill.v1
     description: "One planner job as one delegation request."
 
