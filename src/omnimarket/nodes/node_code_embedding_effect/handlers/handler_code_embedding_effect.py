@@ -23,10 +23,11 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+from omnibase_infra.nodes.node_llm_embedding_effect import ModelLlmEmbeddingRequest
 
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_code_embedding_effect.models.model_code_embedding_request import (
     ModelCodeEmbeddingRequest,
@@ -37,6 +38,7 @@ from omnimarket.nodes.node_code_embedding_effect.models.model_code_embedding_res
 from omnimarket.protocols.protocol_code_entity_repository import (
     ProtocolCodeEntityRepository,
 )
+from omnimarket.protocols.protocol_embedding_effect import ProtocolEmbeddingEffect
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
@@ -113,6 +115,12 @@ class HandlerCodeEmbeddingEffect:
         return self._container.get_service(
             ProtocolCodeEntityRepository  # type: ignore[type-abstract]  # Protocol used as DI key
         )
+
+    def _resolve_embedding_effect(self) -> ProtocolEmbeddingEffect:
+        effect: ProtocolEmbeddingEffect = self._container.get_service(
+            cast("type[Any]", ProtocolEmbeddingEffect)
+        )
+        return effect
 
     async def handle(
         self, payload: ModelCodeEmbeddingRequest
@@ -208,28 +216,28 @@ class HandlerCodeEmbeddingEffect:
         embedded_ids: list[str] = []
         failed = 0
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for entity in entities:
-                try:
-                    text = build_embedding_text(entity)
-                    if not text.strip():
-                        failed += 1
-                        continue
-
-                    embedding = await _get_embedding(client, endpoint, text)
-                    if embedding is None:
-                        failed += 1
-                        continue
-
-                    _upsert_point(resolved_client, collection, entity, embedding)
-                    embedded_ids.append(str(entity["id"]))
-                except Exception:
-                    logger.exception(
-                        "Failed to embed entity %s (correlation_id=%s)",
-                        entity.get("entity_name"),
-                        correlation_id,
-                    )
+        effect = self._resolve_embedding_effect()
+        for entity in entities:
+            try:
+                text = build_embedding_text(entity)
+                if not text.strip():
                     failed += 1
+                    continue
+
+                embedding = await _get_embedding(effect, endpoint, text)
+                if embedding is None:
+                    failed += 1
+                    continue
+
+                _upsert_point(resolved_client, collection, entity, embedding)
+                embedded_ids.append(str(entity["id"]))
+            except Exception:
+                logger.exception(
+                    "Failed to embed entity %s (correlation_id=%s)",
+                    entity.get("entity_name"),
+                    correlation_id,
+                )
+                failed += 1
 
         if embedded_ids:
             await repository.update_embedded_at(embedded_ids)
@@ -351,21 +359,27 @@ def _upsert_point(
 
 
 async def _get_embedding(
-    client: httpx.AsyncClient,
+    effect: ProtocolEmbeddingEffect,
     endpoint: str,
     text: str,
 ) -> list[float] | None:
     try:
-        response = await client.post(
-            f"{endpoint}/v1/embeddings",
-            json={"input": text, "model": "embedding"},
+        response = await effect.execute(
+            ModelLlmEmbeddingRequest(
+                base_url=endpoint,
+                model="embedding",
+                texts=(text,),
+                timeout_seconds=load_node_timeouts("node_code_embedding_effect").get(
+                    "embedding_request_timeout_seconds"
+                ),
+                max_retries=0,
+            )
         )
-        response.raise_for_status()
-        data = response.json()
-        embedding: list[float] = data["data"][0]["embedding"]
-        return embedding
-    except (httpx.HTTPError, KeyError, IndexError):
-        logger.warning("Embedding generation failed for endpoint=%r", endpoint)
+        return [float(value) for value in response.embeddings[0].vector]
+    except Exception:
+        logger.warning(
+            "Embedding generation failed for endpoint=%r", endpoint, exc_info=True
+        )
         return None
 
 
