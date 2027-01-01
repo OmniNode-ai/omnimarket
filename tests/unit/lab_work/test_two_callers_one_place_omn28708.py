@@ -13,14 +13,19 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.operating_limits import LimitsStore
 from tests.unit.lab_work.two_callers import Rig
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 
 @pytest.fixture
-def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Rig:
-    return Rig(monkeypatch, tmp_path)
+def rig(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operating_limits_store: LimitsStore,
+) -> Rig:
+    return Rig(monkeypatch, tmp_path, operating_limits_store)
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])

@@ -10,7 +10,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,7 @@ from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.lab_work import cli
-from omnimarket.lab_work.bus import LabWorkCaller, LabWorkHost, load_lab_work_topics
+from omnimarket.lab_work.bus import LabWorkHost, load_lab_work_topics
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place import (
     HandlerLabPoolPlace,
 )
@@ -31,6 +30,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
 )
+from tests.helpers.operating_limits import LimitsStore
 from tests.unit.lab_work.waiting_pool import SHA, _SettingsStore
 
 HOST = "worker-a"
@@ -70,8 +70,19 @@ class _Bus(EventBusInmemory):
 
 
 class Rig:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        limits_store: LimitsStore,
+    ) -> None:
         self.monkeypatch = monkeypatch
+        # The command's limits, at the short waits these tests run under.
+        limits_store.records["lab_work_command_limits"] = {
+            "timeout_s": 1,
+            "wait_slack_s": 2,
+            "window_s": 1.5,
+        }
         self.settings = _SettingsStore()
         self.settings.document = {"lab_unit_longest_wait_seconds": 30}
         self.ran: list[str] = []
@@ -157,7 +168,8 @@ class Rig:
             return 0
 
         with self.monkeypatch.context() as patched:
-            patched.setattr(cli.asyncio, "run", capture)
+            # Not asyncio.run: the command reads its stored limits through it.
+            patched.setattr(cli, "run_bus_command", capture)
             result = CliRunner().invoke(
                 cli.lab_work_group,
                 [
@@ -202,9 +214,6 @@ class Rig:
             yield self.bus
 
         self.monkeypatch.setattr(cli, "open_lab_run_bus", open_shared)
-        self.monkeypatch.setattr(
-            cli, "LabWorkCaller", partial(LabWorkCaller, wait_slack_seconds=2)
-        )
         mains = {name: self.command(name) for name in callers}
         outcome: dict[str, Ended] = {}
         topics = load_lab_work_topics()
