@@ -89,8 +89,31 @@ def _site_brief(
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
         proves_line(fact.criteria, fact.unprovable),
+        *(_first_criterion_line(fact.criteria, fact.unprovable)),
         *([f"ticket-state-ack={fact.id}:merged"] if fact.merged_change else []),
     ]
+
+
+def _first_criterion_line(
+    criteria: list[str], unprovable: Collection[str]
+) -> list[str]:
+    """The first provable criterion's falsifier line, or empty when none is provable."""
+    for c in criteria:
+        cleaned = _clean(c)
+        m = _LABELLED.match(cleaned)
+        if not m:
+            continue
+        label, text = m[1], m[2]
+        if label in unprovable or text.lower().startswith("integrated"):
+            continue
+        idx = text.lower().find("falsifier:")
+        if idx < 0:
+            continue
+        falsifier = text[idx + len("falsifier:") :].strip()
+        return [
+            f"First: {label}. Its check must be red before the change and green after it: {falsifier}"
+        ]
+    return []
 
 
 def _reading_brief(

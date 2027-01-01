@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.models.queue_backfill import (
@@ -21,6 +22,7 @@ __all__ = [
     "ModelFloorBackfillRequest",
     "ModelFloorBackfillResult",
     "ModelFloorBackfillSettings",
+    "ModelFloorKeptOff",
     "ModelFloorPlan",
     "ModelFloorPlanRequest",
     "ModelFloorSnapshot",
@@ -115,6 +117,24 @@ class ModelFloorSnapshot(BaseModel):
     issues: tuple[dict[str, Any], ...]
 
 
+class ModelFloorKeptOff(BaseModel):
+    """Tickets the settings store holds back from the floor step's derivation."""
+
+    model_config = _FROZEN
+
+    tickets: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("tickets")
+    @classmethod
+    def _validate_tickets(cls, v: dict[str, str]) -> dict[str, str]:
+        for key, reason in v.items():
+            if not re.fullmatch(r"OMN-\d+", key):
+                raise ValueError(f"invalid ticket key: {key}")
+            if not reason.strip():
+                raise ValueError(f"empty reason for ticket {key}")
+        return v
+
+
 class ModelFloorPlanRequest(BaseModel):
     """Everything the decision reads; the runtime has done the reading."""
 
@@ -137,6 +157,8 @@ class ModelFloorPlanRequest(BaseModel):
     ended_jobs: Mapping[str, tuple[ModelEndedJob, ...]] = Field(default_factory=dict)
     #: Asked before each ticket, and True ends the reading; None reads them all.
     out_of_time: Callable[[], bool] | None = None
+    #: Given by a test; else the settings store's record is read.
+    kept_off: ModelFloorKeptOff | None = None
 
 
 class ModelFloorPlan(BaseModel):

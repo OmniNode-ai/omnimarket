@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC63", "AC64", "AC65"]
+delivers: ["AC63", "AC64", "AC65", "AC66", "AC67"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -148,6 +148,16 @@ requirements:
     acceptance:
       - id: "AC65"
         statement: "AC65: isolated: the step that makes new lines reads started tickets before the others and within each group takes one ticket without a merged change, then one with a merged change, the newest of each first, and when its time ends before that order is whole it reads no ticket and counts all of them as unread -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_order_omn28116.py -q` fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac66"
+    statement: "a ticket on the stored keep-off record gets no new queue line"
+    acceptance:
+      - id: "AC66"
+        statement: "AC66: isolated: a ticket named in the stored keep-off record gets no new queue line and is counted as kept off, the order of the others stays, and a record that cannot be read makes no line at all and counts every open ticket as unread -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_kept_off_omn28116.py -q` fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac67"
+    statement: "an order text names the first criterion to prove"
+    acceptance:
+      - id: "AC67"
+        statement: "AC67: isolated: the order text of a new line names the first criterion a job can prove and says its check must be red before the change and green after it, and names none when no criterion can be proved by a job -- falsifier: `uv run pytest tests/test_queue_backfill_first_criterion_omn28116.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -542,4 +552,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_order_omn28116.py -q"
+        cwd: "."
+  - id: "dod-omn28116-ac66-kept-off"
+    description: >-
+      A ticket of the stored keep-off record gives no line and is counted; a record that cannot be read gives no line at all. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC66"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_kept_off_omn28116.py -q"
+        cwd: "."
+  - id: "dod-omn28116-ac67-first-criterion"
+    description: >-
+      The order text names the first criterion a job can prove, and none when a job can prove none. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC67"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_queue_backfill_first_criterion_omn28116.py -q"
         cwd: "."

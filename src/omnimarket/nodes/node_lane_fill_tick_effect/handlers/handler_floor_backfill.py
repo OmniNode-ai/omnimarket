@@ -16,6 +16,8 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelTicketFact,
@@ -25,10 +27,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorKeptOff,
     ModelFloorPlan,
     ModelFloorPlanRequest,
     ModelFloorSnapshot,
 )
+
+KEPT_OFF_OVERLAY = "node_lane_fill_tick_effect_kept_off"
 
 _FIX_SITE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?fix-site:[ \t]*`?(?P<site>[^@\s`]+@[^:\s`]+:[^\s`]+)`?[ \t]*$",
@@ -53,9 +58,26 @@ class HandlerFloorBackfill:
         facts: ModelQueueBackfillRequest | None = None
         skipped: dict[str, int] = {}
         tickets_unread = 0
-        if request.snapshot is not None:
-            facts, skipped, tickets_unread = self._facts(request, request.snapshot)
         detail = ""
+        if request.snapshot is not None:
+            try:
+                kept_off = self._kept_off(request)
+            except NodeOverlayError:
+                open_count = sum(
+                    1
+                    for issue in request.snapshot.issues
+                    if str(issue.get("statusType", "")) not in _CLOSED_TYPES
+                )
+                return ModelFloorPlan(
+                    passes_under=passes,
+                    facts=None,
+                    skipped={"kept-off-unread": 1},
+                    tickets_unread=open_count,
+                    alarm_detail=detail,
+                )
+            facts, skipped, tickets_unread = self._facts(
+                request, request.snapshot, kept_off
+            )
         if passes >= request.alarm_after_passes and not request.alarm_delivered:
             detail = (
                 f"the lab fill ended {passes} passes under its floor: count={reading.count} "
@@ -106,8 +128,16 @@ class HandlerFloorBackfill:
             start = end
         return result, 0
 
+    def _kept_off(self, request: ModelFloorPlanRequest) -> ModelFloorKeptOff:
+        if request.kept_off is not None:
+            return request.kept_off
+        return load_store_setting(KEPT_OFF_OVERLAY, ModelFloorKeptOff)
+
     def _facts(
-        self, request: ModelFloorPlanRequest, snapshot: ModelFloorSnapshot
+        self,
+        request: ModelFloorPlanRequest,
+        snapshot: ModelFloorSnapshot,
+        kept_off: ModelFloorKeptOff,
     ) -> tuple[ModelQueueBackfillRequest, dict[str, int], int]:
         skipped: Counter[str] = Counter()
         facts: list[ModelTicketFact] = []
@@ -123,6 +153,10 @@ class HandlerFloorBackfill:
             if request.out_of_time and request.out_of_time():
                 tickets_unread = len(open_issues) - position
                 break
+            ticket_id = str(issue.get("id", ""))
+            if ticket_id in kept_off.tickets:
+                skipped["kept-off"] += 1
+                continue
             description = str(issue.get("description") or "")
             criteria: list[str] = []
             unprovable: list[str] = []
