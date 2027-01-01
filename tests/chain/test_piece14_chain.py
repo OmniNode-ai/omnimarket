@@ -61,7 +61,7 @@ from tests.unit.nodes.node_agent_review_dispatch_orchestrator.support import (
 
 pytestmark = pytest.mark.unit
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 CONTRACT: dict[str, Any] = yaml.safe_load(
     (
         REPO
