@@ -6,8 +6,7 @@ handle takes the runtime tick. A tick inside the overlay's interval returns noth
 window once, reads the state of the changes those rows name, asks node_work_drive_compute about each change and returns
 the run event and the list. A page of the record that cannot be read is a failed run event that says unread, and no list
 is published. A change that cannot be read is listed by name and stops no other change. Nothing is placed, marked,
-merged or written. A claim holds a change only while its run has a live process on a lab host; a claim whose host could not
-be read leaves a change that would otherwise be due listed as unread.
+merged or written. A claim holds a change until its lane writes an end row.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ import asyncio
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -32,11 +30,6 @@ from omnimarket.handlers.overlay_store.overlay_errors import (
 )
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
-from omnimarket.models.lane_settlement import (
-    ModelHostRuns,
-    ModelLaneHost,
-    ModelLaneRunsSettings,
-)
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 from omnimarket.models.node_overlays.model_node_overlays import (
     ModelPrStateReadOverlay,
@@ -59,7 +52,6 @@ from omnimarket.models.work_drive.model_work_drive_compute import (
     ModelWorkDriveComputeRequest,
     ModelWorkRow,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import read_host
 from omnimarket.nodes.node_pr_state_read_effect.freshness_judgement import (
     judge_row_freshness,
 )
@@ -78,9 +70,6 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolLedgerRowSource,
 )
 from omnimarket.nodes.node_work_drive_scheduled_effect.container.container_work_drive import (
-    CONTRACT_SECTION,
-    HOST_TABLE_ERROR,
-    HOST_TABLE_SOURCE,
     OPEN_CLIENT,
     PAGE_SOURCE,
     WORK_DRIVE_COMPUTE,
@@ -134,7 +123,7 @@ def _changes_named(cell: str | None, repositories: Sequence[str]) -> list[Change
     return named
 
 
-def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> ModelWorkRow:
+def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool) -> ModelWorkRow:
     """One row by its typed cells only; no word of its sentence is read."""
     head = row.cells.get("head", "").lower()
     return ModelWorkRow(
@@ -149,19 +138,22 @@ def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> Model
     )
 
 
-def _terminal_stamps(rows: Sequence[ModelLedgerEvidenceRow]) -> dict[str, datetime]:
-    terminal_stamp: dict[str, datetime] = {}
+def _terminal_stamps(
+    rows: Sequence[ModelLedgerEvidenceRow],
+) -> dict[str | None, datetime]:
+    terminal_stamp: dict[str | None, datetime] = {}
     for row in rows:
         if row.row_type == "TERMINAL" and row.lane:
-            current = terminal_stamp.get(row.lane)
-            if current is None or row.stamp > current:
-                terminal_stamp[row.lane] = row.stamp
+            terminal_stamp[row.lane] = max(
+                row.stamp, terminal_stamp.get(row.lane, row.stamp)
+            )
     return terminal_stamp
 
 
-def _ended(row: ModelLedgerEvidenceRow, terminal_stamp: dict[str, datetime]) -> bool:
-    if row.row_type != "CLAIM" or not row.lane:
-        return False
+def _ended(
+    row: ModelLedgerEvidenceRow, terminal_stamp: dict[str | None, datetime]
+) -> bool:
+    """Whether the row's lane wrote an end at or after it; the compute asks this of claims only."""
     latest = terminal_stamp.get(row.lane)
     return latest is not None and row.stamp <= latest
 
@@ -169,49 +161,28 @@ def _ended(row: ModelLedgerEvidenceRow, terminal_stamp: dict[str, datetime]) -> 
 def _rows_by_change(
     rows: Sequence[ModelLedgerEvidenceRow],
     repositories: Sequence[str],
-    running: frozenset[str],
-    answered: frozenset[str],
-) -> tuple[dict[Change, list[ModelWorkRow]], set[Change]]:
+) -> dict[Change, list[ModelWorkRow]]:
     """Each change the pr cells name, with its rows and the claims that name only its ticket."""
     terminal_stamp = _terminal_stamps(rows)
-
-    def lane_ended(row: ModelLedgerEvidenceRow) -> bool:
-        if row.row_type != "CLAIM":
-            return False
-        if _ended(row, terminal_stamp):
-            return True
-        return row.cells.get("run") not in running
-
-    def unread(row: ModelLedgerEvidenceRow) -> bool:
-        if row.row_type != "CLAIM" or _ended(row, terminal_stamp):
-            return False
-        run = row.cells.get("run")
-        if not run or run in running:
-            return False
-        return row.cells.get("host") not in answered
-
     changes: dict[Change, list[ModelWorkRow]] = {}
-    unread_changes: set[Change] = set()
     tickets: dict[str, set[Change]] = {}
     unnamed: list[ModelLedgerEvidenceRow] = []
     for row in rows:
         named = _changes_named(row.cells.get("pr"), repositories)
         for change in named:
             changes.setdefault(change, []).append(
-                _work_row(row, lane_ended=lane_ended(row))
+                _work_row(row, lane_ended=_ended(row, terminal_stamp))
             )
-            if unread(row):
-                unread_changes.add(change)
             if ticket := row.cells.get("ticket"):
                 tickets.setdefault(ticket, set()).add(change)
         if row.row_type == "CLAIM" and not row.cells.get("pr"):
             unnamed.append(row)
     for row in unnamed:
         for change in tickets.get(row.cells.get("ticket", ""), ()):
-            changes[change].append(_work_row(row, lane_ended=lane_ended(row)))
-            if unread(row):
-                unread_changes.add(change)
-    return changes, unread_changes
+            changes[change].append(
+                _work_row(row, lane_ended=_ended(row, terminal_stamp))
+            )
+    return changes
 
 
 def _holds_on(
@@ -308,8 +279,6 @@ class HandlerWorkDriveScheduled:
         refusals: ScheduledOverlayRefusalLatch | None = None,
         address: Mapping[str, str] | None = None,
         environ: Mapping[str, str] | None = None,
-        read_workers: Callable[[Mapping[str, str] | None], Sequence[ModelHostRuns]]
-        | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._gate = gate or ScheduleGate(
@@ -321,39 +290,8 @@ class HandlerWorkDriveScheduled:
         self._compute = compute
         self._address = address
         self._environ = environ
-        self._read_workers = read_workers or self._read_lab_hosts
         self._clock = clock
         self._refusals = refusals or ScheduledOverlayRefusalLatch(NODE_NAME)
-
-    def _read_lab_hosts(
-        self, environ: Mapping[str, str] | None
-    ) -> tuple[ModelHostRuns, ...]:
-        """The live lane runs of each lab host that can hold a lane, read the way the fill tick reads them."""
-        try:
-            table = HOST_TABLE_SOURCE(environ)
-        except HOST_TABLE_ERROR:
-            return ()
-        declared = ModelLaneRunsSettings.model_validate(
-            CONTRACT_SECTION("node_lane_fill_tick_effect", "lane_runs")
-        )
-        rows = tuple(
-            ModelLaneHost(name=row.name, targets=(row.target, *row.fallback_targets))
-            for row in table.hosts
-            if row.available and not row.local
-        )
-        if not rows:
-            return ()
-        request: dict[str, object] = {
-            "runs": [],
-            "runs_dir": declared.runs_dir,
-            "transcripts_dir": declared.transcripts_dir,
-            "roots": [],
-            "git_timeout_s": declared.bounds.git_timeout_s,
-        }
-        with ThreadPoolExecutor(len(rows)) as pool:
-            return tuple(
-                pool.map(lambda row: read_host(row, request, declared.bounds), rows)
-            )
 
     def _read_page(self) -> ModelPrStateProjectionPage | ModelPrStateProjectionRefusal:
         """One page of the change state exposure, or the refusal that names why there is none."""
@@ -436,25 +374,10 @@ class HandlerWorkDriveScheduled:
             return self._event(request, "failed", f"unread: {error}")
         holds_unread = holds.error or releases.error
         rows = (*claims.rows, *ends.rows)
-        terminal_stamp = _terminal_stamps(rows)
-        if any(
-            row.row_type == "CLAIM"
-            and row.cells.get("run")
-            and not _ended(row, terminal_stamp)
-            for row in claims.rows
-        ):
-            hosts = tuple(self._read_workers(self._environ))
-        else:
-            hosts = ()
-        running = frozenset(run for h in hosts for run in h.live)
-        answered = frozenset(h.host for h in hosts if not h.unread)
         page = self._read_page()
         counts: Counter[str] = Counter()
         listed: list[ModelWorkDriveStep] = []
-        by_change, unread_changes = _rows_by_change(
-            rows, overlay.repositories, running, answered
-        )
-        for change, work_rows in by_change.items():
+        for change, work_rows in _rows_by_change(rows, overlay.repositories).items():
             held = (
                 None
                 if holds_unread
@@ -471,11 +394,6 @@ class HandlerWorkDriveScheduled:
                 generation=0,
             )
             answer = self._compute.handle(asked).answer
-            if answer.step.due and change in unread_changes:
-                state = state.model_copy(update={"holds": None})
-                answer = self._compute.handle(
-                    asked.model_copy(update={"now": state})
-                ).answer
             counts[answer.step.reason] += 1
             if answer.step.reason != "no_head":
                 listed.append(_listed(change, answer, state))
@@ -493,7 +411,6 @@ class HandlerWorkDriveScheduled:
                 f"listed={len(listed)}",
                 f"state={page.error if isinstance(page, ModelPrStateProjectionRefusal) else 'read'}",
                 f"holds={'unread' if holds_unread else 'read'}",
-                f"hosts_unread={','.join(sorted(h.host for h in hosts if h.unread)) or 'none'}",
                 *(f"{reason}={count}" for reason, count in sorted(counts.items())),
             )
         )

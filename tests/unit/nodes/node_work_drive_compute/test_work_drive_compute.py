@@ -558,3 +558,17 @@ def test_work_drive_state_from_rows_row_that_ends_nothing_does_not_name_the_head
     )
     answer = ask((WRITTEN, beat), now(head=NEXT_HEAD))
     assert (answer.reader.head, answer.step.reason) == (HEAD, "head_moved")
+
+
+def test_work_drive_state_from_rows_end_row_with_no_head_folds_nothing() -> None:
+    headless = row("21:00:00", "r03", lane="read-one", head=None, verdict="refused")
+    reader = ask((WRITTEN, headless)).reader
+    assert (reader.needed, reader.head, reader.writer) == (True, HEAD, "build-one")
+    assert ask((headless,)).reader.reason == "no_head"
+
+
+def test_work_drive_state_from_rows_silent_row_after_a_verdict_keeps_it() -> None:
+    silent = row("20:30:00", "r06", lane="read-two").model_copy(
+        update={"stamp": "2026-12-31T05:00:00Z"}
+    )
+    assert ask((WRITTEN, READ, silent)).reader.reason == "read"

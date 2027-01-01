@@ -14,7 +14,6 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
-from omnimarket.models.lane_settlement import ModelHostRuns
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -25,6 +24,7 @@ from omnimarket.models.pr_state.model_pr_state_projection_page import (
 )
 from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
+    ModelScheduleDeclaration,
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
@@ -153,7 +153,6 @@ def overlay_declaration() -> ModelWorkDriveScheduleOverlay:
 def node(
     ledger: InMemoryLedger,
     seen: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
-    workers: tuple[ModelHostRuns, ...] = (ModelHostRuns(host="h1"),),
 ) -> HandlerWorkDriveScheduled:
     return HandlerWorkDriveScheduled(
         gate=ScheduleGate(
@@ -164,7 +163,6 @@ def node(
         open_client=lambda _url: Client(),
         address={"projection_api_url": "projection.invalid"},
         clock=lambda: NOW,
-        read_workers=lambda _environ: workers,
     )
 
 
@@ -338,25 +336,6 @@ def test_work_drive_state_from_rows_claim_of_an_ended_lane_does_not_count() -> N
     assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
 
 
-def test_work_drive_state_from_rows_claim_of_a_running_lane_counts() -> None:
-    claim = line(
-        "20:30:00",
-        "CLAIM",
-        "read-one",
-        "ticket=OMN-1",
-        "host=h1",
-        "run=rlane-read-one-1",
-    )
-    steps = run(
-        node(
-            InMemoryLedger([end("alpha#7"), claim]),
-            page(change_row(7)),
-            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
-        )
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
-
-
 def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head() -> (
     None
 ):
@@ -376,25 +355,6 @@ def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head()
         )
     )[1]
     assert [(s.reason, s.owner) for s in steps.changes] == [("head_moved", "reader")]
-
-
-def test_work_drive_state_from_rows_claim_of_the_ticket_counts() -> None:
-    claim = line(
-        "20:30:00",
-        "CLAIM",
-        "read-one",
-        "ticket=OMN-1",
-        "host=h1",
-        "run=rlane-read-one-1",
-    )
-    steps = run(
-        node(
-            InMemoryLedger([end("alpha#7"), claim]),
-            page(change_row(7)),
-            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
-        )
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
 
 
 def test_work_drive_state_from_rows_claim_of_another_ticket_does_not_count() -> None:
@@ -434,104 +394,6 @@ def test_work_drive_next_step_published_topics_are_the_declared_ones() -> None:
     assert contract["event_bus"]["publish_topics"] == topics
 
 
-AT = datetime(2026, 12, 30, 22, 30, tzinfo=UTC)
-DEAD_UNIT_CLAIM = (
-    "2026-12-30T21:53:43Z | CLAIM | lane=q-secretpol28116-2155 | ticket=OMN-28116 "
-    "| actor=script:onex-remote-lane | host=h1 | run=rlane-q-secretpol28116-2155-188b37 "
-    "| a sentence"
-)
-WRITER_END = (
-    f"2026-12-30T14:18:40Z | TERMINAL | lane=q-unmoved3004-0845 | ticket=OMN-28116 "
-    f"| outcome=done | pr=alpha#7 | head={HEAD} | a sentence"
-)
-
-
-def test_work_drive_state_from_rows_claim_of_a_dead_worker_holds_nothing() -> None:
-    steps = run(
-        node(
-            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
-            page(change_row(7, observed_at=AT)),
-            (ModelHostRuns(host="h1"),),
-        ),
-        AT,
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
-
-
-def test_work_drive_state_from_rows_claim_with_no_worker_holds_nothing() -> None:
-    claim = (
-        "2026-12-30T21:53:43Z | CLAIM | lane=session-lane | ticket=OMN-28116 "
-        "| a sentence"
-    )
-    steps = run(
-        node(
-            InMemoryLedger([WRITER_END, claim]),
-            page(change_row(7, observed_at=AT)),
-            (ModelHostRuns(host="h1"),),
-        ),
-        AT,
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
-
-
-def test_work_drive_state_from_rows_claim_of_a_running_worker_holds() -> None:
-    steps = run(
-        node(
-            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
-            page(change_row(7, observed_at=AT)),
-            (ModelHostRuns(host="h2", live=("rlane-q-secretpol28116-2155-188b37",)),),
-        ),
-        AT,
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
-
-
-def test_work_drive_unread_is_named_claim_on_an_unread_host() -> None:
-    steps = run(
-        node(
-            InMemoryLedger([WRITER_END, DEAD_UNIT_CLAIM]),
-            page(change_row(7, observed_at=AT)),
-            (ModelHostRuns(host="h1", unread="exit 255"),),
-        ),
-        AT,
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
-
-
-def test_work_drive_state_from_rows_claim_of_a_lane_that_ended_holds_nothing() -> None:
-    """The run is still listed as live, but the lane wrote its end after the claim.
-
-    A second claim that is still open makes the pass read the hosts at all.
-    """
-    other = line(
-        "20:35:00",
-        "CLAIM",
-        "read-two",
-        "ticket=OMN-2",
-        "host=h1",
-        "run=rlane-read-two-1",
-    )
-    claim = line(
-        "20:30:00",
-        "CLAIM",
-        "read-one",
-        "ticket=OMN-1",
-        "host=h1",
-        "run=rlane-read-one-1",
-    )
-    closing = line(
-        "20:40:00", "TERMINAL", "read-one", "ticket=OMN-1", "outcome=blocked"
-    )
-    steps = run(
-        node(
-            InMemoryLedger([end("alpha#7"), claim, other, closing]),
-            page(change_row(7)),
-            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
-        )
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
-
-
 def test_work_drive_next_step_release_of_another_hold_lifts_nothing() -> None:
     hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | pr=alpha#7 | wait"
     other = "2026-12-30T20:50:00Z | RELEASE | lane=owner | re=h2 | go"
@@ -548,26 +410,6 @@ def test_work_drive_next_step_hold_on_a_surface_holds_no_change() -> None:
     )
     steps = run(node(InMemoryLedger([end("alpha#7"), hold]), page(change_row(7))))[1]
     assert [s.reason for s in steps.changes] == ["reader_due"]
-
-
-def test_work_drive_state_from_rows_claim_after_the_lanes_last_end_counts() -> None:
-    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9", "outcome=done")
-    claim = line(
-        "20:30:00",
-        "CLAIM",
-        "read-one",
-        "ticket=OMN-1",
-        "host=h1",
-        "run=rlane-read-one-1",
-    )
-    steps = run(
-        node(
-            InMemoryLedger([end("alpha#7"), earlier, claim]),
-            page(change_row(7)),
-            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
-        )
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
 
 
 def test_work_drive_next_step_hold_of_another_change_holds_only_that_one() -> None:
@@ -617,36 +459,6 @@ def test_work_drive_state_from_rows_head_cell_in_capitals_is_the_head() -> None:
     assert [(s.reason, s.writer) for s in steps.changes] == [
         ("reader_due", "build-one")
     ]
-
-
-def test_work_drive_state_from_rows_claim_before_the_lanes_newest_end_is_over() -> None:
-    """A second claim that is still open makes the pass read the hosts at all."""
-    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
-    claim = line(
-        "20:30:00",
-        "CLAIM",
-        "read-one",
-        "ticket=OMN-1",
-        "host=h1",
-        "run=rlane-read-one-1",
-    )
-    closing = line("20:40:00", "TERMINAL", "read-one", "ticket=OMN-1")
-    other = line(
-        "20:35:00",
-        "CLAIM",
-        "read-two",
-        "ticket=OMN-2",
-        "host=h1",
-        "run=rlane-read-two-1",
-    )
-    steps = run(
-        node(
-            InMemoryLedger([end("alpha#7"), earlier, claim, other, closing]),
-            page(change_row(7)),
-            (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),),
-        )
-    )[1]
-    assert [(s.reason, s.due) for s in steps.changes] == [("reader_due", True)]
 
 
 @pytest.mark.parametrize("cells", ["lane=owner", "lane=owner | repo=beta"])
@@ -724,4 +536,174 @@ def test_work_drive_state_from_rows_outcome_cell_of_the_writer_is_read() -> None
     steps = run(node(InMemoryLedger([failed]), page(change_row(7))))[1]
     assert [(s.reason, s.owner) for s in steps.changes] == [
         ("writer_not_finished", "writer")
+    ]
+
+
+def claim(stamp: str, lane: str, *cells: str) -> str:
+    return line(stamp, "CLAIM", lane, *(cells or ("ticket=OMN-1",)))
+
+
+def reasons(*lines: str) -> list[tuple[int, str]]:
+    steps = run(node(InMemoryLedger(lines), page(change_row(7))))[1]
+    return [(s.number, s.reason) for s in steps.changes]
+
+
+@pytest.mark.parametrize(
+    "claimed",
+    [
+        claim("20:30:00", "read-one"),
+        claim("20:30:00", "read-one", "pr=alpha#7"),
+    ],
+)
+def test_work_drive_state_from_rows_open_claim_counts(claimed: str) -> None:
+    assert reasons(end("alpha#7"), claimed) == [(7, "claimed")]
+
+
+@pytest.mark.parametrize("closed_at", ["20:30:00", "20:40:00"])
+def test_work_drive_state_from_rows_claim_up_to_its_lanes_newest_end_is_over(
+    closed_at: str,
+) -> None:
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
+    closing = line(closed_at, "TERMINAL", "read-one", "ticket=OMN-1")
+    for ends in ((earlier, closing), (closing, earlier)):
+        assert reasons(end("alpha#7"), claim("20:30:00", "read-one"), *ends) == [
+            (7, "reader_due")
+        ]
+
+
+def test_work_drive_state_from_rows_claim_after_the_lanes_last_end_counts() -> None:
+    earlier = line("19:00:00", "TERMINAL", "read-one", "ticket=OMN-9")
+    assert reasons(end("alpha#7"), earlier, claim("20:30:00", "read-one")) == [
+        (7, "claimed")
+    ]
+
+
+def test_work_drive_state_from_rows_end_of_another_lane_closes_no_claim() -> None:
+    other = line("20:40:00", "TERMINAL", "read-two", "ticket=OMN-9")
+    assert reasons(end("alpha#7"), claim("20:30:00", "read-one"), other) == [
+        (7, "claimed")
+    ]
+
+
+def test_work_drive_state_from_rows_claim_naming_another_change_stays_there() -> None:
+    """A claim with a pr cell is not also spread over every change of its ticket."""
+    other = claim("20:30:00", "read-one", "ticket=OMN-1", "pr=alpha#8")
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), other]),
+            page(change_row(7), change_row(8)),
+        )
+    )[1]
+    assert {s.number: s.reason for s in steps.changes} == {7: "reader_due"}
+
+
+def test_work_drive_state_from_rows_only_a_claim_spreads_over_its_ticket() -> None:
+    """A later end row of the ticket that names no change is no reading of it."""
+    loose = line(
+        "20:30:00",
+        "TERMINAL",
+        "read-one",
+        "ticket=OMN-1",
+        f"head={HEAD}",
+        "verdict=refused",
+    )
+    assert reasons(end("alpha#7"), loose) == [(7, "reader_due")]
+
+
+def test_work_drive_next_step_list_is_sorted_by_since_repository_and_number() -> None:
+    lines = [
+        end("beta#1", "20:00:00"),
+        end("alpha#9", "20:00:00"),
+        end("alpha#2", "20:00:00"),
+        end("alpha#1", "20:10:00"),
+    ]
+    rows = (
+        change_row(1, "example-org/beta"),
+        change_row(9),
+        change_row(2),
+        change_row(1),
+    )
+    steps = run(node(InMemoryLedger(lines), page(*rows)))[1]
+    assert [(s.repository[-5:], s.number) for s in steps.changes] == [
+        ("alpha", 2),
+        ("alpha", 9),
+        ("/beta", 1),
+        ("alpha", 1),
+    ]
+
+
+def test_work_drive_next_step_list_takes_the_live_head_or_the_end_rows() -> None:
+    unread = run(
+        node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha="")))
+    )[1]
+    assert [s.head for s in unread.changes] == [HEAD]
+    moved = run(
+        node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha="f" * 40)))
+    )[1]
+    assert [(s.reason, s.head) for s in moved.changes] == [("head_moved", "f" * 40)]
+
+
+def test_work_drive_unread_is_named_detail_says_what_was_read() -> None:
+    event, _ = run(
+        node(
+            InMemoryLedger([end("alpha#7")]),
+            ModelPrStateProjectionRefusal(status_code=500, error="page_refused"),
+        )
+    )
+    assert "state=page_refused holds=read" in event.detail
+    event, _ = run(node(FailingPage([end("alpha#7")], "HOLD"), page(change_row(7))))
+    assert "state=read holds=unread" in event.detail
+
+
+def test_work_drive_unread_is_named_no_record_of_settings_does_nothing() -> None:
+    assert HandlerWorkDriveScheduled(environ={}).handle(tick()) is None
+
+
+def test_work_drive_unread_is_named_record_of_another_kind_does_nothing() -> None:
+    plain = ModelScheduleDeclaration(
+        job_id="work_drive", run_interval_seconds=900, grace_seconds=0
+    )
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate("node_work_drive_scheduled_effect", declaration=plain)
+    )
+    assert handler.handle(tick()) is None
+
+
+def test_work_drive_state_from_rows_end_with_no_lane_closes_no_claim() -> None:
+    loose_claim = "2026-12-30T20:30:00Z | CLAIM | ticket=OMN-1 | a sentence"
+    loose_end = "2026-12-30T20:40:00Z | TERMINAL | ticket=OMN-1 | a sentence"
+    assert reasons(end("alpha#7"), loose_claim, loose_end) == [(7, "claimed")]
+
+
+def test_work_drive_next_step_release_naming_the_held_change_lifts_it() -> None:
+    hold = "2026-12-30T20:40:00Z | HOLD | lane=owner | id=h1 | repo=alpha | wait"
+    lift = "2026-12-30T20:50:00Z | RELEASE | lane=owner | re=h1 | pr=alpha#7 | go"
+    assert reasons(end("alpha#7"), hold, lift) == [(7, "reader_due")]
+
+
+def test_work_drive_unread_is_named_page_head_of_seven_characters_is_read() -> None:
+    steps = run(
+        node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha=HEAD[:7])))
+    )[1]
+    assert [(s.reason, s.head) for s in steps.changes] == [("reader_due", HEAD[:7])]
+
+
+def test_work_drive_next_step_list_puts_a_change_with_no_writer_first() -> None:
+    reading = line(
+        "20:00:00",
+        "TERMINAL",
+        "read-one",
+        "pr=alpha#8",
+        f"head={HEAD}",
+        "verdict=accepted",
+    )
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7"), reading]),
+            page(change_row(7), change_row(8)),
+        )
+    )[1]
+    assert [(s.number, s.since is None) for s in steps.changes] == [
+        (8, True),
+        (7, False),
     ]

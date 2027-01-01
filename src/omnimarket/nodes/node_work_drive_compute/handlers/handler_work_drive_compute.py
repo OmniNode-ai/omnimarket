@@ -65,8 +65,7 @@ class HandlerWorkDriveCompute:
 
 def same_revision(a: str, b: str) -> bool:
     """Whether one head is a prefix of the other."""
-    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
-    return longer.startswith(shorter)
+    return a.startswith(b) or b.startswith(a)
 
 
 def reader_needed(
@@ -78,16 +77,13 @@ def reader_needed(
 
     The revision is the live head when an end row names it, else the head of the newest end row.
     """
-    seen: set[tuple[str, str]] = set()
-    ordered: list[ModelWorkRow] = []
-    for row in sorted(rows, key=lambda r: (r.stamp, r.row_id)):
-        key = (row.stamp, row.row_id)
-        if key in seen:
-            continue
-        seen.add(key)
-        ordered.append(row)
+    ordered = sorted(rows, key=lambda r: (r.stamp, r.row_id))
 
-    ends = [row for row in ordered if row.kind == "TERMINAL" and row.head is not None]
+    ends = [
+        (row.head, row)
+        for row in ordered
+        if row.kind == "TERMINAL" and row.head is not None
+    ]
     if not ends:
         return ModelReaderNeeded(
             needed=False,
@@ -98,29 +94,13 @@ def reader_needed(
             row_id=None,
         )
 
-    live_ends = [
-        row
-        for row in ends
-        if live_head is not None
-        and row.head is not None
-        and same_revision(row.head, live_head)
+    live_heads = [
+        end_head
+        for end_head, _ in ends
+        if live_head is not None and same_revision(end_head, live_head)
     ]
-    head_opt = (live_ends or ends)[-1].head
-    if head_opt is None:
-        return ModelReaderNeeded(
-            needed=False,
-            reason="no_head",
-            head=None,
-            writer=None,
-            since=None,
-            row_id=None,
-        )
-    head = head_opt
-
-    head_ends: list[ModelWorkRow] = []
-    for row in ends:
-        if row.head is not None and same_revision(row.head, head):
-            head_ends.append(row)
+    head = live_heads[-1] if live_heads else ends[-1][0]
+    head_ends = [row for end_head, row in ends if same_revision(end_head, head)]
 
     writer_row = next((row for row in head_ends if row.verdict is None), None)
     if writer_row is None:
@@ -217,13 +197,13 @@ def reader_needed(
 
 def step_due(reader_needed: ModelReaderNeeded, now: ModelChangeNow) -> ModelStepDue:
     """Say whether the waiting reader is still due for the change as it stands now."""
-    if reader_needed.reason == "no_head":
+    if reader_needed.head is None:
         return ModelStepDue(due=False, reason=reader_needed.reason)
     if now.state is None or now.head is None or now.holds is None or not now.fresh:
         return ModelStepDue(due=False, reason="change_unread")
     if now.state is not EnumChangeState.OPEN:
         return ModelStepDue(due=False, reason="closed")
-    if reader_needed.head is None or not same_revision(now.head, reader_needed.head):
+    if not same_revision(now.head, reader_needed.head):
         return ModelStepDue(due=False, reason="head_moved")
     if not reader_needed.needed:
         return ModelStepDue(due=False, reason=reader_needed.reason)
