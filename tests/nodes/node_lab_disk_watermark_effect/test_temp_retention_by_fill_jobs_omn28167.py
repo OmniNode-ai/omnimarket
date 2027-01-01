@@ -735,6 +735,7 @@ def test_temp_retention_by_fill_a_read_decide_and_practice_pass_removes_nothing(
                 "classes": ["lab_run"],
                 "start_used_fraction": 0.7,
                 "fail_used_fraction": 0.75,
+                "large_folder_bytes": 1 << 40,
                 "job_name_patterns": [PATTERN],
             },
         }
