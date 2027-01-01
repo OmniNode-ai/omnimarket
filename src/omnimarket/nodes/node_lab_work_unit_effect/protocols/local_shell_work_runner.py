@@ -437,6 +437,7 @@ class LocalShellLabWorkExecutor:
         log.parent.mkdir(parents=True, exist_ok=True)
         tree.parent.mkdir(parents=True, exist_ok=True)
         canonical_tags_failure = ""
+        mirror_note = ""
         process: subprocess.Popen[bytes] | None = None  # set once it has started
 
         def receipt(
@@ -473,7 +474,9 @@ class LocalShellLabWorkExecutor:
                 exit_code=exit_code,
                 duration_seconds=round(duration, 1),
                 detail="; ".join(
-                    part for part in (detail, canonical_tags_failure) if part
+                    part
+                    for part in (detail, mirror_note, canonical_tags_failure)
+                    if part
                 )[:2000],
             )
             return HandlerLabWorkUnitEffect.build_output(
@@ -504,37 +507,17 @@ class LocalShellLabWorkExecutor:
                     )
                 self._borrow_canonical_objects(bare, name, env)
                 canonical_tags_failure = self._borrow_canonical_tags(bare, name, env)
-            has = self._git(
-                "-C",
-                str(bare),
-                "cat-file",
-                "-e",
-                f"{request.commit_sha}^{{commit}}",
-                env=env,
+
+            mirror_failure, mirror_note = HandlerLabWorkUnitEffect.hold_commit(
+                bare,
+                f"{self._url_base}/{request.repo}.git",
+                request.commit_sha,
+                f"from {request.repo} failed on {host_name}",
+                lambda *args: self._git(*args, env=env),
+                lambda: self._cache_setup_lock(bare),
             )
-            if has.returncode != 0:
-                fetched = self._git(
-                    "-c",
-                    "credential.helper=",
-                    "-c",
-                    "credential.helper=!gh auth git-credential",
-                    "-C",
-                    str(bare),
-                    "fetch",
-                    "--no-tags",
-                    "-q",
-                    f"{self._url_base}/{request.repo}.git",
-                    request.commit_sha,
-                    env=env,
-                )
-                if fetched.returncode != 0:
-                    return receipt(
-                        EnumLabWorkUnitStatus.INFRA_ERROR,
-                        detail=(
-                            f"fetch of {request.commit_sha[:12]} from {request.repo} failed "
-                            f"on {host_name}: {fetched.stderr.strip()[:500]}"
-                        ),
-                    )
+            if mirror_failure:
+                return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=mirror_failure)
             # Git fails an add while another unit writes this cache's worktrees.
             with self._cache_setup_lock(bare):
                 added = self._git(
