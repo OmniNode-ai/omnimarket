@@ -34,12 +34,37 @@ descriptor:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+metadata:
+  transport_type: local
 runtime_dispatch:
+  external_trigger: Direct Python invocation of the reducer with one request; nothing on the bus starts it.
   on_demand:
     command: uv run onex node node_rsd_delivery_reducer --input <request.json>
     owner: OmniNode Platform Team
 replay:
   deterministic: true
+
+evidence_rules:
+  reading: >-
+    reading_accepted and reading_refused both need the named independent reader,
+    compared without letter case; another reader is refused by name before any
+    step is proposed. reading_missing needs no reader: it observes that there is
+    no reading. The cause of a refused reading stays until an accepted reading of
+    the present head or a new head takes its place; reading_missing does not.
+  writer: >-
+    The request names exactly one writer of its starting head, and each
+    head_replaced names the writer of the next one in actor. The writer is never
+    the independent reader and is never taken from the repair owner.
+  names: >-
+    A writer or reader field holds the person behind the row, never the relay
+    that carried it.
+  handoff: >-
+    A handoff whose control did not fail is handoff_inconclusive, whatever its
+    verdict.
+  repair_history: >-
+    A request that says nothing about its history has repair_history unknown and
+    gets no repair count in the answer. from_start is accepted only with a
+    history_source that says where the history came from.
 
 state_machine:
   version: {major: 2, minor: 0, patch: 0}

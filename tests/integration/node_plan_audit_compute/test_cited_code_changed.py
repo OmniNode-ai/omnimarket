@@ -3,8 +3,9 @@
 """A plan whose cited code changed or disappeared is flagged (OMN-16197 AC1).
 
 The graph facts are the records the pinned graph release wrote for two commits of
-a small repository (``tests/fixtures/enola_graph``). Between them only
-``Price.total`` and ``HandlerPrice.handle`` changed. The audit takes both record
+a small repository (``tests/fixtures/enola_graph``). Between them
+``Price.total``, ``HandlerPrice.handle`` and ``Rate.__init__`` changed, with the
+classes that hold them. The audit takes both record
 sets as input data and reads no repository and no clock.
 """
 
@@ -126,19 +127,19 @@ def test_a_change_elsewhere_in_the_cited_file_is_not_flagged(tmp_path: Path) -> 
     """A file comparison would flag this; the cited symbol did not change."""
     tip = _edit(_facts("head"), _BILL, props={"body_hash": "0" * 16})
 
-    result = _audit(tmp_path, "See src/shop/bill.py:8.", tip=tip)
+    result = _audit(tmp_path, "See src/shop/bill.py:12.", tip=tip)
 
     assert result.verdict == "PASS"
-    assert _places(result) == [("src/shop/bill.py:8", "unchanged", _RECEIPT)]
+    assert _places(result) == [("src/shop/bill.py:12", "unchanged", _RECEIPT)]
 
 
 def test_a_symbol_that_only_moved_is_unchanged(tmp_path: Path) -> None:
     tip = _edit(_facts("head"), _RECEIPT, line=40, end_line=41)
 
-    result = _audit(tmp_path, "See src/shop/bill.py:8.", tip=tip)
+    result = _audit(tmp_path, "See src/shop/bill.py:12.", tip=tip)
 
     assert result.verdict == "PASS"
-    assert _places(result) == [("src/shop/bill.py:8", "unchanged", _RECEIPT)]
+    assert _places(result) == [("src/shop/bill.py:12", "unchanged", _RECEIPT)]
 
 
 @pytest.mark.parametrize(
@@ -172,9 +173,9 @@ def test_a_name_that_fits_several_symbols_is_unknown(tmp_path: Path) -> None:
 def test_a_symbol_without_a_body_hash_is_unknown_not_unchanged(tmp_path: Path) -> None:
     tip = _edit(_facts("head"), _RECEIPT, props={})
 
-    result = _audit(tmp_path, "See src/shop/bill.py:8.", tip=tip)
+    result = _audit(tmp_path, "See src/shop/bill.py:12.", tip=tip)
 
-    assert _places(result) == [("src/shop/bill.py:8", "unknown", "")]
+    assert _places(result) == [("src/shop/bill.py:12", "unknown", "")]
 
 
 def test_links_documents_and_plain_words_are_not_cited_places(tmp_path: Path) -> None:
@@ -210,7 +211,7 @@ def test_facts_with_no_symbol_are_refused_not_read_as_all_gone(
     no_symbols = [fact for fact in _facts("head") if fact["kind"] != "symbol"]
 
     with pytest.raises(ValidationError):
-        _audit(tmp_path, "See src/shop/bill.py:8.", tip=no_symbols)
+        _audit(tmp_path, "See src/shop/bill.py:12.", tip=no_symbols)
 
 
 def test_one_pair_of_code_facts_does_not_serve_a_directory(tmp_path: Path) -> None:

@@ -3,6 +3,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26325
 title: The nightly collect effect publishes one public-safe attribution record per night through the repository gateway node, bound to the nightly run, for the hosted stage check to validate
 summary: Adds the public-safe attribution record model, the publish_attribution_record operation on node_test_selector_miss_collect_effect (a keyed record row, then an idempotent check-run write on the tested head commit through the repository gateway), a public-safety guard and a schedule declared in the node contract on the existing nightly poll. Built on the collect effect merged in dev; the runtime-scheduled sender already sends the publish command on the topic this node subscribes to.
+delivers: [AC1, AC2, AC3, AC4, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -99,6 +100,51 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_collect_serve.py -q --no-cov
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26325-served-ac1
+  description: 'The check run the serve tick writes holds exactly the fields of the record model.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_record_serve.py -q --no-cov -k holding_only_the_record
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26325-served-ac2
+  description: 'The serve tick locks both record updates. Refused, dry-run and unconfirmed writes and unreadable check runs leave the row pending. Reruns and a retry after a crash leave one check run.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_record_serve.py -q --no-cov -k "rerun_over_the_same_night or holds_an_exclusive_lock or keeps_a_refused_write or keeps_an_unconfirmed_write or crash_past_the_write or check_runs_cannot_be_read"
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26325-served-ac3
+  description: 'Through the serve tick, a repository that is not on the public list is neither stored nor written.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_record_serve.py -q --no-cov -k repository_that_is_not_public
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26325-served-ac4
+  description: 'Through the serve tick, an incomplete night writes a check run that says incomplete under a non-success conclusion.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_record_serve.py -q --no-cov -k incomplete_night_says_incomplete
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26325-served-ac5
+  description: 'The scheduled entry point answers the nightly sender on its declared topic and sends the check run through the SCM caller to the write node on the configured lane.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_test_selector_miss_collect_effect/test_record_serve.py -q --no-cov -k "served_record_route or served_handlers_resolve or holding_only_the_record"
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn26325-integration-proof
   description: Run the node's directory and tests/ci on a lab host at the pushed revision. This local completion proof carries no hosted AC bindings; the hosted runner executes only the focused test_passes checks above, which need no lab host.

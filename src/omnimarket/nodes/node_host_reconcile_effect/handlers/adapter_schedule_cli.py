@@ -148,7 +148,7 @@ def host_unit_targets(
                     "-o",
                     f"ConnectTimeout={policy.ssh_connect_timeout_s}",
                     *(("-J", jump) if jump else ()),
-                    *(("-i", str(key)) if key is not None and key.is_file() else ()),
+                    *(("-i", str(key)) if key and key.is_file() else ()),
                     f"{user}@{name}" if user else name,
                 )
             )
@@ -157,6 +157,7 @@ def host_unit_targets(
                 name=row.name,
                 names=(row.name, row.target, *row.hostnames),
                 routes=tuple(routes),
+                declared_row=row,
             )
         )
     holders = [r.name for r in rows if policy.sweeping_role in (r.roles or ())]

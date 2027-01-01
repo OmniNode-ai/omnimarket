@@ -52,6 +52,9 @@ class ModelFailingCheck(BaseModel):
     cause_source: str | None
     digest_kind: str | None
     red_outcome: str | None
+    job: str | None = None
+    facts_job: str | None = None
+    facts_head: str | None = None
 
 
 class ModelChecks(BaseModel):

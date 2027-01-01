@@ -17,6 +17,7 @@ from pydantic import (
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Revision = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{40}$")]
 Word = Annotated[str, StringConstraints(pattern=r"^\S+$")]
+READER_NAME = "The reader who made this reading, never a relay that carried the row."
 
 
 class ModelObservation(BaseModel):
@@ -90,12 +91,12 @@ class ModelReadingMissing(ModelObservation):
 
 class ModelReadingRefused(ModelObservation):
     kind: Literal["reading_refused"]
-    reader: Text
+    reader: Text = Field(description=READER_NAME)
 
 
 class ModelReadingAccepted(ModelObservation):
     kind: Literal["reading_accepted"]
-    reader: Text
+    reader: Text = Field(description=READER_NAME)
     accepted_head: Revision
     proof_head: Revision
 
@@ -134,11 +135,46 @@ class ModelRsdDeliveryReducerRequest(BaseModel):
     declared_command: tuple[Word, ...] = Field(min_length=1)
     contract_source: Text
     repair_limit: int = Field(gt=0)
-    independent_reader: Text
+    independent_reader: Text = Field(
+        description="The one reader whose verdict counts, never a relay."
+    )
+    head_writers: tuple[Text, ...] = Field(
+        default=(),
+        description=(
+            "Every name the caller's rows give as writer of the starting head; "
+            "exactly one, the writer behind the row and never a relay."
+        ),
+    )
+    repair_history: Literal["from_start", "unknown"] = "unknown"
+    history_source: Text | None = Field(
+        default=None,
+        description="Where a from_start history came from; required with from_start.",
+    )
     events: tuple[Observation, ...] = ()
+
+    @model_validator(mode="after")
+    def complete_history_names_its_source(self) -> Self:
+        if self.repair_history == "from_start" and self.history_source is None:
+            raise ValueError("repair_history from_start needs a history_source")
+        return self
 
     @model_validator(mode="after")
     def declared_contract_covers_prefix(self) -> Self:
         if len(self.declared_command) <= len(self.command_prefix):
             raise ValueError("declared command must be longer than the command prefix")
+        return self
+
+    @model_validator(mode="after")
+    def one_writer_who_is_not_the_reader(self) -> Self:
+        writers = {name.casefold() for name in self.head_writers}
+        if not writers:
+            raise ValueError("the request names no writer of its starting head")
+        if len(writers) > 1:
+            raise ValueError(
+                "the request names two different writers of its starting head"
+            )
+        if self.independent_reader.casefold() in writers:
+            raise ValueError(
+                "the writer of the starting head cannot be the independent reader"
+            )
         return self

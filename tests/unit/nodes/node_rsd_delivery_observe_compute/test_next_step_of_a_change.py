@@ -588,6 +588,18 @@ def test_next_step_of_a_change_24_reader_equal_to_writer_or_worker() -> None:
         exception_step=ExceptionStep.run_independent_reader,
         owner=OWNER,
     )
+    by_worker = record(
+        readings_part=readings(rows=[reader_row(WORKER, ReaderVerdict.accepted, HEAD)]),
+        after_merge_part=after_merge(workers=[worker()]),
+    )
+    assert_answer(
+        ask(by_worker),
+        kind=AnswerKind.exception,
+        observations=(OBS.reading_missing,),
+        exception=NamedException.reader_missing,
+        exception_step=ExceptionStep.run_independent_reader,
+        owner=OWNER,
+    )
     merged = merged_record(
         readings_part=readings(rows=[reader_row(WORKER, ReaderVerdict.accepted, HEAD)]),
     )
@@ -958,3 +970,40 @@ def test_next_step_of_a_change_42_a_record_without_the_outcome_is_unclassified()
         step=NextStep.diagnose_cause,
         owner=OWNER,
     )
+
+
+def test_next_step_of_a_change_43_an_unknown_history_never_answers_a_repair() -> None:
+    """A first request has no history: no repair count is never zero repairs."""
+    unknown = history(repairs=None, source=not_read())
+    red = checks(
+        passed=2,
+        failed=1,
+        verdict=CheckVerdict.red,
+        entries=[failing("unit-tests")],
+    )
+    refused = readings(rows=[reader_row(verdict=ReaderVerdict.refused)])
+    for evidence in (
+        record(checks_part=red, history_part=unknown),
+        record(readings_part=refused, history_part=unknown),
+        record(checks_part=red, history_part=history(repairs=None)),
+    ):
+        answer = ask(evidence)
+        assert answer.next_step.exception is NamedException.source_unread
+        assert answer.next_step.step is None
+        assert "history" in answer.next_step.reason
+    green = ask(record(history_part=unknown))
+    assert green.next_step.step is NextStep.check_green
+
+
+def test_next_step_of_a_change_44_an_unclassified_cause_is_never_passed_over() -> None:
+    """A red whose cause is the word unclassified asks for its cause, on a draft too."""
+    red = checks(
+        passed=2,
+        failed=1,
+        verdict=CheckVerdict.red,
+        entries=[failing("unit-tests", cause=RedCause.unclassified)],
+    )
+    for draft in (True, False):
+        answer = ask(record(identity_part=identity(draft=draft), checks_part=red))
+        assert answer.next_step.step is NextStep.diagnose_cause
+        assert answer.next_step.owner == OWNER

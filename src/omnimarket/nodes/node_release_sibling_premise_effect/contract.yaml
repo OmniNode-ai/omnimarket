@@ -52,10 +52,21 @@ descriptor:
   timeout_ms: 300000
 runtime_dispatch:
   external_trigger: true
+  # A person or a lane runs the read by hand; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_release_sibling_premise_effect read --repo <repo>
+    owner: OmniNode Platform Team
   receipt_topic: "onex.evt.omnimarket.dev-merge-redeploy-receipt.v1"
   terminal_events:
     success: "onex.evt.omnimarket.release-sibling-premise-read.v1"
     failure: "onex.evt.omnimarket.release-sibling-premise-read-failed.v1"
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs the read command; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, the history reader against a real git repository included"
+    host_classes: [lab]
+
 event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics: []

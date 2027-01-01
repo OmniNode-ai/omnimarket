@@ -368,6 +368,43 @@ def test_the_shared_cache_is_locked_while_a_worktree_is_written(
     assert seen == [("add", True), ("prune", True)]
 
 
+def test_a_fetch_leaves_another_jobs_half_made_worktree(
+    origin: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fetch runs outside the cache lock, and git's auto maintenance after it
+    prunes a worktree another job's ``worktree add`` has only half written."""
+    root, sha = origin
+    runner = executor(root, ceiling=ceiling())
+    bare = root / "work" / "repos" / "sample.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-q", str(bare)],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    # Maintenance in the foreground, so it has finished when the fetch returns.
+    subprocess.run(
+        ["git", "-C", str(bare), "config", "maintenance.autoDetach", "false"],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    half_made = bare / "worktrees" / "lw-other"
+    half_made.mkdir(parents=True)
+    real = runner._git
+    kept: list[bool] = []
+
+    def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        result = real(*args, env=env)
+        if "fetch" in args:
+            kept.append(half_made.is_dir())
+        return result
+
+    monkeypatch.setattr(runner, "_git", git)
+    got = runner.run(unit(sha, writes(b"one"), 100), "h1")
+
+    assert got.output_tail == "one", got.detail
+    assert kept == [True]
+
+
 # --- the serve command of a pool host, through its own entry point ---
 
 

@@ -61,8 +61,22 @@ class ModelUnreadRow(_Frozen):
     reason: str
 
 
+class ModelOpenRow(_Frozen):
+    """One row of the open section as read, whatever its due time or owner."""
+
+    row_ref: str
+    owner_cell: str
+    #: The next step text, without the checked stamp: the step column, or the last cell when the table has none.
+    next_step: str
+    #: The next-check cell carries a closed marker (DONE or CLOSED).
+    closed: bool
+    #: The owner is an operator park whose date has not passed.
+    parked: bool
+
+
 class ModelOpenWorkRollResult(_Frozen):
     table_text: str
+    open_rows: tuple[ModelOpenRow, ...] = ()
     rolled: tuple[str, ...]
     unowned: tuple[ModelUnownedRow, ...]
     unread: tuple[ModelUnreadRow, ...]
@@ -74,6 +88,7 @@ class ModelOpenWorkRollResult(_Frozen):
 __all__ = [
     "EnumPrState",
     "ModelLaneSighting",
+    "ModelOpenRow",
     "ModelOpenWorkRollRequest",
     "ModelOpenWorkRollResult",
     "ModelUnownedRow",

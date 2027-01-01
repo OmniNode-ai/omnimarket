@@ -23,6 +23,9 @@ requirements:
       - id: "AC5"
         statement: |-
           AC5: the four outcomes of the OR.2 scratch pull requests read back from GitHub: a real fix's repo-evidence / dod-verify check run (GitHub Actions) concluded success, each always-pass pull request's check run of that context concluded failure, a pull request that edited the caller to evidence-source occ still ran the base branch's dod-verify definition (dod-verify executed and verify was skipped, from pull_request_target), and the ruleset names GitHub Actions as the only source of the context while case C16 records the token status refused -- falsifier: uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q -k scratch_outcomes
+      - id: "AC6"
+        statement: |-
+          AC6: the ruleset readback evaluates the recorded payloads when the live read is refused by the lane guard, and fails on any other failed read -- falsifier: `uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal` fails at the merge base
 # Linear AC4 (ruleset half) is deliberately not declared above, so it is unbound.
 # The live ruleset 24462257 on dev requires repo-evidence / dod-verify with
 # integration_id 15368 (GitHub Actions) and nothing more: it carries no workflows
@@ -49,6 +52,12 @@ evidence_requirements:
   - kind: "tests"
     description: "The four scratch-PR outcomes read back from recorded check runs and the ruleset's expected source."
     command: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q -k scratch_outcomes"
+  - kind: "tests"
+    description: "Evaluate the recording on a lane guard refusal and reject other read failures."
+    command: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal"
+  - kind: "tests"
+    description: "A refused live read on the hosted runner fails the readback."
+    command: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal_hosted_refusal"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -102,3 +111,20 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_repo_evidence_caller_workflow.py::test_every_repo_contract_binds_every_criterion tests/ci/test_repo_evidence_caller_workflow.py::test_contract_binds_refuses_a_bound_command_only_deploy_probe tests/ci/test_repo_evidence_caller_workflow.py::test_contract_binds_accepts_an_unbound_command_only_deploy_probe -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-repo-evidence-ac6"
+    description: "Lab runs read the recording through the SCM gateway. The tests reject a wrong ruleset source and read errors, and keep the hosted answer authoritative."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-repo-evidence-ac6-hosted-refusal"
+    description: "On the hosted runner a refused live read fails the readback instead of reading the recording. The selected test does not exist at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_ruleset_readback_omn20070.py -q --no-cov -k guard_refusal_hosted_refusal"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+delivers: ["AC6"]

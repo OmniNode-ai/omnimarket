@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 import pytest
@@ -134,7 +134,7 @@ def _ask(
     )
     tested: set[str] = set()
 
-    def probe(*, models: tuple[str, ...], **_: object) -> None:
+    def probe(*, models: tuple[str, ...], **_: object) -> NoReturn:
         tested.update(models)
         raise click.Abort
 

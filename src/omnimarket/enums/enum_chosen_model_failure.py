@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from enum import StrEnum, unique
 
+# The scored rule that names, on an answered task, the chosen models without an answer.
+CHOSEN_MODELS_WITHOUT_ANSWER_RULE = "chosen_models_without_answer"
+
 
 @unique
 class EnumChosenModelFailure(StrEnum):

@@ -43,6 +43,7 @@ import yaml
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
+from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import WRITE_ATTESTATION_COLUMNS
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,6 +62,7 @@ from omnimarket.handlers.handler_modelled_terminal_savings import (
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
+    resolve_byok_backend_by_id,
 )
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
@@ -71,6 +73,9 @@ from omnimarket.models.boundary_failure_terminal import (
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
+)
+from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
+    EnumDelegationBackendKind,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillAttemptRecord,
@@ -93,7 +98,7 @@ from omnimarket.models.model_harness_backend_call import (
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
-from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED
+from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED, priced_spend
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
 )
@@ -161,6 +166,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedenc
     rung_verdict_fill,
     supersedes_handler_failure,
 )
+from omnimarket.nodes.node_projection_savings import HandlerRunSavingsCost
 from omnimarket.pricing import (
     build_premium_counterfactual,
     recompute_actual_cost_and_savings,
@@ -524,6 +530,8 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     # contributes its real cost to ``cost_usd`` — the recompute otherwise sees
     # only the final (free) tier and zeroes the row.
     escalation_history: tuple[dict[str, object], ...] = Field(default=())
+    # OMN-26688: what the last call alone cost. None: the event states only the total.
+    final_attempt_cost_usd: float | None = Field(default=None)
     authority_source: str | None = Field(default=None)
     score_source: str | None = Field(default=None)
     request_override_applied: bool = Field(default=False)
@@ -1922,6 +1930,7 @@ def _canonical_result_to_task_delegated_payload(
         # cost_usd) so the actual-cost recompute can add the prior metered tiers'
         # spend to the re-priced final tier on the completed path.
         "escalation_history": escalation_history,
+        "final_attempt_cost_usd": payload.get("final_attempt_cost"),
         "authority_source": payload.get("authority_source")
         or payload.get("required_bar_source"),
         "score_source": payload.get("score_source"),
@@ -2055,6 +2064,49 @@ def _measure_actual_cost(
             cost_measurement_source=event.cost_measurement_source,
         )
 
+    # What an earlier call cost although it stated 0. The savings record counts it too.
+    unstated_usd = 0.0
+    if event.quality_gate_passed and not _is_harness_tier(event.cost_tier_name):
+        # OMN-26688 AC17: every answered call is asked, not only the last one. The
+        # customer's own machine costs nothing at a provider.
+        run = HandlerRunSavingsCost().of_first_event(
+            price_of_call=byok_priced_actual_cost,
+            history=event.escalation_history,
+            tier=event.cost_tier_name,
+            route=event.answering_backend,
+            backend_id=event.backend_id,
+            endpoint_url=event.endpoint_url,
+            model=event.model_name or "",
+            tokens=(event.tokens_input, event.tokens_output),
+            total_usd=event.cost_usd,
+            final_usd=event.final_attempt_cost_usd,
+        )
+        if run.cost_usd is None:
+            return ModelActualCostProjection(
+                cost_tier_name=event.cost_tier_name, cost_measurement_source=run.source
+            )
+        unstated_usd = float(run.earlier_unstated_usd)
+        source = run.source or ("metered" if run.cost_usd > 0 else "")
+        if source and (
+            event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            or resolve_byok_backend_by_id(event.backend_id) is not None
+            or run.last_on_unnamed_key
+        ):
+            return ModelActualCostProjection(
+                cost_usd=float(run.cost_usd),
+                cost_savings_usd=(
+                    0.0
+                    if event.premium_counterfactual is None
+                    else float(
+                        event.premium_counterfactual.counterfactual_cost_usd
+                        - run.cost_usd
+                    )
+                ),
+                cost_tier_type=source,
+                cost_tier_name=event.cost_tier_name,
+                cost_measurement_source=source,
+            )
+
     # OMN-24859: a call made on a customer's own key (BYOK) serves on the
     # tenant_overlay tier, which has no typed cost model, so the recompute below
     # books it at cost_usd=0.0 / no_cost_model even though the BYOK catalogue
@@ -2152,7 +2204,7 @@ def _measure_actual_cost(
         # No auditable counterfactual baseline on the failure path, so there is no
         # honest saving to report — never quote ``counterfactual - 0``.
         return ModelActualCostProjection(
-            cost_usd=total_cost_usd,
+            cost_usd=total_cost_usd + unstated_usd,
             cost_savings_usd=0.0,
             headroom_consumed_usd=measurement.headroom_consumed_usd,
             cost_tier_type=measurement.cost_tier_type,
@@ -2167,6 +2219,7 @@ def _measure_actual_cost(
     # the real total cost (and honest saving = counterfactual - total), instead of
     # zeroing to the free final tier.
     prior_attempt_cost_usd = _sum_escalation_attempt_costs(event.escalation_history)
+    prior_attempt_cost_usd += unstated_usd
     total_cost_usd = measurement.cash_cost_usd + prior_attempt_cost_usd
     total_savings_usd = measurement.cost_savings_usd - prior_attempt_cost_usd
     return ModelActualCostProjection(
@@ -2376,8 +2429,71 @@ def _settle_first_write(row: dict[str, object]) -> None:
     keep_undetermined_verdict({}, row)
 
 
+def _state_run_cost(
+    row: dict[str, object], event: ModelDelegateSkillTerminalProjection
+) -> None:
+    """What the run of a delegate-skill terminal cost, unless the canonical one said it.
+
+    The key ``cost_measurement_source`` in the row is the sign that the merge has
+    decided (``_settle_run_cost``): this terminal's own row never has it.
+    """
+    if (
+        "cost_measurement_source" in row
+        or event.status != "completed"
+        or event.quality_gate_passed is False
+    ):
+        return
+    run = HandlerRunSavingsCost().of_second_event(
+        event, price_of_call=byok_priced_actual_cost
+    )
+    if run.cost_usd is None:
+        row.update(
+            cost_usd=None, cost_savings_usd=0.0, cost_measurement_source=run.source
+        )
+    elif run.source and not _is_harness_tier(row.get("cost_tier_name")):
+        row.update(cost_usd=run.cost_usd, cost_measurement_source=run.source)
+        if run.source == "free_local":
+            row["cost_tier_type"] = run.source
+
+
+def _settle_run_cost(existing: Mapping[str, object], row: dict[str, object]) -> None:
+    """The canonical terminal decides what the run cost, in either order (OMN-26688 AC17).
+
+    It carries more facts than the delegate-skill terminal, and only its row names
+    ``cost_measurement_source``. The other one says the cost when the stored row has no
+    source and it has an amount of its own, or none is stored. A harness run is left as
+    it is.
+    """
+    if _is_harness_tier(row.get("cost_tier_name")):
+        return
+    if "cost_measurement_source" in row:
+        if row["cost_measurement_source"] == "no_cost_model" and row.get(
+            "quality_gate_passed"
+        ):
+            # The merge has just filled the unknown cost with the stored one.
+            row["cost_usd"] = None
+        elif existing.get("cost_measurement_source") == "no_cost_model" and row.get(
+            "quality_gate_passed"
+        ):
+            # The delegate-skill terminal came first and did not know the cost, so its
+            # saving was not stored. Now the cost is known.
+            saving = _price_minus_cost(row)
+            if saving is not None:
+                row["cost_savings_usd"] = float(saving)
+        return
+    source = existing.get("cost_measurement_source")
+    stored = existing.get("cost_usd")
+    if source or (
+        # The merge has filled this event's missing amount with the stored one.
+        not _is_zero(stored) and _as_decimal(row.get("cost_usd")) == _as_decimal(stored)
+    ):
+        row["cost_usd"] = stored
+        row["cost_measurement_source"] = source or ""
+
+
 def _settle_stored_write(existing: dict[str, object], row: dict[str, object]) -> None:
     """Finish both writers' evidence merges in the same precedence order."""
+    _settle_run_cost(existing, row)
     if bool(existing.get("request_override_applied")):
         row["request_override_applied"] = True
     if existing.get("override_within_bounds") is False:
@@ -2520,11 +2636,16 @@ def _stamp_not_routed(
     routed model and backend instead; only its blank host may be stamped, with
     ``no model reached`` (OMN-23381).
 
+    Both writers call this after the merge with the stored row, so a delegate-skill
+    terminal is also asked here what its run cost (OMN-26688 AC17).
+
     OMN-18534: such a run, or one refused before dispatch, made no inference
     call, so its turn count is stamped 0 only when no terminal reported a count
     (not even a malformed one) and the row holds no attempt evidence. A count
     any terminal reported is kept as it is.
     """
+    if isinstance(event, ModelDelegateSkillTerminalProjection):
+        _state_run_cost(row, event)
     if row.get("terminal_ok") is not False:
         return
     cause = row.get("terminal_failure_cause")
@@ -3077,13 +3198,54 @@ def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:
     is zero. Every other row is returned unchanged, including a zero with any
     other source -- a free local model's measured zero stays zero. Applied at
     the one write to ``delegation_events``, after the preserve step, so a cost
-    already stored as non-zero is never replaced by NULL.
+    already stored as non-zero is never replaced by NULL. An unknown cost has no
+    known saving either, so none is stored (OMN-26688 AC17). A harness
+    run keeps its saving.
     """
+    harness = _is_harness_tier(row.get("cost_tier_name"))
     if row.get("cost_measurement_source") == "no_cost_model" and _is_zero(
         row.get("cost_usd")
     ):
-        return {**row, "cost_usd": None}
-    return row
+        row = {**row, "cost_usd": None}
+        if not harness:
+            row["cost_savings_usd"] = 0.0
+            if priced_spend(row) is not None:
+                # The readers take an empty cost in a free tier for $0. The unknown
+                # call was one that a provider bills.
+                row["cost_tier_type"] = EnumTierCostType.METERED.value
+        return row
+    return row if harness else _limited_saving(row)
+
+
+def _is_harness_tier(tier: object) -> bool:
+    """A run of the harness-delegate skill: it states its own cost of 0, and its cost and
+    saving are stored as they were before OMN-26688 AC17 (OMN-21208)."""
+    return tier == EnumDelegationBackendKind.HARNESS.value
+
+
+def _limited_saving(row: dict[str, object]) -> dict[str, object]:
+    """A saving is never larger than the comparison price minus the cost (OMN-26688 AC17).
+
+    A row without a saving, a cost or a comparison price is returned unchanged: no
+    column is added.
+    """
+    saving, limit = row.get("cost_savings_usd"), _price_minus_cost(row)
+    if saving is None or limit is None or _as_decimal(saving) <= limit:
+        return row
+    return {**row, "cost_savings_usd": float(limit)}
+
+
+def _price_minus_cost(row: Mapping[str, object]) -> Decimal | None:
+    """The comparison price minus the cost, never below 0. None without one of them."""
+    comparison, cost = row.get("premium_counterfactual"), row.get("cost_usd")
+    if isinstance(comparison, str) and comparison:
+        comparison = json.loads(comparison)
+    if cost is None or not isinstance(comparison, Mapping):
+        return None
+    price = comparison.get("counterfactual_cost_usd")
+    if price is None:
+        return None
+    return max(_as_decimal(price) - _as_decimal(cost), Decimal(0))
 
 
 def _is_zero(value: object) -> bool:

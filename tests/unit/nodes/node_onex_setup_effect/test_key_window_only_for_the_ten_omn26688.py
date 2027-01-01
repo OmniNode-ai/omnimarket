@@ -12,26 +12,31 @@ Failure modes, listed before the tests:
   R6  a key window no longer opens for one of the ten
   R9  the window for a Z.AI key does not say that only a Standard API Key may be used
       and why, or another provider's window says it (AC14)
+  R10 the refusal on a Models page is gone a moment later: a read of the model list that
+      was running, or was about to start, puts its own words in the same place, whether
+      the provider lists its models, refuses the key, or the read breaks
+  R11 a list that comes after the refusal never reaches the page
 """
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 from textual.widgets import Static
 
-from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
+from omnimarket.handlers.routing.byok_model_listing import (
+    ModelByokListedModel,
+    ModelByokModelListing,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import ProviderModelTable
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelTuiSelection,
 )
-from omnimarket.nodes.node_onex_setup_effect.tui_models import (
-    ProviderModelsScreen,
-    ProviderModelTable,
-)
-from tests.unit.nodes.node_onex_setup_effect import test_two_providers_omn27629 as add
+from omnimarket.nodes.node_onex_setup_effect.tui_models import ProviderModelsScreen
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
@@ -43,6 +48,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     until,
+)
+from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
+    _app,
 )
 
 __all__ = ["offline"]  # an autouse fixture
@@ -168,7 +176,8 @@ async def test_ac7_the_key_window_still_opens_for_one_of_the_ten(way: Any) -> No
 async def test_r9_the_zai_window_says_which_key_may_be_used(
     provider: str, said: bool, change: bool
 ) -> None:
-    made, _backend = add._app()
+    new_app: Any = _app  # that older helper has no types
+    made, _backend = new_app()
     async with made.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         window = KeyScreen(
@@ -183,3 +192,113 @@ async def test_r9_the_zai_window_says_which_key_may_be_used(
     assert (
         "A Coding Plan key may not be used here: Z.AI allows it only" in shown
     ) is said
+
+
+async def _refused_then_read(
+    monkeypatch: pytest.MonkeyPatch, way: Any, answer: str, *, running: bool
+) -> tuple[str, list[str]]:
+    """The screen's words and the page's models once a read has ended after the refusal.
+
+    ``running``: the read had asked the provider before the refusal; else it starts later.
+    """
+    asked, answer_now, may_start = (threading.Event() for _ in range(3))
+    auto_find = ProviderModelsScreen._auto_find
+
+    def when_allowed(page: Any) -> None:
+        if may_start.is_set():
+            auto_find(page)
+        else:
+            page.set_timer(0.05, page._auto_find)
+
+    def listing(name: str, _key: str) -> ModelByokModelListing:
+        asked.set()
+        assert answer_now.wait(60), "the test never let the provider answer"
+        if answer == "breaks":
+            raise RuntimeError("a made-up fault of the read")
+        if answer == "rejected":
+            return ModelByokModelListing(provider=name, outcome="rejected")
+        late = ("fixture-model-2", "fixture-model-3")
+        return ModelByokModelListing(
+            provider=name,
+            outcome="listed",
+            models=tuple(ModelByokListedModel(id=model, name=model) for model in late),
+        )
+
+    monkeypatch.setattr(ProviderModelsScreen, "_auto_find", when_allowed)
+    entry = model_entry("fixture-model-1", provider="deepseek", status="untested")
+    tui = app(Backend(), chosen=lambda: ModelTuiSelection(entries=(entry,)))
+    tui._list_models = listing
+    tui._stored_key = lambda _provider: SecretStr(_SAVED)
+
+    def refused() -> bool:
+        return _REFUSED in " ".join(screen_text(tui).split())
+
+    async with tui.run_test(size=(140, 60)) as pilot:
+        try:
+            await start(pilot)
+            await command(pilot, "config")
+            table: Any = one(tui, "#providers")
+            rows = [str(key.value) for key in table.rows]
+            table.move_cursor(row=rows.index("deepseek"))
+            table.focus()
+            await settle(pilot)
+            await pilot.press("enter")
+            assert await until(
+                pilot, lambda: bool(tui.screen.query("#picker-save")), seconds=30
+            )
+            page: Any = tui.screen
+            if running:
+                may_start.set()
+                assert await until(pilot, asked.is_set, seconds=30)
+            await settle(pilot)
+            await way(pilot)
+            assert await until(pilot, refused, seconds=30), screen_text(tui)
+            assert not page._lists_read, "the read ended before the refusal"
+            may_start.set()
+            assert await until(pilot, asked.is_set, seconds=30)
+            await settle(pilot)
+            answer_now.set()
+            assert await until(pilot, lambda: page._lists_read, seconds=30)
+            await settle(pilot, 15)
+            found = page.query_one("#found", ProviderModelTable)
+            return screen_text(tui), [e.model_id for e in found.entries]
+        finally:
+            answer_now.set()  # a failed test must not leave the read waiting
+
+
+async def _press_ctrl_k(pilot: Any) -> None:
+    await pilot.press("ctrl+k")
+
+
+async def _press_key_line(pilot: Any) -> None:
+    await pilot.click("#note")
+
+
+async def _choose_add_another(pilot: Any) -> None:
+    table = pilot.app.screen.query_one("#found", ProviderModelTable)
+    table.post_message(ProviderModelTable.AddAnotherEndpointChosen())
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["running", "starts-later"])
+@pytest.mark.parametrize("answer", ["listed", "rejected", "breaks"])
+async def test_ac7_a_late_list_never_takes_the_place_of_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, answer: str, running: bool
+) -> None:
+    """R10 and R11."""
+    words, models = await _refused_then_read(
+        monkeypatch, _press_ctrl_k, answer, running=running
+    )
+    assert _REFUSED in " ".join(words.split()), words
+    late = ["fixture-model-2", "fixture-model-3"] if answer == "listed" else []
+    assert sorted(models) == ["fixture-model-1", *late]
+
+
+@pytest.mark.parametrize(
+    "way", [_press_key_line, _choose_add_another], ids=["key-line", "add-another"]
+)
+async def test_ac7_the_refusal_stays_by_the_other_ways_in(
+    monkeypatch: pytest.MonkeyPatch, way: Any
+) -> None:
+    """R10, by a click on the key line and by "add another"."""
+    words, _ = await _refused_then_read(monkeypatch, way, "listed", running=True)
+    assert _REFUSED in " ".join(words.split()), words

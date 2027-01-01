@@ -1466,9 +1466,6 @@ entries:
   - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_kafka.py
     rule: subprocess_execution
     text: subprocess.check_output(...)
-  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_model_endpoints.py
-    rule: import_network
-    text: import of httpx
   - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_projections.py
     rule: clock
     text: datetime.now(...)
@@ -3332,9 +3329,6 @@ entries:
   - path: src/omnimarket/nodes/node_running_read_due_compute/runtime_running_read_due.py
     rule: clock
     text: datetime.now(...)
-  - path: src/omnimarket/nodes/node_runtime_resources_render_compute/runtime_render.py
-    rule: file_read
-    text: read_text(...)
   - path: src/omnimarket/nodes/node_runtime_sweep/__main__.py
     rule: env_read
     text: os.environ.get(...)
