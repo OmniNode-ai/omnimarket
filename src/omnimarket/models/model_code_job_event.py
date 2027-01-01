@@ -98,6 +98,8 @@ class ModelCodeJobCheckEnd(BaseModel):
     name: str
     status: str
     duration_ms: int = Field(default=0, ge=0)
+    #: The turn it ran after, named only for a check outside the last whole suite.
+    turn: int | None = Field(default=None, ge=0)
 
 
 class ModelCodeJobTraced(ModelCodeJobEnded):
@@ -107,7 +109,11 @@ class ModelCodeJobTraced(ModelCodeJobEnded):
 
     kind: Literal["code_job_traced"] = "code_job_traced"
     emitted_at: AwareDatetime
+    #: 1 is the first run of the job, 2 its first resume; a segment lists only its own calls.
+    segment: int = Field(default=1, ge=1)
     caller_lane: str | None = None
     ticket: str | None = None
     attempts: tuple[ModelCodeJobAttempt, ...] = ()
     checks: tuple[ModelCodeJobCheckEnd, ...] = ()
+    #: Every other check this segment ran, in order: single ones and the suites before the last.
+    other_checks: tuple[ModelCodeJobCheckEnd, ...] = ()
