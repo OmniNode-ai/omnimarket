@@ -49,6 +49,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_runner_group_get.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24583-absent-fields
+  description: 'AC1: a body that lacks the exposure fields, or only the name, is refused with each missing field named and the keys held.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_runner_group_get.py -q -k without_the_exposure_fields -n 0 --no-cov -p no:cacheprovider
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn24583-runtime-read
   description: 'AC4 integrated: read in the dev runtime after the rebuild with the change, by onex scm runner-group-get for group 7; not read at the pushed head.'
   source: manual
