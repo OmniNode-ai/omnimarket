@@ -16,6 +16,9 @@ from omnibase_infra.utils.util_dlq_credential_redaction import (
 )
 
 from omnimarket.nodes.node_concord_ledger_effect.handlers.handler_concord_ledger import (
+    _HARMLESS as RULE,
+)
+from omnimarket.nodes.node_concord_ledger_effect.handlers.handler_concord_ledger import (
     withhold_logins,
 )
 
@@ -275,6 +278,16 @@ _HARMLESS = (
     ],
     *("merged", "request_id", "request-id", "request id"),
 )
+
+
+def test_records_digests_whole_the_harmless_names_here_are_the_rules_own() -> None:
+    """A name added to the rule and not to this file would go untested, so the two lists are compared."""
+    rule = RULE.removeprefix("(?:").removesuffix(")").split("|")
+    untested = [
+        part for part in rule if not any(re.fullmatch(part, name) for name in _HARMLESS)
+    ]
+    unknown = [name for name in _HARMLESS if not re.fullmatch(RULE, name)]
+    assert (untested, unknown) == ([], [])
 
 
 @pytest.mark.parametrize("length", [40, 64])
