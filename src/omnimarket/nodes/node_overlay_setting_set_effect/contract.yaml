@@ -1795,6 +1795,18 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the lab units one serve of a host runs at once (``serve --max-units``), 1 to 64 by the host row's model. It is
+  # raised one measured step at a time and taken back by setting the old number. A serve reads it when it starts, through
+  # the environment file node_host_installer_serve_units writes, so a set alone changes no running serve.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.unit_slots
+    path: hosts/[name={name}]/unit_slots
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: whether a lab host takes Codex work, the ``codex`` cell of its row, true or false.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.codex
+    path: hosts/[name={name}]/codex
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-19513: the machine names a lab host's hook events carry, the whole list of one host's row. The quiet-host alarm
   # attributes an event to the row that declares its name, so a host reached by address alone is named here.
   - overlay_id: lab_hosts
