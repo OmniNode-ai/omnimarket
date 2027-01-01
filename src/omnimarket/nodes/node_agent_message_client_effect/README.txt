@@ -43,7 +43,7 @@ on (`target_message_id`, the id `read` shows).
   the client. A host's stored lane login is preferred over these. To act as a different login, start the
   client with a `HOME` whose `.onex` holds this host's settings store block and the identity it names, and
   no login for the lane.
-- A settings store this host can read. An empty `HOME` declares none, so with one every send and read is
+- A settings store this host can read, which holds the marker row (see below). An empty `HOME` declares none, so with one every send and read is
   refused `stop_state_unknown`.
 
 MCP clients start the server with a trimmed environment (Codex passes almost nothing through), so
@@ -163,14 +163,21 @@ host holds no signing key for the sender and legacy messages are switched off) c
 `messaging_stopped` means the settings store this host reads holds the row `messaging_stopped` in
 `/agent-message/policy`: every send and read is refused until the row is gone, and the refusal says who
 stopped messages and why when the row does. `stop_state_unknown` means this host could not read the store
-(it is down, it refused, or the host declares none), so nothing proves that messages are not stopped.
+(it is down, it refused, or the host declares none), or that the store holds no marker row, so nothing proves
+that messages are not stopped.
+
+The marker is the row `messaging_store_marker` in `/agent-message/policy`, with any value that is not a
+secret. The operator creates it once in each store that agent messages use, before the first client with
+this check runs there: until then every send and read is refused. Removing it stops messages too.
 
 What a stop does not reach:
 
 - A client from before this check, and a program that uses the topic without the agent message node.
-- A host whose store block names another address, root folder or environment, or a local store. It finds
-  no stop row there and goes on sending and reading, and nothing reports it. Before relying on a stop,
-  compare the store block of each host.
+- A host whose store block names a different store that holds a marker of its own, for example the store of
+  another environment. It finds no stop row there and goes on, and nothing reports it. Before relying on a
+  stop, compare the store settings of each host: the `secret_store` block in `~/.onex/config.yaml` or,
+  without one, the store named in `~/.omnibase/.env`. A place without a marker is refused.
+- A call that runs at the moment the host's store settings are changed.
 - A message already in the send queue, which still goes out, and a call that had passed the check when
   the row was written: a read already running may still answer.
 - The projection, which keeps recording what reaches the topic.
@@ -265,8 +272,9 @@ its message counts as `unverified` for every reader.
 
 Limits that hold today:
 
-- A host whose settings store cannot be read is refused every send and read (`stop_state_unknown`), legacy
-  messages included. The lab run below read the dev store from one host; no other is shown here to read it.
+- A host whose settings store cannot be read, or holds no marker row, is refused every send and read
+  (`stop_state_unknown`), legacy messages included. On 2026-12-31 four lab hosts could read
+  the settings store; the two agent hosts were not confirmed.
 - A sender registered for a test cannot yet be removed from the real store: the revoke is not merged
   and the store adapter can create a secret but not delete one. Use a test sender name that you
   expect to stay registered.
@@ -293,7 +301,7 @@ and one thread:
 
 The message text was made up for the run.
 
-A later run on h053 (the one host that reaches the dev settings store) registered a test sender and
+A later run on one lab host registered a test sender and
 read its messages back verified through both the command line and the MCP tool, and a forged
 `--from` was refused with `sender_mismatch`. The read on a second host showed `unknown_sender`: it got
 no row for that sender. Why is not recorded here.

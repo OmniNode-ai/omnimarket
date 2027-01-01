@@ -166,6 +166,7 @@ class HandlerAgentMessage:
         )
         layout = contract["message_contract"]["settings_store"]
         self._stop_row = (layout["policy_folder"], layout["messaging_stopped_name"])
+        self._marker_row = (layout["policy_folder"], layout["messaging_marker_name"])
         self._emitter = emitter
         self._bus = bus
         self._bus_factory = bus_factory
@@ -190,17 +191,28 @@ class HandlerAgentMessage:
         """The refusal of a call while messages are stopped, or None; asked on every call, no answer is kept.
 
         The row stops messages by being there, whatever its value: a damaged value must never read as "go". Only a
-        value that parses is repeated.
+        value that parses is repeated. No stop row means "go" only beside the marker row: a host that reads the wrong
+        folder, environment or store finds neither, unless that store has a marker of its own.
         """
         try:
-            row = await self._resolve_directory().store.resolve(*self._stop_row)
+            store = self._resolve_directory().store
+            row = await store.resolve(*self._stop_row)
+            marker = (
+                await store.resolve(*self._marker_row)
+                if row.outcome is EnumSecretStoreOutcome.NOT_FOUND
+                else None
+            )
         except (
             Exception
         ) as exc:  # effect boundary: no answer is never taken for "not stopped"
             # The type only: the message may quote a file or a value.
             return self._stop_unknown(operation, type(exc).__name__)
-        if row.outcome is EnumSecretStoreOutcome.NOT_FOUND:
-            return None
+        if marker is not None:
+            if marker.outcome is EnumSecretStoreOutcome.RESOLVED:
+                return None
+            return self._stop_unknown(
+                operation, f"marker row {self._marker_row[1]}: {marker.outcome.value}"
+            )
         if row.outcome is not EnumSecretStoreOutcome.RESOLVED or row.value is None:
             return self._stop_unknown(operation, row.outcome.value)
         try:

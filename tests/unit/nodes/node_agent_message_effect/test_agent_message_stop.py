@@ -9,6 +9,7 @@ production sender directory and store reader. Only the store's HTTP server and t
 - the answer of an earlier call is kept, so a stop or a start is seen late;
 - a row whose value is empty, false or damaged reads as "go", or the value is echoed;
 - a store that does not answer reads as "no row" (the store reader answers None for both), so a stop is lost;
+- a host that reads the wrong folder, environment or store finds no stop row there and goes on during a stop;
 - the client turns the refusal into a stack trace, a success, or an exit code that ends a relay for good.
 """
 
@@ -65,6 +66,8 @@ pytestmark = pytest.mark.unit
 #: Spelled here and not read from the contract: an operator writes this row by hand.
 STOP_ROW = ("/agent-message/policy", "messaging_stopped")
 STOP_READ = ("GET", "/api/v3/secrets/raw/messaging_stopped")
+MARKER_ROW = ("/agent-message/policy", "messaging_store_marker")
+MARKER_READ = ("GET", "/api/v3/secrets/raw/messaging_store_marker")
 LOGIN = ("POST", "/api/v1/auth/universal-auth/login")
 SEND = EnumAgentMessageOperation.SEND
 READ = EnumAgentMessageOperation.READ
@@ -91,7 +94,9 @@ class _Host:
         self.state = state
         self.bus = _Bus()
         self.spool = home / "spool"
+        self.address = address
         self.declare(address)
+        state.secrets[MARKER_ROW] = "here"
         agent = make_agent("lane-a", "User:test-a")
         state.secrets[("/agent-message/senders", agent.name)] = json.dumps(
             {
@@ -114,7 +119,7 @@ class _Host:
             login_principal=lambda: None,
         )
 
-    def declare(self, address: str) -> None:
+    def declare(self, address: str, **changed: str) -> None:
         onex = self.home / ".onex"
         onex.mkdir(parents=True, exist_ok=True)
         first, second = IDENTITY_NAMES
@@ -125,6 +130,7 @@ class _Host:
             "environment": "dev",
             "client_id_ref": first,
             "client_secret_ref": second,
+            **changed,
         }
         (onex / "config.yaml").write_text(json.dumps({"secret_store": block}))
         identity = onex / "credentials.json"
@@ -289,6 +295,8 @@ def _damaged_block(host: _Host) -> None:
     [
         pytest.param(_answers(500, STOP_READ), id="store-error"),
         pytest.param(_answers(403, STOP_READ), id="no-right-to-read-the-row"),
+        pytest.param(_answers(500, MARKER_READ), id="marker-store-error"),
+        pytest.param(_answers(403, MARKER_READ), id="no-right-to-read-the-marker"),
         pytest.param(_answers(401, LOGIN), id="login-refused"),
         pytest.param(_no_server, id="no-server"),
         pytest.param(_no_store_declared, id="no-store-declared"),
@@ -326,6 +334,70 @@ def test_the_call_after_the_store_answers_again_passes(host: _Host) -> None:
     assert _refused(host.call(SEND)) == "stop_state_unknown"
     host.state.forced.clear()
     assert host.call(SEND).accepted
+
+
+# ---- AC15 ----
+
+
+def _wrong_folder(host: _Host) -> None:
+    host.declare(host.address, root_folder="/another-root")
+
+
+def _wrong_environment(host: _Host) -> None:
+    host.declare(host.address, environment="another")
+
+
+def _local_store(host: _Host) -> None:
+    host.declare(host.address, provider="local")
+
+
+@pytest.mark.parametrize("operation", [SEND, READ])
+@pytest.mark.parametrize("misdirect", [_wrong_folder, _wrong_environment, _local_store])
+def test_a_host_that_reads_the_wrong_place_is_refused_during_a_stop(
+    host: _Host,
+    misdirect: Callable[[_Host], None],
+    operation: EnumAgentMessageOperation,
+) -> None:
+    host.stop()
+    misdirect(host)
+    result = host.call(operation)
+    assert _refused(result) == "stop_state_unknown"
+    assert "messaging_store_marker" in (result.detail or "")
+    assert host.spooled() == []
+    assert host.bus.scans == 0
+
+
+@pytest.mark.parametrize("operation", [SEND, READ])
+def test_one_running_node_sees_the_marker_go_and_come_on_the_next_call(
+    host: _Host, operation: EnumAgentMessageOperation
+) -> None:
+    assert host.call(operation).accepted
+    del host.state.secrets[MARKER_ROW]
+    assert _refused(host.call(operation)) == "stop_state_unknown"
+    host.state.secrets[MARKER_ROW] = "here"
+    assert host.call(operation).accepted
+
+
+@pytest.mark.parametrize("value", ["", " ", "false", "0", "null"])
+@pytest.mark.parametrize("operation", [SEND, READ])
+def test_the_marker_counts_whatever_its_value_is(
+    host: _Host, value: str, operation: EnumAgentMessageOperation
+) -> None:
+    host.state.secrets[MARKER_ROW] = value
+    assert host.call(operation).accepted
+
+
+def test_a_stop_is_named_as_a_stop_where_the_marker_is_missing(host: _Host) -> None:
+    del host.state.secrets[MARKER_ROW]
+    host.stop()
+    assert _refused(host.call(SEND)) == "messaging_stopped"
+
+
+def test_the_value_of_the_marker_is_not_echoed(host: _Host) -> None:
+    host.state.secrets[MARKER_ROW] = PLANTED
+    assert host.call(SEND).accepted
+    host.stop()
+    assert PLANTED not in (host.call(SEND).detail or "")
 
 
 # ---- the command, through the client, the node, the store reader and the store's HTTP ----

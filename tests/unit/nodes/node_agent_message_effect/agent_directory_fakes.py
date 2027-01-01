@@ -72,6 +72,7 @@ class FakeAgentDirectory:
     held_keys: dict[str, ModelAgentSigningKey] = field(default_factory=dict)
     legacy_allowed: bool = True
     stopped: str | None = None
+    marked: bool = True
 
     async def lookup(self, name: str) -> ModelRegisteredAgentSender | None:
         return self.registered.get(name)
@@ -84,14 +85,18 @@ class FakeAgentDirectory:
         return self
 
     async def resolve(self, folder: str, name: str) -> ModelSecretStoreResult:
-        """The one row the node asks for by itself: there while ``stopped`` holds a value."""
-        found = self.stopped is not None
+        """The two rows the node asks for by itself: the stop, and the marker of a store that can hold one."""
+        rows = {
+            "messaging_stopped": self.stopped,
+            "messaging_store_marker": "here" if self.marked else None,
+        }
+        value = rows[name]
         return ModelSecretStoreResult(
             operation=EnumSecretStoreOperation.RESOLVE,
-            outcome=EnumSecretStoreOutcome.RESOLVED
-            if found
-            else EnumSecretStoreOutcome.NOT_FOUND,
-            value=SecretStr(self.stopped) if self.stopped is not None else None,
+            outcome=EnumSecretStoreOutcome.NOT_FOUND
+            if value is None
+            else EnumSecretStoreOutcome.RESOLVED,
+            value=None if value is None else SecretStr(value),
         )
 
     async def signing_key(self, name: str) -> ModelAgentSigningKey | None:

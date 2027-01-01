@@ -16,5 +16,5 @@ class EnumAgentMessageRefusal(StrEnum):
     READ_FAILED = "read_failed"
     #: The settings store holds the row that stops every agent message.
     MESSAGING_STOPPED = "messaging_stopped"
-    #: The settings store could not be read, so nothing says that messages are not stopped.
+    #: The settings store could not be read or holds no marker row, so nothing says that messages are not stopped.
     STOP_STATE_UNKNOWN = "stop_state_unknown"
