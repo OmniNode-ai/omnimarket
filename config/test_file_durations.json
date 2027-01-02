@@ -7504,6 +7504,7 @@
   "tests/unit/nodes/node_work_ledger_query_effect/test_stale_holds_chain.py": 0.24,
   "tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py": 0.41,
   "tests/unit/nodes/node_work_ledger_query_effect/test_work_ledger_query_replay_fold_classes.py": 0.18,
+  "tests/unit/nodes/node_work_ledger_reader_effect/test_ledger_query_parts_omn26609.py": 1.0,
   "tests/unit/nodes/node_work_ledger_reader_effect/test_no_file_readings.py": 0.01,
   "tests/unit/nodes/node_work_ledger_reader_effect/test_reader_bus_session.py": 0.2,
   "tests/unit/nodes/node_work_ledger_reader_effect/test_reader_chain_events.py": 0.19,
