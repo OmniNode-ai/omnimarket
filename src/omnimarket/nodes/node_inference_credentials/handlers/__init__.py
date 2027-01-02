@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Handlers of the inference credentials node."""
+"""Handlers of the inference credentials node.
 
-from omnimarket.nodes.node_inference_credentials.handlers.handler_inference_credentials import (
-    HandlerInferenceCredentials,
-)
-
-__all__: list[str] = ["HandlerInferenceCredentials"]
+Nothing is imported here: routing and the credential publisher use one of them, and the
+handler of the routes imports the publisher.
+"""

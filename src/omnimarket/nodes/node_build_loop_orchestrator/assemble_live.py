@@ -39,6 +39,15 @@ import httpx
 from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
     ProtocolEventBusPublisher,
 )
+from omnibase_infra.adapters.llm.adapter_llm_provider_openai import (
+    TransportHolderLlmHttp,
+)
+from omnibase_infra.enums import EnumLlmOperationType as Op
+from omnibase_infra.models.llm.model_llm_usage import ModelLlmUsage
+from omnibase_infra.nodes.node_llm_inference_effect import HandlerLlmOpenaiCompatible
+from omnibase_infra.nodes.node_llm_inference_effect.models import (
+    model_llm_inference_request as llm,
+)
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.config.settings import Settings, get_settings
@@ -288,6 +297,28 @@ def _sanitize_generated_code(content: str) -> str:
     return content
 
 
+async def _complete_chat(
+    url: str, prompt: str, **fields: object
+) -> tuple[str, ModelLlmUsage]:
+    """One completion, sent by ``node_llm_inference_effect`` and not here."""
+    transport = TransportHolderLlmHttp("omnimarket-build-loop")
+    effect = HandlerLlmOpenaiCompatible(transport)
+    try:
+        reply = await effect.handle(
+            llm.ModelLlmInferenceRequest(
+                endpoint_url=url,
+                base_url=url,
+                operation_type=Op.CHAT_COMPLETION,
+                messages=({"role": "user", "content": prompt},),
+                max_retries=0,
+                **fields,
+            )
+        )
+    finally:
+        await transport.close()
+    return (reply.generated_text or "").strip(), reply.usage
+
+
 # ---------------------------------------------------------------------------
 # Live sub-handler: Closeout (pass-through)
 # ---------------------------------------------------------------------------
@@ -492,27 +523,16 @@ class LiveTicketClassifyHandler:
             )
 
         try:
-            async with httpx.AsyncClient(timeout=timeout_s("classify_llm_s")) as client:
-                resp = await client.post(
-                    f"{LLM_FAST_URL}/v1/chat/completions",
-                    json={
-                        "model": LLM_FAST_MODEL_NAME,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": 256,
-                        "temperature": 0.0,
-                        "chat_template_kwargs": {"enable_thinking": False},
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-
-            raw = (
-                data.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", "")
-                .strip()
-                .lower()
+            raw, _ = await _complete_chat(
+                f"{LLM_FAST_URL}/v1/chat/completions",
+                prompt,
+                model=LLM_FAST_MODEL_NAME,
+                max_tokens=int(timeout_s("classify_max_tokens")),
+                temperature=0.0,
+                timeout_seconds=timeout_s("classify_llm_s"),
+                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
             )
+            raw = raw.lower()
 
             for candidate in [
                 "auto_buildable",
@@ -918,35 +938,20 @@ class LiveBuildDispatchHandler:
         max_tokens: int = 4096,
         api_key: str | None = None,
     ) -> dict[str, str] | None:
-        """Call an OpenAI-compatible LLM endpoint and parse JSON response."""
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-
+        """Ask the inference effect for one completion and parse a JSON response."""
         try:
-            async with httpx.AsyncClient(timeout=timeout_s("codegen_llm_s")) as client:
-                resp = await client.post(
-                    url,
-                    json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": max_tokens,
-                        "temperature": 0.2,
-                    },
-                    headers=headers,
-                )
-                resp.raise_for_status()
-                data = resp.json()
+            raw, usage = await _complete_chat(
+                url,
+                prompt,
+                model=model,
+                max_tokens=max_tokens,
+                temperature=0.2,
+                timeout_seconds=timeout_s("codegen_llm_s"),
+                api_key=api_key,
+            )
 
             # OMN-7810: Record LLM cost event for cost trends dashboard
-            self._record_llm_cost(model=model, response_data=data)
-
-            raw = (
-                data.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", "")
-                .strip()
-            )
+            self._record_llm_cost(model=model, usage=usage)
 
             # Strip thinking tags first (Qwen3 models emit <think>...</think> before
             # the actual response). Do this before markdown stripping so we see the
@@ -975,44 +980,33 @@ class LiveBuildDispatchHandler:
             result: dict[str, str] = json.loads(raw)
             return result
 
-        except (json.JSONDecodeError, httpx.HTTPError, KeyError) as exc:
+        except Exception as exc:
             logger.warning("[DISPATCH] LLM call failed (%s): %s", url[:50], exc)
             return None
 
     @staticmethod
-    def _record_llm_cost(*, model: str, response_data: dict[str, object]) -> None:
+    def _record_llm_cost(*, model: str, usage: ModelLlmUsage) -> None:
         """Write llm-call-completed event to disk for Kafka emission.
 
-        Extracts usage data from OpenAI-compatible response and writes to
+        Takes the usage the inference effect reported and writes to
         .onex_state/llm-cost-events/ for the emit daemon to publish to
         onex.evt.omniintelligence.llm-call-completed.v1.
         """
-        usage_raw = response_data.get("usage")
-        usage: dict[str, object] = usage_raw if isinstance(usage_raw, dict) else {}
-        _pt = usage.get("prompt_tokens")
-        _ct = usage.get("completion_tokens")
-        _tt = usage.get("total_tokens")
-        prompt_tokens: int = _pt if isinstance(_pt, int) else 0
-        completion_tokens: int = _ct if isinstance(_ct, int) else 0
-        total_tokens: int = (
-            _tt if isinstance(_tt, int) else prompt_tokens + completion_tokens
-        )
-
         event = {
             "timestamp": datetime.now(tz=UTC).isoformat(),
             "model_name": model,
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens,
+            "prompt_tokens": usage.tokens_input,
+            "completion_tokens": usage.tokens_output,
+            "total_tokens": usage.tokens_total,
             "pricing_status": "UNKNOWN",
             "cost_basis": "UNKNOWN",
             "usage_source": (
                 EnumUsageSource.MEASURED.value
-                if usage
+                if usage.tokens_total
                 else EnumUsageSource.ESTIMATED.value
             ),
-            "estimated_cost_usd": _estimate_cost(model, total_tokens),
-            "total_cost_usd": _estimate_cost(model, total_tokens),
+            "estimated_cost_usd": _estimate_cost(model, usage.tokens_total or 0),
+            "total_cost_usd": _estimate_cost(model, usage.tokens_total or 0),
             "reported_cost_usd": 0,
             "request_count": 1,
             "granularity": "hour",

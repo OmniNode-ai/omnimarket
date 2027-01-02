@@ -1,105 +1,293 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 ---
-schema_version: "1.0.0"
-ticket_id: "OMN-26688"
-title: "A user can add a key for any OpenAI-compatible provider in the models.dev catalog, each under its own name, and delegation routes to it"
-summary: "Every OpenAI-compatible models.dev provider with a fixed https base URL is set up, routed, named and priced under its own id and key, from the shipped byok_catalog_providers.yaml list."
+schema_version: 1.0.0
+ticket_id: OMN-26688
+title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. omnimarket#9511 delivered AC2, AC4 and AC7 for onex models add, onex setup and delegation. omnimarket#9630 made onex metering name the provider of each run (AC3), and no other command and no window of the TUI reads a key for a provider that onex knows and does not offer (AC7). omnimarket#9725 added the prices of AC3: a new local run on a saved key records where its price came from, and metering and the TUI page show its recorded cost, also for a model outside the built-in price list. Runs recorded before keep their figures. The local store alone has the source; the shared lanes store and send what they did before. This change repairs what a check against the pages of the providers found. The model menu of an OpenAI key, in the TUI and in onex setup, leaves out the models that OpenAI''s own pages mark as not supported by Chat Completions (AC9), and the menus of OpenCode and OpenCode Go are the same whether their list has recommended_api, api or both (AC16). Each request has only the fields that the provider takes for that model (AC8). A Claude task in the cloud goes out in the format of Anthropic, with the workspace of its key (AC10). An answer that was cut, refused or broken off is never given as finished (AC11). A Z.AI key without credit is not called wrong (AC13), and a key that Z.AI marks as a Coding Plan key is refused (AC14). A cloud task to OpenCode names onex and its conversation (AC15). Each text model on the price page of Z.AI has the price that the page states (AC18). A zero that models.dev states for Reflection AI is read as an unknown price, also for the runs that this computer stored before and for a run in which the answer of Reflection AI was refused and a free model then answered, and a cloud run whose events name its tier and its provider, and whose cost nobody knows, books no saving, at any provider: neither in its own record nor in the savings table (AC17). When only the second of its two events knows the cost, its own record says unknown; when only the first knows it, its own record has that cost. In both cases the savings table can hold a row. A price that the provider''s own model list states is used before a fixed one, by a run on this computer, by the model menu, and by the cloud record and the savings table of a computer that keeps such a list, and an old list is named with its date. That is a part of AC20, which stays open and is not listed here: a node that keeps them in a table is added now, but nothing in the cloud reads that table yet. Known limits of that part: before a task onex still asks the server of the model whether it is there (/health), at most once in 60 seconds and without a key, and a model whose name says free still counts as free as long as its provider''s list states no price for it; when the list states one, a run on such a model is stored with its cost, and onex metering still shows that spend as unknown. AC1, AC5 and the listing half of AC6 were already on dev before the ticket. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+delivers:
+- AC2
+- AC3
+- AC4
+- AC7
+- AC9
+- AC16
+- AC8
+- AC10
+- AC11
+- AC13
+- AC14
+- AC15
+- AC17
+- AC18
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn26688-catalog-providers
-  statement: "Each catalog provider is added, routed, metered and listed under its own id and key, and a coding or token plan is offered only with a ruling row."
+- id: req-omn26688-ten-providers
+  statement: Each of the ten providers is added, routed, metered and listed under its own id and key; a plan is offered only with a ruling row; any other provider that a person tries to add is refused before anyone is asked for its key.
   acceptance:
   - id: AC1
-    statement: 'AC1: onex models add <id> accepts every catalog provider marked OpenAI-compatible with a base URL, and each provider keeps its own key and catalog base URL; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_onex_models_add_takes_a_catalogue_provider'
+    statement: 'AC1: onex models add takes a key for each of the ten providers under its own name, and a second provider''s key does not replace the first. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_all_ten_keep_their_own_key_and_address'
   - id: AC2
-    statement: 'AC2: delegation routes to an added catalog provider at its catalog base URL with its own key, and an id not in the catalog resolves to None; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_a_catalogue_provider_routes_to_its_listed_url'
+    statement: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. A request for a JSON object on an Anthropic key is sent, with that request in the system prompt. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key'
   - id: AC3
-    statement: 'AC3: metering and the TUI name the provider as the catalog does and price its calls; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_metering_names_and_prices_a_catalogue_provider'
+    statement: 'AC3: metering and the TUI name the provider as its own docs do, and price its calls as OMN-23413 AC35 says (the provider''s own price, else models.dev, else unknown). Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac3_each_of_the_ten_has_the_name_its_own_docs_use, tests/unit/routing/test_omn26688_provider_in_metering.py and tests/unit/routing/test_omn26688_recorded_price.py'
   - id: AC4
-    statement: 'AC4: a coding or token plan is offered only with a ruling row, and the rulings file ships empty; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered'
+    statement: 'AC4: a coding or token plan is offered only when the provider''s own official docs allow API-key use in other tools; each ruling is recorded with the doc URL, the sentence it rests on and the date read; a coding plan is offered only after the OMN-20173 rule is amended with the operator''s approval. OpenCode Go has the one approved ruling row, and ClinePass and DevPass have no route. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac4_every_offered_subscription_has_a_ruling_row'
   - id: AC5
-    statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds with catalog providers counted; Falsifier: tests/test_omn17353_provider_catalogue.py::TestCatalogueIsExactlyTheHandlerBackedSet::test_catalogue_includes_byok_catalog_providers'
-  - id: AC6
-    statement: 'AC6: the Config tab lists the added providers after the declared ones; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_the_config_picker_lists_catalogue_providers_after_the_declared_ones'
+    statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
+  - id: AC7
+    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, tests/unit/cli/test_omn26688_key_refusal.py and tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py'
+  - id: AC9
+    statement: 'AC9: the model menu of an OpenAI key offers no model that OpenAI''s own model page marks as not supported by Chat Completions, and hides no model that the page marks as supported. Falsifier: tests/unit/routing/test_omn26688_openai_menu.py'
+  - id: AC16
+    statement: 'AC16: the OpenCode and OpenCode Go menus offer the same models, sizes and prices whether an entry has recommended_api, api, or both, and offer no embedding, image, realtime or free model. Falsifier: tests/unit/routing/test_omn26688_opencode_list.py'
+  - id: AC8
+    statement: 'AC8: each request, from this computer and in the cloud, has only the fields that the provider''s page allows for that model. Falsifier: tests/unit/delegation/test_provider_request_fields_omn26688.py on the recorded requests, red on the code before the change'
+  - id: AC10
+    statement: 'AC10: a Claude task in the cloud is sent in the format of Anthropic, and its answer is read. Falsifier: tests/unit/delegation/test_claude_in_the_cloud_omn26688.py on a server that answers as Anthropic does, red on the code before the change'
+  - id: AC11
+    statement: 'AC11: an answer that was cut, refused or broken off is never given as finished, in the cloud and on this computer. Falsifier: tests/unit/delegation/test_cut_and_failed_answers_omn26688.py on the end words of the providers, red on the code before the change'
+  - id: AC13
+    statement: 'AC13: a Z.AI key that answers "no balance" (1113) on the general address and on the Coding Plan address is saved as general_api, and the CLI says that it has no credit; it is never called wrong. Falsifier: tests/unit/routing/test_omn26688_zai_key_without_credit.py, red on the code before the change'
+  - id: AC14
+    statement: 'AC14: a key that Z.AI itself marks as a package key (code 1315) is refused with the Coding Plan text and is not stored; for a key that answers normally, the CLI and the TUI say before saving that only a Standard API Key may be used. Falsifier: tests/unit/routing/test_omn26688_zai_key_without_credit.py, red on the code before the change'
+  - id: AC15
+    statement: 'AC15: each cloud task to opencode.ai carries x-opencode-session and the User-Agent onex/<version>; all tries of one task carry the same session id, two tasks never share one, and no other provider gets these headers. Falsifier: tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py on the real cloud request code and a server on the same machine, red on the code before the change'
+  - id: AC17
+    statement: 'AC17: a Reflection AI model shows its price, and a Reflection AI run its cost, as unknown and not as $0, on this computer and in the cloud record, as long as the only source is a zero in the models.dev data. Falsifier: tests/unit/routing/test_omn26688_zero_price_unknown.py'
+  - id: AC18
+    statement: 'AC18: each text model that has a price on Z.AI''s price page is priced by that page, with the address and the date it was read, and a model that the page does not name has no declared price. Falsifier: tests/unit/routing/test_omn26688_zai_prices.py, a table of the page''s prices that fails for each model whose price is missing or different'
+  - id: AC20
+    statement: 'AC20: a price or size that the provider''s own model list states is used before any fixed one, in the command line, the terminal app and the cloud, and no kept copy older than 24 hours is used without being renewed or named as old. Falsifier: tests/unit/routing/test_omn26688_live_prices.py and tests/test_omn26688_live_prices_real_postgres.py, on a made-up provider list whose price differs from the fixed one'
 evidence_requirements:
 - kind: tests
-  description: "The OMN-26688 catalog provider tests and the OMN-17353 parity suite pass."
-  command: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+  description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
+  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/routing/test_omn26688_recorded_price.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py tests/unit/routing/test_omn26688_openai_menu.py tests/unit/routing/test_omn26688_opencode_list.py tests/unit/routing/test_omn26688_zero_price_unknown.py tests/unit/routing/test_omn26688_zai_prices.py tests/unit/routing/test_omn26688_live_prices.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
-- id: dod-omn26688-ac1
-  description: 'AC1: onex models add <id> accepts every catalog provider marked OpenAI-compatible with a base URL, and each provider keeps its own key and catalog base URL.'
+- id: dod-omn26688-ten-providers
+  description: 'The three whole test files behind AC1 to AC5 and AC7. This item fails at the merge base only through AC2, AC4 and AC7, which this change delivers. AC2: the call on an Anthropic key fails there, and so do the two tests that send a JSON request on one; the other nine providers and the refusal of an unknown name already worked. AC4: OpenCode Go was offered there with no ruling row, and ClinePass and DevPass stood in the shipped list with a route and were not counted as plans; a coding or token plan was already refused. AC7: onex setup read the key of a provider outside the ten there when it asked for the provider itself, when a plan file named one, and when a setup saved by an older build held one; onex models add and onex setup --provider already refused it. AC1, AC3 and AC5 were already met before this change: their tests pass at the merge base too, so for them this item is a regression guard and no evidence of this change. omnimarket#8163 delivered AC1 and AC3. The parity suite of AC5 came with omnimarket#2308, and its present text first passes at omnimarket#7450. AC6 stays open and is not bound here.'
   source: manual
   binds_ac:
   - AC1
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_onex_models_add_takes_a_catalogue_provider tests/unit/routing/test_omn26688_catalog_providers.py::test_two_catalogue_providers_keep_their_own_keys -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-- id: dod-omn26688-ac2
-  description: 'AC2: delegation routes to an added catalog provider at its catalog base URL with its own key, and an id not in the catalog resolves to None.'
+- id: dod-omn26688-ac8-request-fields
+  description: 'Real cloud and local runs of one task against a server on the same machine, with every other address blocked. At the merge base the requests hold a temperature that the model does not take, thinking disabled for a GLM model that cannot stop, and the switches of a vLLM server or of OpenRouter at another provider. The guards for the unchanged providers, for an own server and for a pinned request pass before and after. No real provider is asked, so this does not prove AC12.'
   source: manual
   binds_ac:
-  - AC2
+  - AC8
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_a_catalogue_provider_routes_to_its_listed_url tests/unit/routing/test_omn26688_catalog_providers.py::test_delegation_posts_to_catalogue_provider_endpoint_with_its_own_key tests/unit/routing/test_omn26688_catalog_providers.py::test_each_key_goes_only_to_its_own_listed_url tests/unit/routing/test_omn26688_catalog_providers.py::test_an_id_not_on_the_list_still_has_no_route -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
-- id: dod-omn26688-ac3
-  description: 'AC3: metering and the TUI name the provider as the catalog does and price its calls.'
+- id: dod-omn26688-ten-records
+  description: 'One task to each of the ten providers, from the computer and from the cloud, through the real call step to a server on the same machine. The address, the headers, the fields and the way the answer is read are the ones recorded for that provider, one file for each, so a change for one provider that reaches another turns the other one''s record red. The file and the records do not exist at the merge base, so this item fails there; the behavior that they record is the one of the merge base.'
+  source: manual
+  binds_ac:
+  - AC8
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_ten_providers_isolated_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-provider-in-metering
+  description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_metering_names_and_prices_a_catalogue_provider tests/unit/routing/test_omn26688_catalog_providers.py::test_byok_free_model_with_positive_spend_is_unpriced -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_provider_in_metering.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-- id: dod-omn26688-ac4
-  description: 'AC4: a coding or token plan is offered only with a ruling row, and the rulings file ships empty.'
+- id: dod-omn26688-recorded-price
+  description: 'The whole test file behind the prices of AC3. At the merge base a run on a saved key recorded its cost and not where the price came from, so onex metering, its --json, the TUI page /metering, the saving of the run and the two dashboard views showed it as unknown when its model was not in the built-in price list; this item fails there. The tests that also pass there are regression guards: runs and stores from before keep their figures, a cost with no price of the provider or of models.dev stays unknown, and the record sent to the platform is unchanged. The last sentence of dod-omn26688-provider-in-metering, that metering still shows such a run as unknown, was true until this change; that item is merged and stays as it was.'
   source: manual
   binds_ac:
-  - AC4
+  - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered tests/unit/routing/test_omn26688_catalog_providers.py::test_a_plan_is_kept_only_with_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_underscore_token_plan_is_kept_only_with_a_ruling tests/unit/routing/test_omn26688_catalog_providers.py::test_the_rulings_file_ships_empty -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_recorded_price.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-- id: dod-omn26688-ac5
-  description: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds with catalog providers counted.'
+- id: dod-omn26688-other-model-answered
+  description: 'Two whole test files behind one part of AC3: when another model than the one asked answers a run on a saved key and states no charge, the price of the asked model is not shown as a measured cost. With the test files of this change laid over the merge base, 29 of the 43 cases of the first file fail there. The usage table and the receipt count that price as measured, the local dashboard shows it as the cost of the run, and its summary counts a saving from it; two of the 29 fail only because the code whose errors they cause does not exist there. In the second file 2 of 18 cases fail there: the result line of the TUI shows an amount for a cost that is recorded and not measured. The other cases pass there too and are regression guards, among them: the asked model, a dated name of it and a stated charge stay measured, a free model that answers stays free, a run from before keeps its cost on the dashboard, and the fields that the test compares in the record for the platform and in a shared store are unchanged.'
   source: manual
   binds_ac:
-  - AC5
+  - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/test_omn17353_provider_catalogue.py::TestCatalogueIsExactlyTheHandlerBackedSet::test_catalogue_includes_byok_catalog_providers -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_another_model_answered.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-no-key-outside-the-ten
+  description: 'The two whole test files behind the rest of AC7. At the merge base onex secret set, onex secret register-tenant-key, onex models default-model and the key windows of the TUI asked for the key of a provider outside the ten, and deleting a ClinePass or DevPass key left a copy of it, so this item fails there. The tests that also pass there are regression guards for the names and keys that stay allowed. onex models add and onex setup already refused such a provider, which the first item proves.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-openai-menu
+  description: 'The whole test file behind AC9, on 180 model ids from 116 of OpenAI''s own model pages, the 111 that its index links and 5 old ones that it does not (90 ids that Chat Completions supports, 90 that it does not, read 2026-12-30; two more ids that it does not support are left out, because a rule of this repository allows the name of their family in no file, and an invented id tests the kind that hides them). At the merge base the menus of the TUI and of onex setup offered all 90 and the invented one, so this item fails there. The tests that also pass there are regression guards: every supported model, an unknown one and a fine-tuned one stay in the menu, and the same names at another provider and at an own address stay.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_openai_menu.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-opencode-list
+  description: 'The whole test file behind AC16, on the two lists of OpenCode recorded on 2026-11-26, as recorded and with one of the two fields taken out. At the merge base the menu of the TUI offered every model without recommended_api, with no size and no price, and onex setup offered the free, embedding, image and realtime models with either field, so this item fails there. The tests that also pass there are regression guards: a list without api, an entry with the fields of OpenAI only, and the api field of another provider or of an own address.'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_opencode_list.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac10-claude-in-the-cloud
+  description: 'Real cloud runs of one task against a server on the same machine, with every other address blocked. At the merge base the task goes to the Messages API as a chat request with an Authorization header, and a good answer is read as an empty one, so this item fails there. The second check asks the handler that the runtime builds: the number kept with a key reaches the request, no log and no error, and the chosen key stays the same.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_workspace_of_the_key_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac11-half-answers
+  description: 'Real cloud and local runs against a server on the same machine that breaks off, cuts or refuses its answer. At the merge base half a text is given as the answer, so this item fails there.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac13-ac14-zai-key
+  description: 'Real runs of the plan check, onex secret set, onex models add and the cloud intake against a stand-in for Z.AI below the real HTTP client. At the merge base a key without credit is called refused and a key with code 1315 is undecided, so this item fails there. The tests for a wrong key and for other plan keys also pass there and are regression guards. No real provider is asked, so this does not prove what a real key without credit answers.'
+  source: manual
+  binds_ac:
+  - AC13
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zai_key_without_credit.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac15-opencode-session
+  description: 'Real cloud runs against a server on the same machine, with every other address blocked. At the merge base a task to OpenCode or OpenCode Go carries neither the session id nor the name of onex, so this item fails there. The tests that no other address gets the two headers also pass there and are regression guards. No real provider is asked, so this does not prove that OpenCode accepts the id.'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-zero-price-unknown
+  description: 'The whole test file behind AC17, on the entry of models.dev for the one model of Reflection AI, read on 2026-12-30, and on the shipped price list. At the merge base a run on a Reflection AI key was stored at $0 on this computer and in the cloud record and the model row showed $0.00, so this item fails there. The tests that also pass there are regression guards: a price above zero, a charge that the provider reports, a zero in the provider''s own list and a free model at another provider still count. AC17 is not fully proved here: the cloud record and the savings table (savings_estimates) still count a saving for a cloud run without a price, and a run on this computer in which the answer of Reflection AI was refused and a free model then answered still shows $0.'
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zero_price_unknown.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-unknown-cost-saves-nothing
+  description: 'Two test files behind AC17. The first sends the two events of 43 runs, built by the code that sends them, through the two writers of the savings table and the two writers of the run record, in every order. A run whose cost nobody knows has an empty cost and no saving; a run that only the price list prices saves the comparison price minus that cost. At the merge base both kinds booked the whole comparison price, so this item fails there. So does a run with an earlier call that was refused or empty, but had tokens and no price. The writers of the cloud run over a table in memory here; their SQL is tested in tests/test_omn20303_real_postgres_savings_one_row_per_run.py, which this check does not run. Not covered: a run without a tier name keeps the 0 that it states; a call in a free tier counts as free in an event that names neither a backend nor a host for it, and for the last call the row of the second event can then replace the right row of the first event in the savings table; a run whose last call is a harness run says unknown in its own record when an earlier call states 0 for a price that the list knows, and the savings table has that price; and a row that was booked in the savings table is never removed. The runs that also pass there are regression guards: a charge that the provider states, a really free model, the own computer of the customer, a measured zero and a failed run. The second file proves the runs that were stored before: a zero of models.dev makes a run on a Reflection AI key no longer free, and still makes a run at any other provider free. The last sentence of dod-omn26688-zero-price-unknown, on what still counted a saving or showed $0, was true until this change; that item stays as it was.'
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_unknown_cost_saves_nothing.py tests/unit/projection/test_omn23413_historical_unknown_cost.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-refusal-stays
+  description: 'The cases behind one part of AC7: on a Models page the refusal of a provider outside the ten stays in view. A read of the model list that was running, or that starts later, does not replace it, whether the provider lists its models, refuses the key or the read breaks, and the late list still fills the table. All eight cases fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -k "late_list or refusal_stays" -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-named-plan
+  description: 'The cases in which the person names the plan of a Z.AI key, in onex secret set and in the cloud intake, against a stand-in for Z.AI below the real HTTP client. At the merge base Z.AI is not asked then: a Coding Plan key is saved, missing credit is not said, and no line says that Z.AI is asked what kind of key it is, so thirteen cases fail there. The seven cases in which the key is saved as before also pass there and are regression guards. No real provider is asked.'
+  source: manual
+  binds_ac:
+  - AC13
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zai_key_without_credit.py -k named_plan -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-zai-prices
+  description: 'The whole test file behind AC18, on the 18 text models of the page docs.z.ai/guides/overview/pricing, read 2026-12-30. At the merge base only glm-4.5-flash and glm-5.3-flash have a price, so this item fails there for the other 16. The tests that also pass there are regression guards: no price for a model that the page does not name, the address and the date at each price, and no price on the Coding Plan row. The page''s lower price for cached input has no field in the catalogue, so a run with cached input looks dearer than it was. No real key is used, so this does not prove that the bill of Z.AI is the same.'
+  source: manual
+  binds_ac:
+  - AC18
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zai_prices.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-live-prices
+  description: 'The whole test file behind the part of AC20 on this computer, on made-up answers of OpenRouter, OpenCode and OpenCode Go at the network edge. At the merge base a fixed price wins over the provider''s own list, onex models add throws the list away, onex models refresh-prices reads no list of a provider, a list older than 24 hours is ignored, and a model with free in its name counts as free although its provider states a price, so this item fails there. The tests that also pass there are regression guards: a reported charge comes first, a damaged list costs only the price, and a stored run keeps its cost. A known limit: before a task onex still asks whether the server is there (/health), at most once in 60 seconds and without a key, as it did before this change; these tests do not count it as a request. AC20 is not fully proved here: the lanes in the cloud keep no list yet.'
+  source: manual
+  binds_ac:
+  - AC20
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn26688_live_prices.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-price-refresh-node
+  description: 'The part of AC20 that brings the prices into the cloud: a node reads the public lists of OpenRouter, OpenCode and OpenCode Go every six hours without a key and keeps them in one table. The first file sends 21,600 ticks through the wiring of the runtime, with made-up answers of the providers and a made-up table; the second check compares the rights that the contract of the node asks for with the three topology files of the runtime. At the merge base the node does not exist, so this item fails there. Most of the other tests of test_price_lists_real_postgres.py need a real database with the shipped migrations and are skipped where there is none, so they are no evidence here. AC20 is not fully proved here: nothing in the cloud reads the table yet. dod-omn26688-live-prices says that the lanes in the cloud keep no list yet: this change adds the node that will keep them, and no lane runs it before its runtime is updated. That item is merged and stays as it was.'
+  source: manual
+  binds_ac:
+  - AC20
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_provider_price_refresh_effect.py -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/integration/node_provider_price_refresh_effect/test_price_lists_real_postgres.py::test_every_topology_file_gives_what_the_contract_asks_for -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
-  description: 'AC6: the Config tab lists the added providers after the declared ones.'
+  description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
   source: manual
-  binds_ac:
-  - AC6
+  execution_scope: local_done_gate
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_the_config_picker_lists_catalogue_providers_after_the_declared_ones -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py::test_o1_config_and_models_add_offer_the_same_ten -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-live-provider-run
-  description: "One catalog provider is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. Not yet run: it waits for the operator's key."
+  description: 'One of the ten providers is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. AC6 is not met without it. Not yet run: it waits for the operator''s key. A run that another provider or a local model answered does not count: the command pins the provider, and the receipt is read.'
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex delegate "Say hello in five words" --json
+    check_value: onex delegate "Say hello in five words" --backend-id "${OMN26688_BACKEND_ID:?set it to the backend id of the provider under test}" --json
     cwd: .
 - id: dod-omn26688-integration-proof
-  description: The headless run of the OMN-26688 catalog provider tests and the OMN-17353 parity suite on a lab host at the pushed head, against the real onex command tree. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
+  description: The headless run of the OMN-26688 provider tests and the OMN-17353 parity suite on a lab host at the pushed head, against the real onex command tree. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py tests/unit/routing/test_omn26688_provider_in_metering.py tests/unit/routing/test_omn26688_recorded_price.py tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

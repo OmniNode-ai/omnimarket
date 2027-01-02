@@ -158,3 +158,57 @@ def test_clean_install_probe_before_tag_stops_the_job_before_the_tag_step(
     assert (code, reached) == (0, True), (
         "positive control: a sound wheel reaches the tag step"
     )
+
+
+# The second tag path. The release train merges a release pull request into dev and
+# auto-tag-on-merge.yml tags it, so release-cut.yml's probe never runs for that release.
+AUTO_TAG_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "auto-tag-on-merge.yml"
+AUTO_TAG_STEP_NAME = "Create and push tag"
+
+
+def _auto_tag_steps() -> list[dict[str, Any]]:
+    workflow = yaml.safe_load(AUTO_TAG_WORKFLOW.read_text(encoding="utf-8"))
+    return workflow["jobs"]["auto-tag"]["steps"]
+
+
+def test_clean_install_probe_before_tag_on_the_merged_release_pr_path() -> None:
+    steps = _auto_tag_steps()
+    names = [s.get("name", "") for s in steps]
+    tag_at = names.index(AUTO_TAG_STEP_NAME)
+    build_at = names.index("Build wheel + sdist")
+    probe_at = next(i for i, n in enumerate(names) if PROBE_NAME_PART in n.lower())
+    assert build_at < probe_at < tag_at
+    assert steps[build_at]["run"].strip() == "uv build"
+    probe = steps[probe_at]
+    assert "continue-on-error" not in probe
+    assert "runtime_clean_install_probe.py dist/" in probe["run"]
+    # The build and the probe run exactly when the tag is pushed: a narrower
+    # condition would let a release be tagged unprobed.
+    assert probe["if"] == steps[build_at]["if"] == steps[tag_at]["if"]
+    assert "if" in steps[tag_at]
+    assert any(
+        s.get("uses", "").startswith("astral-sh/setup-uv@")
+        and s.get("if") == steps[tag_at]["if"]
+        for s in steps[:build_at]
+    ), "uv build and the probe need uv on the runner"
+
+
+def test_clean_install_probe_before_tag_stops_the_merged_release_pr_job(
+    tmp_path: Path,
+) -> None:
+    """A wheel missing a dependency stops the auto-tag job before its tag step."""
+    probe = next(
+        s for s in _auto_tag_steps() if PROBE_NAME_PART in s.get("name", "").lower()
+    )
+    (tmp_path / "src").symlink_to(REPO_ROOT / "src")
+    marker = tmp_path / "tag-step-reached"
+    _wheel(tmp_path / "dist", body="import omn26025_not_declared_anywhere\n")
+    done = subprocess.run(
+        ["bash", "-e", "-c", f"{probe['run']}\ntouch {marker}"],
+        cwd=tmp_path,
+        env=scrub_git_location_env(os.environ),
+        capture_output=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert not marker.exists()

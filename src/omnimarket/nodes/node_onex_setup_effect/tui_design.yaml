@@ -39,6 +39,34 @@ theme:
   # The welcome's violet cards (operator design 2026-12-06).
   violet: "#A78BFA"
 
+# An ANSI theme's tokens: words in the terminal's own foreground, muted words its
+# bright black, states its named colours; no truecolour of onex-dark's, which reads
+# 1.2:1 on a light terminal (Amendment 23, AC155).
+terminal_tokens:
+  ground: terminal
+  foreground: ansi_default
+  primary: ansi_default
+  secondary: ansi_default
+  accent: ansi_default
+  info: ansi_blue
+  success: ansi_green
+  warning: ansi_bright_red
+  error: ansi_red
+  muted: ansi_bright_black
+  background: ansi_default
+  surface: ansi_default
+  panel: ansi_default
+  border: ansi_bright_black
+  chip: ansi_default
+  toggle_on: ansi_green
+  toggle_off: ansi_bright_black
+  tab_open_fill: ansi_default
+  route_cheap: ansi_green
+  route_fallback: ansi_magenta
+  violet: ansi_magenta
+  faster: ansi_yellow
+  select_tint: null
+
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
   rows: ["▄▀▄ █▄ █ █▀▀ ▀▄▀", "▀▄▀ █ ▀█ ██▄ █ █"]
@@ -227,10 +255,16 @@ drawing:
   # Ends a text that was cut.
   ellipsis: "…"
   # Between the parts of the status bar and of the line under an answer.
-  wide_separator: "  ·  "
+  wide_separator: &wide_separator "  ·  "
+  # A long value folds after one of these.
+  fold_after: ".:/·,"
 
 prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
-prompt_example: "Try “{example}” (press ↓), or type / for commands, @ for files"
+# The longest of these that has room in the prompt is shown (AC2).
+prompt_examples:
+  - "Try “{example}” (press ↓), or type / for commands, @ for files"
+  - "Try “{example}” (press ↓), / commands, @ files"
+  - "Try “{example}” (press ↓)"
 # Once a task was answered. A new task goes alone, for a provider charges for all that is
 # sent; one that starts with ``mark`` follows the last answer (OMN-26620 AC201).
 prompt_follow_up: Type a new task, or + and a follow-up question
@@ -263,6 +297,8 @@ kept:
   status: ~/.cache/onex-tui-status.json
   agents: ~/.config/onex/tui-agents.json
   launches: ~/.cache/onex-tui-launches
+  # The folder of the file that carries a session over a restart (AC233).
+  restart: ~/.onex
 # /help: this sentence, then each command as the / menu shows it, then
 # words.help_keys (each pair is a key and its word).
 help: Type a task and press enter to delegate it, or run one of these commands.
@@ -362,7 +398,7 @@ model_table:
     "yes": "Yes"
     "no": "No"
   # After a row's provider once its kept list (24 hours) has expired: the row's
-  # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
+  # facts still come from that list, and its date follows these words (OMN-26688 AC20).
   listing_expired: "provider list expired"
   # A model written in the settings file, not added in onex (OMN-26620 AC189).
   kept: "settings file"
@@ -597,6 +633,8 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # Said above the output after a restart that did not keep all of it (AC233).
+  restart_left_out: "Earlier output is not shown after the restart."
   # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
   # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
@@ -609,6 +647,8 @@ words:
   doctor_left: "{count} checks have no result. See why: onex doctor --verbose"
   doctor_left_one: "1 check has no result. See why: onex doctor --verbose"
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_damaged_file: "onex could not read {file}. It may be damaged: it is not valid YAML with settings. Correct it, or move it aside, then try again."
+  cli_failed_unexpected: "Something went wrong in onex. The details are in ~/.onex/logs. Run onex doctor to see what to fix, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
   # OMN-27629 AC16 words: onex models add
   models_add_not_offered: "'{provider}' is not a provider onex can add. Use one of {names}."
@@ -616,6 +656,7 @@ words:
   models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
   models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
   setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
+  setup_saved_outside: "The setup saved on this computer uses {provider}, which onex no longer sets up. Nothing was changed. Run onex setup --action install --provider NAME --model MODEL, where NAME is one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # OMN-26620 AC190 words: the model servers that answer on this computer
@@ -662,6 +703,7 @@ words:
   secret_reader_not_configured: "The onex CLI has no reader set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
   secret_captured_request_invalid: "The onex CLI could not use that reference or accessor. Give a reference and an accessor name, then try again."
   secret_credentials_file_refused: "The onex CLI could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
+  models_add_cloud_takes_no_address: "--cloud is for a provider's own key: your cloud takes no server address. Nothing was stored."
   secret_review_gateway_options: "The onex CLI could not use those review-gateway options. Check --model, --bind and the other options, then try again."
   secret_catalog_not_recorded: "The onex CLI stored the key as {ref}, but could not record it in this computer's catalog. Run the same onex secret register-tenant-key command again so the review gateway on this host can see it."
   secret_captured_not_configured: "The onex CLI has no writer set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
@@ -670,6 +712,10 @@ words:
   secret_captured_login_refused: "The onex CLI could not sign in to the secret store. Check the writer settings in ~/.onex/config.yaml, then try again."
   secret_captured_write_failed: "The onex CLI could not save the value to the secret store. Run onex doctor to see why, then try again."
   model_key_plan_barred: "Nothing was stored. {reason}"
+  model_key_plans_refused: "every {provider} plan refused that key. Check that you copied the whole key from the provider's key page. Nothing was stored."
+  model_key_plan_unclear: "more than one {provider} plan accepts that key, and they are metered differently, so this command will not choose for you. Run it again with --plan {plans}. Nothing was stored."
+  model_key_plan_unknown: "could not tell which {provider} plan that key belongs to (a plan could not be reached, or answered with a throttle). Run the command again with --plan {plans}. Nothing was stored."
+  model_no_credit: "{provider} accepted your key, but this account has no credit. Add credit with {provider} before you use the key."
   model_key_pending_unreadable: "The onex CLI could not read the Credentials-page updates saved in {file}. Nothing was applied or dropped. Inspect the file, and remove it only if the page already shows what it should."
   model_key_pending_not_applied: "The onex CLI could not apply the Credentials-page updates waiting in {file}. They are kept. Run onex secret list again once the store is readable."
   model_key_page_not_updated_saved: "{ref} is {done}, but the onex CLI could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
@@ -689,6 +735,8 @@ words:
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  metering_title: "Local delegation metering — window {window}"
+  metering_no_baseline: "  baseline           BASELINE_UNRESOLVED — the baseline model is not in the pricing manifest, so no savings figure is computed"
   local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
   local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
   local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
@@ -703,6 +751,29 @@ words:
   dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
   local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
+  # onex cloud: a key file with nothing in it, and a computer with another kind of credential
+  cloud_key_file_empty: "{path} is empty — it must contain the onxk_ API key."
+  cloud_machine_credential: "this computer holds a client-credential pair, not the dashboard API key this command presents. {fix}"
+  # onex cloud: a gateway that does not answer (OMN-27629 AC7). Only the first two say to try again.
+  cloud_cli_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_cli_no_answer_at_address: "{where} did not answer: check that address and your internet connection, then try again."
+  # an address that a person typed can hold a password: it is never shown
+  cloud_cli_typed_gateway: "The gateway at the address you typed (not shown)"
+  cloud_cli_typed_gateway_inside: "the gateway at the address you typed (not shown)"
+  cloud_cli_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_cli_stopped_answering: "{where} stopped answering, but your task may still finish: get it later with {command}."
+  cloud_cli_stopped_answering_typed: "{where} stopped answering, but your task may still finish: get it later with {command}, and add the same --base-url."
+  # the gateway said that the task ended: whether it worked is known only from the result
+  cloud_cli_ended_no_result: "Your task has ended, but {where} did not send its result: get it later with {command}."
+  cloud_cli_ended_no_result_typed: "Your task has ended, but {where} did not send its result: get it later with {command}, and add the same --base-url."
+  # onex setup: what in the shell stands against the setup
+  shell_conflict_line: "{place} line {line}"
+  shell_conflict_profile: "{where}: {setting} is set by this profile line; {remedy}"
+  shell_conflict_environment: "{where}: {setting} is inherited from the current environment; {remedy}"
+  shell_conflict_executable: "{where}: another onex executable resolves first on PATH; {remedy}"
+  shell_conflict_unsafe: "{where}: this profile is not a regular readable file; {remedy}"
+  shell_conflict_set_aside: "--set-aside preserves and disables it when setup runs again."
+  shell_conflict_by_hand: "resolve it by hand."
   # a25 words: setup and update
   setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
   update_new_cannot_start: "onex {target} cannot start on this computer, so onex {now} stays. Run onex update again when a newer version is out."
@@ -712,24 +783,52 @@ words:
   update_another_runs: "Another installation is running on this computer, so onex {now} stays. Wait until it has ended, then run onex update again."
   update_stopped: "The update was stopped. onex {now} is still installed."
   update_stopped_late: "onex {now} was already in place when you stopped the update."
+  update_beside_separator: *wide_separator
   update_step_reading: "Reading the package list"
   update_step_downloading: "Downloading"
   update_step_downloading_large: "Downloading, {done} of {count} large files"
   update_step_installing: "Installing"
   update_step_checking: "Checking"
+  update_step_waiting: "Waiting until your running task is done"
+  update_step_ready: "Ready to switch"
   update_slow_list: "The package index answers slowly from here."
   update_slow_download: "The download takes a while from here."
   update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
-  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
-  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
-  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_not_a_release: "The version you named is not a release version. onex {now} still works. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  # Why a page of the package index did not come (OMN-26620 AC236).
+  update_page_offline: "The package index cannot be reached. Is this computer online? A company network may block it. onex {now} still works."
+  update_page_server: "The package index has trouble right now. Try again in a while: onex {now} still works."
+  update_page_proxy: "Your proxy does not let onex reach the package index. Check the proxy settings of this computer. onex {now} still works."
+  update_page_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_page_certificate_file: "The file with certificates that SSL_CERT_FILE names is missing or holds no certificate. Correct SSL_CERT_FILE or remove it, then try again. onex {now} still works."
+  update_page_refused: "The package index refused to answer. A company network may block it. onex {now} still works."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
+  update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
+  # Why the files of a new version did not arrive (OMN-26620 AC236).
+  update_no_room: "There is not enough room on the disk. The update needs {needed}, and {free} are free. Nothing was changed: onex {now} still works."
+  update_load_offline: "The files of onex {target} cannot be reached. Is this computer online? A company network may block them. onex {now} still works."
+  update_load_server: "The package index has trouble right now. The files of onex {target} did not arrive. Try again in a while: onex {now} still works."
+  update_load_proxy: "Your proxy does not let the files of onex {target} through. Check the proxy settings of this computer. onex {now} still works."
+  update_load_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_load_gone: "A file of onex {target} is no longer there. Try again when a newer version is out: onex {now} still works."
+  update_load_refused: "The package index refused a file of onex {target}. A company network may block it. onex {now} still works."
+  update_load_damaged: "A file of onex {target} arrived damaged twice, so it was not installed. Try again in a while: onex {now} still works."
+  update_load_space: "The disk became full, and nothing was changed. Make room, then try again: what has arrived is kept. onex {now} still works."
+  update_load_folder: "onex cannot write to {folder}. Check that the folder is yours, then try again. onex {now} still works."
+  update_load_list: "The list of files that onex {target} brings cannot be read. Nothing was changed: onex {now} still works."
   update_details_log: "Details: ~/.onex/{log}"
-  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
-  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
-  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
-  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
-  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. onex {now} still works. Remove the package first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy. Nothing was changed: onex {now} still works. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. onex {now} still works. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
+  update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
+  update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is, and it still works. Update it the way you installed it, or remove it and run: {line}"
+  # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
+  update_another_way: "This onex still works. It was installed with {tool}, so {tool} has to update it: {line}"
+  update_a_copy: "This onex still works. It runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end
@@ -856,6 +955,7 @@ words:
   docker_stop_title: "Stop the stack?"
   quit_busy_title: "Stop it and quit?"
   quit_busy_question: "Work is still running on this page. Quitting stops it."
+  quit_update_question: "An update is still loading. Quitting stops it, and what is here already is kept."
   quit_busy_keep: Keep working
   quit_busy_yes: Stop and quit
   docker_stop_question: "Its services stop until you press s again."
@@ -896,7 +996,12 @@ words:
   # ends "esc back · ? keys" and "? keys" opens every key (AC63).
   hint_config: "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
   hint_config_local: "enter models · t test · x remove · esc back · ? keys"
+  # OMN-28703: a server that can answer the account's cloud tasks
+  hint_config_connect: "enter models · n connect · t test · x remove · esc back · ? keys"
+  hint_config_disconnect: "enter models · n disconnect · t test · x remove · esc back · ? keys"
   hint_config_available: "enter add · esc back · ? keys"
+  # OMN-28703: its server was removed while this computer is still connected.
+  hint_config_held: "enter add · n disconnect · esc back · ? keys"
   hint_config_none: "esc back · ? keys"
   # OMN-26620 AC190: a model server found on this computer
   hint_config_here: "enter models · r refresh · esc back · ? keys"
@@ -929,13 +1034,20 @@ words:
   config_hidden: "•••••••• hidden"
   # Where a key is kept and where it goes (OMN-26620 AC62).
   config_stored: "Stored"
-  config_stored_here: "this computer only"
+  # Not "only": a key may be in the cloud too (OMN-27629 AC16).
+  config_stored_here: "this computer"
   config_stored_team: "in your team's secret store"
   config_sent_to: "Sent to"
   config_address: "Address"
   # Providers (OMN-26620 AC68): one status from the models, each failing model
   # with a plain reason and one fix.
   config_yours: "Your providers"
+  # Where a provider is, under its Details (OMN-28737).
+  config_cloud: "In the cloud"
+  config_cloud_offer: "t tests this key, then asks if cloud tasks may use it too. After Not now it does not ask again; then run: {command} add {provider}"
+  config_cloud_there: "Cloud tasks use it. To use it on this computer too, add its key here."
+  config_cloud_all: "All of them: {command}"
+  config_cloud_unknown: "onex could not compare this list with your cloud."
   config_status: "● {status}"
   config_models_title: "Models"
   config_n_not_tested: "{count} of {total} not tested"
@@ -1088,6 +1200,9 @@ words:
   mode_local: Local
   mode_cloud: "Cloud{where} · {task_type}"
   mode_cloud_where: " ({badge})"
+  # The bar of onex update, a full cell and an empty one: in a colour, and without.
+  update_bar_colour: "■■"
+  update_bar_plain: "■･"
   cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
   cloud_off: "Local: tasks run on this computer."
   cloud_type_auto: "Auto"
@@ -1107,17 +1222,61 @@ words:
   # OMN-27629 AC15: a short sign-in that ended after a break.
   cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
-  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  # OMN-27629 AC13: short, or /login is cut off at 80 columns.
+  cloud_off_signed_out: "Cloud is off: not signed in to {where}. Type /login."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC7: a gateway that does not answer, in the TUI's own words (no terminal command).
+  cloud_no_answer: "{where} did not answer: check your internet connection, then try again."
+  cloud_no_clear_answer: "{where} gave no clear answer, so your task may have started: look at your dashboard before you send it again."
+  cloud_stopped_answering: "{where} stopped answering, but your task may still finish: look for it on your dashboard before you send it again."
+  cloud_ended_no_result: "Your task has ended, but {where} did not send its result: look for it on your dashboard."
+  # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
+  # The question and what a yes means, as `onex models cloud add` says them (OMN-28737).
+  in_cloud_box: "{question}\n\n{facts}"
+  in_cloud_not_now: Not now
+  in_cloud_yes: "Yes, use it in the cloud too"
+  in_cloud_reading: "Looking in the cloud for your account and its {provider} key..."
+  in_cloud_sending: "Saving your {provider} key in the cloud..."
+  in_cloud_done: "Your {provider} key now works in the cloud too."
+  in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
+  # The list of keys was not read, so nobody knows if a key would be replaced (OMN-28737).
+  in_cloud_unread: "onex could not read the keys in the cloud: {reason}. Your {provider} key was not sent, and works on this computer."
+  # The cloud did not say whose cloud key onex has, so nobody could say yes to an account (OMN-28737).
+  in_cloud_unnamed: "onex could not find out whose account your cloud key is for: {reason}. Your {provider} key was not sent, and works on this computer."
+  in_cloud_not_told: "the cloud does not say"
+  in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
+  # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
+  in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  # A 503: the cloud may have stored the key before it failed (Amendment 20).
+  in_cloud_unfinished: "The cloud could not finish saving your {provider} key, so it may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  in_cloud_no_answer: "it did not answer"
+  in_cloud_problem: "it had a problem"
+  in_cloud_key_rejected: "{where} refused your cloud key"
+  # OMN-28737 AC10: the sentence is the one that `onex models` says in the terminal.
+  on_page_box: "{sentence}"
+  on_page_ok: OK
+  # OMN-28703: this computer answers the account's cloud tasks. The question and the state are
+  # the sentences of onex cloud connect and onex cloud status, from their node's contract.
+  own_computer_question: "{question}"
+  own_computer_about: "It stays connected while onex is open. Your server's address and key stay on this computer."
+  own_computer_yes: "Yes, connect this computer"
+  own_computer_which: "Which model answers your cloud tasks?"
+  own_computer_model: "{model} on {server}"
+  own_computer_title: "Cloud tasks"
+  own_computer_sign_in: "Sign in with /login first. Then this computer can answer your cloud tasks."
+  own_computer_problem: "The connection to the cloud broke. Press n to connect again."
+  own_computer_unread: "onex could not read your saved servers just now. Press n to try again."
+  own_computer_held: "{damaged}\n\n{state} Press n to disconnect."
+  own_computer_ending: "Disconnecting this computer from the cloud. onex closes after that."
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
-  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
+  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from {page} here. onex checks it with the cloud and keeps it safe on this computer."
   cloud_setup_placeholder: "API key (starts with onxk_)"
   cloud_setup_save: Save
   cloud_setup_cancel: Cancel
   cloud_setup_checking: Checking the key with the cloud...
   cloud_setup_empty: Paste your API key first.
-  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
+  cloud_setup_failed: "That key didn't work: check it on the page named above and try again."
   cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
   card_where: "  ·  {where}"
   # Where the text of a finished task went (OMN-26620 AC218).
@@ -1127,8 +1286,30 @@ words:
   went_to_two: "sent to {provider} and {other}"
   went_to_more: "sent to {provider} and {count} more"
   went_to_cloud: "sent to OmniNode Cloud{where}"
-  cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
+  # The same on the one line of a small window, where the words above leave no room for the
+  # tokens (OMN-26620 AC251).
+  line_to: "to {provider}"
+  line_to_two: "to {provider}, {other}"
+  line_to_more: "to {provider}, {count} more"
+  line_to_cloud: "to Cloud{where}"
+  # A cloud task that ran and failed (OMN-27629 AC7), the same in the onex CLI, the onex TUI
+  # and Claude Code. "Send the task again" only where a second try can help.
+  cloud_failed: "The cloud task did not finish, and onex does not know why (run {run}). Look at the run on your dashboard before you send it again."
+  cloud_failed_model: "The provider does not offer this model to your team's key on {where}. Ask for another model, then send the task again."
+  cloud_failed_billing: "The provider says your team's account has no credit. Add credit with the provider, then send the task again."
+  cloud_failed_account: "The provider refused this request for your team's account. The key is not bad: check the account with the provider."
+  cloud_failed_rate: "The provider is getting too many requests, or a limit there is used up. Wait a minute, then send the task again. If it fails again, check your limits with the provider."
+  cloud_failed_rate_other_key: "The provider is getting too many requests. Wait a minute, then send the task again."  # the key was not the team's own
+  cloud_failed_no_answer: "The cloud model did not answer. Send the task again in a moment."
+  cloud_failed_no_answer_above: "The text above is not a finished answer: the cloud model did not answer in the end. Send the task again in a moment."
+  cloud_failed_quality: "The answer did not pass its quality check, so it is not shown. Send the task again, or word it differently."
+  cloud_failed_quality_above: "The answer above did not pass its quality check. Send the task again, or word it differently."
+  cloud_failed_own_server: "The cloud cannot use your team's own server, because its address is not public. Use this server from onex."
+  cloud_failed_run: "(run {run})"  # after every sentence but the first
+  cloud_where_own: "your gateway"  # a person's own; its address is never shown
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
+  cloud_no_provider_key_own: "Your gateway has no model provider key for your team. Ask the person who runs it to add one."  # a person's own gateway
+  cloud_provider_key_rejected_own: "The model provider refused the provider key on your gateway. Ask the person who runs it for a new one."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
   cloud_too_long: "This task is too long for OmniNode Cloud. Shorten it, or take a file out of it."
   cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
@@ -1347,6 +1528,16 @@ words:
   settings_motion: "Motion         {state}"
   settings_motion_turn_on: "Turn motion on"
   settings_motion_turn_off: "Turn motion off"
+  # What onex does about new versions (AC234). The button goes on to the next of the three.
+  settings_updates: "Updates  {state}"
+  settings_updates_tell: "Told once a day"
+  settings_updates_load: "Load while you work"
+  settings_updates_off: "Off"
+  settings_updates_turn_tell: "Tell me once a day"
+  settings_updates_turn_load: "Load them while I work"
+  settings_updates_turn_off: "Turn updates off"
+  settings_updates_unsaved: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.onex, then try again."
+  settings_updates_still: "onex no longer looks for new versions by itself. /update still does."
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -1558,7 +1749,8 @@ words:
   card_no_prices: "{count} · prices not listed on models.dev"
   card_unknown: "Its models are read once your key is in."
   card_newest: "Newest  {models}"
-  card_host: "Your key is sent only to {host}."
+  # OMN-27629 AC16: a yes to the offer sends the key to the cloud too.
+  card_host: "Your key is sent to {host}, and to the cloud only if you say yes."
   card_local: "Any server that speaks the OpenAI API, on this computer, your network or your tailnet. Nothing is sent anywhere else."
   # OMN-27629 AC16 (screen 2, approved 2026-12-16): greyed under the Address box. Placeholders only:
   # this is a public repository, so another machine is never named.
@@ -1658,7 +1850,11 @@ words:
   gate_signing: Sign in to OmniNode
   gate_about: onex sends each task to the model that fits it and shows what you saved.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Your work stays on this computer until you add a model or sign in."
+  gate_please: "Not signed in. Your work stays here until you add a model or sign in."
+  # OMN-27629 AC13: once for each sign-out there, never for one here.
+  gate_other_window: "You signed out in another window."
+  # A long-lived sign-in that is gone: onex cannot tell a sign-out from a refusal by the server.
+  signed_in_no_more: "You are no longer signed in. Type /login to sign in again."
   # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
   gate_local: On this computer
   gate_local_text: No account needed. Also works without internet.
@@ -1745,12 +1941,15 @@ words:
   privacy_cloud: "OmniNode Cloud{where}"
   privacy_and: "{some} and {last}"
   privacy_files: "Files  Only those you name with @, and what a model reads in this project. Never .env files or SSH keys"
-  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider"
+  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider, and to the cloud if you say yes"
   privacy_history: "History  Stays here, in {folders}, readable only by you."
   privacy_history_chosen: "Each task's events are also kept in {folder}."
   privacy_history_events: "Each task's events also go to your message server {server}."
   privacy_history_cloud: "OmniNode keeps the tasks sent to its cloud."
-  privacy_updates: "Updates  Once a day onex asks PyPI for a newer version. Setup asks models.dev for prices. Neither gets a task"
+  privacy_updates: "Updates  {asked} Setup asks models.dev for prices. Neither gets a task"
+  privacy_updates_tell: "Once a day onex asks {index} for a newer version."
+  privacy_updates_load: "Once a day onex asks {index} for a newer version and loads it from {files} while you work."
+  privacy_updates_off: "onex asks {index} for a newer version only when you type /update."
   privacy_only_off: "You can keep every task on models that you run yourself."
   privacy_only_on: "Only my models is on: no cloud provider gets a task."
   privacy_only_none: "Only my models is on, but you have no model of your own. Add one on Providers (/config)."
@@ -1764,6 +1963,8 @@ words:
   privacy_not_kept: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.omninode, then try again."
   settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
   settings_read_failed_again: Your settings still cannot be read. Press esc, type /quit, then run onex settings in your terminal to see why.
+  # OMN-27629 AC13: while a task keeps the header on the environment it was sent to.
+  settings_waits_for_task: Changed in another window. This window follows when the task ends.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   # AC7/AC97: saved models, routing eligibility and completed Claude Code reads on Home.
@@ -1827,28 +2028,88 @@ words:
   # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
   # onex update and the installer.
   update_available: "onex {version} is available. Type /update to update."
-  update_installed: "Installed version: onex {version}."
-  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
-  # Y and n being the two keys (Enter is Y); the answer stays in the output.
-  update_question: "Update to onex {version}? ["
-  update_key_yes: "Y"
-  update_key_no: "/n"
-  update_key_close: "]"
-  update_answered_yes: "Update to onex {version}? [Y/n] y"
-  update_answered_no: "Update to onex {version}? [Y/n] n"
-  update_not_now: "Nothing was changed."
-  update_updating: "Updating onex to version: {version}"
-  update_running: "an update is still running: esc or ctrl+c stops it"
-  # One bar, redrawn in place while uv runs; it only moves forward.
-  update_bar_cell: "■"
-  update_bar_label: " {percent}%"
-  update_done: "Updated to onex {version}. Your settings and login stay."
-  update_current: "Version {version} already installed"
-  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
-  update_restart: "Restart onex to use it."
-  update_restart_now: "[R] Restart now"
-  update_restart_later: "[L] Later"
+  update_loaded_ahead: "onex {version} is loaded. Type /update to switch to it."
+  # The window /update in the centre (OMN-26620 AC231 to AC234).
+  update_title: "Update onex"
+  update_onex: "onex {version}"
+  update_looking: "Looking for a new version…"
+  update_this_is: "This onex is {version}."
+  update_newest: "onex {version} is the newest version."
+  update_ahead: "onex {installed} is newer than {target}, the newest one in the package index."
+  update_looked: "Looked just now."
+  update_released_today: "released today"
+  update_released_yesterday: "released yesterday"
+  update_released_on: "released {day}"
+  update_news: "What is new"
+  update_news_line: "•  {line}"
+  update_size: "{size} to load"
+  update_takes: "about {time} on your connection"
+  update_here: "{size} are here already from the last try."
+  update_all_here: "Already loaded. Switching takes a few seconds."
+  update_stays: "Your settings, keys and login stay."
+  update_ask_ahead: "Press b to have new versions loaded while you work."
+  update_ahead_on: "New versions load while you work. /settings turns it off."
+  # Its four steps. Where uv loads the packages there is no exact list of them.
+  update_phase_list: "Read the exact list of parts"
+  update_phase_index: "Read the package list"
+  update_phase_load: "Load"
+  update_phase_check: "Put together and check"
+  update_phase_switch: "Switch to {version}"
+  update_loaded: "{there} of {everything}"
+  update_speed: "{size}/s"
+  update_left: "{time} left"
+  update_left_about: "about {time} left"
+  update_left_soon: "a few more seconds"
+  update_slow: "Your connection is slow right now ({size} per second)."
+  update_still: "Nothing arrives right now. onex keeps trying."
+  update_still_short: "nothing arrives right now"
+  update_work_on: "You can work on. onex tells you when it is ready."
+  update_keeps: "onex {version} keeps working until the new one is ready."
+  update_stopping: "Stopping…"
+  update_ready: "onex {version} is ready."
+  update_took: "took {time}"
+  update_restart: "Restart to use it. Your page and your tasks come back."
+  update_task_here: "A task is still running. onex can restart when it is done."
+  update_task_elsewhere: "A task is still running in another window. onex can restart when it is done."
+  update_kept: "The {size} that are here already are kept for the next try."
+  update_unknown: "The update ended without a reason that onex knows. onex {version} is still installed. The log in ~/.onex says more."
+  update_button_begin: "Update now"
+  update_button_switch: "Switch now"
+  update_button_later: "Later"
+  update_button_hide: "Work on"
+  update_button_stop: "Stop"
+  update_button_restart: "Restart now"
+  update_button_wait: "Restart when it is done"
+  update_button_again: "Try again"
+  update_button_copy: "Copy the line"
+  update_button_close: "Close"
+  update_keys_looking: "esc close"
+  update_keys_close: "enter close"
+  update_keys_new: "←→ choose · enter · esc later"
+  update_keys_running: "w work on, the update goes on · esc stop"
+  update_keys_ready: "enter restart · esc later"
+  update_keys_wait: "enter choose · esc later"
+  update_keys_again: "enter try again · esc close"
+  update_keys_copy: "enter copy · esc close"
+  # The one line that follows an update while its window is closed.
+  update_line_running: "Updating to onex {version}"
+  update_line_shows: "/update shows it"
+  update_line_ready: "onex {version} is ready"
+  update_line_next: "it opens next time"
+  update_line_restarts: "/update restarts onex"
+  update_line_waits: "onex restarts when your task is done"
+  update_line_trouble: "The update did not work"
+  update_line_why: "/update says why"
+  # What onex says first after the restart.
+  update_done: "This is onex {version} now."
+  # Printed after the TUI has closed: before the restart, and when an update was ready or
+  # still loading.
+  update_switches: "Switching to onex {version}. It opens in a few seconds."
+  update_installed: "onex {version} is installed. It opens the next time."
+  update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"
+  # OMN-27629 Amendment 26: the cloud has no way to cancel a task, so it may go on
+  cloud_wait_stopped: "onex stopped waiting after {seconds}s. The task may still run on {where} and cost money: look for it on your dashboard before you send it again."
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
   not_a_tui_command: "That is an onex CLI command: run onex {command} in a terminal."
@@ -1898,6 +2159,7 @@ words:
   run_saved: "saved {saved}"
   # A finished task in a small window is one line (AC199).
   line_saved: "saved {saved}"
+  line_cost_unmeasured: "cost ?"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   # Copying (OMN-26620 AC219): the bottom line after a task, and what is said then.
@@ -2049,11 +2311,21 @@ keys:
       - ["esc", "close the menu, or stop a task"]
       - ["shift+tab", "local or cloud for the next task"]
       - ["ctrl+t", "the cloud task type"]
+  - title: Update
+    page: update
+    rows:
+      - ["←→", "choose a button"]
+      - ["enter", "press it"]
+      - ["w", "work on, the update goes on"]
+      - ["b", "load new versions while you work"]
+      - ["esc", "stop the update, or close"]
   - title: Providers
     page: config
     rows:
       - ["ctrl+k", "change the key (k too)"]
       - ["t", "test its models"]
+      # OMN-28703
+      - ["n", "cloud tasks on your server"]
       - ["x", "remove the provider"]
       - ["u", "undo a removal, for 8 s"]
       - ["r", "refresh"]
@@ -2155,6 +2427,20 @@ themes:
 icons:
   mode: plain
   glyphs:
+    # The delegation switch: its two ends and its knob. The Nerd Font forms are for a
+    # terminal that draws them itself; cli_toggle.py asks which one it is.
+    toggle_left:
+      nerd: "\ue0b6"
+      fallback: "▐"
+      ascii: "["
+    toggle_right:
+      nerd: "\ue0b4"
+      fallback: "▌"
+      ascii: "]"
+    toggle_knob:
+      nerd: "\uf111"
+      fallback: "●"
+      ascii: "o"
     # The welcome's Setup guide cards and How it works flow (operator design 2026-12-06).
     step_config:
       nerd: "\uf0c9"
@@ -2480,11 +2766,49 @@ messages:
 
 # Release notes, newest first (OMN-26768 Amendment B9). The docs Changelog page is
 # built from these through onex_docs.json, so write the entry for a new version
-# before releasing it: test_onex_changelog_omn26768 fails without one. Name keys
+# before releasing it: test_onex_changelog_omn26768 fails without one. Up to three short
+# lines of news are what /update shows about the version before it is installed. Name keys
 # and commands as [[key:ctrl+k]] and [[cmd:/resume]]; the page shows them as keys
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.11"
+    summary: More kinds of keys in a prompt stay with Claude Code.
+    news:
+      - "More kinds of keys stay with Claude Code"
+      - "Models with a small window get your tasks again"
+      - "An update says in plain words what stops it"
+    changes:
+      - "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others."
+      - "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider."
+      - "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over."
+      - "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works."
+      - "Saving a result stays fast when many results wait in the event folder."
+      - "The example task in an empty prompt is shortened to fit a small terminal."
+      - "A damaged settings file is named in one plain sentence, with the next step."
+      - "onex now installs omnimarket 0.4.366, with OmniDash 1.1.21 as the local dashboard."
+  - version: "0.0.10"
+    summary: Updates that load only what changed and never take your working onex away.
+    news:
+      - "An installer with a menu and clear steps"
+      - "/update opens one window with every step"
+      - "Updates load only the parts that changed"
+    changes:
+      - "An update or a repeated install prepares the new onex beside the one you have, checks that it starts, and only then changes over. Stop it at any time: your onex still works."
+      - "An update loads only the parts that changed, and shows the megabytes, the speed and the time left. A load that was stopped goes on where it stopped."
+      - "[[cmd:/update]] opens one window that does the whole update. [[key:esc]] stops it, and Work on hides it while you go on. Afterwards onex opens again on the same page, with your answers and the text you typed."
+      - "The installer asks with arrow keys what you want, names each step, and offers to start onex. With -y, or in a script, it asks nothing."
+      - "While a task runs you see its real steps, the model that answers, the time and the tokens. The onex TUI starts about 40% faster."
+      - "Start a task with + to follow up on the last answer, and type @ to choose a file of your project to send along."
+      - "A new first screen and a new start screen. You can work on this computer without an account."
+      - "The result says where your text went, and [[cmd:/privacy]] shows what leaves this computer. One switch there keeps every task on models that you run yourself."
+      - "Pasted text keeps its lines, the up key also brings back tasks of earlier days, one [[key:esc]] cancels a task, and [[key:ctrl+y]] copies the newest answer."
+      - "cat notes.txt | onex \"summarize\" - sends the text along with the task. Without the - onex never reads it."
+      - "A task that is too long for your models is named as that, and your text goes back into the prompt."
+      - "onex completion sets up the Tab key for onex commands in zsh, bash and fish."
+      - "When you quit, onex prints how many tasks were done, what they cost and what was saved."
+      - "The Delegation and Dashboard pages have no numbers any more: the dashboard in your browser has them, and onex metering prints them."
+      - "onex now installs omnimarket 0.4.363, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.9"
     summary: Your own model servers are found by themselves, and your files stay private.
     changes:

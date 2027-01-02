@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28325
+title: "A ticket the checker could not read is reported as unread, never as a ticket without requirements"
+summary: >-
+  When the durable evidence gate's read of the ticket fails, it answers with a typed read fault that names the reason,
+  the check is skipped and the run is unresolved (AC1, merged). The sprint closer holds a ticket that it or its checker
+  could not read as not read, writes no comment on it and reads it first on its next run (AC2). The run on a lab host
+  (AC3) stays open.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28325-read-fault
+    statement: A failed ticket read is a read fault, not a statement about the ticket's requirements.
+    acceptance:
+      - id: AC1
+        statement: "AC1: when the read of the ticket fails, the gate answers with a typed read fault that names the reason of the failed read, and not that the ticket has no requirement; a ticket that was read and has none keeps today's answer"
+      - id: AC2
+        statement: "AC2: the closer holds such a ticket as not read, writes no comment on it and judges it again on its next run"
+evidence_requirements:
+  - kind: tests
+    description: Run the unread-ticket gate tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_durable_evidence_gate.py -q --no-cov -k unread_ticket
+  - kind: tests
+    description: Run the unread-ticket closer tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -k unread_ticket_is_read_again
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28325-unread-ticket
+    description: A failed ticket read is typed, names its reason and leaves the run unresolved.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_durable_evidence_gate.py -q --no-cov -k unread_ticket
+        cwd: .
+  - id: dod-omn28325-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      ticket read fault in the gate.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/services/durable_evidence_gate.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'ticket_read_detail=ticket_read_detail' > /dev/null"
+        cwd: .
+  - id: dod-omn28325-integration-proof
+    description: Run the unread-ticket gate tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28325 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_durable_evidence_gate.py -q --no-cov -k unread_ticket'
+        cwd: .
+  - id: dod-omn28325-closer-unread-ticket
+    description: The closer holds an unread ticket, writes nothing on it and reads it first on the next run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -k unread_ticket_is_read_again
+        cwd: .
+  - id: dod-omn28325-closer-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      closer's unread mark.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def mark_unread' > /dev/null"
+        cwd: .
+  - id: dod-omn28325-closer-integration-proof
+    description: Run the closer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28325 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

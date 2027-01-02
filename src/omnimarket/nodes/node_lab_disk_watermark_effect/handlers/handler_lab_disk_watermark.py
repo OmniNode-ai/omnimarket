@@ -6,16 +6,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
     last_runs,
@@ -33,6 +42,7 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
     FailureReason,
+    ModelDiskClassReading,
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
@@ -46,10 +56,10 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
     DiskFault,
     baseline_of,
+    drop_faults,
     grower,
     load_disk_alarm,
     raise_disk_alarms,
-    remember,
     undeclared_volume_faults,
     volume_faults,
 )
@@ -66,6 +76,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes 
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
+    HistoryEntry,
     dump_history,
     load_history,
     volume_growth,
@@ -88,6 +99,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
     ModelHostDiskReadingSettings,
+    ModelJobReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
     ModelLabDiskWatermarkReading,
@@ -99,15 +111,27 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelWatermarkHost,
     ModelWatermarkVolume,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.protocols.protocol_host_disk_folder_checks import (
+    ProtocolHeldPaths,
+)
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolReadingAppender,
 )
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
+
+if TYPE_CHECKING:
+    from omnimarket.protocols.protocol_ledger_rows_reader import (
+        ProtocolLedgerRowsReader,
+    )
+
+_LANE_CELL = re.compile(r"\| lane=([^ |]+)")
+_LANES_PER_QUERY = 40
 
 
 class WatermarkRefusalError(ValueError):
@@ -350,6 +374,10 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        ledger_rows_from: Callable[
+            [Mapping[str, str]], ProtocolLedgerRowsReader
+        ] = SubprocessLedgerRowsReader,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -365,6 +393,8 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        self.ledger_rows_from = ledger_rows_from
+        self.monotonic = monotonic
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -532,7 +562,7 @@ class HandlerLabDiskWatermark:
         persist: bool,
         route: _AlarmRoute,
     ) -> tuple[ModelDiskAlarm, ...]:
-        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        """One ledger message per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
@@ -556,6 +586,16 @@ class HandlerLabDiskWatermark:
                 declared.horizon_hours,
                 grower(baseline_of(folders, now, span), sizes, unread),
             ),
+            *drop_faults(
+                row.name,
+                reading.volumes,
+                volumes,
+                folders,
+                sizes,
+                unread,
+                now,
+                row.sudden_drop,
+            ),
             *(
                 DiskFault(
                     f"cleanup:{dead.unit}",
@@ -567,11 +607,21 @@ class HandlerLabDiskWatermark:
                 row.name, self.mounts(), (volume.path for volume in row.volumes)
             ),
         ]
+        # A fall wavering around its declared size is one drop: it is over once less than half of that size is still
+        # lost inside the window, so the same reading at half the size says which drops are open.
+        drop = row.sudden_drop
+        half = drop and drop.model_copy(update={"free_gb": drop.free_gb / 2})
+        still_open = frozenset(
+            fault.key
+            for fault in drop_faults(
+                row.name, reading.volumes, volumes, (), {}, (), now, half
+            )
+        )
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
-            remember(volume_file, volumes, now, free, span)
+            self._remember(volume_file, volumes, now, free, span)
             if sizes:
-                remember(class_file, folders, now, sizes, span)
+                self._remember(class_file, folders, now, sizes, span)
         return raise_disk_alarms(
             row.name,
             faults,
@@ -581,6 +631,29 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+            still_open=still_open,
+        )
+
+    def _remember(
+        self,
+        path: Path,
+        entries: Sequence[HistoryEntry],
+        now: datetime,
+        values: Mapping[str, int],
+        min_span_minutes: int,
+    ) -> None:
+        """Keep the baseline and what is newer, thinned so that the span always fits the history's length."""
+        spacing = timedelta(minutes=min_span_minutes / (HISTORY_LIMIT / 2))
+        if entries and timedelta(0) <= now - entries[-1][0] < spacing:
+            return
+        baseline = baseline_of(entries, now, min_span_minutes)
+        kept = [
+            e
+            for e in entries
+            if e[0] <= now and (baseline is None or e[0] >= baseline[0])
+        ]
+        self._write_text(
+            path, dump_history([*kept, (now, dict(values))][-HISTORY_LIMIT:])
         )
 
     def _mark_alarms(
@@ -673,6 +746,13 @@ class HandlerLabDiskWatermark:
             entry_cache_file=entry_cache_file,
             persist_entry_cache=not dry_run,
         )
+        ended: tuple[str, ...] = ()
+        open_jobs: tuple[str, ...] = ()
+        if settings.job_reading is not None:
+            classes, ended, open_jobs = self._read_jobs(
+                row, settings.job_reading, classes
+            )
+            classes = self._on_volumes(row, classes, tuple(p for p, _ in usages))
         read = ModelHostDiskRead(
             correlation_id=correlation_id,
             host_name=row.name,
@@ -689,6 +769,8 @@ class HandlerLabDiskWatermark:
                 for path, usage in usages
             ),
             classes=classes,
+            ended_jobs=ended,
+            open_jobs=open_jobs,
         )
         excess = self._class_sizes_exceed_volume(row, settings, read)
         if excess:
@@ -713,6 +795,322 @@ class HandlerLabDiskWatermark:
                 f"{settings.read_topic}: {type(exc).__name__}: {exc}",
             )
         return read
+
+    def _read_jobs(
+        self,
+        row: ModelWatermarkHost,
+        settings: ModelJobReadingSettings,
+        classes: tuple[ModelDiskClassReading, ...],
+    ) -> tuple[tuple[ModelDiskClassReading, ...], tuple[str, ...], tuple[str, ...]]:
+        """The classes with each unheld folder's own work filled in, and the ended and open jobs.
+
+        An unread ledger reports no job ended and leaves every folder unchecked, so the fill rule takes nothing.
+        """
+        roots: dict[str, Path] = {
+            root.name: Path(root.path) / (root.entries_subdir or "")
+            for root in row.class_roots
+        }
+        names = tuple(
+            group.package
+            for reading in classes
+            if reading.class_name in settings.classes and reading.status == "read"
+            for group in reading.groups
+        )
+        found = self.jobs(names, settings)
+        if found is None:
+            return classes, (), ()
+        checked = tuple(
+            reading.model_copy(
+                update={
+                    "groups": tuple(
+                        group.model_copy(
+                            update={
+                                "own_work": self.own_work(
+                                    roots[reading.class_name] / group.package, settings
+                                )
+                            }
+                        )
+                        if not group.held_copies
+                        else group
+                        for group in reading.groups
+                    )
+                }
+            )
+            if reading.class_name in settings.classes and reading.status == "read"
+            else reading
+            for reading in classes
+        )
+        return checked, found[0], found[1]
+
+    @staticmethod
+    def _on_volumes(
+        row: ModelWatermarkHost,
+        classes: tuple[ModelDiskClassReading, ...],
+        volume_paths: tuple[str, ...],
+    ) -> tuple[ModelDiskClassReading, ...]:
+        """Each class with the declared volume its entries lie on, so the fill rule judges every volume (OMN-28167).
+
+        A root on no declared volume, or on another filesystem than the volume its path falls under, states none.
+        """
+        roots: dict[str, str] = {
+            root.name: str(Path(root.path) / (root.entries_subdir or ""))
+            for root in row.class_roots
+        }
+        placed: list[ModelDiskClassReading] = []
+        for reading in classes:
+            root = roots.get(reading.class_name)
+            volume = None if root is None else volume_for(root, volume_paths)
+            if root and volume is not None and _same_filesystem(root, volume):
+                reading = reading.model_copy(update={"volume_path": volume})
+            placed.append(reading)
+        return tuple(placed)
+
+    # OMN-28167: which jobs ended or are open, and which folders hold own work.
+    @staticmethod
+    def job_of(name: str, job_name_patterns: tuple[str, ...]) -> str:
+        """The job name a folder name carries, or "" when no pattern matches."""
+        for pattern in job_name_patterns:
+            match = re.fullmatch(pattern, name)
+            if match is not None:
+                return match.group("job")
+        return ""
+
+    @staticmethod
+    def own_work_verdict(
+        scan_complete: bool,
+        repos: tuple[tuple[bool, int, int, int], ...],
+        loose_files: bool = False,
+    ) -> bool | None:
+        """Whether a folder holds own work, from the git repositories found under it.
+
+        Each repo is (readable, changed, untracked, unpushed). True when any readable repo has a count above zero.
+        Otherwise None (not known) when the scan was not complete or any repo was not readable. Otherwise False.
+        No repo at all, loose files, and a complete scan is None: the files were not checked.
+        No repo at all, no loose files, and a complete scan is False.
+        """
+        for readable, changed, untracked, unpushed in repos:
+            if readable and (changed > 0 or untracked > 0 or unpushed > 0):
+                return True
+        if not scan_complete:
+            return None
+        for readable, *_ in repos:
+            if not readable:
+                return None
+        if not repos and loose_files:
+            return None
+        return False
+
+    @staticmethod
+    def ended_and_open_jobs(
+        terminal_lanes: tuple[str, ...], claims: tuple[tuple[str, str], ...]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(ended job names, open job names), each sorted and without repeats.
+
+        ``claims`` are the open claims as (lane, ticket) pairs. Open names are every non-blank lane and every
+        non-blank ticket of the claims. Ended names are the non-blank terminal lanes that are not an open name.
+        """
+        open_names = set()
+        for lane, ticket in claims:
+            if lane.strip():
+                open_names.add(lane)
+            if ticket.strip():
+                open_names.add(ticket)
+        ended_names = {
+            lane for lane in terminal_lanes if lane.strip() and lane not in open_names
+        }
+        return tuple(sorted(ended_names)), tuple(sorted(open_names))
+
+    @staticmethod
+    def _git(repository: Path, timeout: float, *args: str) -> str:
+        """One read-only git question: no inherited location, no index write, no hook, no discovery above the folder."""
+        env = scrub_git_location_env()
+        env.update(
+            GIT_OPTIONAL_LOCKS="0",
+            GIT_TERMINAL_PROMPT="0",
+            GIT_NO_LAZY_FETCH="1",
+            GIT_CEILING_DIRECTORIES=str(repository.parent),
+        )
+        return subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+            timeout=timeout,
+        ).stdout.strip()
+
+    @staticmethod
+    def read_repo_work(
+        repository: Path, folder: Path, timeout: float
+    ) -> tuple[bool, int, int, int]:
+        """(readable, changed, untracked, unpushed) of one repository found under ``folder``.
+
+        Every ref counts when the git directory goes away with the folder; a linked work tree of a clone that stays
+        counts only the commits of its own HEAD.
+        """
+        try:
+            common = Path(
+                HandlerLabDiskWatermark._git(
+                    repository,
+                    timeout,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                )
+            ).resolve()
+            changed = untracked = 0
+            if (
+                HandlerLabDiskWatermark._git(
+                    repository, timeout, "rev-parse", "--is-bare-repository"
+                )
+                != "true"
+            ):
+                lines = HandlerLabDiskWatermark._git(
+                    repository,
+                    timeout,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--ignore-submodules=none",
+                ).splitlines()
+                untracked = sum(1 for line in lines if line.startswith("??"))
+                changed = len(lines) - untracked
+            owns_git_data = common.is_relative_to(folder.resolve())
+            revisions = ["--all"] if owns_git_data else []
+            try:
+                HandlerLabDiskWatermark._git(
+                    repository, timeout, "rev-parse", "--verify", "--quiet", "HEAD"
+                )
+                revisions.append("HEAD")
+            except subprocess.CalledProcessError:
+                pass
+            unpushed = (
+                int(
+                    HandlerLabDiskWatermark._git(
+                        repository,
+                        timeout,
+                        "rev-list",
+                        "--count",
+                        *revisions,
+                        "--not",
+                        "--remotes",
+                    )
+                )
+                if revisions
+                else 0
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False, 0, 0, 0
+        clear = not (changed or untracked or unpushed)
+        if (
+            clear
+            and owns_git_data
+            and HandlerLabDiskWatermark.has_tree_elsewhere(common, folder)
+        ):
+            return False, 0, 0, 0
+        return True, changed, untracked, unpushed
+
+    @staticmethod
+    def has_tree_elsewhere(common: Path, folder: Path) -> bool:
+        """Whether the git directory ``common`` registers a linked work tree that is not inside ``folder``.
+
+        Such a tree's index and HEAD lie in ``common``, so removing the folder would take its staged work, which the
+        walk of the folder never reads. A tree that is gone or a registry that cannot be read counts too.
+        """
+        registry = common / "worktrees"
+        try:
+            if not registry.is_dir():
+                return False
+            for entry in registry.iterdir():
+                named = (entry / "gitdir").read_text(encoding="utf-8").strip()
+                marker = (entry / named).resolve()
+                if not marker.is_file() or not marker.is_relative_to(folder.resolve()):
+                    return True
+        except (OSError, ValueError):
+            return True
+        return False
+
+    def jobs(
+        self, folder_names: tuple[str, ...], settings: ModelJobReadingSettings
+    ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+        """(ended, open) job names for the folders, or None when the ledger could not be read."""
+        rows = self.ledger_rows_from(self.environ)
+        lanes = sorted(
+            {self.job_of(n, settings.job_name_patterns) or n for n in folder_names}
+        )
+        try:
+            claims = tuple(
+                (cells.get("lane", ""), cells.get("ticket", ""))
+                for cells in (
+                    dict(w.split("=", 1) for w in line.split() if "=" in w)
+                    for line in rows.open_claims(
+                        reader=settings.ledger_reader,
+                        window_hours=settings.ledger_window_hours,
+                    )
+                    if line.startswith("OPEN-CLAIM ")
+                )
+            )
+            terminal: list[str] = []
+            for start in range(0, len(lanes), _LANES_PER_QUERY):
+                for line in rows.rows(
+                    reader=settings.ledger_reader,
+                    window_hours=settings.ledger_window_hours,
+                    kinds=("TERMINAL",),
+                    lanes=lanes[start : start + _LANES_PER_QUERY],
+                ):
+                    found = _LANE_CELL.search(line)
+                    if found is not None and "| TERMINAL |" in line:
+                        terminal.append(found[1])
+        except LedgerReadError:
+            return None
+        return self.ended_and_open_jobs(tuple(terminal), claims)
+
+    def own_work(self, folder: Path, settings: ModelJobReadingSettings) -> bool | None:
+        """Whether ``folder`` holds own work; None when it could not be fully checked inside the time allowed."""
+        deadline = self.monotonic() + settings.folder_scan_seconds
+        unreadable: list[OSError] = []
+        repos: list[tuple[bool, int, int, int]] = []
+        loose_files = False
+        complete = True
+        for current, names, files in os.walk(folder, onerror=unreadable.append):
+            if self.monotonic() >= deadline:
+                complete = False
+                break
+            if (
+                files
+                or any(Path(current, name).is_symlink() for name in names)
+                or any(name in settings.skip_folder_names for name in names)
+            ):
+                loose_files = True
+            bare = "HEAD" in files and {"objects", "refs"} <= set(names)
+            if ".git" in names or ".git" in files or bare:
+                repos.append(
+                    self.read_repo_work(
+                        Path(current), folder, settings.git_timeout_seconds
+                    )
+                )
+            names[:] = [
+                n
+                for n in names
+                if n != ".git" and n not in settings.skip_folder_names and not bare
+            ]
+        return self.own_work_verdict(
+            complete and not unreadable, tuple(repos), loose_files
+        )
+
+    def process_references(self) -> ProtocolHeldPaths | None:
+        """What the live processes hold now; None when it cannot be read."""
+        return self.classes.process_references()
 
     def _publisher(
         self, settings: ModelHostDiskReadingSettings

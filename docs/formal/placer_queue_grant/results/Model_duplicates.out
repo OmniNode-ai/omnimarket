@@ -1,0 +1,31 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 104 and seed -7297316050144111883 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Parsing file <work>/PlacerQueueGrant.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Parsing file <work>/PlacerGrant.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PlacerGrant
+Semantic processing of module PlacerQueueGrant
+Starting... (2026-12-28 13:35:17)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:35:17.
+Progress(9) at 2026-12-28 13:35:20: 1,095 states generated (1,095 s/min), 507 distinct states found (507 ds/min), 299 states left on queue.
+Progress(18) at 2026-12-28 13:36:21: 421,190 states generated (420,095 s/min), 112,875 distinct states found (112,368 ds/min), 28,327 states left on queue.
+Progress(21) at 2026-12-28 13:37:21: 853,760 states generated (432,570 s/min), 211,922 distinct states found (99,047 ds/min), 34,619 states left on queue.
+Progress(24) at 2026-12-28 13:38:21: 1,265,425 states generated (411,665 s/min), 297,648 distinct states found (85,726 ds/min), 27,173 states left on queue.
+Progress(30) at 2026-12-28 13:39:21: 1,721,415 states generated (455,990 s/min), 385,142 distinct states found (87,494 ds/min), 1,145 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 2.8E-8
+  based on the actual fingerprints:  val = 5.1E-9
+1725770 states generated, 385811 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 32.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
+Finished in 04min 06s at (2026-12-28 13:39:21)

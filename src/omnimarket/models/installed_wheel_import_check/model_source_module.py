@@ -4,6 +4,9 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: Source folders that only serve tests, at any depth: the tests and the support code of them.
+TEST_SUPPORT_FOLDERS = frozenset({"tests", "testing"})
+
 
 class ModelSourceModule(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

@@ -63,7 +63,7 @@ class HandlerPrArmGate:
 
         ARM iff action_mode == ENFORCE AND not kill_switch AND is_draft is
         False AND merge_state_status == CLEAN
-        AND the checks criterion holds AND occ_companion_verified is True.
+        AND the checks criterion holds.
         The checks criterion is head_check_verdict == GREEN when
         head_check_verdict is set, else status_checks == SUCCESS. Any
         missing/unknown fact or policy value contributes a WITHHOLD reason
@@ -94,11 +94,6 @@ class HandlerPrArmGate:
             reasons.append(
                 f"status_checks={candidate.status_checks!r} "
                 f"(not {_REQUIRED_STATUS_CHECKS!r})"
-            )
-        if candidate.occ_companion_verified is not True:
-            reasons.append(
-                f"occ_companion_verified={candidate.occ_companion_verified!r} "
-                "(not confirmed True)"
             )
 
         decision = EnumArmDecision.WITHHOLD if reasons else EnumArmDecision.ARM

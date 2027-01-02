@@ -31,7 +31,8 @@ class ModelHostCapacityLimits(BaseModel):
     """The ``host_capacity`` overlay: every bar and bound it holds, as data.
 
     ``max_load_per_core`` and ``min_free_memory_ratio`` are the admission bars; ``slot_load_per_core`` is
-    the load per core the slot headroom is counted up to (never under the bar). ``cores_per_slot`` and
+    the load per core the slot headroom is counted up to (never under the bar), from pressure when the
+    reading carries it. ``cores_per_slot`` and
     ``memory_per_slot_gb`` are what one further lane is charged. A host's slot cap is its running lanes
     plus the slots its measured headroom still holds, held between ``slot_floor`` and the ceiling
     (``slot_ceiling_per_core`` of its logical cores, or the host's own ``hosts`` entry).

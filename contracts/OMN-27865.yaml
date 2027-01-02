@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-27865
+title: "omnimarket CI Summary takes a machine only after the run's other jobs have ended"
+summary: "The CI Summary job of ci.yml took a machine at the start of a run and held it, polling, for a median of 59 minutes. It now lists every other job of the file in needs and keeps always(), so it starts once they have ended. The verdict still comes from the jobs list."
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27865-summary-starts-last
+    statement: "CI Summary of ci.yml starts after every other job of the file has ended, always reports, and any red job still turns it red."
+    acceptance:
+      - id: AC1
+        statement: "AC1: the ci-summary job of ci.yml declares needs listing every other job id of that file and keeps if: always() -- falsifier: uv run pytest tests/ci -q -k ci_summary_needs_every_sibling_job, failing at the merge base and failing when one job id is removed from the needs list"
+      - id: AC2
+        statement: "AC2: a job added to ci.yml and left out of the ci-summary needs list fails the test, and a job id listed in needs that does not exist in the file fails it too -- falsifier: uv run pytest tests/ci -q -k ci_summary_needs_matches_job_set"
+      - id: AC3
+        statement: "AC3: a planted red on any gate job still fails CI Summary, and the job without always() is refused -- falsifier: uv run pytest tests/ci/test_ci_summary_needs_omn27865.py -q"
+evidence_requirements:
+  - kind: tests
+    description: The needs list matches the file and every planted red still arrives.
+    command: uv run pytest tests/ci/test_ci_summary_needs_omn27865.py tests/unit/scripts/ci/test_ci_summary_gate.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27865-summary-starts-last
+    description: "The needs list equals the other jobs of the file, an unlisted job and an unknown id are named, and a planted red on each gate job fails CI Summary. Red at the merge base."
+    source: manual
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_summary_needs_omn27865.py -q --no-cov --refuse-skips
+        cwd: .

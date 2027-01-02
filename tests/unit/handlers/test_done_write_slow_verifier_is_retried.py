@@ -29,6 +29,7 @@ from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedErr
 
 import omnimarket.delegated_test_loop.lane_bus as lane_bus
 from omnimarket.handlers.ticket import ticket_cli
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_ticket_io import (
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
@@ -44,6 +45,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     BusTicketCall,
     LinearTicketNode,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
 
@@ -273,7 +275,12 @@ def test_closer_done_write(
     bus = bus_over(Verifier(seconds, refuses=refuses))
     monkeypatch.setattr(lane_bus, "open_lab_run_bus", remote_over(bus, node_loop))
     closer = LinearTicketNode(
-        BusTicketCall(bus_lane="fixture", timeout_seconds=WAIT_S), tmp_path
+        BusTicketCall(
+            bus_lane="fixture",
+            timeout_seconds=WAIT_S,
+            approval=approval_of("OMN-1"),
+        ),
+        tmp_path,
     )
     expected = (
         pytest.raises(RuntimeError, match=raised)
@@ -281,5 +288,13 @@ def test_closer_done_write(
         else contextlib.nullcontext()
     )
     with expected:
-        closer.set_done("OMN-1")
+        closer.set_done(
+            "OMN-1",
+            ModelExpectedTicket(
+                issue_id="uuid-1",
+                state_id="st-review",
+                assignee_id=None,
+                updated_at="2026-12-01T00:00:00.000Z",
+            ),
+        )
     assert [c.operation.value for c in bus.commands].count("transition") == sends

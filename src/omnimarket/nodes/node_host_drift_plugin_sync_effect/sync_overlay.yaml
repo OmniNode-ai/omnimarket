@@ -5,3 +5,11 @@ staging_infix: ".staging-"
 registry_rel: ".claude/plugins/installed_plugins.json"
 manifest_rel: ".claude-plugin/plugin.json"
 sha_pattern: "[0-9a-f]{40}"
+# The plugin the customer-plugin-update-systemd host unit keeps current (OMN-26902), read by
+# runtime_customer_plugin_tick. The marketplace's default branch and the plugin's folder are read
+# from the registry clone at each run, never declared here.
+scheduled_plugin:
+  name: onex@omninode-tools
+  home: "~"
+  registry_clone: omniclaude
+  marketplace_path: .claude-plugin/marketplace.json

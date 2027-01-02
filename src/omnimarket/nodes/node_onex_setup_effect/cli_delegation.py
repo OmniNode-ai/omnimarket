@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import fcntl
 import json
-import logging
 import os
 import subprocess
 from collections.abc import Iterator
@@ -25,6 +24,7 @@ from typing import NoReturn
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
 
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
 from omnimarket.handlers.delegation_hook_switch import (
     delegation_switch_enabled,
@@ -51,8 +51,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
-
-_LOG = logging.getLogger(__name__)
 
 #: The mask bit the delegation hooks read (OMN-22498).
 _SWITCH = "POST_SKILL_DELEGATION_ENFORCER"
@@ -379,11 +377,11 @@ _CLOUD_REFUSED = {
     "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
     "cloud_not_set_up": (
         "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
-        "and paste one from your OmniNode dashboard."
+        "and paste one from {page}."
     ),
     "cloud_other_environment": (
         "Your saved cloud key is for another environment, not {where}: run "
-        "onex{flag} cloud login --api-key-stdin and paste a key for {where}."
+        "onex{flag} cloud login --api-key-stdin and paste a key for {where} from {page}."
     ),
 }
 
@@ -410,6 +408,7 @@ def cloud_command(state: str | None) -> None:
     """Send Claude Code prompts and onex TUI tasks to onex cloud, for this environment."""
     from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
         cloud_blocker,
+        cloud_key_page,
         cloud_saved,
         cloud_where_and_flag,
         save_cloud,
@@ -425,17 +424,17 @@ def cloud_command(state: str | None) -> None:
             if why == "cloud_sign_in_first" and _key_sign_in_present():
                 # OMN-27813: the key signed in, but cloud mode needs the account sign-in too.
                 line = _CLOUD_REFUSED[why] + " " + _key_not_cloud_words()
-            raise click.ClickException(line.format(where=where, flag=flag))
+            raise click.ClickException(
+                line.format(where=where, flag=flag, page=cloud_key_page())
+            )
         save_cloud(True)
     elif state == "off":
         save_cloud(False)
-    if cloud_saved():
-        click.echo(
-            f"Cloud is on for {where}: Claude Code prompts and onex TUI tasks go "
-            "to the cloud."
-        )
-    else:
-        click.echo(f"Cloud is off for {where}: tasks run on this computer.")
+    click.echo(
+        f"Cloud is on for {where}: Claude Code prompts and onex TUI tasks go to the cloud."
+        if cloud_saved()
+        else f"Cloud is off for {where}: tasks run on this computer."
+    )
 
 
 @delegation_group.command("status")
@@ -473,7 +472,7 @@ def log_command(json_output: bool) -> None:
     try:
         counts = routing_counts()
     except (OSError, sqlite3.Error) as exc:
-        _LOG.warning("The local routing log could not be read: %r", exc, exc_info=exc)
+        log_detail("onex delegation log", repr(exc))
         raise click.ClickException(_design_message("routing_log_unreadable")) from None
     # The CLI exposes only these aggregates, even if the reader gains diagnostics.
     groups = {

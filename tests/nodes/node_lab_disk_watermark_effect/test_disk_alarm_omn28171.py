@@ -123,8 +123,8 @@ def test_disk_alarm_a_full_volume_writes_one_row_until_it_clears(
         host.tick(hours=5 / 60)
     (row,) = host.appender.rows
     assert row.count("\n") == 1
-    assert "| FRICTION |" in row
-    assert f"owner={load_disk_alarm().owner}" in row
+    assert "| MSG |" in row
+    assert f"to={load_disk_alarm().owner}" in row
     assert "host=pool-a" in row
     assert "/ on pool-a is 87.0% used, past its 85% mark, 130 GiB free" in row
     # gone for less than the quiet hours and back: the same row; gone for longer and back: a new one

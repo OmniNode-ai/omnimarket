@@ -78,9 +78,6 @@ links:
   - provider: liquid
     doc: https://liquidinference.ai/docs
     why: "https://inference.ai.exchange/docs redirected here (HTTP 200)"
-  - provider: llmgateway
-    doc: https://docs.llmgateway.io/
-    why: "https://llmgateway.io/docs redirected here (HTTP 200)"
   - provider: llmgateway-providers
     doc: https://docs.llmgateway.io/
     why: "https://llmgateway.io/docs redirected here (HTTP 200)"

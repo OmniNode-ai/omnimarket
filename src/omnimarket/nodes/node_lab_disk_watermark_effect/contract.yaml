@@ -4,8 +4,8 @@ name: node_lab_disk_watermark_effect
 node_type: EFFECT_GENERIC
 version: 1.0.0
 lifecycle: experimental
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: "1.0.0"
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: "1.1.0"
 description: >-
   Read the used share of each volume a pool host declares, write the reading to the host's declared reading file, and
   page when a volume is past its page mark. A full root volume on h053 stopped every merge-queue job on that host's
@@ -21,6 +21,19 @@ description: >-
   volume's used bytes past the overlay tolerance, or a refused publish). A class with no declared root is an unread
   class in the event, never read from a default path. The reading file is written first and keeps its shape; the
   projection node_projection_host_disk keeps the newest reading per host and class.
+
+  OMN-28171: a host row may declare `sudden_drop` (free_gb, window_minutes): a volume whose free space fell that much
+  inside the window appends one disk alarm row naming the folder class that grew. It may also declare roots for the
+  classes `lab_database`, `temp` and `user_cache`; such a class holding anything this user cannot read is an unread
+  class, never a short size.
+
+  OMN-28167: when `reading` declares `job_reading`, the reading also names the jobs that ended (a TERMINAL row and no
+  open claim) and the job names and tickets with an open claim, read from the ledger, and says for each unheld folder of
+  the declared classes whether it holds uncommitted or unpushed own work. An unread ledger names no job and checks no
+  folder, so nothing is taken. Each such class names the declared volume its root lies on. A clone that registers a
+  linked work tree outside its folder counts as not checked. The `evict` operation, HandlerHostDiskEvict as the node
+  package exports it, checks every folder of one command again, a run folder and its context folder as one, and removes
+  only when the command is outside practice mode; no timer and no bus subscription calls it.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark
@@ -30,6 +43,14 @@ output_model:
 handler:
   name: HandlerLabDiskWatermark
   module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
+# OMN-28167: the reading is the node's default handler (above); `evict` is its executor, which no topic reaches.
+operations:
+  - name: evict
+    description: "Request ModelHostDiskEvictInput, result ModelHostDiskEvictCompleted or ModelHostDiskEvictFailed: one command of whole folders, each checked again before it is removed."
+    handler:
+      module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_host_disk_evict
+      name: HandlerHostDiskEvict
+    input_model: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark.ModelHostDiskEvictInput
 entrypoint:
   name: NodeLabDiskWatermarkEffect
   module: omnimarket.nodes.node_lab_disk_watermark_effect.node
@@ -80,7 +101,8 @@ inode_alarm:
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
 # OMN-28171: a volume past its page mark, a volume that passes it within the horizon at its growth over the span, and a dead
-# cleanup unit each append one FRICTION row naming the owner and the folder class that grew most, once until the fault clears.
+# cleanup unit each append one MSG row to the owner naming the folder class that grew most, once until the fault clears. A lane's
+# inbox reads MSG rows and not FRICTION rows. A sudden drop is an event: after it is over, the next one alarms.
 # The page used to reach only the host's own journal: on 2026-12-22 one host had paged for over 24 hours unseen. The horizon is
 # three days, the longest a weekend leaves a row unread; the span is one day, so the nightly builds do not read as a trend.
 disk_alarm:

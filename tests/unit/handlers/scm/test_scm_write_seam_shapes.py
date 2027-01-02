@@ -100,6 +100,7 @@ _REQUEST_FIELDS = frozenset(
         "title",
         "variable_name",
         "workflow",
+        "writer_app_only",
     }
 )
 _COMPLETED_FIELDS = frozenset(
@@ -132,6 +133,8 @@ _COMPLETED_FIELDS = frozenset(
         "runners",
         "secret_key_id",
         "secret_name",
+        "secret_store_entry",
+        "secret_updated_at",
         "variable_digest",
         "variable_in_sync",
         "variable_name",
@@ -160,6 +163,7 @@ _FAILED_FIELDS = frozenset(
 )
 _REFUSAL_REASONS = frozenset(
     {
+        "ready_not_allowed",
         "claim_not_held",
         "contract_required",
         "credential_unavailable",
@@ -176,6 +180,7 @@ _REFUSAL_REASONS = frozenset(
         "org_secret_source_unreadable",
         "quota_floor",
         "required_context_not_allowed",
+        "repo_secret_not_allowed",
         "runner_not_allowed",
         "runner_online",
         "secret_refused",

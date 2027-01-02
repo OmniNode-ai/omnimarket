@@ -22,13 +22,18 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.geometry import Region
 from textual.strip import Strip
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
+)
+
+#: The box of a tab.
+_TOP_LEFT, _TOP_RIGHT, _LOW_LEFT, _LOW_RIGHT, _ACROSS, _DOWN = tuple(
+    tui_design().drawing.box_round
 )
 
 
@@ -43,6 +48,16 @@ FULL_WIDTH = 100
 #: Columns the tab row leaves the account before the tabs give up their
 #: second space inside (operator design 2026-12-06).
 ACCOUNT_ROOM = 14
+
+
+def set_button_words(button: Button, words: str) -> None:
+    """Change the words of a button that is as wide as its words.
+
+    Textual's ``Button.label`` asks for a repaint only, not for a new layout. The button
+    then keeps the width of the words before, and longer words are cut off (OMN-19684).
+    """
+    button.label = words
+    button.refresh(layout=True)
 
 
 @dataclass(frozen=True)
@@ -160,8 +175,8 @@ class TabBar(Horizontal):
             fill = ""
             lead = " " * self.GAP if at == 0 else ""
             top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
-            top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
-            middle.append("\u2502", style=edge)
+            top.append(_TOP_LEFT + _ACROSS * len(inside) + _TOP_RIGHT, style=edge)
+            middle.append(_DOWN, style=edge)
             middle.append(pad, style=fill.strip())
             middle.append(
                 label,
@@ -172,8 +187,8 @@ class TabBar(Horizontal):
                 ),
             )
             middle.append(pad, style=fill.strip())
-            middle.append("\u2502", style=edge)
-            under.append("\u2570" + "\u2500" * len(inside) + "\u256f", style=edge)
+            middle.append(_DOWN, style=edge)
+            under.append(_LOW_LEFT + _ACROSS * len(inside) + _LOW_RIGHT, style=edge)
             for row in (top, middle, under):
                 row.append(" " * self.GAP)
             used += middle.cell_len

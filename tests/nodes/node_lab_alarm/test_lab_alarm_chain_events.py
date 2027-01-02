@@ -187,7 +187,8 @@ def test_error_chain_a_declared_node_the_image_lacks_is_indeterminate_not_a_smal
     handler, _lag, samples = _handler(_flat(5), _flat(5))
     result, events = _chain(handler, EnumLabAlarmFault.UNKNOWN_NODE)
     assert result.outcome is EnumBrokerLagOutcome.INDETERMINATE
-    assert result.readings == ()
+    # The nodes the manifest carries are still read; only the unknown one cannot be (OMN-25018).
+    assert [r.group for r in result.readings] == sorted(_flat())
     assert "planted-package/planted_node_the_image_does_not_carry" in result.reasons[0]
     assert events[-1][0] == load_topics()["broker_lag_run_failed"]
     assert samples.sample == _flat(5)
@@ -327,6 +328,9 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "failed_jobs",
                 "k3s_datastore",
                 "node_unreachable",
+                "rollout_no_room",
+                "deployment_not_ready",
+                "host_down",
                 "house_route_drift",
                 "idle_runner_waiting_job",
                 "handoff_refusal_unanswered",

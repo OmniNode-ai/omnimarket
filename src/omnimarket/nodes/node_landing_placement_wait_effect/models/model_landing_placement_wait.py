@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Classify deadline kills using placement time and bound missing-result gates."""
+"""Typed request and result of the placement wait and not-placed classification."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,8 +15,11 @@ class ModelLandingPlacementWaitRequest(BaseModel):
     lease: Mapping[str, Any]
     engine_rc: int
     now: str
+    log_text: str = ""
 
 
 class ModelLandingPlacementWaitResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     cause: str
+    kind: str = ""
+    detail: str = ""

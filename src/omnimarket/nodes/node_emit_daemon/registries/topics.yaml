@@ -927,10 +927,10 @@ events:
 
   # The delegate-skill port sends the typed decision, keyed by run. Keep the
   # original record key in the payload. No additional fan-out or hook producer.
-  omnibase-infra.quality-gate-result:
+  omnimarket.quality-gate-record:
     node_owned: true
     fan_out:
-      - topic: "onex.evt.omnibase-infra.quality-gate-result.v1"
+      - topic: "onex.evt.omnimarket.quality-gate-record.v1"
         tier: telemetry
         description: "The checks and decision for one in-process delegation attempt"
     partition_key_field: correlation_id

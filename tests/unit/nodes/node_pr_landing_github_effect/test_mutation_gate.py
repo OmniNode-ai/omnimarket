@@ -24,7 +24,6 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     ModelPrLandingGateFacts,
-    ModelPrLandingLedgerHold,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
     gate_facts_reader,
@@ -47,6 +46,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.test_clean_pr_merges_omn_208
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedGateFacts,
+    bound,
     pending_command,
 )
 
@@ -153,9 +153,9 @@ async def test_effect_reads_projection_without_a_goal_overlay(
     rules = load_contract_config().gate_facts
     assert rules is not None
     monkeypatch.setenv(rules.dsn_env, "projection-fixture")
-    command = _command("arm_auto_merge_200")
-    transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
     now = datetime(2026, 1, 1, tzinfo=UTC)
+    command = bound(_command("arm_auto_merge_200"), now)
+    transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
     receipt = {
         "receipt_key": "ok",
         "head_sha": command.head_sha,
@@ -172,7 +172,7 @@ async def test_effect_reads_projection_without_a_goal_overlay(
     result = await HandlerPrLandingGithubEffect(
         transport,
         clock=now.timestamp,
-        command_pending=pending_command(command),
+        command_pending=pending_command(command, judged_at=now),
         gate_facts_factory=lambda config: gate_facts_reader.ProjectionGateFactsReader(
             config, connect=connect
         ),
@@ -186,24 +186,19 @@ async def test_effect_reads_projection_without_a_goal_overlay(
 @pytest.mark.parametrize(
     "scenario", ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"]
 )
-async def test_hold_arrives_after_policy_read(scenario: str) -> None:
+async def test_lab_proof_withdrawn_after_policy_read(scenario: str) -> None:
     cmd = _command(scenario)
     facts = FixedGateFacts(pass_every_head=True)
 
-    class HoldAfterRead(FakeGithubLandingTransport):
+    class WithdrawnAfterRead(FakeGithubLandingTransport):
         async def send(
             self, request: ModelGithubHttpRequest
         ) -> ModelGithubHttpResponse:
             result = await super().send(request)
-            facts.holds = (
-                ModelPrLandingLedgerHold(
-                    hold_id="private-id",
-                    pr=f"{cmd.repository.split('/')[-1]}#{cmd.pr_number}",
-                ),
-            )
+            facts.pass_every_head = False
             return result
 
-    transport = HoldAfterRead.for_scenario(scenario)
+    transport = WithdrawnAfterRead.for_scenario(scenario)
     result = await HandlerPrLandingGithubEffect(
         transport, gate_facts_factory=lambda _: facts
     ).handle(cmd)
@@ -211,7 +206,7 @@ async def test_hold_arrives_after_policy_read(scenario: str) -> None:
     assert facts.reads == [(cmd.repository, cmd.pr_number, cmd.head_sha)]
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.reason.value == "gate_withheld"
-    assert result.detail == "ledger_hold_in_force"
+    assert result.detail == "lab_pass_missing"
     assert "private-id" not in result.model_dump_json()
     for invalid in (
         {"pr_state": None},
@@ -232,7 +227,6 @@ async def test_hold_arrives_after_policy_read(scenario: str) -> None:
         "arm_auto_merge_already_armed",
         "enqueue_already_queued",
         "arm_auto_merge_refused_head_moved",
-        "arm_auto_merge_refused_hold_label",
     ],
 )
 async def test_reconcile_before_rechecking(scenario: str) -> None:
@@ -299,6 +293,7 @@ async def test_a_different_or_stale_read_cannot_authorize(field: str) -> None:
 @pytest.mark.parametrize("offset", [1, 2, 3, 2 * 86400])
 async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
     ticks = [2000000000.0]
+    at = datetime.fromtimestamp(ticks[0], UTC)
 
     class Advancing(FixedGateFacts):
         async def read(
@@ -315,9 +310,9 @@ async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
     result = await HandlerPrLandingGithubEffect(
         transport,
         gate_facts_factory=lambda _: Advancing(pass_every_head=True),
-        command_pending=pending_command(_command(name)),
+        command_pending=pending_command(bound(_command(name), at), judged_at=at),
         clock=lambda: ticks[0],
-    ).handle(_command(name))
+    ).handle(bound(_command(name), at))
     if offset <= 2:
         transport.assert_drained()
         assert isinstance(result, ModelPrLandingGithubCompleted)
@@ -359,7 +354,7 @@ async def test_case_variant_still_requires_proof() -> None:
     rules = load_contract_config().gate_facts
     assert rules is not None
     assert rules.requires_lab_proof(cmd.repository.swapcase())
-    reason = await mutation_gate.mutation_refusal(
+    reason, _ = await mutation_gate.mutation_refusal(
         cmd.repository.swapcase(),
         cmd.pr_number,
         cmd.required_head_sha(),

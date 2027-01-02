@@ -6,13 +6,34 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from types import TracebackType
 from typing import Any, Protocol
+
+from omnibase_infra.nodes.node_dlq_depth_monitor_effect.models.model_dlq_depth_monitor_request import (
+    ModelDlqDepthMonitorRequest,
+)
+from omnibase_infra.nodes.node_dlq_depth_monitor_effect.models.model_dlq_depth_monitor_result import (
+    ModelDlqDepthMonitorResult,
+)
+from omnibase_infra.protocols.protocol_dlq_admin_transport import (
+    ProtocolDlqAdminTransport,
+)
 
 from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_host_down import (
+    ModelHostDownReading,
+    ModelHostDownRequest,
+)
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerLateWriter,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
+    ModelPodContainerRead,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
     ModelDbStandbySettings,
@@ -44,6 +65,16 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable imp
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
 )
+
+
+class RolloutPodsUnreadableError(Exception):
+    """The cluster's pods could not be read; the message names the cause."""
+
+
+class ProtocolRolloutPodReader(Protocol):
+    def read_pods(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get pods --all-namespaces -o json``, or raise RolloutPodsUnreadableError."""
+        ...
 
 
 class ManifestUnreadableError(Exception):
@@ -265,23 +296,44 @@ class ProtocolCanaryRunSource(Protocol):
         ...
 
 
-class LedgerUnreadableError(Exception):
-    """The ledger file could not be read, or its tail holds no canonical row."""
+class ProtocolLabHostRow(Protocol):
+    """One row of the lab host table, as far as the host-down condition reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def available(self) -> bool: ...
+
+
+class ProtocolLabHostTable(Protocol):
+    @property
+    def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
+
+
+class ProtocolHostDownCompute(Protocol):
+    def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
+        """Each observed host's state under the down rule."""
+        ...
 
 
 class ProjectionUnreadableError(Exception):
     """The projection's newest row could not be read."""
 
 
-class ProtocolLedgerNewestReader(Protocol):
-    def newest(self) -> tuple[datetime, str]:
-        """The timestamp and row type of the ledger's newest canonical row; raises LedgerUnreadableError."""
-        ...
-
-
 class ProtocolProjectionNewestReader(Protocol):
     def newest(self, since: datetime) -> datetime | None:
         """The newest row_ts at or after ``since``, None when there is none; raises ProjectionUnreadableError."""
+        ...
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        """Per writer, the rows stored since ``since`` more than ``over_seconds`` after their own stamp;
+        raises ProjectionUnreadableError."""
         ...
 
 
@@ -329,8 +381,27 @@ class ProtocolContainerRestartReader(Protocol):
         ...
 
 
+class PodsUnreadableError(Exception):
+    """kubectl could not read a namespace's pods, or its answer is not a pod list with containers."""
+
+
+class ProtocolPodRestartReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        """Every container of the namespace's pods, or raise PodsUnreadableError; never an empty tuple."""
+
+
 class JobsUnreadableError(Exception):
     """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class NotReadyBoundUnreadableError(Exception):
+    """The settings store gave no bound for the deployment-not-ready condition; the message names the key."""
+
+
+class ProtocolDeploymentReader(Protocol):
+    def read_deployments(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments as one ``kubectl get deployments -o json`` document, or raise JobsUnreadableError."""
+        ...
 
 
 class ProtocolJobReader(Protocol):
@@ -340,6 +411,35 @@ class ProtocolJobReader(Protocol):
 
     def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
         """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
+    def read_namespaces(self, timeout: float) -> str:
+        """The cluster's namespaces as ``kubectl get namespaces -o json``, or raise JobsUnreadableError."""
+        ...
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments, StatefulSets and DaemonSets as one JSON list, or raise JobsUnreadableError."""
+        ...
+
+
+class ProtocolDlqDepthTransport(ProtocolDlqAdminTransport, Protocol):
+    """The dead-letter monitor's read-only transport, opened and closed around one read."""
+
+    async def __aenter__(self) -> ProtocolDlqDepthTransport: ...
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+
+
+class ProtocolDlqDepthMonitor(Protocol):
+    async def handle(
+        self, request: ModelDlqDepthMonitorRequest
+    ) -> ModelDlqDepthMonitorResult:
+        """Count the arrivals and judge every dead-letter topic of the transport."""
         ...
 
 
@@ -507,13 +607,14 @@ __all__ = [
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
     "LaneDispatchError",
-    "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
     "NodeKubeletUnreadableError",
+    "NotReadyBoundUnreadableError",
     "OpenPrsUnreadableError",
+    "PodsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -523,29 +624,36 @@ __all__ = [
     "ProtocolDbPrimaryReader",
     "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
+    "ProtocolDeploymentReader",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
+    "ProtocolDlqDepthMonitor",
+    "ProtocolDlqDepthTransport",
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
     "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHostDownCompute",
     "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
+    "ProtocolLabHostRow",
+    "ProtocolLabHostTable",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
-    "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
     "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
+    "ProtocolPodRestartReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRolloutPodReader",
     "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
@@ -559,6 +667,7 @@ __all__ = [
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RolloutPodsUnreadableError",
     "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",

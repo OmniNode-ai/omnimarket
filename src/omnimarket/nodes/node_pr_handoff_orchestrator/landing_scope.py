@@ -28,7 +28,7 @@ def read_landing_scope(
         )
     except NodeOverlayError as error:
         return ModelPrHandoffLandingScopeReading(problem=str(error))
-    return ModelPrHandoffLandingScopeReading(repos=overlay.repos)
+    return ModelPrHandoffLandingScopeReading(scope=overlay)
 
 
 __all__: list[str] = ["LANDING_SCOPE_OVERLAY", "read_landing_scope"]

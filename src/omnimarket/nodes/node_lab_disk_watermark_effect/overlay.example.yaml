@@ -12,6 +12,10 @@ hosts:
       - {name: uv_cache, path: /var/lib/host-a/uv-cache, entries_subdir: archive-v0}
       - {name: worktrees, path: /var/lib/host-a/worktrees}
       - {name: lab_run, path: /var/lib/host-a/lab-run}
+      - {name: temp, path: /tmp}
+      - {name: user_cache, path: /var/lib/host-a/cache}
+      - {name: lab_database, path: /var/lib/host-a/database}
+    sudden_drop: {free_gb: 30, window_minutes: 60}  # one row when free space falls this much inside the window (OMN-28171)
     docker:
       df_command: [docker, system, df, --format, "{{json .}}"]
       exited_command: [docker, ps, -a, --filter, status=exited, --size, --format, "{{json .}}"]
@@ -26,3 +30,13 @@ reading:
   failed_topic: onex.evt.omnimarket.host-disk-read-failed.v1
   max_groups_per_class: 200
   interval_seconds: 300
+  # Optional (OMN-28167): name the jobs that ended and check each unheld folder of these classes for own work. Without
+  # it no job is reported ended and no folder is checked, so the fill rule takes nothing.
+  job_reading:
+    classes: [temp, lab_run, worktrees]
+    job_name_patterns: ['rlane-(?P<job>.+)-[0-9a-f]{6}(?:\.ctx)?']
+    ledger_reader: host-retention
+    ledger_window_hours: 720
+    folder_scan_seconds: 60
+    git_timeout_seconds: 30
+    skip_folder_names: [node_modules, site-packages, __pycache__]

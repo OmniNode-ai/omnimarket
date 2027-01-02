@@ -65,7 +65,10 @@ def _count(root: ET.Element, attribute: str) -> int:
 
 
 def _crash_details(problem: ET.Element) -> tuple[str, str, str, str]:
-    """(exception type, message, frames, top frame) for one failure or error."""
+    """(exception type, message, whole body, top frame) for one failure or error.
+
+    Message and body are whole; the caller cuts the old fields from them.
+    """
     body = (problem.text or "").strip()
     raw_message = (problem.get("message") or "").strip()
 
@@ -95,12 +98,7 @@ def _crash_details(problem: ET.Element) -> tuple[str, str, str, str]:
             line[1:].strip() for line in body.splitlines() if line.startswith("E ")
         ]
         message = e_lines[0] if e_lines else message
-    return (
-        exception_type,
-        message[:MAX_MESSAGE_CHARS],
-        body[-MAX_FRAMES_CHARS:].strip(),
-        top_frame,
-    )
+    return (exception_type, message, body, top_frame)
 
 
 def _fingerprint(
@@ -160,14 +158,19 @@ def digest_pytest_run(request: ModelPytestRunReport) -> ModelPytestFailureDigest
         classname = case.get("classname") or ""
         name = case.get("name") or ""
         node = f"{classname}::{name}" if classname else name
-        exception_type, message, frames, top_frame = _crash_details(problem)
+        exception_type, message, body, top_frame = _crash_details(problem)
         return ModelPytestFailureDigest(
             outcome=outcome,
             failing_node_id=node,
             exception_type=exception_type,
-            message=message,
-            frames=frames,
+            message=message[:MAX_MESSAGE_CHARS],
+            frames=body[-MAX_FRAMES_CHARS:].strip(),
             top_frame=top_frame,
+            whole_message=message,
+            whole_message_length=len(message),
+            whole_frames=body,
+            whole_frames_length=len(body),
+            problem_count=len(collection) + len(setup) + len(call),
             fingerprint=_fingerprint(outcome, node, exception_type, top_frame),
             **counts,
         )

@@ -31,6 +31,9 @@ class ModelOverlaySettingSetRequest(BaseModel):
     # that revision, and a store that has moved past it refuses the set instead of building it again on the newer record,
     # because the caller's value was computed from the older one (OMN-24028: a lane's set from a stale read dropped 82 roots).
     expected_revision: int | None = Field(default=None, ge=0)
+    # The digest of the record the caller read, whole or its first eight or more characters. A revision number alone does not
+    # say which store it was read from: two stores can both be at revision 2 with different documents (OMN-28013).
+    expected_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{8,64}$")
 
     @model_validator(mode="after")
     def _a_value_or_a_removal(self) -> ModelOverlaySettingSetRequest:

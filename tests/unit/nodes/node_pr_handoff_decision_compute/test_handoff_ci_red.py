@@ -50,7 +50,7 @@ def _decide(
         ModelPrHandoffDecisionRequest(
             request=b.request(CID, **request),
             observation=b.observation(b.at(60), **observation).observation(),
-            landing_scope=(b.REPO,),
+            landing_scope=b.landing_scope(),
             now=b.at(60),
         )
     )

@@ -6,7 +6,8 @@ The pool driver's own command (OMN-23642). Each answering verb reads ONE JSON re
 overlay, and prints the result model as one JSON object on stdout:
 
 ``pool-run``           the same rule, handed the pool driver's clone and probe phase text unread; the pull request and its
-                       changed paths are read from that text (OMN-23715).
+                       changed paths are read from that text (OMN-23715). With the run's focused tests in
+                       ``focused_run`` it also writes the substitute receipt they prove (OMN-28118).
 ``changed-path-live``  the declared not-applicable class for the changed-path-live rule; the substitute receipts at the
                        request's head are read from the store the overlay names.
 ``select-tests``       the repository's own marker selection, as the pool applies it.
@@ -16,7 +17,8 @@ overlay, and prints the result model as one JSON object on stdout:
 ``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
                        node whose contract leaves open where the lab can see it run, or whose command topic has no publisher,
                        schedule, unit or workflow step naming it and no ``caller_owed`` block (OMN-28118). Needs no
-                       deployment overlay. The hook uses ``--staged`` to read only the index.
+                       deployment overlay. The hook uses ``--staged`` to read only the index. A test-side path alone
+                       does not touch its node.
 
 Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
@@ -46,6 +48,7 @@ from omnimarket.handlers.node_start_reading import (
     installer_units,
     read_node_start,
 )
+from omnimarket.models.test_side_paths import is_test_side_path
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
 )
@@ -119,7 +122,7 @@ def _changed_path_live(overlay: ModelLabProofJudgeOverlay) -> int:
 def _pool_run(overlay: ModelLabProofJudgeOverlay) -> int:
     request = ModelPoolRunRequest.model_validate_json(sys.stdin.read())
     judge = HandlerChangedPathLive(overlay)
-    return _answer(HandlerPoolRun(judge, _store(overlay).read_for_head).handle(request))
+    return _answer(HandlerPoolRun(judge, _store(overlay)).handle(request))
 
 
 def _record_substitute(
@@ -155,8 +158,18 @@ def _git(*args: str) -> str:
         raise ValueError(f"cannot read contract surface from git {args[0]}") from exc
 
 
+def _touches_node(path: str) -> bool:
+    """A test-side path does not touch a node. ``handler_*_test.py`` is production code."""
+    name = path.rsplit("/", 1)[-1]
+    return name.startswith(("handler_", "model_")) or not is_test_side_path(path)
+
+
 def _nodes(paths: Sequence[str]) -> set[str]:
-    return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
+    return {
+        m.group("node")
+        for p in paths
+        if (m := _NODE_PATH.match(p)) and _touches_node(p)
+    }
 
 
 def _merge_authored() -> set[str] | None:

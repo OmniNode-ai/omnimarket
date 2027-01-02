@@ -5,6 +5,10 @@
 # Counts, per registered repository, the files holding an executable reader or writer of the ledger
 # file's name or its path variable (a comment, a docstring, a document and a ruling's line citation
 # are none), against a shrink-only ratchet file. A count above its row is red.
+#
+# The run mode `--run-readers` (OMN-27896) counts nothing against the ratchet: it starts every reader command the
+# overlay lists per repository with the path variable naming a file that does not exist, and is red on a file or
+# attribute error, an answer with no row (or none of the last day), or a counted runtime opener with no command.
 name: node_work_ledger_file_census_effect
 contract_name: node_work_ledger_file_census_effect
 node_name: node_work_ledger_file_census_effect
@@ -40,6 +44,10 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_work_ledger_file_census_effect.handlers.handler_daily_change"
       class: "HandlerDailyChange"
+  census_reader_run:
+    handler:
+      module: "omnimarket.nodes.node_work_ledger_file_census_effect.handlers.handler_reader_run"
+      class: "HandlerReaderRun"
   census_daily_publication:
     handler:
       module: "omnimarket.nodes.node_work_ledger_file_census_effect.handlers.handler_daily_publication"
@@ -50,7 +58,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [file-read, file-write, event-journal, bus-publish]
+  side_effects: [file-read, file-write, event-journal, bus-publish, process-exec]
   timeout_ms: 300000
 
 input_model:

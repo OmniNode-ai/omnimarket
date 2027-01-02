@@ -20,6 +20,7 @@ credential shapes before it is returned.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 import httpx
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.handlers.routing import byok_model_discovery as discovery
 from omnimarket.handlers.routing.byok_provider_backends import (
+    ModelByokProviderBackend,
     resolve_byok_provider_backend,
 )
 from omnimarket.handlers.routing.provider_client_headers import client_headers
@@ -150,15 +152,14 @@ def _rate(block: dict[str, Any], field: str) -> float | None:
     return round(value / 1000, 6)
 
 
-def _extension(entry: dict[str, Any]) -> dict[str, Any]:
-    """Hopscotch's ``uniblock`` block on a listed model (OMN-26688), or nothing."""
-    block = entry.get("uniblock")
-    return block if isinstance(block, dict) else {}
+def _object(entry: dict[str, Any], field: str) -> dict[str, Any]:
+    """The JSON object ``entry`` states under ``field``, or an empty one."""
+    value = entry.get(field)
+    return value if isinstance(value, dict) else {}
 
 
 def _said(block: dict[str, Any], words: dict[str, str]) -> tuple[str, ...]:
-    raw = block.get("capabilities")
-    stated: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    stated = _object(block, "capabilities")
     return tuple(name for word, name in words.items() if stated.get(word) == "yes")
 
 
@@ -173,8 +174,7 @@ _ANTHROPIC_INPUTS = {"image_input": "image", "pdf_input": "file"}
 
 def _supported(entry: dict[str, Any], names: dict[str, str]) -> tuple[str, ...]:
     """Anthropic's capability objects: only ``supported`` exactly true counts."""
-    raw = entry.get("capabilities")
-    stated: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    stated = _object(entry, "capabilities")
     return tuple(
         name
         for key, name in names.items()
@@ -204,7 +204,7 @@ def _next_page(base: str, body: Any) -> str | None:
     if isinstance(token, str) and token:
         return str(httpx.URL(base).copy_set_param("pageToken", token))
     last = body.get("last_id")
-    if body.get("has_more") is True and isinstance(last, str) and last:
+    if _says_more(body) and isinstance(last, str) and last:
         return str(httpx.URL(base).copy_set_param("after_id", last))
     return None
 
@@ -215,9 +215,6 @@ def _says_more(body: Any) -> bool:
     return isinstance(body, dict) and body.get("has_more") is True
 
 
-#: OpenCode's list (opencode.ai/docs, models endpoint, read 2026-11-26) marks each
-#: entry with the API it recommends; no other provider's row carries this key.
-_OPENCODE_MARK = "recommended_api"
 #: OpenCode's capability objects, each ``{"supported": bool}``.
 _OPENCODE_PARAMETERS = {"tools": "tools", "reasoning": "reasoning"}
 #: OpenCode's input media types, as the words the other lists use.
@@ -232,83 +229,80 @@ _MEDIA_WORDS = {
 def _opencode_price(entry: dict[str, Any], side: str) -> float | None:
     """``cost.text.<side>.price``: USD per 1M tokens (the docs' pricing). A
     price OpenCode does not state is unknown, never free."""
-    cost = entry.get("cost")
-    text = cost.get("text") if isinstance(cost, dict) else None
-    block = text.get(side) if isinstance(text, dict) else None
-    price = block.get("price") if isinstance(block, dict) else None
+    price = _object(_object(_object(entry, "cost"), "text"), side).get("price")
     if isinstance(price, bool) or not isinstance(price, int | float) or price < 0:
         return None
     return round(float(price), 6)
 
 
-def _opencode_limit(entry: dict[str, Any], field: str) -> int | None:
-    limit = entry.get("limit")
-    return _whole(limit.get(field)) if isinstance(limit, dict) else None
-
-
 def _opencode_inputs(entry: dict[str, Any]) -> tuple[str, ...]:
     """``modalities.input`` media types ("image/png") as words ("image")."""
-    modalities = entry.get("modalities")
-    raw = modalities.get("input") if isinstance(modalities, dict) else None
-    words: list[str] = []
-    for media in _strings(raw):
-        word = _MEDIA_WORDS.get(media.split("/", 1)[0])
-        if word is not None and word not in words:
-            words.append(word)
-    return tuple(words)
+    stated = _strings(_object(entry, "modalities").get("input"))
+    kinds = dict.fromkeys(media.split("/", 1)[0] for media in stated)
+    return tuple(_MEDIA_WORDS[kind] for kind in kinds if kind in _MEDIA_WORDS)
 
 
 def _opencode_parameters(entry: dict[str, Any]) -> tuple[str, ...]:
     said = _supported(entry, _OPENCODE_PARAMETERS)
-    capabilities = entry.get("capabilities")
-    if isinstance(capabilities, dict) and capabilities.get("structured_output") is True:
+    if _object(entry, "capabilities").get("structured_output") is True:
         said += ("structured_outputs",)
     return said
 
 
-def _opencode_usable(entry: dict[str, Any]) -> bool:
+def from_opencode(entry: dict[str, Any]) -> bool:
+    """An entry of OpenCode's list. Its page names the field ``api``
+    (opencode.ai/docs/console/api/models, read 2026-12-30); its lists also carry
+    ``recommended_api``, which the page does not name. Another provider may have
+    an ``api`` too, so that field counts only with OpenCode as the owner."""
+    return "recommended_api" in entry or (
+        "api" in entry and entry.get("owned_by") == "opencode"
+    )
+
+
+def opencode_usable(entry: dict[str, Any]) -> bool:
     """A paid chat model: "Free-tier chat models are only available from within
     OpenCode. Other harnesses receive HTTP 403 for those models"; embedding,
     image, video, realtime and decision models do not chat."""
-    if entry.get("type") != "chat":
-        return False
-    return not (
-        _opencode_price(entry, "input") == 0 and _opencode_price(entry, "output") == 0
-    )
+    return entry.get("type") == "chat" and {
+        _opencode_price(entry, "input"),
+        _opencode_price(entry, "output"),
+    } != {0}
 
 
 def _chats(entry: dict[str, Any]) -> bool:
     """Google names what a model does in ``supportedGenerationMethods``; one
-    that names some, none of them generateContent, cannot chat. OpenCode states
-    a type and a price (OMN-26688). Anthropic names a lifecycle (OMN-26620
-    Amendment 23, item 13): only an active model, or one that names none, is
-    offered (platform.claude.com/docs/en/api/models-list)."""
+    that names some, none of them generateContent, cannot chat. Anthropic
+    names a lifecycle (OMN-26620 Amendment 23, item 13): only an active model, or
+    one that names none, is offered (platform.claude.com/docs/en/api/models-list)."""
     if entry.get("lifecycle", "active") != "active":
         return False
-    if _OPENCODE_MARK in entry:
-        return _opencode_usable(entry)
     methods = entry.get("supportedGenerationMethods")
     if isinstance(methods, list) and methods:
         return "generateContent" in methods
     return True
 
 
+def cannot_chat(backend: ModelByokProviderBackend, model_id: str) -> bool:
+    """An id of a kind or a model (or its dated snapshot) that ``not_chat`` names;
+    never a fine-tuned one (``ft:<model>:<its owner's words>``)."""
+    said = backend.not_chat
+    if said is None or ":" in model_id:
+        return False
+    model = re.sub(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "", model_id)
+    return model in said.models or not said.kinds.isdisjoint(model.split("-"))
+
+
 def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
-    if not _chats(entry):
+    raw = _text(entry.get("id") or entry.get("name"))
+    if raw is None or not _chats(entry):
         return None
-    raw = entry.get("id") or entry.get("name")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    model_id = raw.strip().removeprefix("models/")
-    pricing_raw = entry.get("pricing")
-    pricing: dict[str, Any] = pricing_raw if isinstance(pricing_raw, dict) else {}
-    top_raw = entry.get("top_provider")
-    top: dict[str, Any] = top_raw if isinstance(top_raw, dict) else {}
-    arch_raw = entry.get("architecture")
-    arch: dict[str, Any] = arch_raw if isinstance(arch_raw, dict) else {}
-    block = _extension(entry)
-    if _OPENCODE_MARK in entry:
-        return _opencode_listed(model_id, entry)
+    model_id = raw.removeprefix("models/")
+    pricing = _object(entry, "pricing")
+    top = _object(entry, "top_provider")
+    arch = _object(entry, "architecture")
+    block = _object(entry, "uniblock")  # Hopscotch (OMN-26688)
+    if from_opencode(entry):
+        return _opencode_listed(model_id, entry) if opencode_usable(entry) else None
     label = (
         entry.get("displayName")
         or (entry.get("name") if "id" in entry else None)
@@ -350,11 +344,12 @@ def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
 
 def _opencode_listed(model_id: str, entry: dict[str, Any]) -> ModelByokListedModel:
     """One OpenCode entry, every detail as its list states it (OMN-26688)."""
+    limit = _object(entry, "limit")
     return ModelByokListedModel(
         id=model_id,
         name=_text(entry.get("name")) or model_id,
-        context_tokens=_opencode_limit(entry, "context"),
-        max_output_tokens=_opencode_limit(entry, "output"),
+        context_tokens=_whole(limit.get("context")),
+        max_output_tokens=_whole(limit.get("output")),
         input_usd_per_million=_opencode_price(entry, "input"),
         output_usd_per_million=_opencode_price(entry, "output"),
         supported_parameters=_opencode_parameters(entry),
@@ -385,7 +380,7 @@ def list_byok_models(
         return ModelByokModelListing(
             provider=provider, outcome="rejected", message="enter an API key first"
         )
-    fetch = get if get is not None else discovery.get_models_json
+    fetch = get or discovery.get_models_json
     headers = {
         **discovery.models_request_headers(backend, secret.strip()),
         **client_headers(backend.models_url, None),  # OMN-26688
@@ -425,15 +420,12 @@ def list_byok_models(
         status = exc.response.status_code
         text = exc.response.text if isinstance(exc.response.text, str) else ""
         failure = failure_class_for_status(status, text)
-        outcome: Literal["rejected", "billing", "refused", "inconclusive"] = (
-            "inconclusive"
-        )
-        if failure is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
-            outcome = "rejected"
-        elif failure is EnumDelegationFailureClass.PROVIDER_BILLING:
-            outcome = "billing"
-        elif failure is EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED:
-            outcome = "refused"
+        named: dict[object, Literal["rejected", "billing", "refused"]] = {
+            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: "rejected",
+            EnumDelegationFailureClass.PROVIDER_BILLING: "billing",
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED: "refused",
+        }
+        outcome = named.get(failure, "inconclusive")
         message = provider_message_from_text(text, (secret,)) or f"HTTP {status}"
         return ModelByokModelListing(
             provider=provider,
@@ -450,14 +442,20 @@ def list_byok_models(
             outcome="inconclusive",
             message=f"could not read the model list ({type(exc).__name__}); try again",
         )
+    entries = [e for body in bodies for e in _entries(body)]
+    found = [m for e in entries if (m := _listed(e))]
     unique: dict[str, ModelByokListedModel] = {}
-    for entry in (e for body in bodies for e in _entries(body)):
-        listed = _listed(entry)
-        if listed is not None:
-            unique.setdefault(listed.id, listed)
+    for model in found:
+        if not cannot_chat(backend, model.id):
+            unique.setdefault(model.id, model)
+    nothing = "the provider listed no models for this key"
+    if found:
+        nothing = "the provider listed only models that cannot chat for this key"
+    elif any(_text(e.get("id") or e.get("name")) for e in entries):
+        nothing = "This key lists no model that onex can use."
     return ModelByokModelListing(
         provider=provider,
         outcome="listed",
         models=tuple(sorted(unique.values(), key=lambda m: m.id.lower())),
-        message=None if unique else "the provider listed no models for this key",
+        message=None if unique else nothing,
     )

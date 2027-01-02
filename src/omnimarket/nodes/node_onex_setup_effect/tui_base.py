@@ -18,7 +18,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar, cast
 from urllib.parse import urlparse
 
 import click
@@ -47,7 +47,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import entry_key
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import prefix
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import say as shell_say
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
-    DASH,
     DOCKER_STARTING,
     PROGRAM,
     STATE_OFF,
@@ -67,6 +66,10 @@ from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
     setup_provider_traits,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
+    LOGGED_LINES,
+    LOGIN_ARGV,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
@@ -103,7 +106,7 @@ _ROWS = "omnimarket.handlers.models_cli_output"
 #: own functions, so the TUI and the CLI never differ.
 _SIGN_IN = "omnimarket.nodes.node_onex_sign_in_effect.cli"
 #: How the TUI signs a person in: a link and a code, with the browser opened.
-_LOGIN_ARGV: tuple[str, ...] = ("login", "--code")
+_LOGIN_ARGV: tuple[str, ...] = LOGIN_ARGV
 #: OMN-27629 AC15: the long-lived sign-in, made with a link and a code on any device.
 _TOKEN_ARGV: tuple[str, ...] = ("login", "--create-token")
 _LOCAL = "omnimarket.handlers.local_model_details"
@@ -114,6 +117,10 @@ _SETTINGS_FILE = "omnimarket.handlers.local_settings_file"
 _SETUP_HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 #: What finds the model servers on this computer (OMN-26620 AC190).
 _SERVERS = "omnimarket.nodes.node_model_setup_effect.handlers.local_server_search"
+_KEYS = "omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store"
+#: The providers of the cloud (OMN-28737); it pulls in the inference stack too.
+_CLOUD_SYNC = "omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync"
+_SLOW: Final = (_CATALOG, _ROWS, _LOCAL, _SERVERS, _CLOUD_SYNC)
 
 
 def _lazy(module: str) -> Any:
@@ -121,9 +128,14 @@ def _lazy(module: str) -> Any:
     return importlib.import_module(module)
 
 
+def warning_text(words: str) -> Text:
+    """A line of the log that warns."""
+    return Text(words, style=_style("warning"))
+
+
 def _preload() -> None:
     """Import the slow modules off the event loop, so the first tab never waits."""
-    for module in (_CATALOG, _ROWS, _LOCAL, _SERVERS):
+    for module in _SLOW:
         _lazy(module)
 
 
@@ -483,16 +495,6 @@ _STATE_GROUPS: tuple[tuple[str, ...], ...] = (("models",), ("delegation",), ("ho
 _SWITCH_GROUPS: tuple[tuple[str, ...], ...] = (("delegation",), ("hooks",))
 
 
-# ModelTuiStatus lives in models/model_tui_status.py (CodeQL cyclic import).
-def _header_account(status: ModelTuiStatus) -> str | None:
-    """Who is signed in, by name: the email before its @; the signed-out words, or nothing unread."""
-    if status.signed_in is None:
-        return None
-    if status.signed_in and status.account:
-        return status.account.partition("@")[0] or status.account
-    return _say("header_signed_out")
-
-
 #: The status read's profile for a developer's own plugin (OMN-26620).
 PROFILE_DEVELOPER = "developer"
 
@@ -747,55 +749,43 @@ def _status_timeout() -> float:
     return tui_design().status_read_seconds
 
 
-def signed_in_account() -> str | None:
-    """The signed-in email, read from ``~/.onex`` by the sign-in node (no network).
-
-    An unreadable sign-in counts as signed out, so /dashboard stays shut.
-    """
+def _sign_in_says(ask: Callable[[Any], _ResultT], unreadable: _ResultT) -> _ResultT:
+    """The sign-in node's answer, read from ``~/.onex`` (no network); ``unreadable`` when
+    it cannot be read. The TUI never crashes on a sign-in read."""
     try:
-        return cast("str | None", _lazy(_SIGN_IN).signed_in_account())
-    except Exception:  # the status bar never crashes on a sign-in read
+        return ask(_lazy(_SIGN_IN))
+    except Exception:
         _LOG.warning("the sign-in could not be read", exc_info=True)
-        return None
+        return unreadable
+
+
+def signed_in_account() -> str | None:
+    """The signed-in email. An unreadable sign-in counts as signed out, so /dashboard
+    stays shut."""
+    return cast(
+        "str | None", _sign_in_says(lambda node: node.signed_in_account(), None)
+    )
 
 
 def stay_signed_in_offered() -> bool:
     """Whether to offer the long-lived sign-in: a short one is stored and the contract offers it (AC15)."""
-    try:
-        return bool(_lazy(_SIGN_IN).stay_signed_in_offered())
-    except Exception:  # an unreadable sign-in gets no offer, never a crash
-        _LOG.warning("the sign-in could not be read", exc_info=True)
-        return False
+    return _sign_in_says(lambda node: node.stay_signed_in_offered(), False)
 
 
 def sign_in_ended() -> bool:
     """Whether a short sign-in ended after a break and nobody signed in since (OMN-27629 AC15)."""
-    try:
-        return bool(_lazy(_SIGN_IN).sign_in_ended())
-    except Exception:  # unreadable: say the usual line
-        _LOG.warning("the sign-in could not be read", exc_info=True)
-        return False
+    return _sign_in_says(lambda node: node.sign_in_ended(), False)
 
 
 def sign_in_required() -> bool:
-    """Whether this install asks for a sign-in; the sign-in node decides."""
-    try:
-        return bool(_lazy(_SIGN_IN).sign_in_required())
-    except Exception:  # the rule cannot be read: ask for a sign-in, never skip it
-        _LOG.warning("the sign-in rule could not be read", exc_info=True)
-        return True
+    """Whether this install asks for a sign-in; the sign-in node decides. When the rule
+    cannot be read it asks, and never skips it."""
+    return _sign_in_says(lambda node: node.sign_in_required(), True)
 
 
 def signed_in_name() -> str | None:
-    """The signed-in name, read from ``~/.onex`` by the sign-in node (no network).
-
-    An unreadable sign-in counts as signed out, so /dashboard stays shut.
-    """
-    try:
-        return cast("str | None", _lazy(_SIGN_IN).signed_in_name())
-    except Exception:  # the status bar never crashes on a sign-in read
-        _LOG.warning("the sign-in could not be read", exc_info=True)
-        return None
+    """The signed-in name; an unreadable sign-in has none."""
+    return cast("str | None", _sign_in_says(lambda node: node.signed_in_name(), None))
 
 
 def settings_view(
@@ -893,12 +883,10 @@ def _whole(value: object) -> int | None:
 
 
 def _measured_cost(metrics: dict[str, object]) -> float | None:
-    """The run's cost in USD, or None when it was not measured: no cost_usd, or a
-    zero the backend marks cost_measured false, which means unknown, not free."""
+    """The run's cost in USD, or None when it was not measured: no cost_usd, or one
+    the backend marks cost_measured false, which means unknown, not free."""
     value = _finite(metrics.get("cost_usd"))
-    if value is None or value < 0:
-        return None
-    if not value and metrics.get("cost_measured") is False:
+    if value is None or value < 0 or metrics.get("cost_measured") is False:
         return None
     return value
 
@@ -1370,13 +1358,8 @@ _SIGN_IN_CODE_LINE = re.compile(
     r"If the link does not open automatically, please visit https?://\S+"
     r" and enter code .+ to complete sign-in\."
 )
-# `onex logout` exits 0 with this when only this machine is known to be signed out.
-_UNCONFIRMED_LOGOUT_LINE = (
-    "The sign-out was done on this machine, but the server-side sign-out "
-    "could not be confirmed:"
-)
 #: How much of a failed command's output is kept for the DEBUG log.
-_LOGGED_LINES = 20
+_LOGGED_LINES = LOGGED_LINES
 
 
 def _log_failed_command(command: str, code: int, said: Iterable[str]) -> None:
@@ -1954,26 +1937,9 @@ def _braille_supported() -> bool:
 
 
 def _spinner_frames() -> tuple[str, ...]:
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
-
-    design = tui_design()
-    spinner = getattr(design, "spinner", None)
-    if spinner is None:
-        spinner = design.activity
-    if _braille_supported():
-        frames = getattr(spinner, "frames", None)
-        if frames:
-            return tuple(frames)
-    for attr in ("fallback_frames", "ascii_frames", "fallback", "ascii"):
-        frames = getattr(spinner, attr, None)
-        if frames:
-            return tuple(frames)
-    activity = design.activity
-    if _braille_supported():
-        return tuple(activity.frames)
-    return ("|", "/", DASH, "\\")
+    """The signs of the running line, both kinds from the design (AC11)."""
+    spinner = tui_design().spinner
+    return spinner.frames if _braille_supported() else spinner.fallback_frames
 
 
 def _environment_badge() -> str:

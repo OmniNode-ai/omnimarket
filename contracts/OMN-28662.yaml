@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28662
+title: "Named test results count only for the tests that were asked for"
+summary: >-
+  A named test result whose list of tests differs from the requested list, order and repeats included, carries no evidence
+  on either road of a delegation, so the quality gate reports insufficient evidence. The comparison stands once, in the
+  handler that runs named tests, and wraps any runner it is given. AC2 stays open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28662-named-tests-answer-request:
+      - label: AC1
+        criterion_hash: "sha256:729ae2c305a97e5b79152adec86471980700facae89c0f1d4d2488c61bea1ca9"
+        proposed_by: lane=q-rsd-namedtests-0200
+        accepted_by: lane=q-rsd-namedreader-0310
+requirements:
+  - id: req-omn28662-result-answers-request
+    statement: A named test result counts only for the tests that were asked for.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a named test result counts only when its list of tests equals the requested list, order and repeats included; any other result is not judged and never a pass, on both roads"
+evidence_requirements:
+  - kind: tests
+    description: Run the both-road tests of named test results.
+    command: uv run --frozen pytest tests/unit/delegation/test_named_tests_answer_the_request_omn28662.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28662-named-tests-answer-request
+    description: >-
+      On both roads a result for another list of tests is not judged and never passes, and a matching result is judged as
+      before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_named_tests_answer_the_request_omn28662.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28662-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      runner wrap that holds the comparison.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_named_test_run.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def counted(' > /dev/null"
+        cwd: .
+  - id: dod-omn28662-integration-proof
+    description: Run the both-road named test tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28662 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_named_tests_answer_the_request_omn28662.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -31,6 +31,7 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.cli_failure import log_detail, say, shown_path
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     sign_in_command,
 )
@@ -246,28 +247,33 @@ class StoreSignInSession:
         return block if isinstance(block, dict) else {}
 
     def _config_document(self) -> dict[str, object]:
-        if not self.config_path.exists():
-            return {}
         try:
             document = yaml.safe_load(self.config_path.read_text())
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
         except OSError as exc:
+            log_detail("onex sign-in", repr(exc))
             raise ModelOnexError(
-                f"onex cannot read {self.config_path} ({exc.strerror or exc}).",
+                say("cli_failed_read_file", file=shown_path(self.config_path)),
                 error_code=EnumCoreErrorCode.PERMISSION_DENIED,
             ) from exc
         except (yaml.YAMLError, ValueError) as exc:
-            raise ModelOnexError(
-                f"{self.config_path} is not valid YAML; refusing to overwrite it.",
-                error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
-            ) from exc
+            raise self._damaged(exc) from exc
         if document is None:
             return {}
         if not isinstance(document, dict):
-            raise ModelOnexError(
-                f"{self.config_path} must be a mapping; refusing to overwrite it.",
-                error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
-            )
+            raise self._damaged(document)
         return document
+
+    def _damaged(self, found: object) -> ModelOnexError:
+        """The file is left as it is: it may hold what the person still needs. The log gets
+        only the type of what was found, a list or the error of the reader: the text of
+        either can quote the file, and a gateway address with it."""
+        log_detail("onex sign-in", f"{self.config_path}: {type(found).__name__}")
+        return ModelOnexError(
+            say("cli_failed_damaged_file", file=shown_path(self.config_path)),
+            error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
+        )
 
     def _write_config(self, document: dict[str, object]) -> None:
         # Every other top-level key survives the round trip (OMN-16037).

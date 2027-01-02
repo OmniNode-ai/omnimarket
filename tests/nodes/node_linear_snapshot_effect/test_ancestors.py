@@ -18,11 +18,13 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from omnimarket.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+)
 from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
     handler_linear_snapshot as handler,
 )
 from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearSnapshot,
     ModelLinearSnapshotRequest,
 )
 from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (

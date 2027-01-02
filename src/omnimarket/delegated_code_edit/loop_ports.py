@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -31,11 +32,9 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlparse
 
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
@@ -50,11 +49,9 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
     declared_tools_from_schemas,
     recorded_calls_request,
 )
-from omnimarket.handlers import delegate_receipt_fields as receipt_fields
 from omnimarket.handlers import delegate_retry_cause as retry_causes
-from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
+from omnimarket.handlers.code_edit_worktree_diff import read_worktree_diff
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
-    DelegatePinViolationError,
     LoopReceiptExistsError,
     ModelCheckResult,
     ModelDeclaredCheck,
@@ -64,12 +61,22 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     ResumeRefusedError,
     WorkspacePathError,
     bound_error,
-    parse_turn_reply,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_run_receipt import (
+    read_delegate_receipt,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    asked_call,
+    left_the_pin,
+    retried_reply,
+    turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
     delegate_run,
-    delegate_terminal,
     pin_violation,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegate_answer import (
+    ModelDelegateAnswerRequest,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
     EnumToolCallStatus,
@@ -104,37 +111,6 @@ def deployed_lane_delegate_flags(lane: str) -> tuple[str, ...]:
     return ("--bus", "kafka", "--lane", lane, "--locus", "deployed-lane")
 
 
-class DelegatePinUnresolvedError(ValueError):
-    """A pinned backend id names no backend with a usable endpoint (OMN-20514)."""
-
-
-def resolve_delegate_pin(backend_id: str) -> ModelDelegatePin:
-    """The pin for ``backend_id``, resolved from the routing contract and overlay.
-
-    Raises :class:`DelegatePinUnresolvedError` for an unknown backend, or one
-    with no endpoint URL or no host in it, so no model turn is sent before the
-    host a turn will use is known.
-    """
-    backend = resolve_bifrost_backend(backend_id)
-    if backend is None:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} is not in the routing contract"
-        )
-    endpoint = (backend.endpoint_url or "").strip()
-    host = urlparse(endpoint).hostname or ""
-    if not host:
-        raise DelegatePinUnresolvedError(
-            f"backend {backend_id!r} has no endpoint host to pin "
-            f"(endpoint_url={endpoint or 'null'})"
-        )
-    return ModelDelegatePin(
-        backend_id=backend_id,
-        host=host,
-        endpoint_url=endpoint,
-        model_name=(backend.model_name or "").strip(),
-    )
-
-
 def _git_env() -> dict[str, str]:
     """The environment without inherited git location variables: a GIT_DIR from
     a calling hook would otherwise redirect every git call to the wrong repo."""
@@ -161,63 +137,27 @@ def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _bytes_or_empty(path: Path) -> bytes:
+    """The file's bytes, or none when it cannot be read."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _snapshot(path: Path) -> str:
+    """One strict UTF-8 reading of a receipt, or an empty text."""
+    try:
+        return _bytes_or_empty(path).decode("utf-8")
+    except UnicodeError:
+        return ""
+
+
 def check_fingerprint(exit_code: int | None, output: str) -> str:
     """A failure identity that ignores timings and addresses."""
     return hashlib.sha256(
         f"{exit_code}\0{_VOLATILE.sub('', output)}".encode()
     ).hexdigest()
-
-
-@dataclass(frozen=True)
-class _DelegateReceipt:
-    model: str = ""
-    model_revision: str = ""
-    tokens_in: int = 0
-    tokens_out: int = 0
-    failure: str = ""
-    retry_cause: str = ""
-    vetoed: bool = False
-
-
-def _read_delegate_receipt(path: Path) -> _DelegateReceipt:
-    """Read delegate metrics and failure details, tolerating malformed receipts."""
-
-    def block(value: object) -> dict[str, object]:
-        return cast("dict[str, object]", value) if isinstance(value, dict) else {}
-
-    try:
-        receipt = block(json.loads(path.read_text()))
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        return _DelegateReceipt()
-    result = block(block(receipt.get("receipt")).get("result"))
-    terminal = delegate_terminal(result)
-    metrics = block(terminal.get("metrics"))
-    failures = [
-        receipt.get("status") if receipt.get("status") != "success" else "",
-        receipt.get("terminal_failure_cause"),
-        receipt.get("terminal_failure_reason"),
-        receipt.get("failure_reason"),
-        result.get("error"),
-        result.get("runtime_error_type"),
-    ]
-    null_terminal = "terminal_payload" in result and result["terminal_payload"] is None
-    if null_terminal:
-        failures.append("terminal_payload is null")
-    return _DelegateReceipt(
-        model=str(receipt.get("model") or ""),
-        model_revision=receipt_fields.model_revision(
-            receipt, result, terminal, metrics
-        ),
-        tokens_in=receipt_fields.tokens(metrics.get("input_tokens")),
-        tokens_out=receipt_fields.tokens(metrics.get("output_tokens")),
-        failure="; ".join(
-            text
-            for value in failures
-            if value and (text := " ".join(str(value).split()))
-        ),
-        retry_cause=retry_causes.delegate_retry_cause(receipt, null_terminal),
-        vetoed=receipt.get("terminal_failure_reason") == "quality_veto",
-    )
 
 
 class DelegatedCodeEditPorts:
@@ -507,47 +447,8 @@ class DelegatedCodeEditPorts:
         target.write_text(content, encoding="utf-8")
 
     def diff(self, request: ModelDelegatedCodeEditRequest) -> str:
-        """Tracked changes against HEAD, then each untracked file as an addition.
-
-        Read only: the index is never touched.
-        """
-        root = self._root(request)
-        tracked = subprocess.run(
-            ["git", "-C", str(root), "diff", "--no-color", "HEAD"],
-            capture_output=True,
-            env=_git_env(),
-            text=True,
-            check=False,
-        ).stdout
-        untracked = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-o", "--exclude-standard", "-z"],
-            capture_output=True,
-            env=_git_env(),
-            check=False,
-        ).stdout.split(b"\0")
-        parts = [tracked]
-        for raw in sorted(u for u in untracked if u):
-            rel = raw.decode("utf-8", "replace")
-            # --no-index exits 1 when the files differ, which they always do here.
-            added = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "diff",
-                    "--no-color",
-                    "--no-index",
-                    "--",
-                    "/dev/null",
-                    rel,
-                ],
-                capture_output=True,
-                env=_git_env(),
-                text=True,
-                check=False,
-            ).stdout
-            parts.append(added)
-        return "".join(parts)
+        """Tracked changes against HEAD, then each untracked file as an addition."""
+        return read_worktree_diff(self._root(request), _git_env())
 
     # -- checks ---------------------------------------------------------------
 
@@ -561,13 +462,14 @@ class DelegatedCodeEditPorts:
                 list(check.argv),
                 cwd=root,
                 capture_output=True,
-                text=True,
+                # Text, and a check that ran stands by its exit code, whatever bytes it printed.
+                errors="replace",
                 timeout=check.timeout_seconds,
                 check=False,
                 env=_check_env(),
             )
         except subprocess.TimeoutExpired as exc:
-            out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
+            out = exc.stdout if isinstance(exc.stdout, str) else ""
             return ModelCheckResult(
                 name=check.name,
                 status="timeout",
@@ -610,7 +512,13 @@ class DelegatedCodeEditPorts:
         try:
             return self._delegate_turn(request, prompt_path, response_contract)
         finally:
-            prompt_path.unlink(missing_ok=True)
+            # A file that stays never replaces the answer or the error on its way.
+            try:
+                prompt_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "a prompt file was not removed: %s", type(exc).__name__
+                )
 
     def _delegate_turn(
         self,
@@ -649,7 +557,7 @@ class DelegatedCodeEditPorts:
         argv += ["--traffic-class", request.traffic_class.value]
         if request.source_surface:
             argv += ["--source-surface", request.source_surface]
-        reply, retry_cause = self._delegate_attempt(argv)
+        reply, retry_cause = asked_call(lambda: self._delegate_attempt(argv))
         deployed_lane = any(
             flag == "--locus" and value == "deployed-lane"
             for flag, value in pairwise(flags)
@@ -665,19 +573,13 @@ class DelegatedCodeEditPorts:
             *IN_PROCESS_DELEGATE_FLAGS,
             *argv[flags_start + len(flags) :],
         ]
-        retry, _ = self._delegate_attempt(retry_argv)
-        if retry.ok:
-            return retry
-        return retry.model_copy(
-            update={
-                "invalid_reason": bound_error(
-                    f"deployed-lane {retry_cause} (run {reply.run_id or '?'}); "
-                    f"in-process retry: {retry.invalid_reason}"
-                )
-            }
+        return retried_reply(
+            lambda: self._delegate_attempt(retry_argv, reply), reply, retry_cause
         )
 
-    def _delegate_attempt(self, argv: list[str]) -> tuple[ModelTurnReply, str]:
+    def _delegate_attempt(
+        self, argv: list[str], earlier: ModelTurnReply | None = None
+    ) -> tuple[ModelTurnReply, str]:
         try:
             result = self._run_delegate(argv)
         except subprocess.TimeoutExpired:
@@ -686,26 +588,27 @@ class DelegatedCodeEditPorts:
                     run_id="",
                     ok=False,
                     invalid_reason=f"onex delegate ran past {_DELEGATE_TIMEOUT_SECONDS} s",
+                    cut_off=True,
                 ),
                 "timed out",
             )
         # A path is built only from an id that is a UUID, and the receipt in it
         # must name this very run; an unverifiable run yields no text, no tokens
         # and no run id, whatever else is on disk.
-        verified = delegate_run(result.stdout, result.stderr, self._state_root)
+        verified = delegate_run(
+            result.stdout, result.stderr, self._state_root, _snapshot
+        )
         run_id, problem = verified.run_id, verified.problem
         run_dir = self._state_root / "runs" / (run_id or "-")
         if self._pin is not None and (
             result.returncode == 0
             or (bool(run_id) and (run_dir / "receipt.json").is_file())
         ):
-            violation = problem or pin_violation(run_dir / "receipt.json", self._pin)
+            violation = problem or pin_violation(
+                run_dir / "receipt.json", self._pin, verified.receipt_text
+            )
             if violation:
-                raise DelegatePinViolationError(
-                    f"turn pinned to backend {self._pin.backend_id!r} on host "
-                    f"{self._pin.host} was not served there: {violation} "
-                    f"(delegate run {run_id or '?'})"
-                )
+                raise left_the_pin(self._pin, violation, verified, earlier)
         if problem:
             # The problem leads and the stderr keeps the end of the text, where a
             # long failure puts its cause.
@@ -719,44 +622,15 @@ class DelegatedCodeEditPorts:
             return ModelTurnReply(
                 run_id="", ok=False, invalid_reason=bound_error(reason)
             ), ""
-        text = ""
-        if (run_dir / "result.txt").is_file():
-            text = (run_dir / "result.txt").read_text()
-        receipt = _read_delegate_receipt(run_dir / "receipt.json")
-        if not text:
-            reason = (
-                f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
-                if result.returncode != 0
-                else f"onex delegate run {run_id} returned no result text"
-            )
-            if receipt.failure:
-                reason += f" | receipt: {receipt.failure}"
-            # A pinned run whose answer a gate refused is the model's unusable
-            # reply: it is fed back for another turn, not counted as a delegate
-            # that never answered (the loop reads raw_text to tell the two apart).
-            refused = receipt.vetoed and self._pin is not None
-            return ModelTurnReply(
-                run_id=run_id,
-                ok=False,
-                raw_text=bound_error(reason) if refused else "",
-                tokens_in=receipt.tokens_in,
-                tokens_out=receipt.tokens_out,
-                model=receipt.model,
-                model_revision=receipt.model_revision,
-                invalid_reason=bound_error(reason),
-            ), receipt.retry_cause
-        actions, reason = parse_turn_reply(text)
-        return ModelTurnReply(
+        answer = ModelDelegateAnswerRequest(
             run_id=run_id,
-            ok=not reason,
-            actions=actions,
-            invalid_reason=reason,
-            raw_text=text[:200_000],
-            tokens_in=receipt.tokens_in,
-            tokens_out=receipt.tokens_out,
-            model=receipt.model,
-            model_revision=receipt.model_revision,
-        ), ""
+            correlation_id=verified.correlation_id,
+            exit_code=result.returncode,
+            receipt_text=verified.receipt_text,
+            result_bytes=_bytes_or_empty(run_dir / "result.txt"),
+        )
+        receipt = read_delegate_receipt(verified.receipt_text)
+        return turn_reply(answer, receipt, result.stderr, self._pin is not None)
 
     # -- score ----------------------------------------------------------------
 

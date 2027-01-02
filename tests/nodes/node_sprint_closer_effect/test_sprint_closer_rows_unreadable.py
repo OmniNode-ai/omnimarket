@@ -10,9 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-import yaml
 
-from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
     LiveSprintCloserSources,
@@ -26,21 +24,20 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
+from tests.helpers.operating_limits import CLOSER_LIMITS, LimitsStore
 from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
 
 _LIMIT = "DOD_VERIFY_CHECK_TIMEOUT_S"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 
 
 class TopicAuthorizationFailedError(Exception):
     pass
 
 
-def _refused() -> Sequence[bytes]:
+def _refused(_window_s: float) -> Sequence[bytes]:
     raise TopicAuthorizationFailedError("broker refused")
 
 
@@ -61,7 +58,7 @@ class _Linear:
     def comment(self, ticket_id: str, body: str) -> None:
         self.comments.append(body)
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.done.append(ticket_id)
 
 
@@ -125,9 +122,9 @@ def test_refused_rows_read_without_checks_says_unread_not_absent() -> None:
 
 
 def test_a_wrapped_refusal_names_the_broker_error() -> None:
-    def wrapped() -> Sequence[bytes]:
+    def wrapped(window_s: float) -> Sequence[bytes]:
         try:
-            return _refused()
+            return _refused(window_s)
         except TopicAuthorizationFailedError as exc:
             raise ConnectionError("consumer did not start") from exc
 
@@ -147,17 +144,11 @@ def test_a_readable_topic_names_no_error() -> None:
     sources = LiveSprintCloserSources(
         linear=cast(Any, _Linear()),
         dod=cast(Any, _Dod(None)),
-        integration_rows=lambda: (),
+        integration_rows=lambda _window_s: (),
     )
     outcome = sources.run_ticket(PLAN, "OMN-1")
     assert outcome.integration_rows_error is None
     assert any("holds no SEEN RUNNING" in m for m in outcome.missing)
-
-
-def _declared_limit() -> str:
-    contract = Path(sprint_closer_sources.__file__).parents[1] / "contract.yaml"
-    declared = yaml.safe_load(contract.read_text(encoding="utf-8"))
-    return str(declared["env_dependencies"][_LIMIT]["default"])
 
 
 def _limit_dod_verify_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -166,21 +157,22 @@ def _limit_dod_verify_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> st
     script.write_text(f'#!/bin/sh\nprintf %s "${_LIMIT}" > "{seen}"\n')
     script.chmod(0o755)
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_DOD_PYTHON", str(script))
-    live_sources_from_env(tmp_path).dod.run("OMN-1")
+    live = live_sources_from_env(tmp_path)
+    live.linear = cast(Any, _Linear())
+    live.integration_rows = live.criterion_readings = live.recorded_runs = None
+    live.pr_state = live.closeout = live.read_order = None
+    live.run_ticket(PLAN.model_copy(update={"dry_run": True}), "OMN-1")
     return seen.read_text()
 
 
-def test_dod_verify_gets_the_contract_default_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv(_LIMIT, raising=False)
-    declared = _declared_limit()
-    assert float(declared) > 30
-    assert _limit_dod_verify_saw(tmp_path, monkeypatch) == declared
-
-
-def test_the_environment_overrides_the_contract_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_closer_limits_from_store_gives_dod_verify_the_check_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operating_limits_store: LimitsStore,
 ) -> None:
     monkeypatch.setenv(_LIMIT, "77")
-    assert _limit_dod_verify_saw(tmp_path, monkeypatch) == "77"
+    operating_limits_store.records["sprint_closer_limits"] = {
+        **CLOSER_LIMITS,
+        "check_timeout_s": 61,
+    }
+    assert _limit_dod_verify_saw(tmp_path, monkeypatch) == "61"

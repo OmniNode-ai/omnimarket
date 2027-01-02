@@ -356,7 +356,7 @@ def _decide_deployed(
     """What the deployed decision picks for every key, and how often it read the servers' queues."""
     reads: list[None] = []
 
-    def read() -> ModelEndpointLoadSnapshot | None:
+    def read(*, tenant_id: str | None = None) -> ModelEndpointLoadSnapshot | None:
         reads.append(None)
         return snapshot
 

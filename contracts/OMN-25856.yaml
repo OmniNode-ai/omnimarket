@@ -2,12 +2,36 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC16]
+delivers: [AC31]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn25856-ac30-writable-check-tree:
+      - label: AC30
+        criterion_hash: "98f4e47e5d951740d7cff1d5ae2236bc978f89b74da44bbbdff982bbd7efa791"
+        proposed_by: lane=q-verifytree25856-0445
+    dod-omn25856-ac31-create-diff:
+      - label: AC31
+        criterion_hash: "60d13160d25894ccaa0863f5f4b65de032d69085db60ac61ee645da927914ccb"
+        proposed_by: lane=q-5wbindscreate25856-1600
+    dod-omn25856-ac28-store-check-ceiling:
+      - label: AC28
+        criterion_hash: "0b49c9170c37fba27f03f769427d947bb1c0d3cbcd2a6c69c13042d55372e198"
+        proposed_by: lane=q-ceiling25856-2253-r3
+        accepted_by: lane=q-rd9663-2403-r2
+        accepted_at: "2026-12-30T00:28:26Z"
+    dod-omn25856-ac23-wrapper-env:
+      - label: AC23
+        criterion_hash: "814a6236ec79e1f1601c544d9195d6229a03a85dfcdcee8aedb93c9d99e75e7a"
+        proposed_by: lane=q-waplane25856-0642y
+        accepted_by: lane=q-rd9358-1506
+        accepted_at: "2026-12-27T16:02:50Z"
+    dod-omn25856-ac21-verifier-tool-set:
+      - label: AC21
+        criterion_hash: "6bcf669c13b37dc000e5a6b2acd0c31f8a79a03e187fa99f8e242532e457c9e2"
+        proposed_by: lane=q-verifiertools25856-0855
     dod-omn25856-ac16-recorded-copy:
       - label: AC16
         criterion_hash: "639cf9122b6f019af186dfab060ccad9f78d93ca96f2982f2c460688a9016f82"
@@ -52,6 +76,31 @@ requirements:
   acceptance:
   - id: AC16
     statement: 'AC16: the recorded ticket copy that the two OMN-25856 criteria drift tests compare against carries AC15 and AC16, so a contract that binds either label reports no deleted label -- falsifier: tests/unit/contracts/test_omn25856_criteria_bindings_current.py or tests/unit/contracts/test_omn25856_live_criteria_drift.py reports a deleted label, or the recorded copy has no AC15 line'
+- id: req-omn25856-verifier-tool-set
+  statement: A check the running verifier cannot run is refused before a Done write, and a refused Done write names the failing command.
+  acceptance:
+  - id: AC21
+    statement: 'AC21: isolated: a contract check whose first tool the running verifier does not have is refused at authoring and by the closer''s local gate with that tool named, the declared verifier tool set no longer lists docker, and the refusal of a Done write keeps the failing command and its output tail -- falsifier: uv run pytest tests/nodes -q -k verifier_tool_set fails at the merge base'
+- id: req-omn25856-wrapper-path-env
+  statement: A command check that reaches onex through the canonical wrapper path gets the environment a bare onex check gets.
+  acceptance:
+  - id: AC23
+    statement: 'AC23: isolated: a contract check that runs onex lab-work through the canonical wrapper path is handed the verifier''s bus lane and workspace root -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q fails at the merge base and passes on the change'
+- id: req-omn25856-store-check-ceiling
+  statement: The verifier's limit of one check command is a stored setting, so a check the closer's gate passes is not killed at the Done write by a value set in a manifest.
+  acceptance:
+  - id: AC28
+    statement: 'AC28: isolated: the DoD verifier takes its per-check ceiling from the settings store record dod_verify_check_limits (key check_timeout_s), which replaces the environment value; with no usable record the environment value stands, and a check stays inside the declared start budget -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q fails at the merge base and passes on the change'
+- id: req-omn25856-writable-check-tree
+  statement: A check that writes into its repository is judged on the product and not on the verifier's read-only mount, and a mounted tree off its default branch is refused by name.
+  acceptance:
+  - id: AC30
+    statement: 'AC30: isolated: the DoD verifier runs a command check in a writable copy of the product tree at its HEAD, so a check that writes into its repository passes on a read-only tree, and a tree whose HEAD is not on the default branch is refused by name and not judged -- falsifier: uv run pytest tests -q -k dod_verify_writable_check_tree fails at the merge base and passes on the change'
+- id: req-omn25856-create-judges-carried-by-diff
+  statement: The pull request open step judges carried evidence by what the change touches, not by the repository's name.
+  acceptance:
+  - id: AC31
+    statement: 'AC31: isolated: at pull request creation in an exempt repository, a change whose diff the hosted gate would not exempt and whose contract carries no evidence item of its own is refused with the same sentence the evidence job gives -- falsifier: uv run pytest tests/nodes/node_github_repo_write_effect -q -k create_refuses_carried_evidence_for_source_change fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -61,6 +110,22 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn25856-ac21-verifier-tool-set
+  description: A hosted docker check is refused at authoring and by the local Done gate naming docker, without being run; a failed command's message ends with the command; a refused Done write carries that command and the output tail with credential values redacted.
+  source: manual
+  binds_ac:
+  - AC21
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_verify/test_verifier_tool_set_omn25856.py tests/nodes/node_linear_ticket_write_effect/test_verifier_tool_set_refusal_tail_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-verifier-tool-set-integration-proof
+  description: Run the same tests on a lab host at the pushed head, where docker is installed and the local gate must still refuse the hosted docker item. Only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856 --kind test -- uv run --frozen pytest tests/nodes/node_dod_verify/test_verifier_tool_set_omn25856.py tests/nodes/node_linear_ticket_write_effect/test_verifier_tool_set_refusal_tail_omn25856.py -q --no-cov -n 0 -p no:randomly
 - id: dod-omn25856-ac12-byok-writer-identity
   description: The intake store is built from the writer identity when both writer variables are set, from the process identity when neither is, and a half-set pair refuses without echoing a value.
   source: manual
@@ -481,3 +546,67 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py tests/unit/contracts/test_omn25856_live_criteria_drift.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-ac23-wrapper-env
+  description: A lab-work check written with the wrapper path, plain or quoted, and one rewritten from uv run onex, see the verifier's bus lane and workspace root in a stand-in wrapper; a caller's lane and root and a --bus-lane flag stay. The tests fail on patterns that refuse a slash before onex.
+  source: manual
+  binds_ac:
+  - AC23
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac23-integration-proof
+  description: Run the same tests on a lab host at the pushed head, reached through the wrapper path. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-wrapper --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-ac28-store-check-ceiling
+  description: A check that outlives the environment value and not the stored one is verified; an absent, unanswered or invalid record leaves the environment value; the record is read once in a run, stays inside the dispatch budget and is settable with one settings set. The tests fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC28
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac28-integration-proof
+  description: Run the store ceiling tests, which start real check subprocesses, on a lab host at the pushed head. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-ceiling --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn25856_store_check_ceiling.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-ac30-writable-check-tree
+  description: A check that writes into its repository passes on a read-only tree and leaves it untouched; the copy is the tree at its HEAD and is removed; a read-only tree off its default branch is refused by name with its command not run; a writable tree runs as before. The tests fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC30
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_dod_verify_writable_check_tree.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac30-integration-proof
+  description: Run the check tree tests, which start real git and shell subprocesses, on a lab host at the pushed head. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-tree --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_dod_verify_writable_check_tree.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-ac31-create-diff
+  description: Compare evidence against the merge base even when the target branch edits a check. For source changes with inherited evidence, the write handler returns the verifier sentence before creating a pull request. The same tests exercise eligible pin, version and release changes and distinguish unread comparisons.
+  source: manual
+  binds_ac:
+  - AC31
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_github_repo_write_effect/test_create_carried_evidence_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac31-integration-proof
+  description: Run the open step tests on a lab host at the pushed head. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-create-diff --kind test -- uv run --frozen pytest tests/nodes/node_github_repo_write_effect/test_create_carried_evidence_omn25856.py -q --no-cov -n 0 -p no:randomly

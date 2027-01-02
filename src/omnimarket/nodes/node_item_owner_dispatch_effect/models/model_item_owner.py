@@ -24,6 +24,7 @@ class EnumItemSource(StrEnum):
     RULING = "ruling"
     PLAN_OWNER = "plan-owner"
     OPERATOR_CAPTURE = "operator-capture"
+    TRACKER = "tracker"
 
 
 class EnumItemState(StrEnum):
@@ -84,7 +85,7 @@ class ModelOwnerDue(_Frozen):
     item: ModelItemRecord
     lane: str = Field(min_length=1)
     generation: int = Field(ge=1)
-    #: The reservation key: one owner lane per (item, revision, generation), whatever run or worker asks.
+    #: The reservation key: one owner lane per (item, revision, unowned since, generation), whatever run or worker asks.
     reservation_key: str = Field(min_length=1)
 
 
@@ -110,6 +111,8 @@ class ModelItemOwnerRequest(_Frozen):
     #: The run that asks (a Temporal workflow id/run id, or a by-hand id); written on the ``state=owned`` row.
     run_id: str = Field(min_length=1)
     dry_run: bool = False
+    #: The open-work tracker's markdown text; empty means the tracker source is not read this pass.
+    tracker_table: str = ""
 
 
 class ModelItemOwnerResult(_Frozen):

@@ -21,7 +21,9 @@ __all__ = [
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
     "ModelPassBudget",
+    "ModelPassReached",
     "ModelPreviousPass",
+    "ModelQueueLow",
 ]
 
 
@@ -60,6 +62,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
     #: Lines leased for each lane of room, since a refused line places nothing.
     lease_factor: int = Field(ge=1)
 
@@ -75,15 +79,44 @@ class ModelPassBudget(BaseModel):
         return self.deadline_s - self.placement_s - self.margin_s
 
 
-class ModelPreviousPass(BaseModel):
-    """The last pass that could place, kept in the queue's store: what the next one counts ended lanes from."""
+class ModelPassReached(BaseModel):
+    """How far one pass got, written as each of its steps ends: a pass killed at its deadline leaves no log."""
 
     model_config = _FROZEN
 
-    #: When that pass read the lane rows; a lane that ended later ended since it.
-    read_at: datetime
+    started_at: datetime
+    #: The last step that ended.
+    stage: str = "pass-start"
+    #: The seconds of each step that ended, in the order they ran.
+    seconds: dict[str, float] = Field(default_factory=dict)
+    #: False until the pass returns, so a kept False is a pass that never did.
+    ended: bool = False
+
+
+class ModelPreviousPass(BaseModel):
+    """What the queue's store keeps between passes: the last pass that could place, and how far the newest one got."""
+
+    model_config = _FROZEN
+
+    #: When the last pass that could place read the lane rows; a lane that ended later ended since it. None until one has.
+    read_at: datetime | None = None
     #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
     settled: tuple[str, ...] = ()
+    #: The newest pass, which may be a later one than ``read_at``'s.
+    reached: ModelPassReached | None = None
+
+
+class ModelQueueLow(BaseModel):
+    """The stored lines cover less than the warning time of placements (OMN-28003 AC15)."""
+
+    model_config = _FROZEN
+
+    #: The lines still waiting in the queue's store when the pass ended.
+    stored: int = Field(ge=0)
+    #: The lanes placed in the last ``seconds``, this pass's own included.
+    placements: int = Field(ge=1)
+    #: The stored warning time, cut to the span of lane rows the pass reads.
+    seconds: int = Field(ge=1)
 
 
 class EnumLaneBoundSource(StrEnum):
@@ -123,10 +156,13 @@ class ModelLaneFillTickResult(BaseModel):
     floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
     ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
     #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
-    ceiling: int = Field(ge=0)
+    #: None on a refusal made before the settings were read, which has no ceiling in force.
+    ceiling: int | None = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
-    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
     ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
@@ -134,6 +170,8 @@ class ModelLaneFillTickResult(BaseModel):
     placed_lanes: tuple[str, ...] = ()
     #: Under the floor with nothing pending: the session must add work.
     queue_empty: bool = False
+    #: Set while the stored lines cover less than the warning time of placements.
+    queue_low: ModelQueueLow | None = None
     shortfall: str = ""
     #: The live lane processes the lab hosts reported; ``running`` adds the lanes still starting and those of an unread host.
     live: int = Field(default=0, ge=0)
@@ -141,7 +179,7 @@ class ModelLaneFillTickResult(BaseModel):
     #: ``lane:outcome`` of each lane this pass wrote the missing TERMINAL of.
     settled_lanes: tuple[str, ...] = ()
     refusal: ModelLaneFillRefusal | None = None
-    #: The pass read every input it places with and leased nothing (a dry run); ``room`` is what a real pass would take.
+    #: The pass asked for a dry run: it leased nothing. Unless it was refused, ``room`` is what a real pass would take.
     dry_run: bool = False
     #: Each P0 line the pass left unplaced, as ``lane: refusal``.
     p0_unplaced: tuple[str, ...] = ()
@@ -150,6 +188,42 @@ class ModelLaneFillTickResult(BaseModel):
     #: The lines this pass named to the parent lane in its one MSG, and why that MSG could not be sent.
     waiting_report: tuple[str, ...] = ()
     waiting_report_failed: str = ""
+
+    @model_validator(mode="after")
+    def _ceiling_on_a_pass_that_ran(self) -> ModelLaneFillTickResult:
+        if self.ceiling is None and self.refusal is None:
+            raise ValueError("ceiling is absent on a pass that was not refused")
+        return self
+
+    @classmethod
+    def refused_pass(
+        cls,
+        kind: EnumLaneFillRefusal,
+        detail: str,
+        *,
+        dry_run: bool,
+        min_lanes: int,
+        ceiling: int | None,
+        running: int = 0,
+        floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,
+        ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,
+        p0_unplaced: tuple[str, ...] = (),
+    ) -> ModelLaneFillTickResult:
+        """The one result of a refused pass: nothing leased, and whether the pass asked was a dry run."""
+        return cls(
+            min_lanes=min_lanes,
+            floor_source=floor_source,
+            ceiling_source=ceiling_source,
+            ceiling=ceiling,
+            running=running,
+            room=0,
+            leased=0,
+            placed=0,
+            pending=0,
+            refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+            p0_unplaced=p0_unplaced,
+            dry_run=dry_run,
+        )
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
@@ -172,6 +246,8 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
         if self.ended:
             line += f" ended={self.ended}"
         if self.placed_lanes:
@@ -183,6 +259,11 @@ class ModelLaneFillTickResult(BaseModel):
             line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
+        if self.queue_low is not None:
+            line += (
+                f"\nQUEUE-LOW stored={self.queue_low.stored} "
+                f"placements={self.queue_low.placements} seconds={self.queue_low.seconds}"
+            )
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
         return line + floor + left + report

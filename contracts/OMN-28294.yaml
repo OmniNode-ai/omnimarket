@@ -11,13 +11,15 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC3]
+delivers: [AC4]
 requirements:
   - id: "req-omn28294-reasoning-sentence-count"
     statement: "A reasoning request for N sentences is held to N by the delegation quality gate."
     acceptance:
       - id: "AC3"
         statement: 'AC3: a request for N sentences is checked for reasoning, replayed from the recorded run c5fcb4b9 -- falsifier: uv run pytest tests/unit/delegation/test_omn28294_sentence_count_reasoning.py -q fails at the merge base'
+      - id: "AC4"
+        statement: 'AC4: a word or sentence limit that a request sets on one numbered part or section of the answer ("Part 2: one paragraph of at most 90 words") does not hold the whole answer, and a limit of the whole answer still refuses a longer one, also beside a limit of a part -- falsifier: uv run pytest tests/unit/delegation/test_omn28294_limit_of_one_part.py -q --no-cov fails, or passes at the merge base'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -57,5 +59,27 @@ dod_evidence:
         check_value: >-
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
           --sha "$(git rev-parse HEAD)" --lane omn-28294-proof -- uv run --frozen pytest
-          tests/unit/delegation/test_omn28294_sentence_count_reasoning.py -q --no-cov -n 0
+          tests/unit/delegation/test_omn28294_sentence_count_reasoning.py
+          tests/unit/delegation/test_omn28294_limit_of_one_part.py -q --no-cov -n 0
+        cwd: "."
+  - id: "dod-omn28294-limit-of-one-part"
+    description: >-
+      Requests with the shape of run e8069e0e, in invented words, are put through the gate: a word or sentence limit of a
+      numbered part refuses nothing, and a limit of the whole answer still refuses a longer one. Six of the eleven cases fail
+      at the merge base. The length of the part itself is not judged.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn28294_limit_of_one_part.py -q -n 0 --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28294-limit-of-one-part-deploy-read"
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the sentence-count module at the checked-out commit and finds the part
+      rule; at the merge base the read finds nothing. This reads no running lane.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/prose_sentence_count.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "_PART_LABEL_RE" > /dev/null'
         cwd: "."

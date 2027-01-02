@@ -6,6 +6,7 @@ backend: inmemory
 policy:
   owner_after_minutes: 30
   settle_minutes: 20
+  claim_live_hours: 72
   lane_cap: 1
   node_lane: example-item-owner
   node_actor: script:example-item-owner
@@ -25,6 +26,7 @@ ledger:
   kinds: [CLAIM, TERMINAL, RULING, CORRECTION, STATUS]
   lookback_hours: 24
   row_limit: 5000
+  page_size: 100
   timeout_seconds: 120
   append_command: [example-onex-ledger, example-ledger.md, --append]
 plan_owner:

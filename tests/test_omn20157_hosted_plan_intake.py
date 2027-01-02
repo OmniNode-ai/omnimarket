@@ -98,8 +98,9 @@ class TestRequestPlan:
 
 
 class TestRegisterDecidesThePlanFirst:
-    async def test_a_named_plan_skips_detection_and_rides_the_event(self) -> None:
-        detector = _detector("general_api")
+    async def test_a_named_plan_is_asked_once_and_rides_the_event(self) -> None:
+        """OMN-26688 AC14: it stays the plan although the check finds none."""
+        detector = _detector(None, "inconclusive")
         store = AsyncMock()
         bus = AsyncMock(spec=EventBusKafka)
 
@@ -111,7 +112,7 @@ class TestRegisterDecidesThePlanFirst:
             plan_detector=detector,
         )
 
-        detector.assert_not_awaited()
+        detector.assert_awaited_once()
         assert resp.plan == "general_api"
         payload = bus.publish_envelope.await_args.args[0].payload
         assert isinstance(payload, ModelCredentialRegisteredEvent)

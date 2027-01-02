@@ -43,6 +43,7 @@ import yaml
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
+from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import WRITE_ATTESTATION_COLUMNS
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,12 +62,20 @@ from omnimarket.handlers.handler_modelled_terminal_savings import (
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
+    resolve_byok_backend_by_id,
+)
+from omnimarket.inference.task_class_authority import (
+    resolve_task_class_execution_required,
 )
 from omnimarket.models.boundary_failure_terminal import (
     acknowledge_boundary_failure_terminal,
 )
+from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
+)
+from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
+    EnumDelegationBackendKind,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillAttemptRecord,
@@ -78,11 +87,18 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelTaskDelegatedSavingsSource,
 )
 from omnimarket.models.delegation.wire.model_quality_gate import (
+    NO_NAMED_TESTS_UNTESTED_REASON,
     ModelQualityGateResult,
+    ModelQualityRuleEvaluation,
+)
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
+from omnimarket.models.model_harness_backend_call import (
+    HARNESS_NO_MODEL_EXIT_CAUSES,
 )
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
+from omnimarket.models.priced_spend import OTHER_MODEL_ANSWERED, priced_spend
 from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost import (
     byok_priced_actual_cost,
 )
@@ -93,6 +109,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store
     request_tenant,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _as_decimal_local as _as_decimal,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _as_int_local as _as_int,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _gate_count,
     _redact_stored_text,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
@@ -127,17 +150,23 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings im
 from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction import (
     reduce_delegation_attempts,
 )
+from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+    LOCAL_RUN_SAVINGS_INPUT_COLUMNS,
+)
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
+    NOT_REACHED,
     NOT_ROUTED,
     apply_terminal_precedence,
     derived_attempt_id,
     fold_terminal_ownership,
     is_derived_attempt_history,
     is_failure_terminal,
+    keep_undetermined_verdict,
     names_no_model,
     rung_verdict_fill,
     supersedes_handler_failure,
 )
+from omnimarket.nodes.node_projection_savings import HandlerRunSavingsCost
 from omnimarket.pricing import (
     build_premium_counterfactual,
     recompute_actual_cost_and_savings,
@@ -163,6 +192,7 @@ from omnimarket.projection.snapshot_publisher import (
     encode_snapshot_delta,
     resolve_snapshot_bootstrap_servers,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_UUID,
     TenantRequiredError,
@@ -401,6 +431,8 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     # terminal carries no ``backend_id`` (the canonical result has no such field); this is what prices a zero-cost one.
     endpoint_url: str | None = Field(default=None)
     host: str | None = Field(default=None)
+    # OMN-23381: the lane that asked, when the terminal names it.
+    caller_lane: str | None = Field(default=None)
     # OMN-19448: the deciding terminal's stop reason and output truncation.
     finish_reason: str | None = Field(default=None)
     truncated: bool | None = Field(default=None)
@@ -498,6 +530,8 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     # contributes its real cost to ``cost_usd`` — the recompute otherwise sees
     # only the final (free) tier and zeroes the row.
     escalation_history: tuple[dict[str, object], ...] = Field(default=())
+    # OMN-26688: what the last call alone cost. None: the event states only the total.
+    final_attempt_cost_usd: float | None = Field(default=None)
     authority_source: str | None = Field(default=None)
     score_source: str | None = Field(default=None)
     request_override_applied: bool = Field(default=False)
@@ -631,6 +665,7 @@ class HandlerProjectionDelegation:
         row: dict[str, object],
         *,
         insert_only_columns: frozenset[str] = frozenset(),
+        price: Mapping[str, object] | None = None,
     ) -> int:
         """The ONE durable write to ``delegation_events``, attested and republished.
 
@@ -649,6 +684,9 @@ class HandlerProjectionDelegation:
         indistinguishable from "an unscoped principal wrote this". The runtime
         kernel's own adapter is in that state today (OMN-18159 AC5), so this is
         a live condition rather than a hypothetical one.
+
+        OMN-26688 AC3: the local file also keeps where the run's cost came from
+        (``price``). No other store has the columns, so none is asked for them.
         """
         if not isinstance(db, ProtocolProjectionAttestedWrite):
             raise TypeError(
@@ -660,6 +698,9 @@ class HandlerProjectionDelegation:
                 "writer. Implement ProtocolProjectionAttestedWrite on this "
                 "adapter (OMN-18159 AC5)."
             )
+        local_file = isinstance(db, SqliteDatabaseAdapter)
+        if local_file:
+            row = {**row, **_price_source_columns(db, row, price)}
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
@@ -670,7 +711,11 @@ class HandlerProjectionDelegation:
                 dict.fromkeys(c for e in self._row_exposures for c in e.columns)
             ),
             derive=modelled_run_savings_columns,
-            input_columns=RUN_SAVINGS_INPUT_COLUMNS,
+            input_columns=(
+                LOCAL_RUN_SAVINGS_INPUT_COLUMNS
+                if local_file
+                else RUN_SAVINGS_INPUT_COLUMNS
+            ),
             derived_columns=RUN_SAVINGS_DERIVED_COLUMNS,
         )
         self._publish_row_snapshot(written)
@@ -901,6 +946,8 @@ class HandlerProjectionDelegation:
             held_prompt = held_prompt_for_terminal(payload, payload.get("tenant_id"))
             if held_prompt is not None:
                 payload["prompt_text"] = held_prompt
+        else:
+            _reserve_untested_detail(payload)
 
         event = ModelTaskDelegatedEvent.model_validate(payload)
         result = self.project(
@@ -1052,6 +1099,7 @@ class HandlerProjectionDelegation:
         db: DatabaseAdapter,
         *,
         data_source: str = DATA_SOURCE_REAL,
+        price: Mapping[str, object] | None = None,
     ) -> ModelProjectionResult:
         """UPSERT a typed delegate-skill terminal event into delegation_events.
 
@@ -1065,6 +1113,9 @@ class HandlerProjectionDelegation:
         raises a validation error in from_payload() rather than being silently
         dropped here. Dedup against synthetic re-emits is handled by the
         correlation_id UPSERT key plus _preserve_existing_evidence.
+
+        ``price`` names where the run's cost came from (OMN-26688 AC3). The in-process
+        dispatch knows it. It never comes on the wire, so a terminal from the bus has none.
         """
         # OMN-19448: typed synthetic provenance; the fixture seed wins.
         data_source = HandlerDelegationDataSourceFold().handle(
@@ -1140,7 +1191,7 @@ class HandlerProjectionDelegation:
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -1150,11 +1201,7 @@ class HandlerProjectionDelegation:
             declared_failed_acceptance=declares_failed_acceptance(event),
         )
         row["terminal_ok"] = reduction.terminal_ok
-        row["terminal_failure_cause"] = (
-            reduction.terminal_failure_cause.value
-            if reduction.terminal_failure_cause is not None
-            else None
-        )
+        row["terminal_failure_cause"] = reduction.terminal_failure_cause_value
         # OMN-19448: keep the disposition the terminal declared, just as the
         # canonical terminal path does. Older terminals omit the pair, so do
         # not erase an earlier terminal's evidence with missing values.
@@ -1235,9 +1282,7 @@ class HandlerProjectionDelegation:
                 lineage.lineage_refusal,
             )
         row.update(lineage.row_columns())
-        if not reduction.terminal_ok:
-            # A ladder-proven failure must not project as a passing delegation.
-            row["quality_gate_passed"] = False
+        _stamp_gate_verdict(row, reduction.terminal_ok, event)
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=TABLE)
         resolved_tenant_uuid = resolve_registry_tenant_uuid_or_none(
@@ -1258,7 +1303,12 @@ class HandlerProjectionDelegation:
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         ok = bool(
-            self._write_delegation_row(db, row, insert_only_columns=tenant_insert_only)
+            self._write_delegation_row(
+                db,
+                row,
+                insert_only_columns=tenant_insert_only,
+                price=price,
+            )
         )
         return ModelProjectionResult(rows_upserted=1 if ok else 0)
 
@@ -1772,21 +1822,8 @@ def _canonical_result_to_task_delegated_payload(
     # OMN-19448: canonical terminals carry the stop reason on their rungs.
     finish_reason, truncated = _deciding_rung_stop_reason(escalation_history)
 
-    # OMN-13408 (canonical FAILED-terminal cost resolution): the canonical
-    # ``delegation-failed.v1`` event (``ModelDelegationResult``) co-writes the same
-    # ``delegation_events`` row as the compat ``task-delegated.v1`` event, but it
-    # has NO top-level ``cost_usd`` / ``cost_tier_name`` — the real metered spend
-    # lives in ``cumulative_attempt_cost`` / ``final_attempt_cost`` and in the
-    # winning ``escalation_history`` tier. Dropping those (the prior converter
-    # carried none of them) made the projection floor the canonical write to
-    # ``cost_usd=0.0`` with an empty serving tier, clobbering the compat event's
-    # honest cost (live STRIKE THREE, CID 5120dd9c: emitter said 0.01924, row 0.0).
-    #
-    # Carry the canonical cumulative spend as ``cost_usd`` and resolve the serving
-    # tier from the winning metered ``escalation_history`` entry so the projection's
-    # ``_measure_actual_cost`` trusts the metered total instead of flooring to 0.
-    # ``cumulative_attempt_cost`` is the total across all attempted tiers (counted
-    # once); fall back to ``final_attempt_cost`` for older emitters.
+    # The canonical terminal meters all tiers together. Older emitters carry
+    # only the final attempt cost. The winning rung supplies the serving tier.
     cumulative_cost = payload.get("cumulative_attempt_cost")
     if not isinstance(cumulative_cost, int | float) or float(cumulative_cost) <= 0.0:
         cumulative_cost = payload.get("final_attempt_cost")
@@ -1837,6 +1874,7 @@ def _canonical_result_to_task_delegated_payload(
         "backend_id": _blank_to_none(payload.get("backend_id")),
         "endpoint_url": _blank_to_none(payload.get("endpoint_url")),
         "host": _blank_to_none(payload.get("host")),
+        "caller_lane": _blank_to_none(payload.get("caller_lane")),
         "finish_reason": finish_reason,
         "truncated": truncated,
         # Canonical escalation rungs name model_used, not model_id; only an
@@ -1885,19 +1923,14 @@ def _canonical_result_to_task_delegated_payload(
             else payload.get("actual_score") or payload.get("quality_score")
         ),
         "escalation_count": payload.get("escalation_count") or 0,
-        # OMN-13408: the metered total + serving tier carried from the canonical
-        # terminal. With cost_tier_name set, _measure_actual_cost re-prices/trusts
-        # the metered cost instead of taking the unknown-tier 0.0 fall-through.
-        # OMN-13649: cost_tier_name is now the AUTHORITATIVE serving tier from the
-        # terminal (falling back to the metered escalation winner for pre-OMN-13649
-        # terminals), so a COMPLETED free/local row carries its real tier instead
-        # of '' — and _measure_actual_cost derives cost_tier_type from it.
+        # Keep the authoritative serving tier alongside the metered total.
         "cost_usd": cost_usd,
         "cost_tier_name": resolved_tier,
         # OMN-13535: carry the per-tier attempt records (each with its priced
         # cost_usd) so the actual-cost recompute can add the prior metered tiers'
         # spend to the re-priced final tier on the completed path.
         "escalation_history": escalation_history,
+        "final_attempt_cost_usd": payload.get("final_attempt_cost"),
         "authority_source": payload.get("authority_source")
         or payload.get("required_bar_source"),
         "score_source": payload.get("score_source"),
@@ -1908,6 +1941,7 @@ def _canonical_result_to_task_delegated_payload(
     # missing count stays distinguishable from a malformed one (both read None).
     if payload.get("attempts_count") is not None:
         converted["turn_count"] = _nonnegative_int_or_none(payload["attempts_count"])
+    _stamp_untested(converted, payload.get("rule_evaluations"))
     return converted
 
 
@@ -2030,6 +2064,49 @@ def _measure_actual_cost(
             cost_measurement_source=event.cost_measurement_source,
         )
 
+    # What an earlier call cost although it stated 0. The savings record counts it too.
+    unstated_usd = 0.0
+    if event.quality_gate_passed and not _is_harness_tier(event.cost_tier_name):
+        # OMN-26688 AC17: every answered call is asked, not only the last one. The
+        # customer's own machine costs nothing at a provider.
+        run = HandlerRunSavingsCost().of_first_event(
+            price_of_call=byok_priced_actual_cost,
+            history=event.escalation_history,
+            tier=event.cost_tier_name,
+            route=event.answering_backend,
+            backend_id=event.backend_id,
+            endpoint_url=event.endpoint_url,
+            model=event.model_name or "",
+            tokens=(event.tokens_input, event.tokens_output),
+            total_usd=event.cost_usd,
+            final_usd=event.final_attempt_cost_usd,
+        )
+        if run.cost_usd is None:
+            return ModelActualCostProjection(
+                cost_tier_name=event.cost_tier_name, cost_measurement_source=run.source
+            )
+        unstated_usd = float(run.earlier_unstated_usd)
+        source = run.source or ("metered" if run.cost_usd > 0 else "")
+        if source and (
+            event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            or resolve_byok_backend_by_id(event.backend_id) is not None
+            or run.last_on_unnamed_key
+        ):
+            return ModelActualCostProjection(
+                cost_usd=float(run.cost_usd),
+                cost_savings_usd=(
+                    0.0
+                    if event.premium_counterfactual is None
+                    else float(
+                        event.premium_counterfactual.counterfactual_cost_usd
+                        - run.cost_usd
+                    )
+                ),
+                cost_tier_type=source,
+                cost_tier_name=event.cost_tier_name,
+                cost_measurement_source=source,
+            )
+
     # OMN-24859: a call made on a customer's own key (BYOK) serves on the
     # tenant_overlay tier, which has no typed cost model, so the recompute below
     # books it at cost_usd=0.0 / no_cost_model even though the BYOK catalogue
@@ -2127,7 +2204,7 @@ def _measure_actual_cost(
         # No auditable counterfactual baseline on the failure path, so there is no
         # honest saving to report — never quote ``counterfactual - 0``.
         return ModelActualCostProjection(
-            cost_usd=total_cost_usd,
+            cost_usd=total_cost_usd + unstated_usd,
             cost_savings_usd=0.0,
             headroom_consumed_usd=measurement.headroom_consumed_usd,
             cost_tier_type=measurement.cost_tier_type,
@@ -2142,6 +2219,7 @@ def _measure_actual_cost(
     # the real total cost (and honest saving = counterfactual - total), instead of
     # zeroing to the free final tier.
     prior_attempt_cost_usd = _sum_escalation_attempt_costs(event.escalation_history)
+    prior_attempt_cost_usd += unstated_usd
     total_cost_usd = measurement.cash_cost_usd + prior_attempt_cost_usd
     total_savings_usd = measurement.cost_savings_usd - prior_attempt_cost_usd
     return ModelActualCostProjection(
@@ -2192,27 +2270,6 @@ def validate_actual_cost_provenance(row: dict[str, object]) -> None:
             )
 
 
-def _as_decimal(value: object) -> Decimal:
-    if value is None:
-        return Decimal("0")
-    if isinstance(value, Decimal):
-        return value
-    if isinstance(value, bool):
-        return Decimal(int(value))
-    if isinstance(value, int | float):
-        return Decimal(str(value))
-    if isinstance(value, str):
-        try:
-            return Decimal(value)
-        except (ValueError, ArithmeticError):
-            return Decimal("0")
-    return Decimal("0")
-
-
-def _gate_count(value: list[str] | None) -> int:
-    return len(value or [])
-
-
 def _preserve_existing_evidence(
     db: DatabaseAdapter,
     row: dict[str, object],
@@ -2234,9 +2291,13 @@ def _preserve_existing_evidence(
         filters["tenant_id"] = row["tenant_id"]
     existing_rows = db.query(TABLE, filters)
     if not existing_rows:
-        apply_terminal_precedence({}, row)
+        _settle_first_write(row)
         return False
     existing = existing_rows[0]
+    if _is_sparse_task_type(row.get("task_type")) and not _is_sparse_task_type(
+        existing.get("task_type")
+    ):
+        row["task_type"] = existing["task_type"]
     # First, while the row holds only this event's own evidence: the merges
     # below copy tokens and a routed model in from the stored row.
     stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
@@ -2302,6 +2363,137 @@ def _preserve_existing_evidence(
             row[key] = existing[key]
             if key == "finish_reason" and row.get("truncated") is None:
                 row["truncated"] = existing.get("truncated")
+    _settle_stored_write(existing, row)
+    return stored_ran_inference
+
+
+def _is_unnamed_model(value: object) -> bool:
+    """True for a model column that names no model (OMN-19448)."""
+    return (
+        _is_blank(value)
+        or str(value).strip().lower() in _UNNAMED_MODELS
+        or names_no_model(value)
+    )
+
+
+def _stamp_gate_verdict(
+    row: dict[str, object],
+    terminal_ok: bool,
+    event: ModelDelegateSkillTerminalProjection,
+) -> None:
+    """Stamp what the attempt ladder and the named tests say about the gate."""
+    if not terminal_ok:
+        # A ladder-proven failure must not project as a passing delegation.
+        row["quality_gate_passed"] = False
+    _stamp_untested(row, event.rule_evaluations)
+
+
+def _reserve_untested_detail(row: dict[str, object]) -> None:
+    """Only test evidence may supply the exact reason the runs page recognises."""
+    if row.get("quality_gate_detail") == NO_NAMED_TESTS_UNTESTED_REASON:
+        row["quality_gate_detail"] = f"reported: {NO_NAMED_TESTS_UNTESTED_REASON}"
+
+
+def _stamp_untested(row: dict[str, object], rules: object) -> None:
+    _reserve_untested_detail(row)
+    if (
+        row.get("terminal_ok") is not True
+        or row.get("terminal_failure_cause") is not None
+        or row.get("quality_gate_passed") is False
+        or row.get("operational_outcome") == "terminal_construction_failed"
+    ):
+        return
+    if not isinstance(rules, list | tuple):
+        return
+    # Match name and reason on one evaluation, using the gate's test vocabulary.
+    reason = None
+    for rule in rules:
+        evaluation = ModelQualityRuleEvaluation.model_validate(rule)
+        if ran_untested((evaluation,)) and (
+            reason is None or evaluation.detail == NO_NAMED_TESTS_UNTESTED_REASON
+        ):
+            reason = evaluation.detail
+    if reason is not None:
+        row["content_verdict"] = "undetermined"
+        if resolve_task_class_execution_required(str(row.get("task_type"))):
+            row["quality_gate_detail"] = reason
+
+
+def _is_sparse_task_type(value: object) -> bool:
+    return not isinstance(value, str) or value.strip() in {"", "unknown"}
+
+
+def _settle_first_write(row: dict[str, object]) -> None:
+    """Reconcile a row that has no stored predecessor (OMN-19448, OMN-28293)."""
+    apply_terminal_precedence({}, row)
+    keep_undetermined_verdict({}, row)
+
+
+def _state_run_cost(
+    row: dict[str, object], event: ModelDelegateSkillTerminalProjection
+) -> None:
+    """What the run of a delegate-skill terminal cost, unless the canonical one said it.
+
+    The key ``cost_measurement_source`` in the row is the sign that the merge has
+    decided (``_settle_run_cost``): this terminal's own row never has it.
+    """
+    if (
+        "cost_measurement_source" in row
+        or event.status != "completed"
+        or event.quality_gate_passed is False
+    ):
+        return
+    run = HandlerRunSavingsCost().of_second_event(
+        event, price_of_call=byok_priced_actual_cost
+    )
+    if run.cost_usd is None:
+        row.update(
+            cost_usd=None, cost_savings_usd=0.0, cost_measurement_source=run.source
+        )
+    elif run.source and not _is_harness_tier(row.get("cost_tier_name")):
+        row.update(cost_usd=run.cost_usd, cost_measurement_source=run.source)
+        if run.source == "free_local":
+            row["cost_tier_type"] = run.source
+
+
+def _settle_run_cost(existing: Mapping[str, object], row: dict[str, object]) -> None:
+    """The canonical terminal decides what the run cost, in either order (OMN-26688 AC17).
+
+    It carries more facts than the delegate-skill terminal, and only its row names
+    ``cost_measurement_source``. The other one says the cost when the stored row has no
+    source and it has an amount of its own, or none is stored. A harness run is left as
+    it is.
+    """
+    if _is_harness_tier(row.get("cost_tier_name")):
+        return
+    if "cost_measurement_source" in row:
+        if row["cost_measurement_source"] == "no_cost_model" and row.get(
+            "quality_gate_passed"
+        ):
+            # The merge has just filled the unknown cost with the stored one.
+            row["cost_usd"] = None
+        elif existing.get("cost_measurement_source") == "no_cost_model" and row.get(
+            "quality_gate_passed"
+        ):
+            # The delegate-skill terminal came first and did not know the cost, so its
+            # saving was not stored. Now the cost is known.
+            saving = _price_minus_cost(row)
+            if saving is not None:
+                row["cost_savings_usd"] = float(saving)
+        return
+    source = existing.get("cost_measurement_source")
+    stored = existing.get("cost_usd")
+    if source or (
+        # The merge has filled this event's missing amount with the stored one.
+        not _is_zero(stored) and _as_decimal(row.get("cost_usd")) == _as_decimal(stored)
+    ):
+        row["cost_usd"] = stored
+        row["cost_measurement_source"] = source or ""
+
+
+def _settle_stored_write(existing: dict[str, object], row: dict[str, object]) -> None:
+    """Finish both writers' evidence merges in the same precedence order."""
+    _settle_run_cost(existing, row)
     if bool(existing.get("request_override_applied")):
         row["request_override_applied"] = True
     if existing.get("override_within_bounds") is False:
@@ -2315,16 +2507,15 @@ def _preserve_existing_evidence(
     # OMN-19448: after precedence, so a model inherited from the stored row
     # never makes an unevidenced handler failure read as evidenced.
     _preserve_run_attribution(existing, row)
-    return stored_ran_inference
-
-
-def _is_unnamed_model(value: object) -> bool:
-    """True for a model column that names no model (OMN-19448)."""
-    return (
-        _is_blank(value)
-        or str(value).strip().lower() in _UNNAMED_MODELS
-        or names_no_model(value)
-    )
+    keep_undetermined_verdict(existing, row)
+    # The exact reason belongs to the winning verdict. Other details stay event-local.
+    if (
+        row.get("terminal_ok", existing.get("terminal_ok")) in (True, 1)
+        and row.get("content_verdict") == "undetermined"
+        and existing.get("content_verdict") == "undetermined"
+        and existing.get("quality_gate_detail") == NO_NAMED_TESTS_UNTESTED_REASON
+    ):
+        row["quality_gate_detail"] = NO_NAMED_TESTS_UNTESTED_REASON
 
 
 def _preserve_run_attribution(
@@ -2442,13 +2633,19 @@ def _stamp_not_routed(
     neither this event nor an earlier one named a model, the row reads
     ``not routed (<cause>)`` for the model and ``not routed`` for the backend and
     host, so a failed run never reads unknown. A run that was routed names its
-    routed model and backend instead and is not touched here.
+    routed model and backend instead; only its blank host may be stamped, with
+    ``no model reached`` (OMN-23381).
+
+    Both writers call this after the merge with the stored row, so a delegate-skill
+    terminal is also asked here what its run cost (OMN-26688 AC17).
 
     OMN-18534: such a run, or one refused before dispatch, made no inference
     call, so its turn count is stamped 0 only when no terminal reported a count
     (not even a malformed one) and the row holds no attempt evidence. A count
     any terminal reported is kept as it is.
     """
+    if isinstance(event, ModelDelegateSkillTerminalProjection):
+        _state_run_cost(row, event)
     if row.get("terminal_ok") is not False:
         return
     cause = row.get("terminal_failure_cause")
@@ -2469,6 +2666,7 @@ def _stamp_not_routed(
     ):
         row["turn_count"] = 0
     if not not_routed:
+        _stamp_no_model_reached(row)
         return
     reason = str(cause) if not _is_blank(cause) else "no routing decision recorded"
     row["model_name"] = f"{NOT_ROUTED} ({reason})"
@@ -2479,6 +2677,36 @@ def _stamp_not_routed(
     for key in ("backend_id", "host"):
         if _is_blank(row.get(key)):
             row[key] = NOT_ROUTED
+
+
+def _stamp_caller_lane(row: dict[str, object], lane: str | None) -> None:
+    """Store a well-formed caller lane (OMN-23381).
+
+    A terminal with no lane, or a malformed one, names no column.
+    """
+    if lane is not None and caller_lane_refusal(lane) is None:
+        row["caller_lane"] = lane
+
+
+def _stamp_no_model_reached(row: dict[str, object]) -> None:
+    """Say no model was reached where a routed run would name no host (OMN-23381).
+
+    A harness rung has no endpoint, so a call that was refused before any model
+    answered left the host blank. The row keeps the model and backend that were
+    asked and reads ``no model reached (<cause>)`` for the host. A named host, a
+    run that did not fail, or any try that may have reached a model is left alone.
+    """
+    if row.get("terminal_ok") is not False or not _is_blank(row.get("host")):
+        return
+    history = row.get("attempt_history")
+    if not isinstance(history, list) or not history:
+        return
+    causes = [
+        str(attempt.get("failure_class") or "") if isinstance(attempt, Mapping) else ""
+        for attempt in history
+    ]
+    if all(cause in HARNESS_NO_MODEL_EXIT_CAUSES for cause in causes):
+        row["host"] = f"{NOT_REACHED} ({causes[-1]})"
 
 
 def _deciding_rung_stop_reason(rungs: object) -> tuple[str | None, bool | None]:
@@ -2545,6 +2773,7 @@ def _stamp_terminal_trace_and_routing(
     # OMN-26623 AC9: both typed writers (sync and asyncpg) stamp terminals here,
     # before their merge, so the derived attempt history rides the same step.
     _stamp_canonical_attempt_history(row, event)
+    _stamp_caller_lane(row, event.caller_lane)
 
 
 def _nonnegative_int_or_none(value: object) -> int | None:
@@ -2779,9 +3008,10 @@ def _preserve_terminal_failure(
         row["terminal_failure_cause"] = None
         row["terminal_ok"] = True
         row["operational_outcome"] = "completed"
-        row["content_verdict"] = (
-            "correct" if existing.get("content_verdict") == "correct" else "usable"
-        )
+        if row.get("content_verdict") != "undetermined":
+            row["content_verdict"] = (
+                "correct" if existing.get("content_verdict") == "correct" else "usable"
+            )
         return
     existing_cause = existing.get("terminal_failure_cause")
     if not _is_blank(existing_cause) and _is_blank(row.get("terminal_failure_cause")):
@@ -2930,6 +3160,31 @@ def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+def _price_source_columns(
+    db: DatabaseAdapter,
+    row: Mapping[str, object],
+    price: Mapping[str, object] | None,
+) -> Mapping[str, object]:
+    """The local file's two columns that name where the run's cost came from.
+
+    A writer that names no source leaves the stored one beside the cost it priced, and
+    clears it beside another cost, where it would name a wrong price. A cost that is
+    another model's gives no saving, and the summary adds the stored savings up.
+    """
+    columns: Mapping[str, object] = {}
+    if price is not None and price["price_source"]:
+        columns, source = price, price["price_source"]
+    else:
+        cost = _as_decimal(row.get("cost_usd"))
+        stored = db.query(TABLE, {CONFLICT_KEY: row[CONFLICT_KEY]})
+        if cost and not (stored and _as_decimal(stored[0].get("cost_usd")) == cost):
+            return {"price_source": None, "price_read_at": None}
+        source = stored[0].get("price_source") if stored else None
+    if source == OTHER_MODEL_ANSWERED:
+        return {**columns, "cost_savings_usd": 0.0}
+    return columns
+
+
 def _stored_row(row: dict[str, object]) -> dict[str, object]:
     """The row as both writers store it: unpriced cost as NULL, secrets redacted."""
     return _redact_stored_text(_unpriced_cost_as_null(row))
@@ -2943,13 +3198,54 @@ def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:
     is zero. Every other row is returned unchanged, including a zero with any
     other source -- a free local model's measured zero stays zero. Applied at
     the one write to ``delegation_events``, after the preserve step, so a cost
-    already stored as non-zero is never replaced by NULL.
+    already stored as non-zero is never replaced by NULL. An unknown cost has no
+    known saving either, so none is stored (OMN-26688 AC17). A harness
+    run keeps its saving.
     """
+    harness = _is_harness_tier(row.get("cost_tier_name"))
     if row.get("cost_measurement_source") == "no_cost_model" and _is_zero(
         row.get("cost_usd")
     ):
-        return {**row, "cost_usd": None}
-    return row
+        row = {**row, "cost_usd": None}
+        if not harness:
+            row["cost_savings_usd"] = 0.0
+            if priced_spend(row) is not None:
+                # The readers take an empty cost in a free tier for $0. The unknown
+                # call was one that a provider bills.
+                row["cost_tier_type"] = EnumTierCostType.METERED.value
+        return row
+    return row if harness else _limited_saving(row)
+
+
+def _is_harness_tier(tier: object) -> bool:
+    """A run of the harness-delegate skill: it states its own cost of 0, and its cost and
+    saving are stored as they were before OMN-26688 AC17 (OMN-21208)."""
+    return tier == EnumDelegationBackendKind.HARNESS.value
+
+
+def _limited_saving(row: dict[str, object]) -> dict[str, object]:
+    """A saving is never larger than the comparison price minus the cost (OMN-26688 AC17).
+
+    A row without a saving, a cost or a comparison price is returned unchanged: no
+    column is added.
+    """
+    saving, limit = row.get("cost_savings_usd"), _price_minus_cost(row)
+    if saving is None or limit is None or _as_decimal(saving) <= limit:
+        return row
+    return {**row, "cost_savings_usd": float(limit)}
+
+
+def _price_minus_cost(row: Mapping[str, object]) -> Decimal | None:
+    """The comparison price minus the cost, never below 0. None without one of them."""
+    comparison, cost = row.get("premium_counterfactual"), row.get("cost_usd")
+    if isinstance(comparison, str) and comparison:
+        comparison = json.loads(comparison)
+    if cost is None or not isinstance(comparison, Mapping):
+        return None
+    price = comparison.get("counterfactual_cost_usd")
+    if price is None:
+        return None
+    return max(_as_decimal(price) - _as_decimal(cost), Decimal(0))
 
 
 def _is_zero(value: object) -> bool:
@@ -2965,18 +3261,3 @@ def _is_zero(value: object) -> bool:
         except ValueError:
             return False
     return False
-
-
-def _as_int(value: object) -> int:
-    if value is None:
-        return 0
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int | float | Decimal):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return 0
-    return 0

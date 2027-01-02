@@ -16,6 +16,12 @@ from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContrac
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_guarded_done import (
+    EnumGuardedAnswer,
+    ModelExpectedTicket,
+)
+from omnimarket.models.model_requirement_report import ModelRequirementReport
+
 _TICKET_IO_DEFAULTS = yaml.safe_load(
     (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
 )["ticket_io"]
@@ -43,6 +49,8 @@ class EnumTicketOperation(StrEnum):
     SEARCH = "search"
     REPLACE_CRITERION = "replace_criterion"
     REMOVE_CRITERION = "remove_criterion"
+    LIST_COMMENTS = "list_comments"
+    READ_FIRST_TEXT = "read_first_text"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -77,6 +85,7 @@ class ModelTicketBatchEntry(BaseModel):
     read: bool
     ticket_status: str = ""
     assignee: str = ""
+    assignee_id: str = ""
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
@@ -114,6 +123,38 @@ class ModelTicketBatchEntry(BaseModel):
         default=None,
         exclude_if=_unset,
         description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
+    )
+
+
+class ModelTicketFirstText(BaseModel):
+    """One ticket's answer to read_first_text: the text at creation, or why there is none."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    created_at: str = Field(
+        default="", description="As the tracker states it; empty when not read."
+    )
+    snapshot_at: str | None = Field(
+        default=None, description="The revision's own snapshot time, as stated."
+    )
+    comparison_text: str | None = Field(
+        default=None,
+        description="The first revision's comparison projection; it is not the markdown.",
+    )
+    text_form: Literal["rich_text_comparison_text"] = "rich_text_comparison_text"
+    reason: Literal[
+        "",
+        "ticket_unread",
+        "history_unread",
+        "no_revision_at_creation",
+        "revision_unreadable",
+        "conflicting_revisions",
+    ] = Field(default="", description="Why there is no text; empty when answered.")
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="Unread for a rate limit: the UTC time the tracker named.",
     )
 
 
@@ -159,6 +200,19 @@ class ModelTicketSearchEntry(BaseModel):
     ticket_url: str = ""
 
 
+class ModelTicketCommentEntry(BaseModel):
+    """One comment created after a cutoff (OMN-28386). Only its first line is carried."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    comment_id: str
+    ticket_id: str = Field(default="", description="Empty for a comment on no ticket.")
+    first_line: str = Field(
+        default="", description="The body's first line, cut at 300."
+    )
+    created_at: str
+
+
 class ModelCreateTicketRequest(BaseModel):
     """Request to create, read or comment on a Linear ticket.
 
@@ -189,7 +243,7 @@ class ModelCreateTicketRequest(BaseModel):
     )
     ticket_ids: list[str] = Field(
         default_factory=list,
-        description="Ticket identifiers to read in one request (read_batch).",
+        description="Ticket identifiers to read in one request (read_batch, read_first_text).",
     )
     readback_attempts: int = Field(
         default=_TICKET_IO_DEFAULTS["readback_attempts"],
@@ -243,6 +297,11 @@ class ModelCreateTicketRequest(BaseModel):
         le=MAX_SEARCH_LIMIT,
         description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
     )
+    since: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: only comments created after this instant.",
+    )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
     blocked_by: list[str] = Field(
@@ -294,6 +353,23 @@ class ModelCreateTicketRequest(BaseModel):
         description="The criterion line that takes the named line's place (replace_criterion).",
     )
 
+    judging: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "read only: read live, past the kept copies and any read in flight, and "
+            "answer the evidence a Done is judged on as ``judged``."
+        ),
+    )
+    expected: ModelExpectedTicket | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "transition to the state named Done only: the issue id, state id, assignee "
+            "id (null for none) and time of last change the Done was judged on; it is "
+            "written only for exactly these."
+        ),
+    )
     requesting_principal: str = Field(
         default="",
         description=(
@@ -305,6 +381,15 @@ class ModelCreateTicketRequest(BaseModel):
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
+        if self.judging and op is not EnumTicketOperation.READ:
+            raise ValueError("judging is only valid with operation=read")
+        if self.expected is not None and (
+            op is not EnumTicketOperation.TRANSITION
+            or self.state.strip().casefold() != "done"
+        ):
+            raise ValueError(
+                "expected is only valid with operation=transition and state=Done"
+            )
         if self.draft is not None:
             if op is not EnumTicketOperation.CREATE or self.draft_id is None:
                 raise ValueError("draft requires operation=create and draft_id")
@@ -342,6 +427,14 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("state is only valid with operation=transition or search")
         if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
             raise ValueError("query and assignee are only valid with operation=search")
+        if op is EnumTicketOperation.LIST_COMMENTS:
+            if self.since is None:
+                raise ValueError("operation=list_comments requires since")
+            if self.ticket_id:
+                raise ValueError("list_comments takes since, not ticket_id")
+            return self
+        if self.since is not None:
+            raise ValueError("since is only valid with operation=list_comments")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -354,20 +447,24 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError(
                 "day and from_project are only valid with operation=repair_project"
             )
-        if self.ticket_ids and op is not EnumTicketOperation.READ_BATCH:
+        batched = (
+            EnumTicketOperation.READ_BATCH,
+            EnumTicketOperation.READ_FIRST_TEXT,
+        )
+        if self.ticket_ids and op not in batched:
             raise ValueError("ticket_ids is only valid with operation=read_batch")
-        if op is EnumTicketOperation.READ_BATCH:
+        if op in batched:
             if not self.ticket_ids or len(self.ticket_ids) > MAX_READ_BATCH:
                 raise ValueError(
-                    f"operation=read_batch requires 1 to {MAX_READ_BATCH} ticket_ids"
+                    f"operation={op.value} requires 1 to {MAX_READ_BATCH} ticket_ids"
                 )
             bad = [t for t in self.ticket_ids if not _TICKET_ID_RE.match(t)]
             if bad:
                 raise ValueError(
-                    f"operation=read_batch requires ticket_ids like OMN-1234, got {bad[0]!r}"
+                    f"operation={op.value} requires ticket_ids like OMN-1234, got {bad[0]!r}"
                 )
             if self.ticket_id:
-                raise ValueError("read_batch takes ticket_ids, not ticket_id")
+                raise ValueError(f"{op.value} takes ticket_ids, not ticket_id")
             return self
         if op is EnumTicketOperation.SEARCH:
             if not self.query.strip():
@@ -452,6 +549,10 @@ class ModelCreateTicketResult(BaseModel):
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
     )
+    assignee_id: str = Field(
+        default="",
+        description="read: the assignee's tracker id; empty when unassigned or not read.",
+    )
     chain_read: bool = Field(
         default=False,
         description="read: True when parent_id and the project fields were read (OMN-28009).",
@@ -500,6 +601,14 @@ class ModelCreateTicketResult(BaseModel):
         exclude_if=_unset,
         description="read: seconds since read_at; set with read_at.",
     )
+    judged: ModelExpectedTicket | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "judging read: what a Done may be judged on, from the answer that shows the "
+            "state; left out when any part of it was not read."
+        ),
+    )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."
@@ -517,6 +626,14 @@ class ModelCreateTicketResult(BaseModel):
         description=(
             "The description sent to Linear (create) or read from it (read). Empty for "
             "every other operation: they answer with the two hashes and the lines added."
+        ),
+    )
+    guarded_answer: EnumGuardedAnswer | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "Set for a request that carried expected, and only then: not_written, "
+            "reads_done or unresolved."
         ),
     )
     ok: bool = Field(
@@ -555,6 +672,11 @@ class ModelCreateTicketResult(BaseModel):
         default_factory=list,
         description="read_batch: one entry per requested ticket, in request order.",
     )
+    first_texts: list[ModelTicketFirstText] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read_first_text: one entry per requested ticket, in request order.",
+    )
     skipped: list[str] = Field(
         default_factory=list,
         description="repair_project: '<id>: <reason>' for each listed ticket the recheck refused.",
@@ -562,4 +684,22 @@ class ModelCreateTicketResult(BaseModel):
     matches: list[ModelTicketSearchEntry] = Field(
         default_factory=list,
         description="search: the tickets that matched, best match first, at most the request's limit.",
+    )
+    comments: list[ModelTicketCommentEntry] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: the comments created after since, in every team.",
+    )
+    requirement_report: ModelRequirementReport | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "create: what the ticket closer reads in the filed description. It never "
+            "refuses a create (OMN-28564)."
+        ),
+    )
+    comments_complete: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: False when pages were left unread.",
     )

@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - this computer answers its account's cloud tasks (OMN-28703)
+#
+# The onex CLI and the /config page of the onex TUI use the same functions of its handlers, so the
+# two cannot show a different state.
+name: node_own_computer_connect_effect
+contract_name: node_own_computer_connect_effect
+node_name: node_own_computer_connect_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Connects this computer to the cloud environment in use with the person's own sign-in, after the
+  person's yes, so that one model of their own saved server answers the account's cloud tasks. The
+  computer starts every connection. The server's address and key stay on the computer.
+
+handler:
+  module: omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_connect
+  class: HandlerOwnComputerConnect
+  input_model: omnimarket.models.model_own_computer.ModelOwnComputerConnectRequest
+  output_model: omnimarket.models.model_own_computer.ModelOwnComputerConnectResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: connect_own_computer
+      handler:
+        name: HandlerOwnComputerConnect
+        module: omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_connect
+      input_model: omnimarket.models.model_own_computer.ModelOwnComputerConnectRequest
+      output_model: omnimarket.models.model_own_computer.ModelOwnComputerConnectResult
+    - operation: read_own_computer_state
+      handler:
+        name: HandlerOwnComputerState
+        module: omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state
+      input_model: omnimarket.models.model_own_computer.ModelOwnComputerStateRequest
+      output_model: omnimarket.models.model_own_computer.ModelOwnComputerRecord
+    - operation: answer_own_task
+      handler:
+        name: HandlerOwnModelServer
+        module: omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_model_server
+      input_model: omnimarket.models.model_own_computer.ModelOwnTask
+      output_model: omnibase_core.models.delegation.wire.ModelInferenceResponseData
+    - operation: run_own_computer_command
+      handler:
+        name: HandlerOwnComputerCli
+        module: omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli
+      input_model: omnimarket.models.model_own_computer.ModelOwnComputerCommand
+      output_model: omnimarket.models.model_own_computer.ModelOwnComputerRecord
+
+input_model:
+  name: ModelOwnComputerConnectRequest
+  module: omnimarket.models.model_own_computer
+  description: The connection the person said yes to. It names a saved server, never its address.
+output_model:
+  name: ModelOwnComputerConnectResult
+  module: omnimarket.models.model_own_computer
+  description: Why the connection ended, and whether the computer was ever connected.
+
+# No bus topic of its own: the gateway forwarder's topics are read from its contract.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+dependency_ownership:
+  container: "Built by create_own_computer_container in the onex CLI or TUI process; no shared runtime constructs these handlers."
+runtime_dispatch:
+  external_trigger: "onex cloud connect, or n on a model server's row of /config in the onex TUI, builds the handler in process and holds it until the person ends it."
+  on_demand:
+    command: "onex cloud connect"
+    owner: OmniNode Platform Team
+
+config:
+  # false: no connection is made.
+  enabled: true
+  # Where it is offered. In any other environment onex refuses before it asks or sends anything.
+  environments: [dev]
+  # The name under which the forwarder asks this node for the models to announce. It is no address:
+  # the node answers it itself, so the real server's address never enters the forwarder's settings.
+  own_server_name: own-model-server.invalid
+  lock_wait_seconds: 1
+  # How long a model call that still hangs may keep the terminal after the disconnect.
+  threads_end_seconds: 1
+  first_pull_records: 1
+  # The routes, at the gateway address onex_environments.yaml gives the environment in use.
+  exchange_path: /v1/auth/gateway-token
+  pull_path: /v1/gateway/batch-pull
+  ingest_path: /v1/gateway/batch-ingest
+  exchange_timeout_seconds: 15
+  # The attach token's own lifetime comes with it; a new one is made this long before it ends.
+  token_margin_seconds: 60
+  server_check_seconds: 15
+  server_check_timeout_seconds: 10
+  # A server that is running can be too busy to list its models. This many missed lists in a row end the
+  # connection; none does while a task runs. A server that refuses the call has stopped, at once.
+  missed_lists: 3
+  retry_seconds: 5
+  retry_max_seconds: 60
+  stop_check_seconds: 0.5
+  detach_seconds: 10
+  # How long the cloud still counts a computer whose disconnect it did not confirm.
+  still_counted_seconds: 900
+  still_counted: "The cloud did not confirm the disconnect: it may count this computer as connected for up to {seconds} seconds, and tasks sent to it in that time end with an error."
+  question: "Cloud tasks of this account can go to this computer, and {model} will then answer them. Connect?"
+  # Sent in place of the server's own error text, which can hold its address or its key, and of an
+  # answer the cloud refuses, as one that is too large. The cloud makes own-machine-failed of it.
+  failed_answer: "The connected computer gave no usable answer to this task."
+  # Said for a cloud task that needed the person's own computer, in place of the cloud's code.
+  task_notes:
+    own_machine_away: "Your connected computer was away, so another model answered this task."
+    own_machine_away_failed: "Your connected computer was away, and this task failed."
+    another_computer: "Another computer of this account answered this task."
+    own-machine-offline: "Your connected computer was away, so its model did not answer this task."
+    own-machine-timeout: "Your connected computer did not answer this task in time."
+    own-machine-failed: "Your connected computer gave no usable answer to this task."
+    own-machine-tenant-refused: "The cloud did not accept your connected computer for this task. Connect it again."
+  reasons:
+    disconnected: "This computer is not connected to the cloud."
+    not_agreed: "This computer was not connected. Nothing was sent."
+    already_connected: "This computer is already connected. Run onex cloud disconnect first to change the server or the model."
+    not_offered_here: "Connecting this computer works in cloud dev only for now: run onex --dev cloud connect."
+    switched_off: "In this version of onex, connecting this computer is switched off. Update onex and try again."
+    sign_in_ended: "This computer is not connected: your sign-in has ended. Run {sign_in}, then {connect}."
+    other_account: "This computer is not connected: another account is signed in now. Run {connect} again."
+    no_account: "This computer is not connected: your sign-in owns no OmniNode account in {where}. Sign in with one that does: run {sign_in} --again."
+    account_not_active: "This computer is not connected: your OmniNode account in {where} is not active. Sign in with an active one: run {sign_in} --again."
+    cloud_away: "This computer is not connected: {where} did not take the connection. onex keeps trying while it is open."
+    server_away: "This computer is not connected: {server} does not answer. Start it and check that it is running."
+    server_silent: "This computer is not connected: {server} is running but did not list its models. It may be busy; run {connect} again when it is free."
+    server_refused_key: "This computer is not connected: {server} refused its saved key. Save {server} again with its new key."
+    server_no_list: "This computer is not connected: {server} does not list its models, so onex cannot check {model}. Choose a server that lists them."
+    not_served: "This computer is not connected: {server} does not serve {model} now. Load {model} there, or run {connect} with another saved model."
+    server_changed: "This computer is not connected: the saved server {server} was changed or removed. Run {connect} again."
+    stopped_abruptly: "This computer is not connected: onex ended without a disconnect. For up to 900 seconds the cloud can still send it tasks, which then end with an error."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  # One connection lasts until the person ends it; a day is the bound a caller may set.
+  timeout_ms: 86400000
+
+metadata:
+  transport_type: http
+  author: OmniNode Team
+  description: This computer answers its account's cloud tasks, for the onex CLI and the onex TUI.
+  tags: [effect, gateway, own-computer]

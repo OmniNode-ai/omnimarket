@@ -21,6 +21,9 @@ class EnumRuntimeReceiptKind(StrEnum):
     LAB_PASS = "lab_pass"
     DEPLOY_AGENT_INSTANCE = "deploy_agent_instance"
     DOD_VERIFY_PASS = "dod_verify_pass"
+    # The commit the running runtime image records, or the lock at that commit names (OMN-28339).
+    RUNNING_BUILD = "running_build"
+    INSTALLED_PLUGIN = "installed_plugin"
 
 
 class EnumProofTicketKind(StrEnum):
@@ -50,6 +53,8 @@ class ModelRuntimeReceipt(BaseModel):
     passed: bool
     revision: str
     host: str = ""
+    # The repository whose commit ``revision`` is; empty when the producer does not name one.
+    repository: str = ""
     exercises_running_system: bool = False
 
 

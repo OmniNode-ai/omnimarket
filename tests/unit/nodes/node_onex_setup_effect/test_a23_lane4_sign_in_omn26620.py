@@ -34,7 +34,7 @@ pytestmark = pytest.mark.unit
 # computer, which needs no account, comes first.
 ABOUT = "onex sends each task to the model that fits it and shows what you saved."
 TITLE = "How do you want to start?"
-STAYS = "Your work stays on this computer until you add a model or sign in."
+STAYS = "Not signed in. Your work stays here until you add a model or sign in."
 KEYS = "↑↓ move · enter choose · ctrl+c quit"
 
 

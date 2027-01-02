@@ -45,7 +45,6 @@ brief:
   lane_brief_script: skills/lane-brief/scripts/lane_brief.py
   rules_block_script: scripts/lane_rules_block.py
   runner_root_levels: 4
-  ledger_env: EXAMPLE_LEDGER_PATH
   parent: example-orchestrator
   landing_lane: example-landing
   landing_ruling_lane: example-ruling-lane

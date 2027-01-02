@@ -5,7 +5,7 @@
 The head is read with git protocol v2 ``ls-refs`` through the smart HTTP endpoint (read-only, anonymous, no clone and
 no runner). The registry is read over its plain v2 API. Each build of ours records, in its own image labels, the dev
 head, the pinned commits and the infra base it was made from, so the registry is the only state and a lost pod loses
-nothing. The decision itself is ``omnimarket.handlers.lab_dev_build_decision``.
+nothing. The decision is made by ``HandlerLabDevBuildDecision``.
 """
 
 from __future__ import annotations
@@ -13,15 +13,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Protocol
 
 from omnimarket.handlers.lab_dev_build_decision import (
     LabDevBuildError,
     extras_fingerprint,
 )
+from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.models.lab_dev_build import (
     ModelDevBuild,
     ModelLabDevBuildDecisionResult,
@@ -40,11 +44,14 @@ MANIFEST_ACCEPT = ", ".join(
     )
 )
 
-#: The tag shape the lab rollout decision ranks: a stamp (minutes, optionally seconds), then 8 hex.
-_RANKABLE_TAG = re.compile(r"^(\d{8}T\d{4})(\d{2})?Z-([0-9a-f]{8})$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _FLUSH = 0
 _DELIM = 1
+#: A packfile opens with its magic, its version and its object count.
+_PACK_PREAMBLE = struct.calcsize(">4sII")
+_PACK_COMMIT = 1
+_SIDEBAND_DATA = 1
+_COMMITTER = re.compile(rb"^committer .* (\d+) [+-]\d{4}$", re.MULTILINE)
 
 Fetch = Callable[[urllib.request.Request], bytes]
 
@@ -101,6 +108,70 @@ def parse_ls_refs(body: bytes, branch: str) -> str:
     raise LabDevBuildError(msg)
 
 
+def _upload_pack_request(url: str, body: bytes) -> urllib.request.Request:
+    return urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/x-git-upload-pack-request",
+            "Accept": "application/x-git-upload-pack-result",
+            "Git-Protocol": "version=2",
+            "User-Agent": "git/2.45.0",
+        },
+    )
+
+
+def commit_request(oid: str) -> bytes:
+    """The protocol v2 ``fetch`` request for one commit object: depth one, no trees."""
+    lines = (
+        "no-progress\n",
+        "deepen 1\n",
+        "filter tree:0\n",
+        f"want {oid}\n",
+        "done\n",
+    )
+    return (
+        _pkt("command=fetch\n")
+        + _pkt("agent=lab-dev-build\n")
+        + b"0001"
+        + b"".join(_pkt(line) for line in lines)
+        + b"0000"
+    )
+
+
+def parse_commit_time(body: bytes) -> datetime:
+    """The committer time of the first object in a ``fetch`` answer's packfile, or a typed refusal."""
+    position = 0
+    pack = bytearray()
+    in_pack = False
+    try:
+        while position + 4 <= len(body):
+            length = int(body[position : position + 4], 16)
+            if length <= _DELIM:
+                position += 4
+                continue
+            payload = body[position + 4 : position + length]
+            position += length
+            if in_pack and payload[0] == _SIDEBAND_DATA:
+                pack += payload[1:]
+            elif payload == b"packfile\n":
+                in_pack = True
+        offset = _PACK_PREAMBLE
+        kind = (pack[offset] >> 4) & 7
+        while pack[offset] & 0x80:
+            offset += 1
+        data = zlib.decompressobj().decompress(bytes(pack[offset + 1 :]))
+    except (ValueError, IndexError, zlib.error):
+        msg = "the fetch answer holds no readable commit"
+        raise LabDevBuildError(msg) from None
+    committer = _COMMITTER.search(data)
+    if kind != _PACK_COMMIT or committer is None:
+        msg = "the fetch answer holds no readable commit"
+        raise LabDevBuildError(msg)
+    return datetime.fromtimestamp(int(committer.group(1)), UTC)
+
+
 def make_fetch(timeout_seconds: int) -> Fetch:
     """A fetch that reads one request's body within the timeout, and says which address it could not read."""
 
@@ -117,18 +188,14 @@ def make_fetch(timeout_seconds: int) -> Fetch:
 
 def fetch_dev_head(branch: str, *, url: str, fetch: Fetch) -> str:
     """The commit the branch points at on GitHub, read anonymously over HTTPS."""
-    request = urllib.request.Request(
-        url,
-        data=ls_refs_request(branch),
-        method="POST",
-        headers={
-            "Content-Type": "application/x-git-upload-pack-request",
-            "Accept": "application/x-git-upload-pack-result",
-            "Git-Protocol": "version=2",
-            "User-Agent": "git/2.45.0",
-        },
+    return parse_ls_refs(
+        fetch(_upload_pack_request(url, ls_refs_request(branch))), branch
     )
-    return parse_ls_refs(fetch(request), branch)
+
+
+def fetch_commit_time(oid: str, *, url: str, fetch: Fetch) -> datetime:
+    """When a commit was committed, read anonymously over HTTPS."""
+    return parse_commit_time(fetch(_upload_pack_request(url, commit_request(oid))))
 
 
 class HttpImageTagSource:
@@ -263,38 +330,36 @@ class HttpImageTagSource:
         return {str(key): str(value) for key, value in labels.items()}
 
 
-def _rank(tag: str) -> tuple[str, str] | None:
-    match = _RANKABLE_TAG.match(tag)
-    if match is None:
-        return None
-    return match.group(1) + (match.group(2) or "00"), match.group(3)
-
-
 def read_registry(
     registry: ProtocolRegistryReader, repository: str
 ) -> ModelRegistryReading:
-    """The base tag and the newest build of ours: walk the rankable tags newest first to a tag that is not ours.
+    """Find the newest base and dev build independently, newest tags first.
 
-    A tag of ours carries the build labels; the first one that does not is the infra runtime base (an overlay is
-    never laid on an overlay, because the overlay copies its source over what is already there).
+    A newly pushed base must not hide the last dev build's timestamp. Only a tag
+    without our build labels can be used as a base.
     """
     ranked = sorted(
-        (tag for tag in registry.tags(repository) if _rank(tag) is not None),
-        key=lambda tag: _rank(tag) or ("", ""),
-        reverse=True,
+        (rank, tag)
+        for tag in registry.tags(repository)
+        if (rank := parse_build_tag(tag)) is not None
     )
+    base: str | None = None
     newest: ModelDevBuild | None = None
-    for tag in ranked:
+    for _, tag in reversed(ranked):
         labels = registry.image_labels(repository, tag)
         if LABEL_HEAD not in labels:
-            return ModelRegistryReading(base_tag=tag, newest_build=newest)
-        if newest is None:
+            base = base or tag
+        elif newest is None:
             newest = ModelDevBuild(
                 tag=tag,
                 head=labels[LABEL_HEAD],
                 extras=labels.get(LABEL_EXTRAS, "-"),
                 base=labels.get(LABEL_BASE, ""),
             )
+        if base is not None and newest is not None:
+            break
+    if base is not None:
+        return ModelRegistryReading(base_tag=base, newest_build=newest)
     msg = (
         f"{repository} lists no base tag (a rankable tag with no build labels of ours)"
     )
@@ -320,9 +385,12 @@ __all__: list[str] = [
     "LABEL_HEAD",
     "HttpImageTagSource",
     "ProtocolRegistryReader",
+    "commit_request",
+    "fetch_commit_time",
     "fetch_dev_head",
     "ls_refs_request",
     "make_fetch",
+    "parse_commit_time",
     "parse_ls_refs",
     "read_registry",
     "render_env",

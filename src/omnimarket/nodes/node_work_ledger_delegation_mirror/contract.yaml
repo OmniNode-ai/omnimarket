@@ -18,7 +18,19 @@ description: >
   attributed only to status. Failed runs with an attempt failure class retain
   it as last_attempt_failure_class, separately from the terminal's disposition.
   Completed runs do not inherit errors from earlier escalation attempts.
+  A run given back by a quality check names the failed checks as failed_checks,
+  names and reason category codes only. A run that ended on a time limit names
+  it: provider_time_limit_seconds when the last provider call reached its own
+  limit, else time_limit_seconds from the budget evidence.
+  Run rows name task_type, traffic_class when the terminal carries provenance,
+  and tenant_id only for a UUID. A taskless publisher_malformed failure from
+  the delegation command topic records reason=refused_before_dispatch, its
+  refusal_code, task_type=unreported and customer_run=false. Its traffic_class
+  is the declared class or unknown. The refusal has no tenant attribution.
+  Other taskless failures retain their class and code on the host's failure
+  channel and leave the run's ledger identity available for its own terminal.
   Prompt, response and raw error text are never copied into ledger cells.
+  A traced code job becomes one row with its attempts and checks.
 input_model:
   name: ModelDelegateSkillTerminalProjection
   module: omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection
@@ -39,10 +51,13 @@ descriptor:
 # and handler_routing absent prevents shared-runtime auto-wiring from racing
 # the ledger host.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/work_ledger_bus/bus.py
   command_topic: onex.evt.omnimarket.delegate-skill-completed.v1
   subscribe_topics:
     - onex.evt.omnimarket.delegate-skill-completed.v1
     - onex.evt.omnimarket.delegate-skill-failed.v1
+    - onex.evt.omnimarket.code-job-traced.v1
 published_events:
   - event_type: ModelWorkLedgerAppendRequest
     topic: onex.cmd.omnimarket.work-ledger-append-requested.v1

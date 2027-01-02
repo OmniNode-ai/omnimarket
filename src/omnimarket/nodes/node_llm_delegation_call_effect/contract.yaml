@@ -61,6 +61,12 @@ description: |
   or absent login (exit_cause not_logged_in) moves to the next declared credential; with none left the call is refused by
   name. The receipt carries the model the harness reported it ran (OMN-26043).
 
+  The Grok Build harness (harness: grok-build, OMN-28950) is explicit_pin_only and runs grok headless on the signed-in
+  plan alone, with read-only tools in a clean temporary directory. XAI_API_KEY in the environment, or a model key in
+  the Grok config, is refused by name (api_key_login_refused). With no sign-in nothing is launched: the pin is refused
+  as not_signed_in and the task class's chain runs. Its claude_harness_tiers row names credential_order
+  [subscription] and max_concurrent_jobs, the runs one host holds at once.
+
   HandlerClaudeCredentialProbe runs one Claude Code call that proves the credential in
   the host's environment (OMN-21626). It takes ModelClaudeCredentialProbeRequest (prompt,
   model, timeout_seconds) and returns ModelClaudeCredentialProbeReceipt (redacted bounded
@@ -194,6 +200,8 @@ customer_slot_reserve:
   setting_cache_seconds: 60
   slot_count_cache_seconds: 300
   no_slot_count_cache_seconds: 60
+  # The places kept when the stored reserve cannot be read: an unread reserve never reads as none.
+  reserved_slots_when_unread: 1
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
 # report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).
@@ -399,6 +407,14 @@ externally_produced_topics:
   - topic: "onex.cmd.omnimarket.delegation-harness-execute.v1"
     producer: "node_delegate_skill_orchestrator (RuntimeDelegationDispatchPort, ports/port_harness_delegation_dispatch.py) for a delegation pinned to a kind: harness backend, carrying ModelHarnessBackendCallRequest in ModelEventEnvelope v1; the handler refuses a non-house tenant or a non-internal surface."
 
+# OMN-28736: the file tool loop and the transport ask it whether a refused call is sent again without the tools, or for
+# the whole answer in one piece. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  ask_again_without:
+    handler:
+      module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_ask_again_without"
+      class: "HandlerAskAgainWithout"
+
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -590,6 +606,11 @@ harness_backend_call:
   agents_call_site: harness_backend
   attempt_topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
 
+# OMN-27099: where the stop in front of the operator's own Claude API keys finds the shared counter. The limits, the
+# accounts and the counter's waits are the claude_api_credits setting; no amount is named here.
+claude_api_credits:
+  counter_dsn_env: OMNINODE_INTERNAL_DB_URL
+
 # Provider quota reset reader: called in-process by the quota policy through the shared classifier, never from the
 # bus. It is not in handler_routing because a routed handler needs a subscribed topic and an event_type.
 provider_quota_reset:
@@ -624,7 +645,22 @@ file_tools:
     - "credentials"
     - "credentials.json"
     - "*.tfvars"
+    - "creds.json"
+    - "secrets.yaml"
+    - "secrets.yml"
+    - "*.tfstate"
+    - "*.tfstate.*backup"
+    - "*.kdbx"
+    - ".htpasswd"
+    - ".bash_history"
   readable_names: [".env.example", ".env.sample", ".env.template"]
+  # OMN-28191: the check for secrets inside a file looks at the time of the processor for its own thread at each step.
+  # It refuses the text at the first step past this limit, or before a question that would pass it by the second
+  # number, an estimate of the time for each character and no bound. A question that runs is not stopped and can take
+  # longer, so a check can end past the limit. So the limit is below the timeout_ms of node_file_secret_hide_compute.
+  check_time_limit:
+    most_seconds: 7.5
+    seconds_for_a_character: 0.00001
   secret_folders: [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".onex", ".omninode", ".git", ".config/gcloud"]
 
 # Credential probe (OMN-21626): one Claude Code call that proves the credential in the host's environment.
@@ -652,6 +688,11 @@ harness_backend_call_handler:
   handler:
     name: "HandlerHarnessBackendCall"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_backend_call"
+
+claude_api_backend_call_handler:
+  handler:
+    name: "HandlerClaudeApiBackendCall"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call"
 
 harness_answer_gate:
   handler:

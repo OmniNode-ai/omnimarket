@@ -41,7 +41,13 @@ class _Proof:
     def read(
         self, repo: str, number: int, base: str, head: str
     ) -> ModelProofText | None:
-        return ModelProofText(body=self._body, comments=(), files=FILES)
+        return ModelProofText(
+            author="change-author",
+            is_cross_repository=False,
+            body=self._body,
+            comments=(),
+            files=FILES,
+        )
 
 
 class _Ledger:

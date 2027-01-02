@@ -37,7 +37,9 @@ or one failed result. Each operation replaces one ``gh`` verb a lane ran:
   group id, runner name) entry is served. runner_group_member_list reads a
   group's members, for a runner_group_reads pair.
 - org_secret_set sets one organization Actions secret with PUT
-  /orgs/{o}/actions/secrets/{name}. The request names the secret and carries no
+  /orgs/{o}/actions/secrets/{name}; repo_secret_set sets one repository Actions
+  secret with PUT /repos/{o}/{r}/actions/secrets/{name}, only for an entry of the
+  overlay's repo_secret_sets, and reads it back. The request names the secret and carries no
   value: the value is read from the secret store by the reference the node's
   overlay declares, sealed with a libsodium sealed box to the organization's
   public key, and sent only in that sealed form, which no result records.
@@ -126,6 +128,7 @@ class EnumRepoWriteOperation(StrEnum):
     RUNNER_GROUP_MEMBER_ADD = "runner_group_member_add"
     RUNNER_GROUP_MEMBER_LIST = "runner_group_member_list"
     ORG_SECRET_SET = "org_secret_set"
+    REPO_SECRET_SET = "repo_secret_set"
     WORKFLOW_DISPATCH = "workflow_dispatch"
     CHECK_RUN_CREATE = "check_run_create"
     COMMIT_STATUS_CREATE = "commit_status_create"
@@ -164,6 +167,7 @@ _OPERATION_ONLY_FIELDS: Final[dict[EnumRepoWriteOperation, tuple[str, ...]]] = {
     EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD: ("runner_group_id", "runner_name"),
     EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST: ("runner_group_id",),
     EnumRepoWriteOperation.ORG_SECRET_SET: ("secret_name",),
+    EnumRepoWriteOperation.REPO_SECRET_SET: ("secret_name",),
 }
 
 
@@ -203,12 +207,14 @@ class EnumRepoWriteRefusal(StrEnum):
     RUNNER_NOT_ALLOWED = "runner_not_allowed"
     RUNNER_ONLINE = "runner_online"
     SECRET_REFUSED = "secret_refused"
+    REPO_SECRET_NOT_ALLOWED = "repo_secret_not_allowed"
     ORG_SECRET_NOT_ALLOWED = "org_secret_not_allowed"
     ORG_SECRET_SOURCE_UNREADABLE = "org_secret_source_unreadable"
     GITHUB_REFUSED = "github_refused"
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
     TRANSPORT_ERROR = "transport_error"
     IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
+    READY_NOT_ALLOWED = "ready_not_allowed"
 
 
 _PR_SCOPED = frozenset(
@@ -475,8 +481,10 @@ class ModelRepoWriteRequest(BaseModel):
         pattern=_VARIABLE_NAME,
         description="org_secret_set: the organization Actions secret's name; "
         "the pair (repository's organization, secret_name) must be an entry of "
-        "the overlay's org_secret_sets. The request carries no value: it is "
-        "read from the secret store by the entry's declared reference.",
+        "the overlay's org_secret_sets. repo_secret_set: the pair (repo, "
+        "secret_name) must be an entry of repo_secret_sets. The request carries "
+        "no value: it is read from the secret store by the entry's declared "
+        "reference.",
     )
     runner_group_id: int | None = Field(
         default=None,
@@ -505,6 +513,12 @@ class ModelRepoWriteRequest(BaseModel):
         default=False,
         description="Force dry_run even where the contract's mode is enforce.",
     )
+    writer_app_only: bool = Field(
+        default=False,
+        description="pr_comment: send only as the writer App. When the App's id or "
+        "key does not resolve the write is refused credential_unavailable and no "
+        "person's token is read. False leaves the field out of the envelope.",
+    )
 
     @field_validator("replaces")
     @classmethod
@@ -532,6 +546,8 @@ class ModelRepoWriteRequest(BaseModel):
     @model_validator(mode="after")
     def _operation_fields(self) -> ModelRepoWriteRequest:
         op = self.operation
+        if self.writer_app_only and op is not EnumRepoWriteOperation.PR_COMMENT:
+            raise ValueError("writer_app_only is read only by pr_comment")
         missing: list[str] = []
         if op in _PR_SCOPED and self.pr_number is None:
             missing.append("pr_number")
@@ -590,7 +606,14 @@ class ModelRepoWriteRequest(BaseModel):
             raise ValueError(
                 "variable_name is read only by repo_variable_set and repo_variable_get"
             )
-        if op is EnumRepoWriteOperation.ORG_SECRET_SET and self.secret_name is None:
+        if (
+            op
+            in (
+                EnumRepoWriteOperation.ORG_SECRET_SET,
+                EnumRepoWriteOperation.REPO_SECRET_SET,
+            )
+            and self.secret_name is None
+        ):
             missing.append("secret_name")
         if (
             op
@@ -675,6 +698,8 @@ class ModelRepoWriteRequest(BaseModel):
             data.pop("lease", None)
         if self.replaces is None:
             data.pop("replaces", None)
+        if not self.writer_app_only:
+            data.pop("writer_app_only", None)
         if self.operation not in (
             EnumRepoWriteOperation.REPO_VARIABLE_SET,
             EnumRepoWriteOperation.REPO_VARIABLE_GET,
@@ -804,14 +829,24 @@ class ModelRepoWriteCompleted(_ModelRepoWriteResultBase):
     )
     secret_name: str | None = Field(
         default=None,
-        description="org_secret_set only: the name of the organization secret "
+        description="org_secret_set / repo_secret_set only: the name of the secret "
         "set. Never its value, its sealed form or a digest of either.",
     )
     secret_key_id: str | None = Field(
         default=None,
-        description="org_secret_set only: the id of the organization public key "
+        description="org_secret_set / repo_secret_set only: the id of the public key "
         "the value was sealed to; GitHub returns no value, so this and the "
         "idempotency key are the replay record.",
+    )
+    secret_updated_at: str | None = Field(
+        default=None,
+        description="repo_secret_set only: the updated_at GitHub reports for the "
+        "secret on the read-back after the PUT.",
+    )
+    secret_store_entry: str | None = Field(
+        default=None,
+        description="repo_secret_set dry run only: the name of the store entry "
+        "a real write would read. Never a value.",
     )
     notes: tuple[str, ...] = Field(
         default=(),

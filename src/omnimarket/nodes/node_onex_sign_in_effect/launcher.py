@@ -25,19 +25,17 @@ A ``-`` beside the task asks for the text that is piped in (AC208).
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Final
 
 import click
 
-from omnimarket.handlers.adapter_run_environment import (
-    run_environment,
-    set_run_environment,
-)
+from omnimarket.handlers.adapter_run_environment import set_run_environment
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     EnvironmentFlagError,
-    badge_for,
     take_environment_flags,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
@@ -47,8 +45,14 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
     refuse_unknown_word,
     without_dash,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_environment_label import (
+    HandlerEnvironmentLabel,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_environment_label import (
+    ModelEnvironmentLabelRequest,
 )
 
 __all__ = [
@@ -206,24 +210,23 @@ def _signed_in() -> bool:
     return True
 
 
-def _take_environment(args: list[str]) -> list[str]:
+def _take_environment(
+    args: list[str], environment_label: HandlerEnvironmentLabel
+) -> list[str]:
     """Take ``--dev``/``--staging`` off the line into ``ONEX_ENV``; label a CLI run off prod.
 
-    The label goes to stderr, so ``--json`` output stays one object. Bare ``onex``
-    (the onex TUI) shows the environment in its own header instead.
+    The label goes to stderr, so ``--json`` output stays one object.
     """
     rest, flagged = take_environment_flags(args)
     if flagged is not None:
         set_run_environment(flagged)
-    current = run_environment()
-    if (
-        current
-        and badge_for(current)
-        and rest
-        and rest[0] not in ("tui",)
-        and _person_reads_stderr()
-    ):
-        click.echo(f"[{badge_for(current)}] onex is using {current}.", err=True)
+    label = environment_label.handle(
+        ModelEnvironmentLabelRequest(
+            words=tuple(rest), person_reads=_person_reads_stderr()
+        )
+    )
+    if label.line:
+        click.echo(label.line, err=True)
     return rest
 
 
@@ -282,20 +285,109 @@ def _say_too_long(args: Sequence[str]) -> None:
         click.echo(piped_text.TOO_LONG, err=True)
 
 
+def _keep_run_here(args: Sequence[str]) -> None:
+    """Keep a ``delegate`` run in this process when another one could not serve it.
+
+    Only a script that asks for the machine output, and gave this run nothing else,
+    leaves it to ``delegate`` to move the run (OMN-20288).
+    """
+    if args[:1] != ["delegate"]:
+        return
+    from omnimarket.handlers import piped_text, run_progress, task_context
+
+    if (
+        run_progress.heard()
+        or task_context.given()
+        or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        from omnimarket.handlers.delegate_in_this_process import keep_run_here
+
+        keep_run_here()
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    """The ``onex`` command: refuse unless signed in or on the allow list."""
-    args = list(sys.argv[1:] if argv is None else argv)
+def _settings_trouble() -> str:
+    """What to say about settings that are there and cannot be used; empty when all is well."""
+    import yaml
+    from omnibase_core.cli.cli_user_config import user_config_path
+
+    from omnimarket.handlers.cli_failure import say, shown_path
+
+    config = user_config_path()
     try:
-        args = _take_environment(args)
+        told = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError:
+        return say("cli_failed_read_file", file=shown_path(config))
+    except (ValueError, yaml.YAMLError):
+        told = "damaged"
+    if told is None or isinstance(told, dict):
+        return ""
+    return say("cli_failed_damaged_file", file=shown_path(config))
+
+
+def _say_what_broke(error: Exception) -> None:
+    """Plain words for a person, and the whole error in the log (OMN-26620 AC9)."""
+    from omnimarket.handlers.cli_failure import log_detail, say
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_cloud_call_failure import (
+        HandlerCloudCallFailure,
+    )
+
+    failure = HandlerCloudCallFailure()  # an error can quote a typed address
+    log_detail("onex", failure.kept(error))
+    sentence = _settings_trouble() or say("cli_failed_unexpected")
+    click.echo(f"Error: {sentence}", err=True)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """The ``onex`` command. What nobody expected ends in plain words, not a traceback."""
+    try:
+        _main(argv)
+    except click.ClickException as refused:
+        refused.show()
+        sys.exit(refused.exit_code)
+    except Exception as error:
+        _say_what_broke(error)
+        sys.exit(1)
+
+
+def _main(argv: Sequence[str] | None) -> None:
+    """Refuse unless signed in or on the allow list, then run the command."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    environment_label = HandlerEnvironmentLabel()
+    try:
+        args = _take_environment(args, environment_label)
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
-    a_task = _runs_a_task(args)
+    if not _runs_a_task(args):
+        _run(args, a_task=False)
+        return
+    from omnimarket.handlers.tool_environment_swap import hold_while_it_runs
+
+    with hold_while_it_runs(Path(sys.prefix)) as same:
+        if (
+            not same and argv is None
+        ):  # an update came first: once more, with the new onex
+            from omnimarket.handlers.onex_launcher import onex_argv
+
+            onex = onex_argv()
+            os.execv(onex[0], [*onex, *sys.argv[1:]])
+        _run(args, a_task=True)
+
+
+def _refuse_damaged_settings() -> None:
+    """A task reads the settings in another package, which would show the raw error (AC9)."""
+    if trouble := _settings_trouble():
+        raise click.ClickException(trouble)
+
+
+def _run(args: list[str], *, a_task: bool) -> None:
     if a_task:
         from omnimarket.handlers import task_context
 
@@ -328,6 +420,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.exit(refused.exit_code)
     except KeyboardInterrupt:  # while it waited for the piped text
         sys.exit(130)
+    if a_task:
+        _refuse_damaged_settings()
+        _keep_run_here(args)
     try:
         hand_over(args)
     except SystemExit as ended:
