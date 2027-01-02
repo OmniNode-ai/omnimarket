@@ -1331,7 +1331,7 @@ settable_settings:
   # OMN-28081: the lab disk watermark's hosts (reading file, admission floor, watched volumes with their warn and page marks, class roots,
   # docker readers) and its reading settings. The node reads the store's copy before its pinned bootstrap file, so a volume is added to a
   # host's alarm by a store write. The hosts list has required keys with no default, so `hosts` takes the whole list; `reading` takes the
-  # reading settings; `hosts.{name}.volumes` replaces one host's watched volumes and leaves its other rows. A first set creates the record.
+  # reading settings; `hosts.{name}.volumes` replaces one host's watched volumes and `hosts.{name}.failing_volumes` its failing volumes, leaving other rows. A first set creates the record.
   - overlay_id: node_lab_disk_watermark_effect
     loader_asserted: false
     key: hosts
@@ -1348,6 +1348,11 @@ settable_settings:
     loader_asserted: false
     key: hosts.{name}.volumes
     path: hosts/[name={name}]/volumes
+    document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
+  - overlay_id: node_lab_disk_watermark_effect
+    loader_asserted: false
+    key: hosts.{name}.failing_volumes
+    path: hosts/[name={name}]/failing_volumes
     document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
   # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
   # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
