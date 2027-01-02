@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 LANE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
 TICKET_RE = re.compile(r"^OMN-\d+$")
@@ -24,6 +24,10 @@ class ModelPlacementRequest(BaseModel):
     ticket: str
     host: str = ""
     task: str
+    #: When the request stops being tried; None takes the message's time plus the node's declared window.
+    deadline: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("lane")
     @classmethod
@@ -69,6 +73,8 @@ class ModelDispatchMessage(BaseModel):
 
     msg_id: str
     sender: str
+    #: The row's own stamp; None when the row opens with none.
+    sent_at: AwareDatetime | None = None
     requests: tuple[ModelPlacementRequest, ...]
 
     def key(self, request: ModelPlacementRequest) -> str:
@@ -88,6 +94,7 @@ class EnumPlacementStatus(StrEnum):
     PLACED = "placed"
     NO_HOST = "no-host"
     FAILED = "failed"
+    EXPIRED = "deadline-passed"
 
 
 class ModelPlacementOutcome(BaseModel):
@@ -102,6 +109,29 @@ class ModelPlacementOutcome(BaseModel):
     detail: str = ""
 
 
+class ModelLaneDispatchBounds(BaseModel):
+    """The lane_dispatch section of the node contract."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    deadline_after_seconds: int = Field(ge=1)
+    alarm_after_seconds: int = Field(ge=1)
+    watched_window_seconds: int = Field(ge=1)
+    watched_page_size: int = Field(ge=1)
+    watched_max_pages: int = Field(ge=1)
+
+
+class ModelLaneDispatchState(BaseModel):
+    """What the tick keeps between passes."""
+
+    model_config = ConfigDict(frozen=True)
+
+    done: frozenset[str] = frozenset()
+    noted: frozenset[str] = frozenset()
+    refused_since: dict[str, AwareDatetime] = Field(default_factory=dict)
+    alarmed: frozenset[str] = frozenset()
+
+
 class ModelLaneDispatchIntakeRequest(BaseModel):
     """One tick: the ledger rows to read, the placements already made, and the most this tick places."""
 
@@ -112,6 +142,14 @@ class ModelLaneDispatchIntakeRequest(BaseModel):
     #: Keys whose no-host refusal already has its STATUS row: a retry of them writes none.
     noted: frozenset[str] = frozenset()
     max_placements: int = Field(default=1, ge=1, le=10)
+    #: The time of this pass; without it no deadline passes and no alarm is raised.
+    now: AwareDatetime | None = None
+    #: Pending key -> when it was first left without a host.
+    refused_since: dict[str, AwareDatetime] = Field(default_factory=dict)
+    #: Keys already named by an alarm row.
+    alarmed: frozenset[str] = frozenset()
+    #: STATUS and CLAIM rows that show lanes this node did not send; None when they were not read whole.
+    watched_rows: tuple[str, ...] | None = None
 
 
 class ModelLaneDispatchIntakeResult(BaseModel):
@@ -120,3 +158,6 @@ class ModelLaneDispatchIntakeResult(BaseModel):
     outcomes: tuple[ModelPlacementOutcome, ...] = ()
     rejected: tuple[ModelRejectedMessage, ...] = ()
     pending_after: int = Field(default=0, ge=0)
+    refused_since: dict[str, AwareDatetime] = Field(default_factory=dict)
+    alarmed: frozenset[str] = frozenset()
+    state: ModelLaneDispatchState = Field(default_factory=ModelLaneDispatchState)

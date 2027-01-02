@@ -8,11 +8,16 @@ import base64
 import json
 import re
 import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lane_dispatch_intake_effect.container.container_lane_dispatch import (
+    CONTRACT_SECTION,
+)
 from omnimarket.nodes.node_lane_dispatch_intake_effect.handlers import (
     adapter_lane_dispatch as adapter,
 )
@@ -24,12 +29,20 @@ from omnimarket.nodes.node_lane_dispatch_intake_effect.handlers.handler_lane_dis
 from omnimarket.nodes.node_lane_dispatch_intake_effect.models.model_lane_dispatch_intake import (
     EnumPlacementStatus,
     ModelLaneDispatchIntakeRequest,
+    ModelLaneDispatchIntakeResult,
     ModelPlacementOutcome,
     ModelPlacementRequest,
 )
-from omnimarket.nodes.node_lane_dispatch_intake_effect.protocols import BriefError
+from omnimarket.nodes.node_lane_dispatch_intake_effect.protocols import (
+    BriefError,
+    RowWriteError,
+)
 from omnimarket.nodes.node_lane_dispatch_intake_effect.runtime_lane_dispatch_tick import (
     main as tick_main,
+)
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
+    LedgerReadError,
+    ModelLedgerRowsPage,
 )
 
 DOC = Path(__file__).parent / "data" / "lane-dispatch-msg-format.md"
@@ -157,12 +170,18 @@ class Ports:
         finally:
             self._leave()
 
+    def read_rows(self, **_: object) -> ModelLedgerRowsPage:
+        raise LedgerReadError("this port reads no watched rows")
+
     def append(self, row: str) -> None:
-        self.events.append(
-            f"status:{row.split('placed=')[1].split(' ')[0]}"
-            if "placed=" in row
-            else "status:rejected"
-        )
+        if " | alarm=" in row:
+            self.events.append("alarm")
+        else:
+            self.events.append(
+                f"status:{row.split('placed=')[1].split(' ')[0]}"
+                if "placed=" in row
+                else "status:rejected"
+            )
         self.rows.append(row)
 
     def _enter(self, event: str) -> None:
@@ -176,7 +195,7 @@ class Ports:
 
 def test_two_requests_are_placed_one_at_a_time_with_two_status_rows() -> None:
     ports = Ports()
-    result = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    result = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(
             rows=(_row("m1", _req("lane-a"), _req("lane-b")),), max_placements=2
         )
@@ -200,7 +219,7 @@ def test_a_tick_places_no_more_than_max_placements_and_leaves_the_rest_pending()
     None
 ):
     ports = Ports()
-    result = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    result = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(
             rows=(_row("m1", _req("lane-a"), _req("lane-b")),), max_placements=1
         )
@@ -211,7 +230,7 @@ def test_a_tick_places_no_more_than_max_placements_and_leaves_the_rest_pending()
 
 def test_a_request_already_done_is_not_placed_again() -> None:
     ports = Ports()
-    result = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    result = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(
             rows=(_row("m1", _req("lane-a"), _req("lane-b")),),
             done=frozenset({"m1#lane-a"}),
@@ -224,12 +243,12 @@ def test_a_request_already_done_is_not_placed_again() -> None:
 def test_no_host_stops_the_tick_and_a_noted_retry_writes_no_second_row() -> None:
     ports = Ports({"lane-a": EnumPlacementStatus.NO_HOST})
     rows = (_row("m1", _req("lane-a"), _req("lane-b")),)
-    first = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    first = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(rows=rows, max_placements=2)
     )
     assert [o.lane for o in first.outcomes] == ["lane-a"]
     assert len(ports.rows) == 1
-    HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(
             rows=rows, noted=frozenset({"m1#lane-a"}), max_placements=2
         )
@@ -239,7 +258,7 @@ def test_no_host_stops_the_tick_and_a_noted_retry_writes_no_second_row() -> None
 
 def test_a_brief_that_fails_its_check_is_a_failed_placement_with_its_own_row() -> None:
     ports = Ports(brief_fails={"lane-a"})
-    result = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    result = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(
             rows=(_row("m1", _req("lane-a")),), max_placements=1
         )
@@ -254,12 +273,12 @@ def test_a_rejected_message_gets_one_status_row_once() -> None:
     rows = (
         "2026-11-21T23:00:00Z | MSG | from=o | id=m9 | to=labdispatch | requests=@@ | t",
     )
-    first = HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    first = HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(rows=rows)
     )
     assert len(first.rejected) == 1
     assert "status=rejected" in ports.rows[0]
-    HandlerLaneDispatchIntake(ports, ports, ports).handle(
+    HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
         ModelLaneDispatchIntakeRequest(rows=rows, done=frozenset({"m9#rejected"}))
     )
     assert len(ports.rows) == 1
@@ -453,10 +472,6 @@ def test_the_bus_writer_hands_the_row_to_the_publisher_in_a_rows_file_and_names_
 def test_the_bus_writer_refuses_when_the_publisher_exits_nonzero(
     tmp_path: Path,
 ) -> None:
-    from omnimarket.nodes.node_lane_dispatch_intake_effect.protocols import (
-        RowWriteError,
-    )
-
     with pytest.raises(RowWriteError):
         adapter.BusRowWriter(
             ["pub"], "labdispatch", "h202", tmp_path, run=FakeRun(1, "no")
@@ -492,3 +507,286 @@ def test_the_builder_and_the_placer_pass_the_ledger_option_the_skill_scripts_and
     assert all(argv[argv.index("--ledger") + 1] == str(mirror) for argv in with_option)
     constraints = next(argv for argv in seen if "constraints" in argv)
     assert constraints.index("--ledger") < constraints.index("constraints")
+
+
+NOW = datetime(2026, 11, 21, 23, 0, 0, tzinfo=UTC)
+REFUSED = {"lane-a": EnumPlacementStatus.NO_HOST}
+
+
+def _tick(ports: Ports, **fields: object) -> ModelLaneDispatchIntakeResult:
+    return HandlerLaneDispatchIntake(ports, ports, ports, ports).handle(
+        ModelLaneDispatchIntakeRequest(**fields)
+    )
+
+
+def _alarms(ports: Ports) -> list[str]:
+    return [row for row in ports.rows if " | alarm=no-host | " in row]
+
+
+def test_a_refused_request_is_sent_again_until_it_is_placed() -> None:
+    ports = Ports(dict(REFUSED))
+    rows = (_row("m1", _req("lane-a")),)
+    first = _tick(ports, rows=rows, now=NOW)
+    assert first.refused_since == {"m1#lane-a": NOW}
+    ports.statuses.clear()
+    second = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(minutes=5),
+        refused_since=first.refused_since,
+        noted=frozenset({"m1#lane-a"}),
+    )
+    assert [o.status for o in second.outcomes] == [EnumPlacementStatus.PLACED]
+    assert second.refused_since == {}
+    assert _alarms(ports) == []
+
+
+def test_one_alarm_row_names_a_lane_after_twenty_minutes_without_a_host() -> None:
+    ports = Ports(dict(REFUSED))
+    rows = (_row("m1", _req("lane-a")),)
+    first = _tick(ports, rows=rows, now=NOW)
+    early = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(seconds=1199),
+        refused_since=first.refused_since,
+    )
+    assert _alarms(ports) == []
+    due = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(seconds=1200),
+        refused_since=early.refused_since,
+    )
+    assert due.alarmed == frozenset({"m1#lane-a"})
+    _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(seconds=1260),
+        refused_since=due.refused_since,
+        alarmed=due.alarmed,
+    )
+    (alarm,) = _alarms(ports)
+    assert alarm.startswith(
+        "2026-11-21T23:20:00Z | MSG | from=labdispatch | "
+        "id=2026-11-21T23:20:00Z-labdispatch | to=orch | ticket=OMN-10001 "
+        "| alarm=no-host | lane-without-host=lane-a | since=2026-11-21T23:00:00Z | "
+    )
+
+
+def test_a_request_held_behind_a_refused_one_is_without_a_host_too() -> None:
+    ports = Ports(dict(REFUSED))
+    rows = (_row("m1", _req("lane-a"), _req("lane-b")),)
+    first = _tick(ports, rows=rows, now=NOW)
+    assert set(first.refused_since) == {"m1#lane-a", "m1#lane-b"}
+    later = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(minutes=20),
+        refused_since=first.refused_since,
+    )
+    assert later.alarmed == frozenset({"m1#lane-a"})
+    next_pass = _tick(
+        ports,
+        rows=rows,
+        now=NOW + timedelta(minutes=21),
+        refused_since=later.refused_since,
+        alarmed=later.alarmed,
+    )
+    assert next_pass.alarmed == frozenset({"m1#lane-a", "m1#lane-b"})
+    assert len({row.split(" | ")[3] for row in _alarms(ports)}) == 2
+
+
+@pytest.mark.parametrize(
+    ("deadline", "now"),
+    [
+        (None, NOW + timedelta(hours=6)),
+        (NOW + timedelta(minutes=30), NOW + timedelta(minutes=30)),
+    ],
+)
+def test_past_its_deadline_a_request_is_not_sent_and_says_so_once(
+    deadline: datetime | None, now: datetime
+) -> None:
+    ports = Ports()
+    request = _req("lane-a").model_copy(update={"deadline": deadline})
+    rows = (
+        _row(
+            "m1",
+            request,
+            _req("lane-b").model_copy(update={"deadline": now + timedelta(hours=1)}),
+        ),
+    )
+    result = _tick(ports, rows=rows, now=now, refused_since={"m1#lane-a": NOW})
+    assert [(o.lane, o.status) for o in result.outcomes] == [
+        ("lane-a", EnumPlacementStatus.EXPIRED),
+        ("lane-b", EnumPlacementStatus.PLACED),
+    ]
+    assert "place:lane-a" not in ports.events
+    assert "status=deadline-passed" in ports.rows[0]
+    assert "m1#lane-a" not in result.refused_since
+    assert result.pending_after == 0
+
+
+def test_control_before_its_deadline_a_request_is_sent() -> None:
+    ports = Ports()
+    result = _tick(
+        ports,
+        rows=(_row("m1", _req("lane-a")),),
+        now=NOW + timedelta(hours=6) - timedelta(seconds=1),
+    )
+    assert [o.status for o in result.outcomes] == [EnumPlacementStatus.PLACED]
+
+
+def _no_host(stamp: str, lane: str) -> str:
+    return (
+        f"{stamp} | STATUS | lane={lane} | ticket=OMN-10002 | to=planner-x "
+        f"| status=no-host | host=none | exit=75 | detached lane {lane} ended"
+    )
+
+
+def _claim(stamp: str, lane: str) -> str:
+    return f"{stamp} | CLAIM | lane={lane} | ticket=OMN-10002 | host=h1 | text"
+
+
+def test_another_senders_no_host_row_is_named_once_after_twenty_minutes() -> None:
+    ports = Ports()
+    watched = (
+        _no_host("2026-11-21T22:50:00Z", "q-far"),
+        _no_host("2026-11-21T22:30:00Z", "q-far"),
+        _claim("2026-11-21T22:00:00Z", "q-far"),
+        _no_host("2026-11-21T22:55:00Z", "q-young"),
+        _no_host("2026-11-21T22:00:00Z", "q-stands"),
+        _claim("2026-11-21T22:10:00Z", "q-stands"),
+        "2026-11-21T22:00:00Z | STATUS | lane=labdispatch | placed=q-own | status=no-host | text",
+    )
+    first = _tick(ports, rows=(), now=NOW, watched_rows=watched)
+    assert first.alarmed == frozenset({"detached:q-far"})
+    (alarm,) = _alarms(ports)
+    assert (
+        "| to=planner-x | ticket=OMN-10002 | alarm=no-host | lane-without-host=q-far | since=2026-11-21T22:30:00Z |"
+        in alarm
+    )
+    _tick(ports, rows=(), now=NOW, watched_rows=watched, alarmed=first.alarmed)
+    assert len(_alarms(ports)) == 1
+
+
+def test_rows_not_read_raise_no_alarm_and_forget_none() -> None:
+    ports = Ports()
+    result = _tick(
+        ports,
+        rows=(),
+        now=NOW,
+        watched_rows=None,
+        alarmed=frozenset({"detached:q-far"}),
+    )
+    assert _alarms(ports) == []
+    assert result.alarmed == frozenset({"detached:q-far"})
+
+
+def test_a_later_claim_clears_the_name_so_a_new_wait_is_named_again() -> None:
+    ports = Ports()
+    result = _tick(
+        ports,
+        rows=(),
+        now=NOW,
+        watched_rows=(
+            _no_host("2026-11-21T22:00:00Z", "q-far"),
+            _claim("2026-11-21T22:10:00Z", "q-far"),
+        ),
+        alarmed=frozenset({"detached:q-far"}),
+    )
+    assert result.alarmed == frozenset()
+
+
+def test_a_lane_the_dispatcher_still_holds_is_not_named_twice() -> None:
+    ports = Ports(dict(REFUSED))
+    result = _tick(
+        ports,
+        rows=(_row("m1", _req("lane-a")),),
+        now=NOW,
+        refused_since={"m1#lane-a": NOW - timedelta(minutes=30)},
+        watched_rows=(_no_host("2026-11-21T22:30:00Z", "lane-a"),),
+    )
+    assert result.alarmed == frozenset({"m1#lane-a"})
+    assert len(_alarms(ports)) == 1
+
+
+def _fake_ledger(tmp_path: Path, answer: dict[str, object]) -> tuple[str, str, Path]:
+    """A read command that answers ``answer`` to every query and an append command that keeps each row."""
+    appended = tmp_path / "appended.rows"
+    read = tmp_path / "read.py"
+    read.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint({json.dumps(json.dumps(answer))})\n"
+    )
+    append = tmp_path / "append.py"
+    append.write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        "row = open(sys.argv[sys.argv.index('--rows-file') + 1]).read()\n"
+        f"open({str(appended)!r}, 'a').write(row)\n"
+    )
+    read.chmod(0o755)
+    append.chmod(0o755)
+    return str(read), str(append), appended
+
+
+@pytest.mark.parametrize(("cursor", "named"), [(None, 1), ("more", 0)])
+def test_the_tick_names_another_senders_lane_only_when_the_rows_were_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cursor: str | None, named: int
+) -> None:
+    stamp = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    row = _no_host(stamp, "q-far")
+    read, append, appended = _fake_ledger(
+        tmp_path,
+        {
+            "status": "ok",
+            "rows": [{"row_id": "r1", "row_ts": stamp, "raw_row": row}],
+            "next_cursor": cursor,
+        },
+    )
+    monkeypatch.setenv("ONEX_LEDGER_BUS_READ_COMMAND", read)
+    monkeypatch.setenv("ONEX_LANE_DISPATCH_BUS_APPEND", append)
+    monkeypatch.setenv("ONEX_LANE_DISPATCH_PLUGIN_ROOT", str(tmp_path))
+    argv = ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")]
+    assert tick_main(argv) == 0
+    assert tick_main(argv) == 0
+    rows = appended.read_text().splitlines() if appended.exists() else []
+    assert len([r for r in rows if "lane-without-host=q-far" in r]) == named
+    state = json.loads((tmp_path / "state" / "state.json").read_text())
+    assert state["alarmed"] == (["detached:q-far"] if named else [])
+
+
+def test_an_expired_lane_the_dispatcher_owned_is_not_named_as_another_senders() -> None:
+    ports = Ports()
+    result = _tick(
+        ports,
+        rows=(_row("m1", _req("lane-a")),),
+        done=frozenset({"m1#lane-a"}),
+        now=NOW + timedelta(hours=7),
+        watched_rows=(_no_host("2026-11-21T23:30:00Z", "lane-a"),),
+    )
+    assert _alarms(ports) == []
+    assert result.alarmed == frozenset()
+
+
+def test_a_refused_alarm_row_is_tried_again_and_does_not_end_the_tick() -> None:
+    class Refusing(Ports):
+        def append(self, row: str) -> None:
+            if " | alarm=" in row:
+                raise RowWriteError("refused")
+            super().append(row)
+
+    ports = Refusing()
+    result = _tick(
+        ports,
+        rows=(_row("m1", _req("lane-b")),),
+        now=NOW,
+        watched_rows=(_no_host("2026-11-21T22:00:00Z", "q-far"),),
+    )
+    assert [o.status for o in result.outcomes] == [EnumPlacementStatus.PLACED]
+    assert result.alarmed == frozenset()
+
+
+def test_the_contract_declares_the_ordered_twenty_minutes() -> None:
+    section = CONTRACT_SECTION("node_lane_dispatch_intake_effect", "lane_dispatch")
+    assert section["alarm_after_seconds"] == 20 * 60
+    assert section["deadline_after_seconds"] == 6 * 60 * 60

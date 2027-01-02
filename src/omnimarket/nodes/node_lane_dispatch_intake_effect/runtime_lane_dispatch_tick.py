@@ -26,11 +26,11 @@ from omnimarket.nodes.node_lane_dispatch_intake_effect.handlers.adapter_lane_dis
 )
 from omnimarket.nodes.node_lane_dispatch_intake_effect.handlers.handler_lane_dispatch_intake import (
     HandlerLaneDispatchIntake,
-    rejected_key,
 )
 from omnimarket.nodes.node_lane_dispatch_intake_effect.models.model_lane_dispatch_intake import (
     EnumPlacementStatus,
     ModelLaneDispatchIntakeRequest,
+    ModelLaneDispatchState,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
     BusLedgerRowsReader,
@@ -60,12 +60,11 @@ def _write_atomically(path: Path, text: str) -> None:
     held.replace(path)
 
 
-def _load_state(path: Path) -> tuple[set[str], set[str]]:
+def _load_state(path: Path) -> ModelLaneDispatchState:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return set(data["done"]), set(data["noted"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return set(), set()
+        return ModelLaneDispatchState.model_validate_json(path.read_bytes())
+    except (OSError, ValueError):
+        return ModelLaneDispatchState()
 
 
 def _dispatch_rows(command: list[str]) -> tuple[str, ...]:
@@ -133,16 +132,17 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.get("ONEX_LEDGER_HOST_NAME", ""),
             args.state_dir / "rows",
         ),
+        BusLedgerRowsReader(read_command, READ_TIMEOUT_SECONDS, ("STATUS", "CLAIM")),
     )
     state_path = args.state_dir / "state.json"
-    done, noted = _load_state(state_path)
+    state = _load_state(state_path)
     try:
         result = handler.handle(
             ModelLaneDispatchIntakeRequest(
                 rows=_dispatch_rows(read_command),
-                done=frozenset(done),
-                noted=frozenset(noted),
                 max_placements=args.max_placements,
+                now=datetime.now(UTC),
+                **dict(state),
             )
         )
     except LedgerReadError as exc:
@@ -152,17 +152,9 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"ran_at": ran_at, "exit_code": 1, "refused": str(exc)}),
         )
         return 1
-    for outcome in result.outcomes:
-        (noted if outcome.status is EnumPlacementStatus.NO_HOST else done).add(
-            outcome.key
-        )
-    done.update(rejected_key(r) for r in result.rejected)
-    _write_atomically(
-        state_path, json.dumps({"done": sorted(done), "noted": sorted(noted)})
-    )
-    code = (
-        0 if all(o.status is EnumPlacementStatus.PLACED for o in result.outcomes) else 1
-    )
+    _write_atomically(state_path, result.state.model_dump_json())
+    ended = (EnumPlacementStatus.PLACED, EnumPlacementStatus.EXPIRED)
+    code = 0 if all(o.status in ended for o in result.outcomes) else 1
     for outcome in result.outcomes:
         sys.stdout.write(
             f"{NODE_NAME} {outcome.lane} {outcome.status.value} host={outcome.host} exit={outcome.exit_code}\n"

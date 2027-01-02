@@ -10,8 +10,10 @@ summary: >-
   one, and returns the list with the next step of each. A record page that cannot be read fails the run as unread; a
   change that cannot be read is listed by name. A second effect node stores one line on the fill's work queue for each
   due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. AC5
-  and AC6 stay open. No second worker has checked a criterion yet.
-delivers: [AC1, AC2, AC3, AC4]
+  and AC6 stay open. The change delivering AC8 makes the lane dispatcher try a request refused for want of a host
+  again until its deadline and write one row naming a lane left without a host. No second worker has checked a
+  criterion yet.
+delivers: [AC8]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +32,11 @@ requirements:
         statement: "AC3: a page of the record that cannot be read ends the pass as unread, and a change that cannot be read is named and stops no other change"
       - id: AC4
         statement: "AC4: a step that wants a reader or a successor is stored once through the existing queue door while the placing switch of the settings store is on, and none is stored while it is off"
+  - id: req-omn28857-no-host-resend
+    statement: A lane request refused for want of a host is sent again and named while it waits.
+    acceptance:
+      - id: AC8
+        statement: "AC8: a lane request refused for want of a host is sent again until it is placed or its deadline passes, and after 20 minutes without a host one row names it"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
@@ -75,11 +82,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_places_once
         cwd: .
+  - id: dod-omn28857-no-host-resend
+    description: A refused request is kept and sent again, never past its deadline, and named after 20 minutes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_dispatch_intake_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28857-deploy
+    description: The pushed dispatcher contract declares the no-host deadline. It binds no criterion.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lane_dispatch_intake_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'deadline_after_seconds' > /dev/null"
+        cwd: .
   - id: dod-omn28857-integration-proof
-    description: Run the three nodes' tests at the pushed revision on a lab worker. It binds no criterion.
+    description: Run the three nodes' tests and the lane dispatcher tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28857 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28857 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect tests/nodes/node_lane_dispatch_intake_effect -q --no-cov -n 0 -p no:randomly'
         cwd: .
