@@ -217,6 +217,10 @@ STATE_WRITER_PROGRAM = (
 )
 PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+SYNC_COMMAND = re.compile(
+    r"^[^#\n]*\buv\"?\s+\"?(?:sync\b|run\b(?!.*--no-sync))", re.MULTILINE
+)
+"""A unit file line that writes a project's environment: ``uv sync``, or ``uv run`` without ``--no-sync``."""
 # The modes that change what the host runs. A dry-run, a status read and a kickstart change nothing, so they never take the lock.
 LOCKED_MODES = frozenset({"install", "uninstall", "rollback"})
 EXIT_INSTALL_IN_PROGRESS = 75
@@ -2123,7 +2127,29 @@ class HandlerRegistryUnits:
         out += text
         if differs:
             failed = 1
+        text = self.drop_in_lines(request, unit)
+        out += text
+        if text:
+            failed = 1
         return self.result(request, failed, out=out)
+
+    @staticmethod
+    def drop_in_lines(request: ModelRegistryUnitsRequest, unit: dict[str, Any]) -> str:
+        """The status lines naming each drop-in that is retired but still present, or that syncs an environment.
+
+        A project's environment is read-only and built by one part (OMN-28506); a second writer in a drop-in stops the
+        unit at its next start (OMN-28381).
+        """
+        label = str(unit["label"])
+        folder = Path(request.home) / f".config/systemd/user/{label}.service.d"
+        retired = unit.get("retired_drop_ins") or []
+        out = ""
+        for path in sorted(folder.glob("*.conf")):
+            if path.name in retired:
+                out += f"RETIRED DROP-IN PRESENT {path}: install {request.unit} again\n"
+            elif SYNC_COMMAND.search(path.read_text(encoding="utf-8")):
+                out += f"DROP-IN SYNCS AN ENVIRONMENT {path}: on a read-only environment the unit does not start\n"
+        return out
 
     def unit_text_lines(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any], record: Path
