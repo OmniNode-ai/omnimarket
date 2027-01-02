@@ -27,10 +27,16 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the owner map, lane list and overlay store inputs come from bus projections with their own freshness, and a projection older than its max age reads unknown on the floor -- falsifier: with the Mac's local copy deleted, the floor's owner and lane columns still fill from the projections"
+  - id: "req-omn23391-ac5"
+    statement: "the front page shows the newest timer-started publish"
+    acceptance:
+      - id: "AC5"
+        statement: 'AC5: the front page in the browser shows the time of the newest run the publisher''s timer started, and marks it old past the page''s limit; a run started by hand does not move it -- falsifier: with the publisher''s timer stopped, the page in the browser shows a time newer than the last timer run, or shows no old mark once that time is past the limit'
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+delivers: ["AC5"]
 dod_evidence:
   - id: "dod-omn23391-inventory"
     description: "AC1: the inventory names every input the publish reads, with the node and topic that replace each file, and the test fails when a publish step or a path in a floor node's contract has no row."
@@ -72,6 +78,14 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_work_state_projection_effect tests/nodes/node_floor_simple_effect/test_work_state_lanes_floor_simple.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn23391-automatic-run-time"
+    description: "AC5: the served status keeps the time of the newest publish the timer started, a hand run does not move it, and the front page draws it, marked old past its limit and marked when none is on record."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_automatic_run_time.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
   - id: "dod-omn23391-read-by-position"
     description: "AC2, the read the projection inputs go through: each snapshot topic is read by position back to the projection's own bound, so a publication older than the bound is not taken and a recent one is read without a listen window; the whole topic is read only when a change in that tail has no full copy there."
     source: "manual"

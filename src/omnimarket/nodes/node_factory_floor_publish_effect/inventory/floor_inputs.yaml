@@ -449,6 +449,16 @@ inputs:
     producer: the overlays repository, delivered through node_overlay_store_load_effect and node_projection_overlay_store; a host's own file under the state directory takes precedence when it exists
     replacement: {node: node_overlay_store_read_effect, topic: onex.snapshot.projection.overlay-store.v1, status: exists}
     ticket: OMN-23134
+  - id: automatic_run_time
+    order: 24
+    class: own_state
+    where: .onex_state/factory-floor-publish/automatic-run.json
+    read_by: [node_factory_floor_publish_effect]
+    steps: [publish]
+    producer: the publish handler itself, on a run its timer started (kept between cycles so a hand run leaves the time)
+    replacement: {node: node_factory_floor_publish_effect, topic: none, status: exists}
+    ticket: none
+    notes: The publisher's own record of when its timer last published; not an input that another producer can leave stale.
   - id: packaged_pages
     order: 26
     class: static_asset

@@ -531,7 +531,26 @@ class HandlerFactoryFloorPublish:
             )
         delegation = self._read_delegation(home / rt.delegation_relpath)
         phases["delegation"] = self._clock() - delegation_start
+        if env.get("TRIGGER_UNIT", "").endswith(".timer"):
+            automatic_run_at = now.astimezone(UTC).isoformat()
+            automatic_run_path = home / rt.automatic_run_relpath
+            automatic_run_path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(
+                automatic_run_path,
+                json.dumps({"automatic_run_at": automatic_run_at}).encode(),
+            )
+        else:
+            automatic_run_at = None
+            try:
+                stored = json.loads((home / rt.automatic_run_relpath).read_text())
+                if isinstance(stored, dict) and isinstance(
+                    stored.get("automatic_run_at"), str
+                ):
+                    automatic_run_at = stored["automatic_run_at"]
+            except (OSError, ValueError):
+                automatic_run_at = None
         status_document: dict[str, Any] = {
+            "automatic_run_at": automatic_run_at,
             "cycle_seconds_before_copy": round(self._clock() - cycle_start, 3),
             "cycle_bound_seconds": rt.bound(),
             "phase_seconds": {k: round(v, 3) for k, v in phases.items()},

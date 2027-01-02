@@ -78,8 +78,16 @@ def served_status(include: str, source: str) -> int:
 class Fleet:
     """Stands in for the publishing host's tailscale and for ssh to the serving host with its web server container."""
 
-    def __init__(self, tmp_path: Path, *, carries_gate: bool = True) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        carries_gate: bool = True,
+        publisher_admitted: bool = False,
+    ) -> None:
         self.tmp_path = tmp_path
+        self.publisher_admitted = publisher_admitted
+        self.probed: list[str] = []
         self.carries_gate = carries_gate
         self.commands: list[str] = []
 
@@ -90,6 +98,15 @@ class Fleet:
             return subprocess.CompletedProcess(
                 list(argv), 0, json.dumps(STATUS).encode(), b""
             )
+        if argv[0] == "curl":
+            path = argv[-1].removeprefix("http://example.invalid:8088/")
+            self.probed.append(path)
+            present = (self.tmp_path / "site" / path).is_file()
+            if self.carries_gate and not self.publisher_admitted:
+                code = "403"
+            else:
+                code = "200" if present else "404"
+            return subprocess.CompletedProcess(list(argv), 0, code.encode(), b"")
         command = argv[-1]
         self.commands.append(command)
         if command.startswith("docker exec"):
@@ -295,3 +312,34 @@ def test_owner_or_non_owner_or_missing_key_the_shared_site_never_names_the_repor
         {e.id for e in rt.operator_reports.entries}
     )
     assert rt.operator_reports.manifest.startswith("reports/decision-quality/")
+
+
+def _self_reload_request(tmp_path: Path) -> ModelOperatorAccessRequest:
+    overlay = _overlay(tmp_path).model_copy(update={"web_server_self_reloads": True})
+    return ModelOperatorAccessRequest(home=str(_home(tmp_path)), overlay=overlay)
+
+
+def test_self_reloading_server_is_published_to_without_any_exec(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    HandlerOperatorAccess(fleet).handle(_self_reload_request(tmp_path), environ={})
+    assert not [c for c in fleet.commands if "exec" in c.split()]
+    assert served_status(fleet.include(), OWNER_MAC) == 200
+    assert (tmp_path / "site" / REPORT).is_file()
+    assert REPORT in fleet.probed
+
+
+@pytest.mark.parametrize(
+    "fleet_options", [{"carries_gate": False}, {"publisher_admitted": True}]
+)
+def test_self_reloading_server_that_does_not_refuse_the_publisher_gets_no_report(
+    tmp_path: Path, fleet_options: dict[str, bool]
+) -> None:
+    site = tmp_path / "site"
+    (site / "reports/decision-quality").mkdir(parents=True)
+    (site / REPORT).write_text("old", encoding="utf-8")
+    fleet = Fleet(tmp_path, **fleet_options)
+    with pytest.raises(PublishRefusedError, match="does not refuse"):
+        HandlerOperatorAccess(fleet).handle(_self_reload_request(tmp_path), environ={})
+    assert list((site / "reports/decision-quality").iterdir()) == []

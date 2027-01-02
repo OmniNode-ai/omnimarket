@@ -264,6 +264,31 @@ class HandlerOperatorAccess:
                 root=access_dir,
                 unreachable=self._unreachable,
             )
+        if overlay.web_server_self_reloads:
+            for name in self._private_names(rt):
+                result = self._run(
+                    [
+                        "curl",
+                        "-s",
+                        "-o",
+                        "/dev/null",
+                        "-w",
+                        "%{http_code}",
+                        "--max-time",
+                        str(rt.transport.connect_timeout_seconds),
+                        overlay.serve_url.rstrip("/") + "/" + name,
+                    ],
+                    None,
+                    rt.transport.transfer_timeout_seconds,
+                )
+                code_text = result.stdout.decode("utf-8", "replace").strip()
+                if result.returncode != 0 or result.stdout != b"403":
+                    raise PublishRefusedError(
+                        f"the web server does not refuse the publishing host on a private path "
+                        f"(HTTP {code_text}); the gate include was written but the server did not "
+                        f"refuse {name} with 403"
+                    )
+            return include, changed, len(addresses)
         container = shlex.quote(access.container_name)
         code, _, _ = self._remote(
             rt, overlay, f"docker exec {container} nginx -s reload"
