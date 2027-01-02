@@ -161,6 +161,11 @@ def _relationships(root: Schema, schema: Schema, doc: Schema) -> Schema:
             )
         case "ModelRuntimeResourcesSettings":
             return {"example": {}}
+        case "ModelJ16Join":
+            doc["to_piece"] = doc["from_piece"] + 1
+        case "ModelRefusedJoin":
+            doc["to_piece"] = doc["from_piece"] + 1
+            doc["upstream"]["piece"] = doc["from_piece"]
     return doc
 
 

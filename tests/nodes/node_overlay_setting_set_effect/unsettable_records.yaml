@@ -438,12 +438,6 @@ records:
   - record: node_join_j0_effect
     read_by: nodes/node_join_j0_effect/overlay.py
     decides: no-row-yet
-  - record: node_join_j16_effect
-    read_by: nodes/node_join_j16_effect/overlay.py
-    decides: no-row-yet
-  - record: node_join_refusal_effect
-    read_by: nodes/node_join_refusal_effect/overlay.py
-    decides: no-row-yet
   - record: node_lab_alarm_deliver_effect
     read_by: nodes/node_lab_alarm_deliver_effect/overlay.py
     decides: no-row-yet
@@ -542,9 +536,6 @@ records:
     decides: no-row-yet
   - record: node_overlay_drift_compute
     read_by: nodes/node_overlay_drift_compute/overlay.py
-    decides: no-row-yet
-  - record: node_overlay_drift_effect
-    read_by: nodes/node_overlay_drift_effect/overlay.py
     decides: no-row-yet
   - record: node_overlay_merge_order_compute
     read_by: nodes/node_overlay_merge_order_compute/overlay.py
