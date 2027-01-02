@@ -63,6 +63,15 @@ class ModelOmnidashHostSchedule(_Frozen):
     # Serve mode: the route that answers 200 with no sign-in (the page at ``/`` answers 401 to a probe).
     serve_health_path: NonEmptyStr = "/api/health-probe"
     schedulers: dict[Literal["systemd-user"], NonEmptyStr] = Field(min_length=1)
+    # Serve mode, OMN-27050: a row that declares ``store_names`` starts the server entry through the host store reader
+    # (omnibase_infra runtime_host_store_env.py), which signs in with the host's bootstrap identity file and reads each
+    # name from the settings store folder before it starts the program. ``store_reader`` is relative to the row's
+    # ``registry_root``; ``store_identity_file`` is relative to the unit's home. The contract holds every value.
+    store_reader: str = ""
+    store_interpreter: str = ""
+    store_identity_file: str = ""
+    store_folder: str = ""
+    store_timeout_seconds: int = Field(default=0, ge=0)
 
 
 class ModelOmnidashHostRow(_Frozen):
@@ -112,6 +121,13 @@ class ModelOmnidashHostRow(_Frozen):
     # Serve mode: where the dashboard reads its Keycloak client secret, ``store:NAME`` (the settings store) or
     # ``env:NAME``; the node writes this reference to the build's contract.local.yaml, never a value.
     keycloak_client_secret_ref: str = ""
+    # Serve mode (OMN-27050): the names the dashboard reads from the settings store at start, one store key each,
+    # ``<HOST>_OMNIDASH_<NAME>`` under the folder (``HOST`` is this row's name upper-cased). A row that declares
+    # names carries no ``env_files`` and no ``env``: the unit has no EnvironmentFile line and starts nothing when a name
+    # is unanswered. Only names are declared here, never a value.
+    store_names: tuple[str, ...] = ()
+    # Serve mode: the registry root the store reader is found under; required with ``store_names``.
+    registry_root: str = ""
     # The settings store the updater reads this overlay from first (OMN-28085, parent OMN-24239). A process that declares a
     # store reads its settings there before any file, so the updater unit declares it: ``settings_bootstrap_file`` is the
     # bootstrap intake file (names and addresses, never a secret) the unit reads as an environment file, and
@@ -154,6 +170,24 @@ class ModelOmnidashHostRow(_Frozen):
                     )
                 if "\n" in value or "\r" in value:
                     raise ValueError(f"declared env value of {name!r} spans lines")
+            if self.store_names:
+                if self.env_files or self.env:
+                    raise ValueError(
+                        "store_names replace env_files and env: a unit reading the store carries no env file"
+                    )
+                if not self.registry_root.startswith("/"):
+                    raise ValueError(
+                        "store_names need registry_root, an absolute path the store reader is found under"
+                    )
+                if len(set(self.store_names)) != len(self.store_names):
+                    raise ValueError("store_names names a setting twice")
+                for name in self.store_names:
+                    if not _ENV_NAME.match(name):
+                        raise ValueError(f"store name {name!r} is malformed")
+                    if name == "PORT":
+                        raise ValueError(
+                            "store name 'PORT' is the row's port, which a store value would override"
+                        )
             if self.keycloak_client_secret_ref and not _SECRET_REF.match(
                 self.keycloak_client_secret_ref
             ):
@@ -165,9 +199,11 @@ class ModelOmnidashHostRow(_Frozen):
             or self.env_files
             or self.env
             or self.keycloak_client_secret_ref
+            or self.store_names
+            or self.registry_root
         ):
             raise ValueError(
-                "serve_ref, env_files, env and keycloak_client_secret_ref belong to serve mode only"
+                "serve_ref, env_files, env, keycloak_client_secret_ref, store_names and registry_root belong to serve mode only"
             )
         return self
 

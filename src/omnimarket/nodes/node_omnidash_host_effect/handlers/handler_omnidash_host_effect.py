@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostUpdateCommand,
     ModelOmnidashHostUpdateResult,
     contract_digest,
+    declared_env_file_of,
 )
 
 Clock = Callable[[], datetime]
@@ -119,6 +121,66 @@ def write_status(path: Path, status: ModelOmnidashHostStatus) -> None:
 
 class HandlerOmnidashHostEffect:
     """handle(ModelOmnidashHostUpdateCommand) -> ModelOmnidashHostUpdateResult."""
+
+    @staticmethod
+    def reader_words(
+        schedule: ModelOmnidashHostSchedule, row: ModelOmnidashHostRow, home: str
+    ) -> tuple[str, ...]:
+        """The words that start a program through the host store reader; empty for a row with no ``store_names``.
+
+        The reader reads every name from the store before it runs the program and runs nothing when one is unanswered,
+        so neither the unit nor the health-check candidate needs an env file or holds a value (OMN-27050).
+        """
+        if not row.store_names:
+            return ()
+        prefix = re.sub(r"[^A-Z0-9]+", "_", row.name.upper()).strip("_")
+        return (
+            schedule.store_interpreter,
+            f"{row.registry_root.rstrip('/')}/{schedule.store_reader}",
+            f"{home}/{schedule.store_identity_file}",
+            "--folder",
+            schedule.store_folder,
+            "--timeout-seconds",
+            str(schedule.store_timeout_seconds),
+            *(f"{name}={prefix}_OMNIDASH_{name}" for name in row.store_names),
+            "--",
+        )
+
+    @staticmethod
+    def unit_start(
+        schedule: ModelOmnidashHostSchedule,
+        row: ModelOmnidashHostRow,
+        home: str,
+        command: tuple[str, str],
+        safe: Callable[[str, str], str],
+    ) -> str:
+        """The ``EnvironmentFile`` lines and the ``ExecStart`` line of the serve unit."""
+        declared = declared_env_file_of(row)
+        lines = "".join(
+            f"EnvironmentFile={safe(file, 'env file')}\n"
+            for file in (*row.env_files, *filter(None, (declared,)))
+        )
+        words = [
+            safe(word, "store reader word")
+            for word in HandlerOmnidashHostEffect.reader_words(schedule, row, home)
+        ]
+        return f"{lines}ExecStart={' '.join((*words, *command))}\n"
+
+    @staticmethod
+    def read_env_file(path: Path) -> dict[str, str]:
+        """KEY=VALUE lines of an env file (comments, blanks, ``export`` and one layer of quotes handled)."""
+        values: dict[str, str] = {}
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            line = line.removeprefix("export ").lstrip()
+            key, _, value = line.partition("=")
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            values[key.strip()] = value
+        return values
 
     def __init__(self, ports: OmnidashHostPorts, *, clock: Clock = utc_now) -> None:
         self._ports = ports

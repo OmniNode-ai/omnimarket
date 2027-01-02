@@ -31,6 +31,12 @@ handler:
   module: omnimarket.nodes.node_omnidash_host_effect.handlers.handler_omnidash_host_effect
   class: HandlerOmnidashHostEffect
   input_model: omnimarket.models.model_omnidash_host.ModelOmnidashHostUpdateCommand
+lab_proof_surface:
+  runs_by: command
+  reason: "The updater unit and a person run this node with python -m on the host it installs units on; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and an install dry run on that host"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: side_effect
@@ -65,6 +71,12 @@ schedule:
   # The dashboard answers 401 at / to a probe once sign-in is on; its probe route answers 200 unauthenticated.
   serve_health_path: /api/health-probe
   current_link: current
+  # Serve mode, a row with store_names (OMN-27050): the unit starts the server entry through the host store reader.
+  store_reader: omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py
+  store_interpreter: /usr/bin/python3
+  store_identity_file: .omnibase/.env
+  store_folder: /shared/env
+  store_timeout_seconds: 10
   schedulers:
     systemd-user: installed by this node (install) as a systemd user service, updater service and timer
 metadata:

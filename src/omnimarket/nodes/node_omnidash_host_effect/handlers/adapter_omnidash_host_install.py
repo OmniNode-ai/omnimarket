@@ -46,6 +46,7 @@ from .adapter_omnidash_host_system import (
     node_archive,
     node_bin,
     serve_hostname,
+    serve_unit_start,
 )
 
 NODE_NAME = "node_omnidash_host_effect"
@@ -169,16 +170,17 @@ def render_units(
             + _env("HOME", str(home))
             + _env("PATH", path)
             + _env("PORT", str(row.port))
-            + "".join(
-                f"EnvironmentFile={_safe(file, 'env file')}\n"
-                for file in (
-                    *row.env_files,
-                    *filter(None, (declared_env_file_of(row),)),
-                )
+            + serve_unit_start(
+                schedule,
+                row,
+                str(home),
+                (
+                    f"{root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')}",
+                    _safe(schedule.serve_entry, "serve_entry"),
+                ),
+                _safe,
             )
-            + f"ExecStart={root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')} "
-            f"{_safe(schedule.serve_entry, 'serve_entry')}\n"
-            "Restart=on-failure\nRestartSec=10\n"
+            + "Restart=on-failure\nRestartSec=10\n"
             f"SyslogIdentifier={service_unit_of(row, schedule)}\n"
             "\n[Install]\nWantedBy=default.target\n"
         )
@@ -399,7 +401,7 @@ class OmnidashHostInstaller:
                     stderr=reloaded.stderr,
                     changed=True,
                 )
-        if wrote and declared:
+        if wrote and (declared or row.store_names):
             service_name = f"{service_unit_of(row, self.schedule)}.service"
             if (
                 self.run(

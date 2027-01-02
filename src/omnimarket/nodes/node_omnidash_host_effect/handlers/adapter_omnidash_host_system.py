@@ -35,7 +35,7 @@ from omnimarket.models.model_omnidash_host import (
     service_unit_of,
 )
 
-from .handler_omnidash_host_effect import OmnidashPollError
+from .handler_omnidash_host_effect import HandlerOmnidashHostEffect, OmnidashPollError
 
 BUILD_OK_MARKER = ".omnidash-host-build-ok"
 _DIGEST_CHARS = 12
@@ -91,27 +91,16 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
     }
 
 
-def read_env_file(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of an env file (comments, blanks, ``export`` and one layer of quotes handled)."""
-    values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        line = line.removeprefix("export ").lstrip()
-        key, _, value = line.partition("=")
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        values[key.strip()] = value
-    return values
-
-
 def health_path_of(
     host: ModelOmnidashHostRow, schedule: ModelOmnidashHostSchedule
 ) -> str:
     """The route a health check reads: the probe route in serve mode, the page otherwise."""
     return schedule.serve_health_path if host.mode == "serve" else schedule.health_path
+
+
+read_env_file = HandlerOmnidashHostEffect.read_env_file
+# The install adapter renders the unit with the same start composition the health-check candidate uses.
+serve_unit_start = HandlerOmnidashHostEffect.unit_start
 
 
 def serve_candidate(
@@ -123,7 +112,11 @@ def serve_candidate(
         env.update(read_env_file(Path(file)))
     env.update(host.env)
     env["PORT"] = str(host.scratch_port)
-    return [str(target / schedule.serve_runner), schedule.serve_entry], env
+    return [
+        *HandlerOmnidashHostEffect.reader_words(schedule, host, env.get("HOME", "")),
+        str(target / schedule.serve_runner),
+        schedule.serve_entry,
+    ], env
 
 
 def _run(
