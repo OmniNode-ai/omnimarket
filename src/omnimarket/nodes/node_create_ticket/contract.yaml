@@ -59,6 +59,12 @@ handler_routing:
       handler:
         name: HandlerLaneIntakeCreate
         module: omnimarket.handlers.handler_lane_intake_create
+    # Plans which repeated criterion lines a repair pass may remove or replace through the ticket
+    # write node, and which labels it leaves for their owner (OMN-28284). Pure text; writes nothing.
+    - operation: plan_label_repair
+      handler:
+        name: HandlerLabelRepair
+        module: omnimarket.nodes.node_create_ticket.handlers.handler_label_repair
 
 handler:
   module: omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket
