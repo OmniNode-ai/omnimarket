@@ -295,3 +295,91 @@ def test_owner_or_non_owner_or_missing_key_the_shared_site_never_names_the_repor
         {e.id for e in rt.operator_reports.entries}
     )
     assert rt.operator_reports.manifest.startswith("reports/decision-quality/")
+
+
+# The failure recorded on a serving host whose web server had moved from a Docker container to a cluster pod: the
+# publish ran `docker exec` on it and exited 2 on every tick, and its own log did not carry the server's words.
+NO_CONTAINER = (
+    b"Error response from daemon: No such container: omninode-factory-floor-web\n"
+)
+POD_EXEC = ("kubectl", "-n", "web", "exec", "deploy/floor-web-a", "--")
+
+
+class PodFleet(Fleet):
+    """A serving host whose web server is a cluster pod: Docker holds no container, the declared command reaches it."""
+
+    def __call__(
+        self, argv: Sequence[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]:
+        command = argv[-1]
+        if command.startswith("docker exec"):
+            self.commands.append(command)
+            return subprocess.CompletedProcess(list(argv), 1, b"", NO_CONTAINER)
+        prefix = " ".join(POD_EXEC) + " "
+        if command.startswith(prefix):
+            reached = super().__call__(
+                [*argv[:-1], "docker exec x " + command.removeprefix(prefix)],
+                stdin,
+                timeout,
+            )
+            self.commands[-1] = command
+            return reached
+        return super().__call__(argv, stdin, timeout)
+
+
+def test_a_refused_reload_says_what_the_serving_host_said(tmp_path: Path) -> None:
+    with pytest.raises(PublishRefusedError) as refused:
+        HandlerOperatorAccess(PodFleet(tmp_path)).handle(_request(tmp_path), environ={})
+    assert "could not be reloaded (exit 1)" in str(refused.value)
+    assert "No such container: omninode-factory-floor-web" in str(refused.value)
+    assert not (tmp_path / "site" / REPORT).exists()
+
+
+def test_a_declared_command_reaches_a_web_server_that_runs_as_a_pod(
+    tmp_path: Path,
+) -> None:
+    fleet = PodFleet(tmp_path)
+    overlay = _overlay(tmp_path).model_copy(
+        update={"web_server_exec": {"lab-web": POD_EXEC}}
+    )
+    result = HandlerOperatorAccess(fleet).handle(
+        ModelOperatorAccessRequest(home=str(_home(tmp_path)), overlay=overlay),
+        environ={},
+    )
+    assert result.admitted_devices == 3
+    assert (tmp_path / "site" / REPORT).is_file()
+    assert not [c for c in fleet.commands if c.startswith("docker exec")]
+    assert " ".join(POD_EXEC) + " nginx -s reload" in fleet.commands
+
+
+def test_a_pod_without_the_gate_gets_no_private_file(tmp_path: Path) -> None:
+    fleet = PodFleet(tmp_path, carries_gate=False)
+    overlay = _overlay(tmp_path).model_copy(
+        update={"web_server_exec": {"lab-web": POD_EXEC}}
+    )
+    with pytest.raises(PublishRefusedError, match="does not carry the gate"):
+        HandlerOperatorAccess(fleet).handle(
+            ModelOperatorAccessRequest(home=str(_home(tmp_path)), overlay=overlay),
+            environ={},
+        )
+    assert not (tmp_path / "site" / REPORT).exists()
+
+
+def test_each_serving_host_keeps_its_own_web_server_command() -> None:
+    overlay = ModelFactoryFloorPublishOverlay.model_validate(
+        {
+            **_overlay(Path("/srv/floor")).model_dump(),
+            "web_server_exec": {"lab-web": list(POD_EXEC)},
+            "extra_targets": [
+                {
+                    "ssh_target": "lab-web-two",
+                    "remote_dir": "/srv/floor/site",
+                    "serve_url": "http://two.example.invalid:8088/",
+                    "history_root": "/srv/floor/kept",
+                }
+            ],
+        }
+    )
+    first, second = (overlay.for_target(t) for t in overlay.targets)
+    assert first.web_server_exec.get(first.ssh_target) == POD_EXEC
+    assert second.web_server_exec.get(second.ssh_target) is None

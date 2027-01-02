@@ -10,7 +10,7 @@ not one of the operator's own devices. This handler builds that gate on every pu
    ``owner_login`` owns and whose platform is one of the operator's own device classes (no address is ever written
    down; the list is re-derived each run, so a new device or a retired one is followed);
 2. write the allowed-address include to the access directory beside the serving directory, over ssh, atomically;
-3. reload the web server container and read its configuration back: it must carry the gate marker and every
+3. reload the web server and read its configuration back: it must carry the gate marker and every
    allowed address;
 4. only then write the operator-only report pages and data to the serving directory.
 
@@ -264,15 +264,24 @@ class HandlerOperatorAccess:
                 root=access_dir,
                 unreachable=self._unreachable,
             )
-        container = shlex.quote(access.container_name)
-        code, _, _ = self._remote(
-            rt, overlay, f"docker exec {container} nginx -s reload"
+        words = overlay.web_server_exec.get(overlay.ssh_target) or (
+            "docker",
+            "exec",
+            access.container_name,
         )
+        prefix = " ".join(shlex.quote(word) for word in words)
+        code, _, stderr = self._remote(rt, overlay, f"{prefix} nginx -s reload")
         if code != 0:
-            raise PublishRefusedError(
-                f"the web server container {access.container_name} could not be reloaded (exit {code})"
-            )
-        code, dump, _ = self._remote(rt, overlay, f"docker exec {container} nginx -T")
+            message = f"the web server container {access.container_name} could not be reloaded (exit {code})"
+            lines = [
+                line
+                for line in stderr.decode("utf-8", errors="replace").splitlines()
+                if line.strip()
+            ]
+            if lines:
+                message += f": {lines[-1][:200]}"
+            raise PublishRefusedError(message)
+        code, dump, _ = self._remote(rt, overlay, f"{prefix} nginx -T")
         text = dump.decode("utf-8", "replace")
         if code != 0 or access.gate_marker not in text:
             raise PublishRefusedError(

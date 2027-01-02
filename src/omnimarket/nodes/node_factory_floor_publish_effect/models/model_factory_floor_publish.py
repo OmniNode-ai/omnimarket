@@ -85,6 +85,9 @@ class ModelFactoryFloorPublishOverlay(BaseModel):
     serve_url: str = Field(min_length=1)
     bus_lane: str = Field(min_length=1, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     history_root: str = Field(min_length=1)
+    # The command words put before ``nginx`` on a serving host, keyed by its ssh_target, for a web server that Docker
+    # does not run (a cluster pod). A host with no entry is reached with ``docker exec <container_name>``.
+    web_server_exec: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     extra_targets: tuple[ModelPublishTarget, ...] = ()
     local_copy_relpath: str | None = Field(default=None, min_length=1)
 
