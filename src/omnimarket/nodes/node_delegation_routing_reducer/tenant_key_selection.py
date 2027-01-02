@@ -183,10 +183,12 @@ def _select_pool_secret_ref(
                     for row in catalogued
                     if row.get("api_key_ref")
                     and row.get("revoked_at") is None
-                    and _not_expired(row.get("expires_at"), now)
                     and not row.get("bound_host")
                 ]
             )
+            # After the newest revision is known: an expired key is never used,
+            # and the older key that it replaced does not come back either.
+            if _not_expired(row.get("expires_at"), now)
             if not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref
         ]
     )
@@ -339,11 +341,14 @@ def _newest_revision_per_slot(rows: list[dict[str, object]]) -> list[dict[str, o
     slot, still pooling across slots. A replaced key is dropped here while its
     revocation is still on its way to this projection, and a late event or a
     late timestamp cannot bring it back, because the revision decides, not the
-    clock. Only live keys are compared: the writer publishes a new key before
+    clock. Revoked keys are not compared: the writer publishes a new key before
     it records the winner, and if that record fails it revokes the new key, so
     the previous revision must answer again rather than leave the company with
     no key (spec: a failed candidate write never takes away a working key). A
     replaced key is retired by the writer right after its replacement commits.
+    An expired key is compared, so the caller drops expired keys only after
+    this: the customer replaced the older key, and the end of the newer one does
+    not bring it back.
 
     Rows with no revision (saved before revisions existed, or by an older
     writer) keep today's rules: in a slot with no revisioned row they all stay;

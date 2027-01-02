@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import math
 import os
 import re
@@ -26,13 +27,18 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.handlers.declared_write_logins import login_key
-from omnimarket.handlers.node_overlay_reader import read_write_logins
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+    read_write_logins,
+)
 from omnimarket.models.model_throughput_goal_scope import ModelGoalScope
 from omnimarket.nodes.node_throughput_tick_facts_effect.handlers.tick_facts_ports import (
     HostTickFactsSource,
     RulingRegisterSource,
 )
 from omnimarket.nodes.node_throughput_tick_facts_effect.models.model_throughput_tick_facts import (
+    ModelCollaboratorRoster,
     ModelGoalFacts,
     ModelThroughputTickFacts,
     ModelThroughputTickFactsRequest,
@@ -55,6 +61,7 @@ RECEIPT_WINDOW = 1 << 16
 RECEIPT_CEILING = 64 << 20
 GOAL_OVERLAY_ID = "goal_scope"
 CLOUD_ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
+COLLABORATOR_ROSTER_OVERLAY_ID = "hygiene_collaborator_roster"
 GOAL_SCALARS = frozenset({"overlay_version", "ticket", "ruling"})
 GOAL_LISTS = frozenset(
     {
@@ -137,8 +144,10 @@ class HandlerThroughputTickFacts:
         source: ProtocolTickFactsSource | None = None,
         ruling_register: ProtocolRulingRegisterSource | None = None,
         write_logins: Callable[[], frozenset[str]] = read_write_logins,
+        collaborator_logins: Callable[[], frozenset[str]] | None = None,
     ) -> None:
         self._write_logins = write_logins
+        self._collaborator_logins = collaborator_logins or self._declared_collaborators
         self._source: ProtocolTickFactsSource = source or HostTickFactsSource()
         self._ruling_register: ProtocolRulingRegisterSource = (
             ruling_register or RulingRegisterSource()
@@ -238,6 +247,20 @@ class HandlerThroughputTickFacts:
         except (OSError, ValueError, FloorsError) as exc:
             raise FloorsError(f"cannot read floors {path}: {exc}") from exc
 
+    @staticmethod
+    def _declared_collaborators() -> frozenset[str]:
+        """The declared collaborator logins; empty when unreadable."""
+        try:
+            document = load_structured_overlay(
+                COLLABORATOR_ROSTER_OVERLAY_ID, ModelCollaboratorRoster
+            )
+        except (NodeOverlayError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "collaborator logins unreadable: %s", type(exc).__name__
+            )
+            return frozenset()
+        return frozenset(document.collaborator_logins)
+
     def _watcher_and_floors(
         self, request: ModelThroughputTickFactsRequest, facts: dict[str, Any]
     ) -> None:
@@ -265,11 +288,31 @@ class HandlerThroughputTickFacts:
         # OMN-28574: the floors count a bot's pull request only when its login is declared ours
         rows = [pr.get("facts") or {} for pr in prs.values()]
         bots = {str(r.get("author") or "") for r in rows if r.get("author_is_bot")}
-        if bots:
-            declared = {login_key(x) for x in self._write_logins()} - {""}
-            ours = sorted(bot for bot in bots if login_key(bot) in declared)
-            if ours:
-                facts["our_bot_logins"] = ours
+        operator = (
+            login_key(state.get("operator")) if isinstance(state, Mapping) else ""
+        )
+        people = any(
+            r.get("state") == "OPEN"
+            and not r.get("author_is_bot")
+            and login_key(r.get("author")) not in ("", operator)
+            for r in rows
+        )
+        if not bots and not people:
+            return
+        declared = {login_key(x) for x in self._write_logins()} - {""}
+        ours = sorted(bot for bot in bots if login_key(bot) in declared)
+        if ours:
+            facts["our_bot_logins"] = ours
+        if not people:
+            return
+        # A person's pull request counts only for an account declared ours.
+        team = {login_key(x) for x in self._collaborator_logins()} - {""}
+        if team:
+            facts["our_person_logins"] = sorted(team | declared)
+        else:
+            facts["our_person_logins_error"] = (
+                "the declared collaborator logins are empty or unreadable"
+            )
 
     def _open_history(self, state: Path, basis: str) -> list[dict[str, Any]]:
         """The open counts earlier runs recorded on the current basis, oldest first; an absent or unreadable file is no history."""

@@ -56,7 +56,7 @@ import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import BinaryIO, Literal
 
 import yaml
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
@@ -65,6 +65,7 @@ from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
 )
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
@@ -80,6 +81,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     ModelLabWorkTimeLimitStop,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+    ModelLabWorkWriteFence,
     split_env_prefix,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
@@ -132,6 +134,12 @@ def load_time_limit_stop() -> ModelLabWorkTimeLimitStop:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
     return ModelLabWorkTimeLimitStop.model_validate(data["time_limit_stop"])
+
+
+def load_write_fence() -> ModelLabWorkWriteFence:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkWriteFence.model_validate(data["write_fence"])
 
 
 def load_recorded_time() -> ModelLabWorkRecordedTime:
@@ -586,6 +594,37 @@ class HandlerLabWorkUnitEffect:
             f"{total / workers:.0f} on {workers} worker(s), over the unit's time "
             f"limit of {timeout_seconds} seconds; the command was not started. "
             "Name fewer files or raise the limit"
+        )
+
+    @staticmethod
+    def start_unit(
+        command: Sequence[str],
+        tree: Path,
+        tmp_dir: Path,
+        host: str,
+        env: Mapping[str, str],
+        out: BinaryIO,
+    ) -> subprocess.Popen[bytes]:
+        """Start the unit's command in a session of its own, behind the host's
+        write fence when the serve names one (OMN-28167). The fence is told the
+        host, its settings folder and the unit's temp folder by the serve: the
+        unit's own ``env`` may name another HOME, and is not asked."""
+        fence = load_write_fence()
+        words = json.loads(process_environment().get(fence.words_env) or "[]")
+        if words:
+            if words.pop() != "--":
+                raise OSError(f"{fence.words_env} does not end with --")
+            home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            words += ["--host", host, "--store-root", str(home / fence.settings_folder)]
+            words += ["--temp-dir", str(tmp_dir), "--"]
+        return subprocess.Popen(
+            [*words, *command],
+            cwd=tree,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            start_new_session=True,
         )
 
     @staticmethod

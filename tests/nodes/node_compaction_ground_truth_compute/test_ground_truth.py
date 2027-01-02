@@ -217,3 +217,34 @@ def test_extra_lane_joins_the_family() -> None:
     result = derive(f.T1, extra_lanes=("other-lane",))
     claims = {i.key for i in result.items if i.kind is K.OPEN_CLAIM}
     assert any("other-lane" in key for key in claims)
+
+
+@pytest.mark.parametrize(
+    ("kind", "target"),
+    [
+        (K.OPEN_CLAIM, f.CLAIM_Y),
+        (K.HOLD, f.H1),
+        (K.OPEN_ASK, f.M1),
+        (K.PROMISE_SENT, f.M4),
+        (K.UNACKED_MSG, f.M5),
+    ],
+)
+def test_correction_closure_state_kinds(kind: K, target: str) -> None:
+    """AC3: a correction is carried with its target, whatever kind the target is."""
+    correction = f.s("12:25:00")
+    row = (
+        f"{correction} | CORRECTION | lane=orch-a | {f.P} | ticket=OMN-3 | "
+        f"corrects={target} | the count was wrong"
+    )
+    result = derive(f.T1, (*f.PREFIX, row))
+    [item] = [
+        i
+        for i in result.items
+        if i.kind is kind and target in {r.stamp for r in i.rows}
+    ]
+    assert [(r.stamp, r.role) for r in item.rows] == [
+        (target, "primary"),
+        (correction, "correction"),
+    ]
+    assert "the count was wrong" in item.quote
+    assert correction in item.required_spans

@@ -33,7 +33,7 @@ from omnimarket.nodes.node_slack_publish_effect.handlers.handler_slack_publish_e
 from omnimarket.nodes.node_slack_publish_effect.models.model_slack_publish import (
     ModelSlackPublish,
 )
-from tests.test_ci_rerun_effect import _FakeTransport
+from tests.test_ci_rerun_effect import _HEAD_BRANCH, _LIVE_HEAD, _FakeTransport
 from tests.test_golden_chain_slack_publish_effect import _StubTransport
 
 pytestmark = pytest.mark.unit
@@ -210,7 +210,12 @@ async def test_second_run_two_nodes_ci_rerun(
     monkeypatch.setattr(
         handler_ci_rerun,
         "UrllibGithubLandingTransport",
-        lambda *_: _FakeTransport({}, [], sent),
+        # OMN-28986: the re-run reads the run's head and the branch tip, so the
+        # run has to name a head on the live branch for the POST to be sent at
+        # all. The subject here is still that a second run sends a second POST.
+        lambda *_: _FakeTransport(
+            {"head_sha": _LIVE_HEAD, "head_branch": _HEAD_BRANCH}, [], sent
+        ),
     )
     monkeypatch.setattr(
         handler_ci_rerun,
@@ -230,7 +235,9 @@ async def test_second_run_two_nodes_ci_rerun(
         handler = handler_ci_rerun.HandlerCiRerunEffect()
         assert (await handler.handle(request)).rerun_triggered
 
-    assert [method for method, _ in sent] == ["POST", "POST"]
+    # The re-run's own GET reads (OMN-28986) are not the subject: two runs send
+    # two re-run POSTs, which is why a second run is not safe.
+    assert [method for method, _ in sent if method == "POST"] == ["POST", "POST"]
     assert _idempotent_word("node_ci_rerun_effect") is False
 
 

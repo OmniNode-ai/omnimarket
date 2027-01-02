@@ -16,12 +16,21 @@ skipped here; a controller that could not be read is UNKNOWN, never live.
 The PR watcher snapshot is judged the same way against its own eight-minute bar, the landing
 reader's DEFAULT_MAX_AGE (OMN-19998): on 2026-10-22 its last refresh stayed at 13:49:51Z for 53
 minutes while every watcher tick reported ok, and merges fell to 7 in two hours with no alarm.
+
+The factory's front page is written by a timer too, and is judged here against the bound the caller
+passes (OMN-26662). A copy older than it, or one that cannot be read, says the publisher or the page
+stopped. This tick is on its own timer, so it still runs when the publisher's does not.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
+from omnimarket.models.silent_failure_alarm import (
+    ModelFrontPageRequest,
+    ModelFrontPageResult,
+)
 from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 
 from ..models import ModelTickLivenessRequest, ModelTickLivenessResult
@@ -50,6 +59,37 @@ def _stamp(value: datetime) -> str:
 
 class HandlerTickLivenessAlarm:
     """Staleness of the queue-status trend and, when read, the PR watcher snapshot."""
+
+    def front_page(self, request: ModelFrontPageRequest) -> ModelFrontPageResult:
+        """Return UNCONFIGURED on a host that publishes no page, else FRESH or STALE."""
+        finding = ""
+        if request.publishes:
+            try:
+                text = json.loads(request.copy_text or "")["generated_at"]
+                written = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                written = None
+            # A time with no zone cannot be compared with the tick's clock: it reads as unreadable.
+            if written is None or written.tzinfo is None:
+                finding = "front page has no readable published copy"
+            elif request.now - written > request.max_age:
+                minutes = int((request.now - written).total_seconds() // 60)
+                finding = f"front page was last written {_stamp(written)}, {minutes} minutes ago"
+        alert = f"FRONT PAGE STALE {finding}; fix: read the publisher's timer and log"
+        cells = (
+            f"FRICTION | lane={LANE} | {ticket_cell(request.ticket)} | "
+            f"actor=launchd:{LANE} | class={request.name} | "
+            f"cost=est ~30 minutes of readers acting on an old page | {alert}"
+        )
+        return ModelFrontPageResult(
+            state="STALE"
+            if finding
+            else "FRESH"
+            if request.publishes
+            else "UNCONFIGURED",
+            row=(request.name, bool(finding), cells, alert, "front_page_stale"),
+            publishes=request.publishes,
+        )
 
     def handle(self, request: ModelTickLivenessRequest) -> ModelTickLivenessResult:
         """Return LIVE, STALE, SKIPPED or UNKNOWN, with the alarm cells when STALE."""

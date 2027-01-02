@@ -173,12 +173,6 @@ command_topics_without_reader:
     owner: OMN-28278
     reason: unknown
     reading: "The sender's contract calls it a deployment-owned RPC port it does not implement; no program subscribing was found."
-  - topic: onex.cmd.omnimarket.host-disk-evict-requested.v1  # onex-topic-allow: list of unread topics
-    senders:
-      - omnimarket:node_host_disk_orchestrator
-    owner: OMN-28278
-    reason: unknown
-    reading: "node_host_disk_orchestrator/contract.yaml line 97 names a host eviction executor outside the contracts; no program subscribing was found in any repository on this host."
   - topic: onex.cmd.omnimarket.lane-block-owner-requested.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:node_lane_failure_recovery_effect

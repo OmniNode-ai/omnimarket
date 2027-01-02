@@ -21,12 +21,12 @@ that cannot read this host's files, and a STATUS row records whether the dispatc
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,6 +44,7 @@ from omnimarket.models.silent_failure_alarm import (
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
+    ModelFrontPageRequest,
     ModelHostActivity,
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
@@ -98,6 +99,9 @@ from .alarm_io import (
 )
 from .alarm_io import (
     covered_hosts as _covered_hosts,
+)
+from .alarm_io import (
+    entry_hosts as _entry_hosts,
 )
 from .alarm_io import (
     episode_id as _episode_id,
@@ -158,6 +162,9 @@ QUIET = "quiet-host"
 RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+FRONT_PAGE = "front-page-stale"
+# The publisher's own copy of what it served, under the registry home of the host that publishes.
+_PAGE_COPY = ".claude_scratch/factory-floor/published/floor-simple.json"
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
 LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
@@ -170,12 +177,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_HOST_CELL = re.compile(r"^h\d+$")
-# A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
-# sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
-# reading node (``node:``) writes the same kind of row: its ``host=`` cell names the host it probed,
-# and it ran on the host that runs the readings (OMN-23019).
-_NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -201,10 +202,6 @@ def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
 
 def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
-
-
-# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
-_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
 
 class ControllerDecisionsUnreadableError(RuntimeError):
@@ -451,6 +448,19 @@ class HandlerSilentFailureAlarm:
             else None
         )
         pin_alarm = read_decision_pin(options, warnings)
+        page_copy, page_text = options.registry_root / _PAGE_COPY, None
+        with contextlib.suppress(OSError, ValueError):
+            page_text = page_copy.read_text(encoding="utf-8")
+        page = self._liveness.front_page(
+            ModelFrontPageRequest(
+                name=FRONT_PAGE,
+                now=now,
+                publishes=page_copy.parent.is_dir(),
+                copy_text=page_text,
+                max_age=HOUR / 4,  # an older published page raises
+                ticket=options.alarm_class_tickets.get(FRONT_PAGE, "OMN-26662"),
+            )
+        )
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -469,6 +479,7 @@ class HandlerSilentFailureAlarm:
             if backup_alarm is None
             else backup_alarm.state,
             DECISION_PIN: pin_alarm.state,
+            FRONT_PAGE: page.state,
         }
         raising = (
             (
@@ -536,8 +547,13 @@ class HandlerSilentFailureAlarm:
                 "daily_backup",
             ),
             pin_row(pin_alarm),
+            page.row,
         )
-        alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
+        alarm_hosts = {
+            QUIET: set(quiet.quiet_hosts),
+            DRAINER: {self._drainer_host()},
+            failed_units: set(units or ()),
+        }
         # A condition that ended is resolved only when its own decision reads it healthy; an
         # unknown or skipped read leaves the alarm open.
         healthy = {
@@ -552,6 +568,7 @@ class HandlerSilentFailureAlarm:
             failed_units: units_alarm.state == "LIVE",
             DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
             DECISION_PIN: pin_alarm.state == "CURRENT",
+            FRONT_PAGE: page.state == "FRESH",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -606,7 +623,9 @@ class HandlerSilentFailureAlarm:
                         )
                 continue
             hosts = alarm_hosts.get(name)
-            if hosts is not None:
+            if name == failed_units:
+                in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
+            elif hosts is not None:
                 in_window = hosts <= raised_hosts.get(name, set())
             else:
                 in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
@@ -628,7 +647,11 @@ class HandlerSilentFailureAlarm:
                 if hosts is not None:
                     # A host that read healthy since is no longer covered: it raises a row if it goes
                     # quiet again, whatever the episode's age (OMN-22777).
-                    current["hosts"] = sorted(hosts)
+                    current["hosts"] = sorted(
+                        (hosts | _entry_hosts(current))
+                        if name == failed_units
+                        else hosts
+                    )
                 if (
                     current.get("escalated") is not None
                     or held < ESCALATE_AFTER.total_seconds() / 60
@@ -640,6 +663,12 @@ class HandlerSilentFailureAlarm:
                 escalating = True
                 cells = _escalation_cells(cells)
                 alert = f"ESCALATION, held {held} minutes: {alert}"
+            if name == failed_units and current is not None:
+                new = sorted((hosts or set()) - _entry_hosts(current))
+                if new:
+                    # The finding lists only the first few units; the new ones are named in full.
+                    suffix = f"; not yet named in this episode: {', '.join(new)}"
+                    cells, alert = f"{cells}{suffix}", f"{alert}{suffix}"
             verdicts[name] = {
                 PLACEMENT: "ALARM",
                 LIVENESS: "STALE",
@@ -652,6 +681,7 @@ class HandlerSilentFailureAlarm:
                 failed_units: units_alarm.state,
                 DAILY_BACKUP: verdicts[DAILY_BACKUP],
                 DECISION_PIN: pin_alarm.state,
+                FRONT_PAGE: page.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -678,7 +708,10 @@ class HandlerSilentFailureAlarm:
                     "started": current["started"]
                     if current is not None
                     else _stamp(now),
-                    "hosts": sorted(hosts if hosts is not None else set()),
+                    "hosts": sorted(
+                        (hosts or set())
+                        | (_entry_hosts(current) if name == failed_units else set())
+                    ),
                     "escalated": _stamp(now)
                     if escalating
                     else (current or {}).get("escalated"),
@@ -976,6 +1009,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
+            + (f" front_page={verdicts[FRONT_PAGE]}" if page.publishes else "")
             + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
@@ -1456,6 +1490,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                         DECISION_PIN,
+                        FRONT_PAGE,
                     )
                     or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
@@ -1543,45 +1578,9 @@ class HandlerSilentFailureAlarm:
         now: datetime,
         kinds: tuple[str, ...] = ("CLAIM", "STATUS", "TERMINAL"),
     ) -> dict[str, tuple[datetime, ...]]:
-        """The stamps of the rows of ``kinds`` naming a pool host, by host id.
-
-        A row written by a host timer (``actor=timer:``) or a reading node (``actor=node:``) names
-        its host without a lane having run there, so it is not read as one (OMN-22778, OMN-23019).
-        Neither is a lane's own row naming a host its
-        CLAIM never put the lane on: the ``host=`` cell of a STATUS that reports an install on h051,
-        written by a lane running on h053, describes h051 and sends no hook event for it (OMN-23023).
-        A lane with no CLAIM host in the window is counted as before.
-        """
+        """The stamps of the rows of ``kinds`` naming a pool host, by host id."""
         floor, ceiling = _stamp(now - LOOKBACK), _stamp(now + timedelta(minutes=5))
-        rows = []
-        ran_on: dict[str, set[str]] = {}
-        for line in text.splitlines():
-            head = line[:20]
-            if head < floor or head > ceiling or " | host=h" not in line:
-                continue
-            row = parse_row(line)
-            stamp = _parse_stamp(head)
-            host = row.token("host") if row is not None else None
-            if (
-                row is None
-                or stamp is None
-                or host is None
-                or not _HOST_CELL.match(host)
-                or (row.token("actor") or "").startswith(_NON_LANE_ACTOR_PREFIXES)
-            ):
-                continue
-            lane = row.token("lane")
-            if row.row_type == "CLAIM" and lane is not None:
-                ran_on.setdefault(lane, set()).add(host)
-            if row.row_type in kinds:
-                rows.append((stamp, host, lane))
-        found: dict[str, list[datetime]] = {}
-        for stamp, host, lane in rows:
-            claimed = ran_on.get(lane or "")
-            if claimed and host not in claimed:
-                continue
-            found.setdefault(host, []).append(stamp)
-        return {host: tuple(sorted(stamps)) for host, stamps in found.items()}
+        return HandlerQuietHostAlarm.lane_stamps(text, floor, ceiling, kinds)
 
     def _read_hook_events(self) -> tuple[dict[str, datetime], str]:
         """The newest hook event of each pool host, and why they could not be read ('' when read).
@@ -1624,55 +1623,15 @@ class HandlerSilentFailureAlarm:
         gate (CRITERIA_DRIFT, needs-proof) is rightly held and not counted. Unreadable decisions.jsonl
         raises ``ControllerDecisionsUnreadableError``; an absent file is a controller that has decided
         nothing here: no deferral, so no alarm (a stopped controller is the tick-liveness alarm's finding)."""
-        since = now - timedelta(minutes=window_minutes)
-        merged, enqueued = set[str](), set[str]()
-        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
         try:
             with path.open(encoding="utf-8") as lines:
-                for line in lines:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict) or row.get("kind") != "merge":
-                        continue
-                    at = _parse_stamp(str(row.get("ts") or ""))
-                    if at is None or not since < at <= now:
-                        continue
-                    who = str(row.get("subject") or "unknown")
-                    if row.get("outcome") == "merged":
-                        merged.add(who)
-                    elif row.get("outcome") == "enqueued":
-                        enqueued.add(who)
-                    elif row.get("outcome") == "deferred":
-                        detail = one_line(row.get("detail") or "", "no detail recorded")
-                        own = (
-                            row.get("needs_proof") is True
-                            or row.get("pipeline") is True
-                        )
-                        own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
-                        if at >= newest_by.get(who, (at,))[0]:
-                            newest_by[who] = (at, detail, own)
+                return HandlerControllerMergesAlarm().tally(lines, now, window_minutes)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        acted = merged | enqueued
-        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
-        newest = max(held.values(), key=lambda v: v[0], default=None)
-        mix = Counter(
-            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
-            for v in held.values()
-        ).most_common()
-        return (
-            len(merged),
-            len(enqueued - merged),
-            len(held),
-            newest[1][:300] if newest else "",
-            ", ".join(f"{gate} x{n}" for gate, n in mix),
-        )
 
     def _gate_decision(
         self, text: str
