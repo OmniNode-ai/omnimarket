@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-24676
+title: "The provider quota rule accepts one optional key naming the IANA zone of an offset-less reset, consumer first"
+summary: >-
+  ModelQuotaCodeRule gains one optional field, naive_reset_timezone, that holds the IANA zone for a reset
+  timestamp without an offset; an unknown zone name is refused at validation, and while no packaged rule
+  declares the key every dumped rule leaves it out and still satisfies the legacy consumer schema. This
+  change lands the reader side only, ahead of any rule that declares the key. AC1 to AC6 of the ticket
+  stay open and are owned by the pull request that carries the gate itself.
+delivers: [AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24676-zone-key-accepted:
+      - label: AC7
+        criterion_hash: "4ae146f3c1de10496181cb88faa19ee3b844a0d806489706ba7f617d3e5aa520"
+        proposed_by: "lane=q-rsd-zonekey-1750"
+        accepted_by: "lane=q-rsd-zoneread-2200"
+        accepted_at: "2027-01-01T03:42:04Z"
+requirements:
+  - id: req-omn24676-quota-gate
+    statement: A quota rule accepts the optional naive-reset zone key without changing what installed readers receive.
+    acceptance:
+      - id: AC7
+        statement: "AC7: isolated: the rule for a provider's limit code accepts one optional key that names the time zone of a reset without an offset, an unknown zone is refused, and while no rule declares it every dumped rule leaves the key out and still satisfies the schema of the readers installed today"
+evidence_requirements:
+  - kind: tests
+    description: Run the quota rule zone consumer-first tests.
+    command: uv run --frozen pytest tests/unit/delegation/test_quota_rule_zone_consumer_first_omn24676.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn24676-zone-key-accepted
+    description: >-
+      The optional naive_reset_timezone key is accepted, checked as a zone and left out of the rule, an unknown
+      zone name is refused, and packaged rules dump without the key and match the legacy consumer schema
+      fixture. The test file is red on the base model, which refuses the key.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_quota_rule_zone_consumer_first_omn24676.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn24676-integration-proof
+    description: Run the delegation unit tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24676 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation -q --no-cov -n 0 -p no:randomly'
+        cwd: .
