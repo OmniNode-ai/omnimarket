@@ -39,8 +39,19 @@ class ModelChannelSettings(BaseModel):
     #: The category ``alert_channel_alarm`` is called with.
     category: str = Field(min_length=1)
     timeout_seconds: float = Field(gt=0)
-    #: ``{condition}``, ``{subject}`` and ``{detail}`` are filled in.
-    message_template: str = Field(min_length=1)
+    #: ``{condition}``, ``{subject}`` and ``{detail}`` are filled in. The ``pattern`` only states that rule in the
+    #: JSON schema, one branch per order; the validator below is what refuses.
+    message_template: str = Field(
+        min_length=1,
+        json_schema_extra={
+            "pattern": r"\{condition\}[\s\S]*\{subject\}[\s\S]*\{detail\}"
+            r"|\{condition\}[\s\S]*\{detail\}[\s\S]*\{subject\}"
+            r"|\{subject\}[\s\S]*\{condition\}[\s\S]*\{detail\}"
+            r"|\{subject\}[\s\S]*\{detail\}[\s\S]*\{condition\}"
+            r"|\{detail\}[\s\S]*\{condition\}[\s\S]*\{subject\}"
+            r"|\{detail\}[\s\S]*\{subject\}[\s\S]*\{condition\}"
+        },
+    )
 
     @field_validator("message_template")
     @classmethod

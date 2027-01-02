@@ -10,9 +10,11 @@ row is kept and retried until it lands, and nothing that does not write moves st
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -555,3 +557,19 @@ def test_unreadable_ledger_is_a_typed_failure_and_the_row_is_kept() -> None:
     reader.unreadable = None
     handler.handle(_request())
     assert len(ledger.rows) == 1
+
+
+def test_channel_template_schema_pattern_agrees_with_the_validator() -> None:
+    channel = _overlay().channel.model_dump()
+    model = type(_overlay().channel)
+    pattern = model.model_json_schema()["properties"]["message_template"]["pattern"]
+    names = ("{condition}", "{subject}", "{detail}")
+    for order in permutations(names):
+        template = "alarm\n" + "\n*".join(order)
+        assert re.search(pattern, template), template
+        model.model_validate({**channel, "message_template": template})
+    for missing in names:
+        template = " ".join(name for name in names if name != missing)
+        assert not re.search(pattern, template), template
+        with pytest.raises(ValidationError, match="names no"):
+            model.model_validate({**channel, "message_template": template})
