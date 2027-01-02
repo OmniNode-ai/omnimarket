@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Written by write_node_documents.py from documents_request.json and the generated frame.
+name: node_lane_declaration_line_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: Read one trimmed unfenced line of a finished remote lane's final report and say whether it declares the lane outcome, is a damaged declaration, or only begins with a declaration marker; the citation candidates of a declared withdrawal ride beside the reading.
+input_model:
+  name: ModelLaneDeclarationLineComputeRequest
+  module: omnimarket.models.model_declaration_line
+  description: One trimmed unfenced line, the marker vocabulary and the outcome vocabulary.
+output_model:
+  name: ModelLaneDeclarationLineComputeResult
+  module: omnimarket.models.model_declaration_line
+  description: The reading of the line, the outcome only when declared, and the withdrawn-by values that stand outside inline code on that line, as found.
+handler:
+  module: omnimarket.nodes.node_lane_declaration_line_compute.handlers.handler_lane_declaration_line_compute
+  class: HandlerLaneDeclarationLineCompute
+  input_model: omnimarket.models.model_declaration_line.ModelLaneDeclarationLineComputeRequest
+  output_model: omnimarket.models.model_declaration_line.ModelLaneDeclarationLineComputeResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_lane_declaration_line_compute.handlers.handler_lane_declaration_line_compute:HandlerLaneDeclarationLineCompute
+  handlers:
+    - operation: read_declaration
+      handler:
+        name: HandlerLaneDeclarationLineCompute
+        module: omnimarket.nodes.node_lane_declaration_line_compute.handlers.handler_lane_declaration_line_compute
+      input_model: omnimarket.models.model_declaration_line.ModelLaneDeclarationLineComputeRequest
+      output_model: omnimarket.models.model_declaration_line.ModelLaneDeclarationLineComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+  timeout_ms: 500
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the remote lane close compute through the handler this contract names; no bus topic reaches it.
+  external_trigger: The remote lane close compute hands it one line of a final report.
+  on_demand:
+    command: uv run onex node node_lane_declaration_line_compute --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+replay:
+  deterministic: true
+metadata:
+  description: The declaration reading of one line of a finished remote lane's final report.
+  author: OmniNode Team
+  license: MIT
+  created: '2026-12-31'
+  transport_type: local
+  tags:
+    - compute
+    - pure
+    - remote-lane
+    - declaration
+  ticket: OMN-28838
