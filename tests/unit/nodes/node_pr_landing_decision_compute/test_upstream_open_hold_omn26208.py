@@ -200,3 +200,39 @@ def test_the_hold_survives_the_state_being_stored_and_read_back() -> None:
 def test_a_record_with_no_hold_is_stored_without_the_field() -> None:
     first = _tick(1, ModelLandingControllerState(), (_pr(HELD, HEAD_1),))
     assert "upstream_hold" not in first.next_state.model_dump_json()
+
+
+def _held_on_refs(*heads: tuple[str, str]) -> ModelLandingPrFacts:
+    """The held change with its blockers read only from the refs it carries."""
+    return _pr(
+        HELD,
+        HEAD_1,
+        blocker_refs=tuple(
+            ModelLandingBlockerRef(ref=ref, state="OPEN", head_sha=head)
+            for ref, head in heads
+        ),
+    )
+
+
+def test_an_open_blocker_never_judged_holds_the_worker() -> None:
+    """Red when the moved-head pass is given to any open blocker."""
+    state = ModelLandingControllerState()
+    for n, head in ((1, UPSTREAM_HEAD), (2, UPSTREAM_HEAD), (3, "4" * 40)):
+        decision = _tick(n, state, (_held_on_refs((UPSTREAM_REF, head)),))
+        assert _workers(decision) == [], n
+        state = decision.next_state
+
+
+def test_the_same_blocker_head_read_again_keeps_holding() -> None:
+    state, _ = _ended_upstream_open(HELD)
+    for n in range(3, 8):
+        again = _tick(n, state, (_held_on_refs((UPSTREAM_REF, UPSTREAM_HEAD)),))
+        assert _workers(again) == [], n
+        state = again.next_state
+
+
+def test_another_open_blocker_still_holds_when_the_judged_one_moves() -> None:
+    """Red when a moved head lifts the check for every blocker of the change."""
+    state, _ = _ended_upstream_open(HELD)
+    refs = ((UPSTREAM_REF, "4" * 40), ("omnimarket#9999", "5" * 40))
+    assert _workers(_tick(3, state, (_held_on_refs(*refs),))) == []

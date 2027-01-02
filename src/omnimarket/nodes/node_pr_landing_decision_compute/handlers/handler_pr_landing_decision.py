@@ -315,6 +315,8 @@ class _Tick:
     released: set[str] = field(default_factory=set)
     lease_ended: set[str] = field(default_factory=set)
     skips: dict[str, EnumLandingLandSkipReason] = field(default_factory=dict)
+    # pr -> the upstream ref whose head moved and ended its hold this tick (OMN-26208)
+    upstream_hold_ended_refs: dict[str, str] = field(default_factory=dict)
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
     required_unread: tuple[ModelLandingRequiredUnread, ...] = ()
@@ -845,7 +847,9 @@ def _try_dispatch(
     if _bus_owned(t, subject):
         return False
     target = t.prs.get(subject)
-    if target is not None and _has_open_pr_blocker(target):
+    if target is not None and _has_open_pr_blocker(
+        target, t.upstream_hold_ended_refs.get(subject)
+    ):
         return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
@@ -2348,18 +2352,21 @@ def _short_ref(ref: str) -> str:
     return ref.rpartition("/")[2]
 
 
-def _has_open_pr_blocker(p: ModelLandingPrFacts) -> bool:
+def _has_open_pr_blocker(p: ModelLandingPrFacts, skip_ref: str | None = None) -> bool:
     """Hold an individual worker even before a worker has judged the blocker.
 
     A PR blocker carries its head. Issue and ledger refs without a head still
-    follow the external judgement rules, including their expiry.
+    follow the external judgement rules, including their expiry. The one
+    ``skip_ref`` (case-insensitive) is ignored, every other open blocker holds.
     """
     own = _short_ref(p.pr).lower()
+    skip = _short_ref(skip_ref).lower() if skip_ref else None
     return any(
         b.head_sha is not None
         and b.state.lower() == "open"
         and _REF_PATTERN.fullmatch(ref := _short_ref(b.ref))
         and ref.lower() != own
+        and ref.lower() != skip
         for b in p.blocker_refs
     )
 
@@ -2452,8 +2459,11 @@ def _upstream_hold_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
     hold = t.record_of(p.pr).upstream_hold
     if hold is None:
         return False
-    if _open_upstream(t, p, hold.ref) == hold:
+    current = _open_upstream(t, p, hold.ref)
+    if current == hold:
         return True
+    if current is not None and current.head_sha != hold.head_sha:
+        t.upstream_hold_ended_refs[p.pr] = hold.ref
     t.put_record(p.pr, upstream_hold=None)
     return False
 
