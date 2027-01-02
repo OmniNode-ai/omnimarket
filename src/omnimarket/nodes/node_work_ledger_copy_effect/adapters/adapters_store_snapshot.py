@@ -10,6 +10,10 @@ The workflow server's store is a SQLite file in its pod (OMN-18944). A program i
 with SQLite's online backup, so the live file is only read, and states the copy's digest, size and row counts;
 the restore drill opens a scratch copy of the dump on the second host, checks it and counts it again.
 
+With a recipient certificate declared, ``openssl cms`` encrypts the stream to that public certificate on this
+host, so the second host receives no open dump. The private half is not on any lab host, so the restore drill
+takes the same stream while it is dumped and the stored file is never decrypted.
+
 A store's rows and values never leave these pipes: no message built here carries a child's output or error text,
 only the step that failed and its exit code.
 """
@@ -20,6 +24,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import (
     Runner,
@@ -37,6 +42,8 @@ from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepErro
 _SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 _DUMP = "store.dump"
+_ENCRYPTED_DUMP = "store.dump.cms"
+_FINGERPRINT = re.compile(r"=([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})\s*$")
 _MANIFEST = "manifest.json"
 _VERIFIED = "VERIFIED"
 _MARKER_READ_SECONDS = 60
@@ -97,6 +104,40 @@ with tempfile.TemporaryDirectory() as work:
 """
 )
 
+#: The same for an encrypted copy: the pod holds its copy in memory, so no open dump file is written.
+_SQLITE_DUMP_IN_MEMORY = (
+    """
+import hashlib, pathlib, sqlite3, sys
+out = sys.stderr
+live = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True, timeout=60)
+db = sqlite3.connect(":memory:")
+db.execute(f"pragma page_size={live.execute('pragma page_size').fetchone()[0]}")
+live.backup(db)
+live.close()
+"""
+    + _SQLITE_COUNT.lstrip()
+    + """held = db.serialize()
+db.close()
+print(f"H|{hashlib.sha256(held).hexdigest()}|{len(held)}", file=out)
+sys.stdout.buffer.write(held)
+"""
+)
+
+#: Runs on this host over the dump stream: restore it in memory, check it, count it. Bytes 18 and 19 of the
+#: header mark a write-ahead log, which a database held in memory cannot have, so the checked copy clears them.
+_SQLITE_STREAM_CHECK = """
+import hashlib, sqlite3, sys
+out = sys.stdout
+data = sys.stdin.buffer.read()
+print(f"P|{hashlib.sha256(data).hexdigest()}|{len(data)}", file=out, flush=True)
+if len(data) < 100:
+    sys.exit(3)
+db = sqlite3.connect(":memory:")
+db.deserialize(data[:18] + bytes((1, 1)) + data[20:])
+if db.execute("pragma integrity_check").fetchone()[0] != "ok":
+    sys.exit(3)
+""" + _SQLITE_COUNT.lstrip()
+
 #: Runs on the second host: restore the dump to a scratch file beside it, check it, count it, remove it.
 _SQLITE_RESTORE = (
     """
@@ -124,6 +165,8 @@ class KubeStoreDumps:
     ) -> None:
         self._s = settings
         self._run = run
+        # the counts an encrypted dump restored from its own stream, by store and run
+        self._restored: dict[tuple[str, str], tuple[ModelStoreTableCount, ...]] = {}
 
     def declared_stores(self) -> tuple[str, ...]:
         return self._s.declared_stores()
@@ -228,17 +271,111 @@ class KubeStoreDumps:
         return max(runs, default=None)
 
     # -- dump -------------------------------------------------------------
+    def _stored_name(self) -> str:
+        return _DUMP if self._s.recipient_certificate is None else _ENCRYPTED_DUMP
+
     def _receive(self, run_dir: str) -> str:
         """Shell that writes stdin to the run's dump file on the second host, for the owner alone."""
         receive = shlex.quote(
-            f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{_DUMP}')}"
+            f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{self._stored_name()}')}"
         )
         return f"{shlex.join(_SSH)} {shlex.quote(self._s.ssh_target)} {receive}"
+
+    # -- encrypted stream -------------------------------------------------
+    def _recipient(self) -> str:
+        """The declared certificate's fingerprint; a file that is no readable certificate stops the store."""
+        certificate = self._s.recipient_certificate or ""
+        done = self._run(
+            [
+                "openssl",
+                "x509",
+                "-noout",
+                "-fingerprint",
+                "-sha256",
+                "-in",
+                certificate,
+            ],
+            None,
+            self._s.timeout_seconds,
+        )
+        found = _FINGERPRINT.search(done.stdout)
+        if done.returncode or not found:
+            raise CopyStepError(
+                "recipient", "the declared recipient certificate cannot be read"
+            )
+        return found.group(1).replace(":", "").lower()
+
+    def _encrypted_stream(
+        self, take: str, prove: str, run_dir: str, stdin: str = ""
+    ) -> str:
+        """Run ``take`` once; its bytes are restored by ``prove`` and stored encrypted, side by side.
+
+        Prints ``RC|take|encrypt|prove`` with the three exit codes and ``DUMP|sha256|bytes`` of the stored file.
+        The open bytes pass through pipes only: the named pipe holds none of them on disk.
+        """
+        encrypt = shlex.join(
+            [
+                *("openssl", "cms", "-encrypt", "-binary", "-stream", "-aes-256-cbc"),
+                *("-outform", "DER", "-recip", self._s.recipient_certificate or ""),
+            ]
+        )
+        script = "\n".join(
+            [
+                "set -uo pipefail",
+                # each part's exit code is read below, so a failed part must not end the script first
+                "set +e",
+                "umask 077",
+                'W="$(mktemp -d)"',
+                "trap 'rm -rf \"$W\"' EXIT",
+                'mkfifo "$W/open"',
+                (
+                    f'{{ {encrypt} < "$W/open" '
+                    '| tee >(sha256sum | cut -d" " -f1 > "$W/sha") >(wc -c > "$W/n") '
+                    f"| {self._receive(run_dir)}; }} &"
+                ),
+                'ENC="$!"',
+                # the drill drains what it did not read, so a failed restore does not cut the stored copy short
+                (
+                    f'{stdin}{take} | tee "$W/open" '
+                    f'| {{ {prove}; R="$?"; cat >/dev/null; exit "$R"; }}'
+                ),
+                'RC=("${PIPESTATUS[@]}")',
+                'wait "$ENC"; E="$?"',
+                'for i in $(seq 1 100); do [ -s "$W/sha" ] && [ -s "$W/n" ] && break; sleep 0.1; done',
+                f'echo "RC|${{RC[{1 if stdin else 0}]}}|$E|${{RC[{3 if stdin else 2}]}}"',
+                'echo "DUMP|$(cat "$W/sha")|$(tr -d " \\n" < "$W/n")"',
+            ]
+        )
+        return script
+
+    @staticmethod
+    def _stream_codes(out: str) -> tuple[str, int]:
+        """Raise for the part of the stream that failed; return the stored file's digest and size."""
+        codes: tuple[str, ...] = ()
+        sha, size = "", 0
+        for line in out.splitlines():
+            parts = line.split("|")
+            if parts[0] == "RC" and len(parts) == 4:
+                codes = tuple(parts[1:])
+            if parts[0] == "DUMP" and len(parts) == 3:
+                sha, size = parts[1], int(parts[2] or 0)
+        if not codes:
+            raise CopyStepError("dump", "the dump stream reported no result")
+        # a failed encryption breaks the stream under the dump, so it is read first
+        for step, label, code in (
+            ("encrypt", "encrypt or store", codes[1]),
+            ("dump", "dump", codes[0]),
+            ("restore", "restore", codes[2]),
+        ):
+            if code != "0":
+                raise CopyStepError(step, f"{label} exit {code}")
+        return sha, size
 
     def _dump_sqlite(
         self, sqlite: ModelSqliteStore, store: str, run_id: str
     ) -> ModelStoreManifest:
         run_dir = self._run_dir(store, run_id)
+        recipient = None if self._s.recipient_certificate is None else self._recipient()
         container = ["-c", sqlite.container] if sqlite.container else []
         take = self._kube(
             "exec",
@@ -248,10 +385,12 @@ class KubeStoreDumps:
             "python3",
             "-I",
             "-c",
-            _SQLITE_DUMP,
+            _SQLITE_DUMP if recipient is None else _SQLITE_DUMP_IN_MEMORY,
             sqlite.path,
             namespace=sqlite.namespace,
         )
+        if recipient is not None:
+            return self._dump_sqlite_encrypted(take, store, run_id, recipient)
         script = "\n".join(
             [
                 "set -euo pipefail",
@@ -278,6 +417,47 @@ class KubeStoreDumps:
         except ValueError as exc:
             raise CopyStepError("dump", "the dump read no table or no bytes") from exc
 
+    def _dump_sqlite_encrypted(
+        self, take: str, store: str, run_id: str, recipient: str
+    ) -> ModelStoreManifest:
+        check = shlex.join([sys.executable, "-I", "-c", _SQLITE_STREAM_CHECK])
+        script = self._encrypted_stream(
+            f'{take} 2>"$W/facts"', check, self._run_dir(store, run_id)
+        )
+        script += '\ncat "$W/facts"'
+        out = self._shell("dump", script, bash=True).stdout
+        lines = out.splitlines()
+        # the check on this host prints before the stream's codes, the pod's facts are printed after them
+        end = next((i for i, x in enumerate(lines) if x.startswith("RC|")), len(lines))
+        restored, facts = "\n".join(lines[:end]), "\n".join(lines[end:])
+        taken = [x.split("|")[1:] for x in facts.splitlines() if x.startswith("H|")]
+        proven = [x.split("|")[1:] for x in restored.splitlines() if x.startswith("P|")]
+        differ = CopyStepError(
+            "stream", "the restored bytes differ from the pod's copy"
+        )
+        try:
+            sha, size = self._stream_codes(out)
+        except CopyStepError as exc:
+            # a copy cut short does not restore either; name the transfer, which is what failed
+            if exc.step == "restore" and taken != proven:
+                raise differ from exc
+            raise
+        if not taken or taken != proven:
+            raise differ
+        try:
+            manifest = ModelStoreManifest(
+                store=store,
+                run_id=run_id,
+                tables=_parse_counts(facts),
+                dump_sha256=sha,
+                dump_bytes=size,
+                recipient_sha256=recipient,
+            )
+            self._restored[(store, run_id)] = _parse_counts(restored)
+        except ValueError as exc:
+            raise CopyStepError("dump", "the dump read no table or no bytes") from exc
+        return manifest
+
     def _restore_sqlite(
         self, store: str, run_id: str
     ) -> tuple[ModelStoreTableCount, ...]:
@@ -297,6 +477,26 @@ class KubeStoreDumps:
         sqlite = self._sqlite(store)
         if sqlite:
             return self._dump_sqlite(sqlite, store, run_id)
+        if self._s.recipient_certificate is not None:
+            return self._dump_encrypted(store, run_id)
+        return self._dump_postgres(store, run_id, None)
+
+    def _dump_encrypted(self, store: str, run_id: str) -> ModelStoreManifest:
+        """Start the drill pod first, so the one dump stream is both restored there and stored encrypted."""
+        recipient = self._recipient()
+        name = self._drill_name(store, run_id)
+        try:
+            self._drill_start(store, name)
+            manifest = self._dump_postgres(store, run_id, (name, recipient))
+            self._restored[(store, run_id)] = self._drill_count(store, name)
+            return manifest
+        finally:
+            self._drill_remove(name)
+
+    def _dump_postgres(
+        self, store: str, run_id: str, drill: tuple[str, str] | None
+    ) -> ModelStoreManifest:
+        """``drill`` names the started drill pod and the recipient of an encrypted copy; none stores as dumped."""
         pod = self._s.database(store).pod
         run_dir = self._run_dir(store, run_id)
         login = self._login(store)
@@ -314,7 +514,28 @@ class KubeStoreDumps:
             + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"'
             + only,
         )
-        send = self._receive(run_dir)
+        if drill is None:
+            stream = [
+                'T="$(mktemp -d)"',
+                "trap 'rm -rf \"$T\"' EXIT",
+                (
+                    f"printf '%s\\n' \"$SNAP\" | {pg_dump} "
+                    '| tee >(sha256sum | cut -d" " -f1 > "$T/sha") >(wc -c > "$T/n") '
+                    f"| {self._receive(run_dir)}"
+                ),
+                'for i in $(seq 1 100); do [ -s "$T/sha" ] && [ -s "$T/n" ] && break; sleep 0.1; done',
+                'echo "DUMP|$(cat "$T/sha")|$(tr -d " \\n" < "$T/n")"',
+            ]
+        else:
+            stream = [
+                self._encrypted_stream(
+                    pg_dump,
+                    self._drill_restore(drill[0]),
+                    run_dir,
+                    stdin="printf '%s\\n' \"$SNAP\" | ",
+                ),
+                "set -e",
+            ]
         script = "\n".join(
             [
                 "set -euo pipefail",
@@ -328,15 +549,7 @@ class KubeStoreDumps:
                 'echo "SELECT \'END\';" >&"${P[1]}"',
                 'while IFS= read -r -u "${P[0]}" LINE; do [ "$LINE" = END ] && break; echo "$LINE"; done',
                 '[ "$LINE" = END ]',
-                'T="$(mktemp -d)"',
-                "trap 'rm -rf \"$T\"' EXIT",
-                (
-                    f"printf '%s\\n' \"$SNAP\" | {pg_dump} "
-                    '| tee >(sha256sum | cut -d" " -f1 > "$T/sha") >(wc -c > "$T/n") '
-                    f"| {send}"
-                ),
-                'for i in $(seq 1 100); do [ -s "$T/sha" ] && [ -s "$T/n" ] && break; sleep 0.1; done',
-                'echo "DUMP|$(cat "$T/sha")|$(tr -d " \\n" < "$T/n")"',
+                *stream,
                 'echo "COMMIT;" >&"${P[1]}"',
                 'echo "\\q" >&"${P[1]}"',
                 'wait "$PSQL_PID" || true',
@@ -344,6 +557,8 @@ class KubeStoreDumps:
         )
         out = self._shell("dump", script, bash=True).stdout
         sha, size = "", 0
+        if drill is not None:
+            sha, size = self._stream_codes(out)
         for line in out.splitlines():
             parts = line.split("|")
             if parts[0] == "DUMP" and len(parts) == 3:
@@ -355,13 +570,14 @@ class KubeStoreDumps:
                 tables=_parse_counts(out),
                 dump_sha256=sha,
                 dump_bytes=size,
+                recipient_sha256=None if drill is None else drill[1],
             )
         except ValueError as exc:
             # a store that yields no table was not read; its values are never quoted
             raise CopyStepError("dump", "the dump read no table or no bytes") from exc
 
     def digest(self, store: str, run_id: str) -> tuple[str, int]:
-        path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
+        path = shlex.quote(f"{self._run_dir(store, run_id)}/{self._stored_name()}")
         out = self._on_target(
             "digest",
             f'echo "$(sha256sum < {path} | cut -d" " -f1) $(stat -c %s {path})"',
@@ -372,12 +588,12 @@ class KubeStoreDumps:
             raise CopyStepError("digest", "the stored dump could not be read") from exc
 
     # -- restore drill ----------------------------------------------------
-    def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]:
-        if self._sqlite(store):
-            return self._restore_sqlite(store, run_id)
+    def _drill_name(self, store: str, run_id: str) -> str:
+        return f"store-drill-{store.replace('_', '-')}-{run_id.lower()}"
+
+    def _drill_start(self, store: str, name: str) -> None:
+        """Start the throwaway pod and make the empty scratch database in it."""
         s = self._s
-        path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
-        name = f"store-drill-{store.replace('_', '-')}-{run_id.lower()}"
         overrides = json.dumps(
             {
                 "spec": {
@@ -419,12 +635,18 @@ class KubeStoreDumps:
             f" && psql -U postgres -d scratch -q -v ON_ERROR_STOP=1 -c 'create schema {schema}'"
             for schema in schemas
         )
-        create = self._inside(name, make, stdin=False)
-        restore = self._inside(
+        self._shell("restore-start", start)
+        self._shell("restore-wait", wait)
+        self._shell("restore-create", self._inside(name, make, stdin=False))
+
+    def _drill_restore(self, name: str) -> str:
+        """Shell that restores the dump on stdin into the drill pod's scratch database."""
+        return self._inside(
             name,
             "exec pg_restore -U postgres -d scratch --no-owner --no-privileges --exit-on-error",
         )
-        feed = shlex.join([*_SSH, s.ssh_target, f"cat {path}"])
+
+    def _drill_count(self, store: str, name: str) -> tuple[ModelStoreTableCount, ...]:
         count = self._kube(
             "exec",
             name,
@@ -440,23 +662,42 @@ class KubeStoreDumps:
             "-v",
             "ON_ERROR_STOP=1",
             "-c",
-            _count_sql(tables),
+            _count_sql(self._s.database(store).tables),
         )
         try:
-            self._shell("restore-start", start)
-            self._shell("restore-wait", wait)
-            self._shell("restore-create", create)
-            self._shell("restore", f"set -o pipefail; {feed} | {restore}", bash=True)
             return _parse_counts(self._shell("restore-count", count).stdout)
         except ValueError as exc:
             raise CopyStepError(
                 "restore-count", "a restored count could not be read"
             ) from exc
-        finally:
-            remove = self._kube(
-                "delete", "pod", name, "--ignore-not-found", "--wait=false"
+
+    def _drill_remove(self, name: str) -> None:
+        remove = self._kube("delete", "pod", name, "--ignore-not-found", "--wait=false")
+        self._run(["sh", "-c", remove], None, self._s.timeout_seconds)
+
+    def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]:
+        if self._s.recipient_certificate is not None:
+            proven = self._restored.get((store, run_id))
+            if proven is None:
+                raise CopyStepError(
+                    "restore", "an encrypted copy is never restored from storage"
+                )
+            return proven
+        if self._sqlite(store):
+            return self._restore_sqlite(store, run_id)
+        path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
+        name = self._drill_name(store, run_id)
+        feed = shlex.join([*_SSH, self._s.ssh_target, f"cat {path}"])
+        try:
+            self._drill_start(store, name)
+            self._shell(
+                "restore",
+                f"set -o pipefail; {feed} | {self._drill_restore(name)}",
+                bash=True,
             )
-            self._run(["sh", "-c", remove], None, s.timeout_seconds)
+            return self._drill_count(store, name)
+        finally:
+            self._drill_remove(name)
 
     # -- keep -------------------------------------------------------------
     def mark_verified(self, manifest: ModelStoreManifest) -> None:

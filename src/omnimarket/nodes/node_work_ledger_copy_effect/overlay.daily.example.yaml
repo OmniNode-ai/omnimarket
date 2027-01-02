@@ -53,6 +53,9 @@ stores:
   drill_image: postgres:16-alpine
   drill_memory_limit: 2Gi
   timeout_seconds: 900
+  # a public certificate (PEM) on the host that runs the unit. Declared, every store copy is encrypted to it in the
+  # stream and restored from that stream; keep the private key off every lab host. Without it copies are stored open.
+  # recipient_certificate: /etc/example/backup-recipient.pem
   # a store that shares its database with other data names its own tables; without ``tables`` the whole
   # database is the store
   settings_store:

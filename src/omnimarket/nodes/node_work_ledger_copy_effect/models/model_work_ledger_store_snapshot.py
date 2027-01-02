@@ -45,6 +45,7 @@ class EnumStoreOutcome(StrEnum):
     TRANSFER_MISMATCH = "store-transfer-mismatch"
     RESTORE_FAILED = "store-restore-failed"
     RESTORE_MISMATCH = "store-restore-mismatch"
+    RECIPIENT_UNREADABLE = "store-recipient-unreadable"
 
 
 class ModelStoreDatabase(BaseModel):
@@ -106,6 +107,9 @@ class ModelDailyStoreDumps(BaseModel):
     key_store_stability: ModelStoreDatabase
     # optional: absent, only the three Postgres stores are copied and judged
     temporal_store: ModelSqliteStore | None = None
+    # a public certificate file on the host that runs the unit (OMN-27588 AC11). Declared, every store copy is
+    # encrypted to it in the stream; the private half is never on a lab host. Absent, copies are stored as dumped.
+    recipient_certificate: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_absent_store(
@@ -114,6 +118,8 @@ class ModelDailyStoreDumps(BaseModel):
         data: dict[str, Any] = handler(self)
         if data.get("temporal_store") is None:
             data.pop("temporal_store", None)
+        if data.get("recipient_certificate") is None:
+            data.pop("recipient_certificate", None)
         return data
 
     def declared_stores(self) -> tuple[str, ...]:
@@ -127,6 +133,13 @@ class ModelDailyStoreDumps(BaseModel):
     def _absolute(cls, value: str) -> str:
         if not PurePosixPath(value).is_absolute():
             raise ValueError("store directory must be an absolute path")
+        return value
+
+    @field_validator("recipient_certificate")
+    @classmethod
+    def _absolute_certificate(cls, value: str | None) -> str | None:
+        if value is not None and not PurePosixPath(value).is_absolute():
+            raise ValueError("recipient_certificate must be an absolute path")
         return value
 
     def database(self, store: str) -> ModelStoreDatabase:
@@ -152,7 +165,17 @@ class ModelStoreManifest(BaseModel):
     run_id: str = Field(pattern=r"^[0-9]{8}T[0-9]{6}Z$")
     tables: tuple[ModelStoreTableCount, ...] = Field(min_length=1)
     dump_sha256: _Sha256Hex
+    # of the file as stored: for an encrypted copy, of the encrypted file
     dump_bytes: int = Field(ge=1)
+    # the certificate an encrypted copy was made for, by its sha256 fingerprint
+    recipient_sha256: _Sha256Hex | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_plain(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("recipient_sha256") is None:
+            data.pop("recipient_sha256", None)
+        return data
 
 
 class ModelStoreResult(BaseModel):
@@ -163,6 +186,8 @@ class ModelStoreResult(BaseModel):
     detail: str
     tables: int = Field(default=0, ge=0)
     rows: int = Field(default=0, ge=0)
+    # true only for a verified copy that is stored encrypted
+    encrypted: bool = False
 
     @property
     def ok(self) -> bool:

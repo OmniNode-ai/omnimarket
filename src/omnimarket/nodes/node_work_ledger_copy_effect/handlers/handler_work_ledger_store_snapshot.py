@@ -4,7 +4,8 @@
 server's database file (OMN-18944).
 
 Each store is dumped to a lab host other than the one that runs it, read back by digest, restored into a scratch
-database and compared table by table on row counts. Every store ends in a typed outcome and one store's failure
+database and compared table by table on row counts. With a recipient certificate declared, the copy is encrypted
+in the stream and the restore is made from that same stream, never from the stored file (AC11). Every store ends in a typed outcome and one store's failure
 does not stop the others. Any outcome but verified raises the alert, an unread store included.
 """
 
@@ -28,6 +29,17 @@ from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     ProtocolStoreDumps,
     ProtocolStoreSnapshotReporter,
 )
+
+#: The steps of a dump that are not the dump itself: an encrypted copy is restored while it is dumped.
+_DUMP_STEP_OUTCOMES: dict[str, EnumStoreOutcome] = {
+    "recipient": EnumStoreOutcome.RECIPIENT_UNREADABLE,
+    "stream": EnumStoreOutcome.TRANSFER_MISMATCH,
+    "restore-start": EnumStoreOutcome.RESTORE_FAILED,
+    "restore-wait": EnumStoreOutcome.RESTORE_FAILED,
+    "restore-create": EnumStoreOutcome.RESTORE_FAILED,
+    "restore": EnumStoreOutcome.RESTORE_FAILED,
+    "restore-count": EnumStoreOutcome.RESTORE_FAILED,
+}
 
 
 class HandlerWorkLedgerStoreSnapshot:
@@ -84,7 +96,8 @@ class HandlerWorkLedgerStoreSnapshot:
         try:
             manifest = dumps.dump(store, run_id)
         except CopyStepError as exc:
-            return end(EnumStoreOutcome.DUMP_FAILED, str(exc))
+            outcome = _DUMP_STEP_OUTCOMES.get(exc.step, EnumStoreOutcome.DUMP_FAILED)
+            return end(outcome, str(exc))
         tables = len(manifest.tables)
         rows = sum(t.row_count for t in manifest.tables)
         try:
@@ -115,8 +128,14 @@ class HandlerWorkLedgerStoreSnapshot:
         except CopyStepError as exc:
             return end(EnumStoreOutcome.TRANSFER_MISMATCH, str(exc), tables, rows)
         detail = "restored into a scratch database and matched the manifest"
+        encrypted = manifest.recipient_sha256 is not None
+        if encrypted:
+            detail += "; the stored copy is encrypted to the declared recipient"
+        else:
+            detail += "; the stored copy is not encrypted: no recipient certificate is declared"
         try:
             dumps.prune(store)
         except CopyStepError as exc:
             detail += f"; older runs were not pruned: {exc}"
-        return end(EnumStoreOutcome.VERIFIED, detail, tables, rows)
+        verified = end(EnumStoreOutcome.VERIFIED, detail, tables, rows)
+        return verified.model_copy(update={"encrypted": encrypted})
