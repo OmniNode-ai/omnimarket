@@ -102,6 +102,20 @@ harness_backends:
   - test
   - code_generation
   - reasoning
+- backend_id: harness-grok-build
+  provider: xai
+  kind: harness
+  harness: grok-build
+  surface: internal
+  tenant_scope: house
+  explicit_pin_only: true
+  model_name: grok-4.6
+  tier: harness
+  timeout_ms: 600000
+  max_tokens: 65536
+  capabilities:
+  - code_generation
+  - document
 harness_tiers:
 - name: harness_codex
   backend_id: harness-codex

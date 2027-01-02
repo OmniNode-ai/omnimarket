@@ -141,7 +141,6 @@ def _extract_output_states(contract: dict[str, Any]) -> list[str]:
     if isinstance(terminal_event, str):
         states.append(terminal_event)
 
-    # De-dup while preserving order.
     seen: set[str] = set()
     deduped: list[str] = []
     for s in states:

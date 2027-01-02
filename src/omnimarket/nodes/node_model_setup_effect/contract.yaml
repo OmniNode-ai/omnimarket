@@ -90,6 +90,13 @@ handler_routing:
         module: omnimarket.handlers.handler_provider_price_lists
       handler_module: omnimarket.handlers.handler_provider_price_lists
       event_model: omnimarket.models.provider_price_lists.ModelProviderPriceListsRequest
+    # OMN-26688 AC14: the plan a key goes under, for the command line and the cloud.
+    - operation: model_setup.choose_plan
+      handler:
+        name: HandlerByokPlanChoice
+        module: omnimarket.handlers.handler_byok_plan_choice
+      handler_module: omnimarket.handlers.handler_byok_plan_choice
+      event_model: omnimarket.models.model_byok_plan_choice.ModelByokPlanChoiceRequest
 
 descriptor:
   node_archetype: effect

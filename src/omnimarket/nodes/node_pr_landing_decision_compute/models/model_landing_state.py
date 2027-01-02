@@ -35,6 +35,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exhaustion_owner import (
     ModelLandingExhaustionOwner,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_upstream_hold import (
+    ModelLandingUpstreamHold,
+)
 
 PR_KEY_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$"
 REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
@@ -151,6 +154,14 @@ class ModelLandingPrRecord(BaseModel):
         default=(), description="Check names and known failure signatures at the block."
     )
     exhaustion_owner: ModelLandingExhaustionOwner | None = None
+    upstream_hold: ModelLandingUpstreamHold | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "OMN-26208: the upstream change the last worker's upstream_open result named, with the "
+            "head it had then; no fix worker goes while it reads open at that head."
+        ),
+    )
     rerun_heads: tuple[str, ...] = Field(
         default=(), description="Heads that already had their one whole-run rerun (R5)."
     )

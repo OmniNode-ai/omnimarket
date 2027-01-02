@@ -92,6 +92,9 @@ class ModelHostDiskFillPolicy(_Frozen):
     job_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
     keep_name_patterns: tuple[NonEmptyStr, ...] = ()
     companion_suffixes: tuple[NonEmptyStr, ...] = (".ctx",)
+    #: A work or job folder with no job name or run id is always kept; of this size or more it alarms and fails the
+    #: pass (OMN-28937).
+    large_folder_bytes: int = Field(ge=1)
 
     @model_validator(mode="after")
     def _the_rule_is_safe(self) -> Self:
@@ -186,6 +189,7 @@ class ModelHostDiskHostReading(_Frozen):
     classes: tuple[ModelDiskClassReading, ...]
     ended_jobs: tuple[str, ...] = ()
     open_jobs: tuple[str, ...] = ()
+    jobs_unread: bool = False
 
     @model_validator(mode="after")
     def _read_at_carries_a_timezone(self) -> Self:
@@ -263,6 +267,8 @@ class EnumHostDiskAlarmKind(StrEnum):
     STALE_READING = "stale_reading"
     MISSING_READING = "missing_reading"
     FULL_AND_NOTHING_FREED = "full_and_nothing_freed"
+    JOBS_UNREAD = "jobs_unread"
+    UNOWNED_LARGE_FOLDER = "unowned_large_folder"
 
 
 class ModelHostDiskAlarm(_Frozen):
@@ -273,6 +279,13 @@ class ModelHostDiskAlarm(_Frozen):
     floor_free_bytes: int | None = None
     reading_age_seconds: int | None = None
     reading_read_at: datetime | None = None
+    #: The folder an ``unowned_large_folder`` alarm is about, and the volume its class lies on ("" when not stated).
+    volume_path: str = Field(default="", exclude_if=lambda v: not v)
+    folder_path: str = Field(default="", exclude_if=lambda v: not v)
+    folder_bytes: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    folder_age_seconds: int | None = Field(
+        default=None, ge=0, exclude_if=lambda v: v is None
+    )
     idempotency_key: NonEmptyStr
 
 

@@ -32,6 +32,15 @@ NODE_DIR = ROOT / "src" / "omnimarket" / "nodes" / "node_host_installer_registry
 UNIT = "factory-floor-publish"
 
 
+@pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 def _run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=scrub_git_location_env(os.environ), **kw)
 

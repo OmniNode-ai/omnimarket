@@ -8,18 +8,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from omnimarket.delegation.rung_eval.cases import load_cases
-from omnimarket.delegation.rung_eval.missing_nights import (
-    detect_missing_nights,
-    failing_gaps,
-    format_report,
-)
 from omnimarket.delegation.rung_eval.rows_store import read_rows, write_night
 from omnimarket.delegation.rung_eval.rungs import load_rungs
-from omnimarket.delegation.rung_eval.runner import (
-    PinnedDelegateTransport,
-    RungTransport,
-    run_night,
-)
+from omnimarket.delegation.rung_eval.runner import PinnedDelegateTransport, run_night
+from omnimarket.nodes.node_rung_eval_verdict_compute import HandlerRungEvalVerdict
 
 
 def main() -> int:
@@ -46,23 +38,24 @@ def main() -> int:
     args = parser.parse_args()
     rungs, cases = load_rungs(), load_cases()
     if args.command == "run":
-        transport = RungTransport(PinnedDelegateTransport(environ=os.environ))
+        transport = PinnedDelegateTransport(environ=os.environ)
         rows = run_night(args.night, rungs, cases, transport)
         write_night(args.out_dir, args.night, rows)
         for row in rows:
             print(row.model_dump_json())
-        return 0
+        return HandlerRungEvalVerdict().exit_status(rows=rows, through=args.night)
     if args.window_days < 1:
         parser.error("--window-days must be positive")
     if args.fail_window_days < 1:
         parser.error("--fail-window-days must be positive")
-    gaps = detect_missing_nights(
-        read_rows(args.dir), rungs, cases, args.through, args.window_days
+    return HandlerRungEvalVerdict().exit_status(
+        rows=read_rows(args.dir),
+        rungs=rungs,
+        cases=cases,
+        through=args.through,
+        window_days=args.window_days,
+        fail_window_days=args.fail_window_days,
     )
-    if gaps:
-        print(format_report(gaps))
-        return 1 if failing_gaps(gaps, args.through, args.fail_window_days) else 0
-    return 0
 
 
 if __name__ == "__main__":

@@ -21,13 +21,7 @@ def test_cli_without_rung_bindings_writes_unresolved_rows(tmp_path: Path) -> Non
     rungs = load_rungs()
     env = dict(os.environ)
     for rung in rungs:
-        for name in (
-            rung.base_url_env,
-            rung.model_env,
-            rung.api_key_env,
-            rung.backend_id_env,
-            rung.tenant_env,
-        ):
+        for name in (rung.backend_id_env, rung.tenant_env):
             if name is not None:
                 env.pop(name, None)
     root = Path(__file__).resolve().parents[4]

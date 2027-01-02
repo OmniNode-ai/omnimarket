@@ -10,6 +10,7 @@ AC3: a planted missing night is reported by the detector.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -28,7 +29,11 @@ from omnimarket.delegation.rung_eval.models import (
 )
 from omnimarket.delegation.rung_eval.rows_store import read_rows, write_night
 from omnimarket.delegation.rung_eval.rungs import load_rungs
-from omnimarket.delegation.rung_eval.runner import RungUnresolvedError, run_night
+from omnimarket.delegation.rung_eval.runner import (
+    PinnedDelegateTransport,
+    RungUnresolvedError,
+    run_night,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -119,10 +124,8 @@ def test_grouping_grader_structural_checks() -> None:
 
 def test_rungs_config_names_every_configured_rung() -> None:
     ids = [r.rung_id for r in load_rungs()]
-    assert ids[:3] == ["lab-201", "lab-202", "planner-200"]
-    assert len(ids) == 3
-    assert not any(i.startswith("cloud-") for i in ids)
-    assert len(ids) == len(set(ids))
+    assert [i.rsplit("-", 1)[1] for i in ids] == ["201", "202"]
+    assert not any(i.startswith(("planner-", "cloud-")) for i in ids)
 
 
 class _Transport:
@@ -145,9 +148,7 @@ def _spec(rung_id: str) -> ModelRungSpec:
     return ModelRungSpec(
         rung_id=rung_id,
         kind="local",
-        base_url_env=f"X_{rung_id}_URL",
-        model_env=f"X_{rung_id}_MODEL",
-        api_key_env=None,
+        backend_id_env=f"X_{rung_id}_BACKEND_ID",
     )
 
 
@@ -219,25 +220,6 @@ def test_complete_window_reports_nothing(tmp_path: Path) -> None:
     )
 
 
-def test_unset_api_key_is_unresolved_not_an_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnimarket.delegation.rung_eval.runner import OpenAIChatTransport
-
-    rung = ModelRungSpec(
-        rung_id="k",
-        kind="cloud",
-        base_url_env="K_URL",
-        model_env="K_MODEL",
-        api_key_env="K_KEY",
-    )
-    monkeypatch.setenv("K_URL", "http://127.0.0.1:9/v1")
-    monkeypatch.setenv("K_MODEL", "m")
-    monkeypatch.delenv("K_KEY", raising=False)
-    with pytest.raises(RungUnresolvedError, match="K_KEY"):
-        OpenAIChatTransport().complete(rung, "hi")
-
-
 def test_unresolved_rung_is_reported_not_counted_as_a_row(tmp_path: Path) -> None:
     """AC1/AC3: a placeholder row for a rung that was never called is a gap.
 
@@ -284,3 +266,24 @@ def test_absent_cell_keeps_the_bare_report_line(tmp_path: Path) -> None:
     assert gaps
     assert all(g.reason == "no row" for g in gaps)
     assert all(len(line.split(" | ")) == 4 for line in format_report(gaps).splitlines())
+
+
+def test_a_rung_takes_its_backend_from_the_routing_record() -> None:
+    sent: list[list[str]] = []
+
+    def _run(
+        argv: Sequence[str], stdin: str, env: Mapping[str, str]
+    ) -> tuple[int, str, str]:
+        sent.append(list(argv))
+        return 0, json.dumps({"result": {"response": "ok"}}), ""
+
+    transport = PinnedDelegateTransport(
+        run=_run, environ={}, rung_backends={"a": "backend-a"}
+    )
+    rung = ModelRungSpec(rung_id="a", kind="local")
+
+    assert transport.complete(rung, "p").model_id == "backend-a"
+    assert sent[0][sent[0].index("--backend-id") + 1] == "backend-a"
+    with pytest.raises(RungUnresolvedError, match="rung_eval_backends"):
+        transport.complete(ModelRungSpec(rung_id="b", kind="local"), "p")
+    assert len(sent) == 1
