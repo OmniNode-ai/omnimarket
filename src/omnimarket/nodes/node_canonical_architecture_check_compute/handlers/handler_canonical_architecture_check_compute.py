@@ -910,8 +910,47 @@ def broken_rule(
     return ""
 
 
+def names_a_contract(node: ast.AST) -> bool:
+    """Return True when code below node names a contract file or calls a contract loader."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+            if re.fullmatch(r"(\S*/)?contract\.ya?ml", child.value):
+                return True
+        elif isinstance(child, ast.Call):
+            func = child.func
+            callee = func.id if isinstance(func, ast.Name) else ""
+            callee = func.attr if isinstance(func, ast.Attribute) else callee
+            if re.match(r"_?(load|read)\w*contract", callee):
+                return True
+    return False
+
+
+def reads_contract(text: str, lines: Sequence[int]) -> bool:
+    """Return True when a statement starting on one of these lines reads a contract."""
+    tree = ast.parse(text)
+    handles = {
+        target.id
+        for statement in tree.body
+        if isinstance(statement, ast.Assign) and names_a_contract(statement)
+        for target in statement.targets
+        if isinstance(target, ast.Name)
+    }
+    return any(
+        names_a_contract(node)
+        or any(isinstance(n, ast.Name) and n.id in handles for n in ast.walk(node))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.stmt) and node.lineno in lines
+    )
+
+
 def refusal_text(
-    path: str, line: int, rule: str, name: str, size: int, allowed: int
+    path: str,
+    line: int,
+    rule: str,
+    name: str,
+    size: int,
+    allowed: int,
+    contract_read: bool = False,
 ) -> str:
     """Return one sentence telling the author what to do."""
     unit = "words and signs" if rule == "shell-script" else "syntax nodes"
@@ -926,7 +965,12 @@ def refusal_text(
         end = "; name the module and the handler class in the node's contract.yaml"
     else:
         end = f"; write it in a handler class with a handle method that the contract names, in {canonical_place(path)}; another handler that needs it depends on its protocol and gets it from the container, it does not import it"
-    if rule == "logic-outside-nodes" and path.startswith("src/"):
+    if contract_read:
+        model = canonical_place(path).replace(
+            "handlers/handler_<name>.py", "models/model_<name>.py"
+        )
+        end += f"; this reads a contract, so do not move the read with it: make the value a field of the handler's typed request, declared in {model} with its value as the default, and use request.<field> in handle; a read in a handler, a helper, a shared loader or a new container registration is refused by one of the architecture, handler injection, file shape or node shape checks"
+    elif rule == "logic-outside-nodes" and path.startswith("src/"):
         package = path.split("/")[1]
         end += (
             f". Or use src/{package}/handlers/handler_<name>.py with its own working handle"
@@ -1009,6 +1053,12 @@ def judge_change(
         sizes[0],
     )
     name, line, _ = culprit
+    contract_read = file_language(
+        change.path, change.head_text
+    ) == "python" and reads_contract(
+        change.head_text,
+        [line for name, line, size in sizes if size > allowed.get(name, 0)],
+    )
     return ModelArchitectureFinding.model_validate(
         {
             "path": change.path,
@@ -1017,7 +1067,9 @@ def judge_change(
             "name": name,
             "logic_size": total,
             "allowed_size": allowance,
-            "message": refusal_text(change.path, line, rule, name, total, allowance)
+            "message": refusal_text(
+                change.path, line, rule, name, total, allowance, contract_read
+            )
             + reason,
         }
     )
