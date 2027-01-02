@@ -28,6 +28,7 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.model_code_job import ModelCodeInterface
+from omnimarket.models.model_generation_budget import ModelGenerationBudget
 
 #: The tool_use rubric's turn budget (delegation_class_rubrics.v1.yaml).
 MAX_TURNS_CEILING = 100
@@ -368,6 +369,9 @@ class ModelCodeEditResult(BaseModel):
     local_tokens_in: int = 0
     local_tokens_out: int = 0
     wall_ms: int = 0
+    generation_budget: ModelGenerationBudget | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     #: The one model revision every answering turn reported; empty when a turn reported none or two differed (OMN-24173).
     model_revision: str = ""
     summary: str = Field(default="", max_length=1000)

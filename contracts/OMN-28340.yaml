@@ -6,7 +6,7 @@ title: The limits of the ticket closer and of the local Done gate live in the se
 summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
   its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
   the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
-delivers: [AC1, AC2, AC3, AC4, AC5, AC8, AC10, AC11]
+delivers: [AC22]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -38,6 +38,11 @@ requirements:
     statement: 'AC10: isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
       keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
       and with no row value in the answer'
+- id: req-omn28340-result-limits-read
+  statement: Every reader of a code job result accepts the time limits in it before a writer sends them.
+  acceptance:
+  - id: AC22
+    statement: 'AC22: isolated: the result of a code job may carry the time limits it ran under: a result without them reads as before and is written byte for byte as before, one with them is read back whole, and any other unknown field is still refused'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -167,3 +172,19 @@ dod_evidence:
       run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
       -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn28340-result-limits-read
+  description: A code job result with and without the time limits is read and written as declared.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC22
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/models/test_code_edit_result_generation_budget_omn28340.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28340-result-limits-read:
+    - label: AC22
+      criterion_hash: "b7043f6759e8fa979aa2f717250a9025779df16e83b792831131dc1875d5be5e"
+      proposed_by: lane=q-rsd-budgetreader-0429
