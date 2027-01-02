@@ -80,3 +80,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_floor_input_inventory.py tests/nodes/node_factory_floor_publish_effect/test_tracker_projection_omn23391.py tests/nodes/node_floor_delegation_effect/test_tracker_projection_omn23391.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-omn23391-inventory-floor-compare-row"
+    description: "AC1, comparison input: the inventory carries the comparison document as a row of its own with the node and projection topic that replace the file, and the inventory test passes against the publish and compare contracts."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_floor_input_inventory.py tests/nodes/node_factory_floor_publish_effect/test_compare_projection_omn23391.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]

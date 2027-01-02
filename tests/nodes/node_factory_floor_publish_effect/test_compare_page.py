@@ -26,6 +26,10 @@ from threading import Thread
 import pytest
 
 from omnimarket.handlers.emission_sink import InMemoryEmissionSink
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionBundle,
+    ModelFloorProjectionEntry,
+)
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_factory_floor_publish import (
     HandlerFactoryFloorPublish,
     load_runtime,
@@ -79,6 +83,27 @@ def _compare(home: Path, history: tuple) -> None:
     assert result.ok
 
 
+def _project(home: Path) -> None:
+    """The reader's bundle as it holds the comparison the compare node just wrote."""
+    doc = json.loads((home / RT.output_relpath).read_bytes())
+    path = home / ".onex_state/floor-projection/projection-reads.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entry = ModelFloorProjectionEntry(
+        projection_id="floor_compare",
+        status="read",
+        max_age_s=900,
+        read_at=NOW,
+        as_of=doc["generated_at"],
+        payload=doc,
+    )
+    path.write_text(
+        ModelFloorProjectionBundle(
+            read_at=NOW, entries={"floor_compare": entry}
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+
+
 def _publish_and_read(tmp_path: Path, names: tuple[str, ...]) -> dict[str, bytes]:
     site = tmp_path / "site"
     site.mkdir(exist_ok=True)
@@ -115,6 +140,7 @@ def test_the_publisher_serves_the_compare_page_and_the_comparison(
 ) -> None:
     home = _home(tmp_path)
     _compare(home, (snap(1, {"open_prs": 12, "merges": 4}), snap(7, {"open_prs": 20})))
+    _project(home)
     served = _publish_and_read(
         tmp_path, ("compare.html", "floor-compare.json", "publish-status.json")
     )
@@ -132,7 +158,7 @@ def test_the_publisher_serves_the_compare_page_and_the_comparison(
     assert json.loads(served["publish-status.json"])["floor_compare"] == "published"
 
 
-def test_error_no_comparison_file_means_no_data_is_published_and_the_status_says_absent(
+def test_error_no_comparison_projection_means_an_unread_document_and_status(
     tmp_path: Path,
 ) -> None:
     _home(tmp_path)
@@ -140,8 +166,9 @@ def test_error_no_comparison_file_means_no_data_is_published_and_the_status_says
         tmp_path, ("compare.html", "floor-compare.json", "publish-status.json")
     )
     assert served["compare.html"]  # the page is served, and draws its own failure
-    assert served["floor-compare.json"] == b""
-    assert json.loads(served["publish-status.json"])["floor_compare"] == "absent"
+    assert json.loads(served["floor-compare.json"])["unread"] is True
+    status = json.loads(served["publish-status.json"])["floor_compare"]
+    assert status.startswith("unread: ")
 
 
 def test_the_site_root_carries_a_link_to_the_compare_page() -> None:

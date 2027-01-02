@@ -165,6 +165,22 @@ class ModelHistorySources(_Frozen):
     )
 
 
+class ModelFloorComparePublication(_Frozen):
+    """Where and how the comparison is published as a bus projection (OMN-23391)."""
+
+    overlay_id: str = Field(min_length=1)
+    file_env: str = Field(min_length=1)
+    topic: str = Field(min_length=1)
+    timeout_seconds: float = Field(
+        gt=0,
+        description="The publication's own bound, inside the cycle's deadline.",
+    )
+    envelope_headroom_bytes: int = Field(
+        ge=0,
+        description="Kept free under the producer's request limit; a larger comparison goes out in parts.",
+    )
+
+
 class ModelFloorCompareRuntime(_Frozen):
     home_env: str
     simple_relpath: str
@@ -202,6 +218,7 @@ class ModelFloorCompareRuntime(_Frozen):
         description="A host's own repository names overlay under the registry home; read when it exists and no env var names one (OMN-23134).",
     )
     history: ModelHistorySources
+    publish: ModelFloorComparePublication
     cycle_deadline_seconds: int = Field(
         gt=0,
         description="The cycle ends itself with a typed failure after this many seconds; below the publish step's own limit.",
@@ -357,3 +374,7 @@ class ModelFloorCompareResult(_Frozen):
     history_written: dict[str, int] = Field(default_factory=dict)
     source_notes: tuple[str, ...] = ()
     categories_error: str = ""
+    projection: str = Field(
+        default="",
+        description="What happened to the projection publication; empty when the cycle wrote no comparison.",
+    )

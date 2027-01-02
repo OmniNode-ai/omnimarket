@@ -133,6 +133,7 @@ async function load(){
   });
   const comparison = readPanel(COMPARE_DATA).then(cd => {
     if (id !== refreshId) return;
+    if (cd.unread) throw new Error("unread: " + cd.reason);
     pieceMeasures = {}; for (const pm of (cd.pieces || [])) pieceMeasures[pm.piece] = pm;
     measuresFailure = "";
   }).catch(e => {
