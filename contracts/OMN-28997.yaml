@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28997"
+title: "The dispatch child tests read the stand-in ledger only once the row is in it"
+summary: >-
+  A test-only repair. The stand-in ledger command created its file before it had the row, and two tests read the file
+  as soon as it existed. The ticket's AC1 and AC2 belong to another change; this one delivers AC4.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC4"]
+requirements:
+  - id: "req-omn28997-ac4"
+    statement: "the dispatch child tests do not read the stand-in ledger before the row is in it"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: isolated: the stand-in ledger of the job-exit dispatch child tests creates no file before it has the row, and the tests do not read an empty file as the row -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_dispatch_child_omn23280.py passes on the change and its stand-in test fails against the stand-in of the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "Both test files that read the stand-in ledger pass at the pushed head."
+    command: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_dispatch_child_omn23280.py tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28997-stand-in-ledger-read"
+    description: "The stand-in ledger creates no file before it has the row, and an empty file is not read as the row."
+    source: "manual"
+    binds_ac:
+      - "AC4"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_dispatch_child_omn23280.py -q --no-cov"
+        cwd: "."
