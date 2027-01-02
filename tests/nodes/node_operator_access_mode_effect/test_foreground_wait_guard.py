@@ -119,6 +119,11 @@ def test_a_wait_is_background_allowed_inside_a_workflow_agent(
         code, said = _bash(
             name, tmp_path, command, timeout_ms=timeout_ms, agent_id="wf-agent-1"
         )
+        if "--watch" in command and "gh pr checks" in command:
+            # OMN-19856: watching CI belongs to the landing lane, subagents included.
+            assert code == 2, (name, command, said)
+            assert "/omni:pr-handoff" in said, said
+            continue
         assert code == 0, (name, command, said)
         assert said == ""
 

@@ -13,7 +13,7 @@ Registered by ``onex-user-hooks-install`` in the user settings file, run as
   Record ``Silence tick`` turns and take ``silent on|off|show``. Never blocks.
 * ``pre-tool`` (PreToolUse on Bash, WebFetch, WebSearch, PushNotification, SendUserMessage,
   Workflow and Agent):
-  the foreground Bash and fetch guard, the attention-only push gate (OMN-20896) and the reply
+  the landing verb guard (OMN-19856), the foreground Bash and fetch guard, the attention-only push gate (OMN-20896) and the reply
   check on a sent message (OMN-20894), plus the lab dispatch gate in every session and lane.
   A refusal is exit 2 with the reason on stderr.
 * ``stop`` (Stop): the silence check on all text blocks in the turn, then the reply check on
@@ -61,6 +61,7 @@ from .handlers.handler_attention_push_gate import (
 from .handlers.handler_foreground_bash_guard import (
     FETCH_TOOLS,
     HandlerForegroundBashGuard,
+    session_opted_in,
 )
 from .handlers.handler_lab_dispatch_gate import (
     HandlerLabDispatchGate,
@@ -86,9 +87,6 @@ from .models.model_push_gate_request import ModelPushGateRequest
 from .models.model_remote_setup_request import ModelRemoteSetupRequest
 from .models.model_silence_request import ModelSilenceRequest
 
-OPTIN_DIR_ENV = "ONEX_SESSION_OPTIN_DIR"
-OPTIN_ENV = "ONEX_SESSION_OPTIN"
-OPTIN_TOKEN = re.compile(r"^[A-Za-z0-9._-]+$")
 MODE_COMMAND = re.compile(
     r"^\s*/?mode(?:\s+(local|remote|auto|show))?\s*[.!]?\s*$", re.IGNORECASE
 )
@@ -267,31 +265,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def session_opted_in(session_id: str, environ: Mapping[str, str]) -> bool:
-    """Whether this session opted in to session start (OMN-21149, operator ruling).
-
-    Session start is optional and manual: the session-start skill writes the session's id to the
-    shared marker directory, or the session was launched with ONEX_SESSION_OPTIN=1;
-    ONEX_SESSION_OPTIN=0 keeps it out. The default is out.
-    """
-    decided = environ.get(OPTIN_ENV, "").strip().lower()
-    if decided in {"1", "on", "true"}:
-        return True
-    if decided in {"0", "off", "false"}:
-        return False
-    if not OPTIN_TOKEN.match(session_id):
-        return False
-    override = environ.get(OPTIN_DIR_ENV, "").strip()
-    home = environ.get("HOME", "").strip()
-    if override:
-        directory = Path(override)
-    elif home:
-        directory = Path(home) / ".local" / "state" / "onex" / "session-opt-in"
-    else:
-        return False
-    return (directory / session_id).is_file()
-
-
 def on_session_start(payload: Mapping[str, Any], environ: Mapping[str, str]) -> int:
     result = resolve(payload, environ)
     if not result.operator_facing:
@@ -424,14 +397,16 @@ def on_pre_tool(payload: Mapping[str, Any], environ: Mapping[str, str]) -> int:
         main_session = False
     if tool == "Bash" or tool in FETCH_TOOLS:
         command = tool_input.get("command") if tool == "Bash" else ""
-        if not isinstance(command, str) or not main_session:
+        if not isinstance(command, str):
             return 0
         timeout = tool_input.get("timeout")
         result = resolve(payload, environ)
         verdict = HandlerForegroundBashGuard().handle(
             ModelForegroundBashRequest(
                 command=command,
-                main_session=True,
+                main_session=main_session,
+                payload=payload,
+                environ=environ,
                 operator_facing=result.operator_facing,
                 timeout_ms=int(timeout) if isinstance(timeout, (int, float)) else None,
                 permission_mode=str(payload.get("permission_mode") or ""),
