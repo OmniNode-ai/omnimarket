@@ -1239,11 +1239,12 @@ def drop_superseded_skips(
 
     ran = {_skip_partition_key(r) for r in check_runs if not _is_skipped_row(r)}
     # OMN-26815: a caller that ran writes only ``<caller> / <job>`` rows.
-    non_skipped_keys = ran | {(n.partition(" / ")[0], h) for n, h in ran}
+    # OMN-27895: a matrix job that ran writes only ``<job> (python)``.
+    ran |= {(re.split(r" / | \(python\)", n)[0], h) for n, h in ran}
     return [
         raw
         for raw in check_runs
-        if not (_is_skipped_row(raw) and _skip_partition_key(raw) in non_skipped_keys)
+        if not (_is_skipped_row(raw) and _skip_partition_key(raw) in ran)
     ]
 
 

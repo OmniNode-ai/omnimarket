@@ -1661,6 +1661,41 @@ def test_drop_superseded_skips_is_per_name() -> None:
     assert drop_superseded_skips(rows) == rows
 
 
+@pytest.mark.parametrize(
+    ("leg", "expected"),
+    [("success", EXIT_SUCCESS), ("failure", EXIT_FAILURE)],
+)
+def test_skipped_matrix_caller_is_superseded_by_its_leg(
+    leg: str, expected: int
+) -> None:
+    """omnimarket#9885: a draft-time skip of the matrix job must not outlive its leg."""
+
+    rows = [
+        _check_run("CodeQL Security Analysis", conclusion="skipped"),
+        _check_run("CodeQL Security Analysis (python)", conclusion=leg),
+    ]
+    assert drop_superseded_skips(rows) == rows[1:]
+    code, report = evaluate_external_sweep(rows, expected=())
+    assert code == expected, report
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [_check_run("CodeQL Security Analysis", conclusion="skipped")],
+        [
+            _check_run("lint", conclusion="skipped"),
+            _check_run("lint (shadow)", conclusion="success"),
+        ],
+    ],
+    ids=["codeql-no-leg", "shadow-is-not-a-leg"],
+)
+def test_skipped_matrix_caller_still_stands_without_a_declared_leg(
+    rows: list[dict[str, object]],
+) -> None:
+    assert drop_superseded_skips(rows) == rows
+
+
 # --------------------------------------------------------------------------- #
 # OMN-18062 follow-up -- the head SHA partitions supersession.
 #
