@@ -4,10 +4,10 @@ schema_version: "1.0.0"
 ticket_id: OMN-28559
 title: "The hand-over check reports which parts of a requirement no test would notice breaking"
 summary: >-
-  The hand-over check reads a file of clauses and planted faults that the ticket contract names with its digest, runs
-  each bound item clean and then once per fault in a throwaway copy of the head, and prints which faults the intended
-  assertion caught. It only reports. The replay over recorded refusals stays open.
-delivers: [AC7, AC8]
+  The hand-over check command reads the lab's settings store for a repository's entry when its job names no store,
+  through the reader `onex settings get` uses. A store that does not answer leaves the contract's entries and is named
+  in the answer. No second worker has checked AC13 yet.
+delivers: [AC13]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -43,6 +43,12 @@ context:
         proposed_by: lane=q-rsd-handoverowed-0700
         accepted_by: lane=q-rsd-handoverowedreader-1840
         accepted_at: "2026-12-29T21:27:00Z"
+    dod-omn28559-ac13-lab-store-entry:
+      - label: AC13
+        criterion_hash: "sha256:2c7e300513e956cb79652baa437c5022d2519af18b55b811b5b1522780163424"
+        proposed_by: lane=q-rsd-handstore-0800
+        accepted_by: lane=q-rsd-handstoreread2-1215
+        accepted_at: "2026-12-31T13:31:00Z"
 requirements:
   - id: req-omn28559-clause-faults
     statement: The hand-over check reports which parts of a delivered requirement could break unnoticed.
@@ -63,6 +69,8 @@ requirements:
         statement: "AC8: a declared test folder is expanded to its files, the entries of omnimarket and of the deployment repository name what was measured to end inside the time limit, and what is left out is said as not run in the answer -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k handover_declared_folder` fails at the merge base"
       - id: AC9
         statement: "AC9: the hand-over check names by path and recorded seconds every test file that the map or an edited node picks for the change and that it did not run, prints their count with every verdict, and picks the coordinate test for a changed node contract or handler -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k handover_owed` fails at the merge base"
+      - id: AC13
+        statement: "AC13: integrated: on a lab host, with the entries of the three private repositories (deployment manifests, internal plugin, public web site) read from the settings store, the hand-over check of an unchanged tree of each names no missing entry, ends inside its time limit with no red, and names a planted fault of each entry as red -- falsifier: on the lab host, read back the three answers: one says that the repository has no entry, one ends at the time limit, or a planted fault is not named"
 evidence_requirements:
   - kind: tests
     description: Run the clause-fault tests.
@@ -305,4 +313,34 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_delivers_differs.py -q --no-cov -n 4 -p no:randomly -k handover_uncompleted_read
+        cwd: .
+  - id: dod-omn28559-ac13-lab-store-entry
+    description: >-
+      A job that names no store takes the lab store's entry, a store given by the caller wins, a store that does not
+      answer is named and never read as empty, a given or a declared store that stops answering is refused, and a
+      refused record is CANNOT-CHECK. The three answers on a lab host are read in the pull request. AC13 accepted by
+      a second reader at head f4e1d582e9f96c6f481dd855566b643f1bb0cb2b.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC13]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_lab_store.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28559-lab-store-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub: the handler the command reads its settings through
+      asks for the lab store.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/handlers/handler_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'resolve_declared_or_lane_store' > /dev/null"
+        cwd: .
+  - id: dod-omn28559-lab-store-integration-proof
+    description: Run the lab store cases at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_lab_store.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

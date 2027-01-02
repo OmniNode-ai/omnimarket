@@ -59,6 +59,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store im
 from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
     HandlerOwnComputerState,
     OwnComputerRecord,
+    cloud_command_for,
     disconnect_own_computer,
     own_computer_lines,
     own_computer_state,
@@ -133,9 +134,11 @@ class HandlerOwnComputerCli:
             return
         self.handle(ModelOwnComputerCommand(action="status", onex_home=onex_home))
 
-    def say_own_computer(self, receipt: ModelCloudDelegationReceipt) -> None:
+    def say_own_computer(
+        self, receipt: ModelCloudDelegationReceipt, onex_home: Path | None
+    ) -> None:
         """Under a receipt: the one sentence of a task that needed the person's own computer."""
-        for line in own_computer_lines(receipt):
+        for line in own_computer_lines(receipt, onex_home):
             click.echo(line, err=True)
 
 
@@ -149,9 +152,9 @@ def connect_command(
     """Let your own model server answer this account's cloud tasks.
 
     SERVER is a saved Local Provider or OpenAI-Compatible server; leave it out
-    when you have one. onex asks before the first connection. Every cloud task of
-    the account then comes to this computer first. The server's address and key
-    stay on this computer.
+    when you have one. onex asks before the first connection. Cloud tasks of the
+    account can then come to this computer; when several are connected, only one
+    of them gets the tasks. The server's address and key stay on this computer.
 
     The connection lasts while this command runs: Ctrl+C, onex cloud disconnect
     or onex logout ends it. It works in cloud dev only for now: run
@@ -211,7 +214,7 @@ def choose_own_computer(
             f"Sign in first: run {sign_in_command(environment)}. Nothing was sent."
         )
     servers = _own_model_servers()
-    chosen = _chosen_server(servers.saved(), server)
+    chosen = _chosen_server(servers.saved(), server, cloud_command_for(environment))
     named = _chosen_model(chosen, model)
     held = OwnComputerRecord(onex_home).named()
     connection = ModelOwnComputerYes(
@@ -235,12 +238,13 @@ def own_servers() -> tuple[ModelOwnServer, ...]:
 
 def end_own_computer(onex_home: Path) -> tuple[str, bool]:
     """Disconnect, whichever onex holds the connection: what to say, and whether it failed."""
-    if disconnect_own_computer(onex_home) is False:
+    ended = disconnect_own_computer(onex_home)
+    now = own_computer_state(onex_home)
+    if ended is False:
         return (
             "The connection did not end in time. Close the onex that holds it, then "
-            "run onex cloud status."
+            f"run {cloud_command_for(now.environment, 'status')}."
         ), True
-    now = own_computer_state(onex_home)
     return own_computer_words(now), still_counted(now)
 
 
@@ -278,7 +282,7 @@ def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
 
 
 def _chosen_server(
-    servers: tuple[ModelOwnServer, ...], name: str | None
+    servers: tuple[ModelOwnServer, ...], name: str | None, connect: str
 ) -> ModelOwnServer:
     if not servers:
         raise _refused(
@@ -288,9 +292,7 @@ def _chosen_server(
     known = ", ".join(server.name for server in servers)
     if name is None:
         if len(servers) > 1:
-            raise _refused(
-                f"Name the server: onex cloud connect <server>. Yours are: {known}."
-            )
+            raise _refused(f"Name the server: {connect} <server>. Yours are: {known}.")
         return servers[0]
     for server in servers:
         if server.name == name:
@@ -324,9 +326,10 @@ def _connect(onex_home: Path, server: str | None, model: str | None) -> None:
     choice = choose_own_computer(onex_home, server=server, model=model)
     if not choice.already_agreed:
         if not sys.stdin.isatty():
+            connect = cloud_command_for(choice.connection.environment)
             raise click.ClickException(
                 "onex asks before it connects this computer, and there is no terminal to ask "
-                "in. Run onex cloud connect in a terminal. Nothing was sent."
+                f"in. Run {connect} in a terminal. Nothing was sent."
             )
         if not click.confirm(choice.question, default=False):
             click.echo(reason_words(EnumOwnComputerReason.NOT_AGREED, now))

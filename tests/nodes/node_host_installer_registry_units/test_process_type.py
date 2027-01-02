@@ -29,6 +29,15 @@ HARNESS_ENTRY = (
 
 
 @pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
+@pytest.fixture(autouse=True)
 def brew_python(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",

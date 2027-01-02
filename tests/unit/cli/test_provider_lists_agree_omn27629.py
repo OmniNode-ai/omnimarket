@@ -418,7 +418,11 @@ def test_models_list_shows_a_keyed_server_as_openai_compatible_once(
         ModelModelStatus(provider="local", set_up=False),
         ModelModelStatus(provider="openai_compatible", set_up=True),
     )
-    monkeypatch.setattr(cli_secret, "listed", lambda _as_json: rows)
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_cloud_provider_sync_effect.handlers."
+        "handler_cloud_provider_sync.listed_here",
+        lambda _as_json: rows,
+    )
     result = CliRunner().invoke(models_group, ["list"])
     assert result.exit_code == 0, result.output
     keyed = [r for r in result.output.splitlines() if r.startswith("OpenAI-Compatible")]

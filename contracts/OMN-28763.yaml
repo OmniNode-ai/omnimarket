@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28763
+title: "A lane that ends on its own keeps its session-end event"
+summary: >-
+  The lane guard of node_lane_guard_unit_effect waits a bounded time for what a cleanly ended lane command detached
+  before it stops the unit, so a session-end hook that works in a detached process can finish. This change delivers
+  AC11; AC1 to AC10 stay open.
+delivers: [AC11]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-session-end-settle
+    statement: A lane command that ends on its own leaves what it detached a bounded time to finish before the reap.
+    acceptance:
+      - id: AC11
+        statement: "AC11: isolated: when a lane command ends on its own, what its session-end hook detached finishes before the lane guard stops the unit -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q"
+evidence_requirements:
+  - kind: tests
+    description: The guard's settle cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28763-guard-settle
+    description: "A detached child of a cleanly ended lane command finishes; one past the bound is killed; a tests run does not wait."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_settle_omn28763.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28763-guard-integration-proof
+    description: "On a lab host, at the pushed sha, the guard node tests (which start real guarded processes) run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28763 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .

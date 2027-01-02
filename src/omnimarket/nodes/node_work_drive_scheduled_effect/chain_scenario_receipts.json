@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_work_drive_scheduled_effect",
+  "receipts": [
+    {
+      "case_name": "golden_a_finished_draft_waits_for_a_reader",
+      "case_hash": "a2a2a0357b34c280cf86e861fecdc97662e8c15eb05c565b24f31ffdae42ff56",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_a_finished_draft_waits_for_a_reader",
+      "case_hash": "a2a2a0357b34c280cf86e861fecdc97662e8c15eb05c565b24f31ffdae42ff56",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_the_record_cannot_be_read",
+      "case_hash": "d4aaffc0881fac316aeb4269b4245d6d634e49ba46eecf44c6e70cf8a130ceda",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_the_record_cannot_be_read",
+      "case_hash": "d4aaffc0881fac316aeb4269b4245d6d634e49ba46eecf44c6e70cf8a130ceda",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

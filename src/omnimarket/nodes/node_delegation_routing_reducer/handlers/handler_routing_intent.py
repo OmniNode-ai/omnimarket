@@ -11,6 +11,7 @@ machine that was away when it was routed is named in the decision's rationale.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass
 
@@ -30,6 +31,9 @@ from omnimarket.handlers.routing.backend_placement import (
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
+)
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CustomerKeyRefusedError,
 )
 from omnimarket.handlers.routing.endpoint_load_reader import skipping_silent
 from omnimarket.handlers.routing.input_exclusion import bounded_members
@@ -232,25 +236,35 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         """
         machine = await self._tenant_machine(intent.payload.tenant_id)
         # The decision reads its overlay, quota and secret stores with blocking clients.
-        decision = await asyncio.to_thread(
-            self._decide_with_workspace, intent, tenant_machine=machine
+        try:
+            decision = await asyncio.to_thread(
+                self._decide_with_workspace, intent, tenant_machine=machine
+            )
+        except CustomerKeyRefusedError as refused:
+            # OMN-28703: the refusal keeps its own cause and also says that the machine was away. When
+            # that cannot be read now, the refusal goes out as it is.
+            with contextlib.suppress(Exception):
+                if machine is None and await self._away_machine(intent) is not None:
+                    refused.args = (
+                        f"{refused}{OWN_MACHINE_AWAY_MARKER}The connected machine was away when "
+                        "this request was routed.",
+                    )
+            raise
+        away = await self._away_machine(intent) if machine is None else None
+        if away is None:
+            return decision
+        said = (
+            f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
+            "was routed, so it went to another model."
         )
-        if (
-            machine is None
-            and intent.payload.tenant_id
-            and self._served is not None
-            and not intent.payload.backend_id
-        ):
-            away = await self._served.away_machine(intent.payload.tenant_id)
-            if away is not None:
-                said = (
-                    f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
-                    "was routed, so another model answers it."
-                )
-                return decision.model_copy(
-                    update={"rationale": decision.rationale + said}
-                )
-        return decision
+        return decision.model_copy(update={"rationale": decision.rationale + said})
+
+    async def _away_machine(self, intent: ModelRoutingIntent) -> str | None:
+        """The tenant's machine that went away; None too when the request names its own backend."""
+        tenant_id = intent.payload.tenant_id
+        if not tenant_id or self._served is None or intent.payload.backend_id:
+            return None
+        return await self._served.away_machine(tenant_id)
 
     def _decide_with_workspace(
         self,

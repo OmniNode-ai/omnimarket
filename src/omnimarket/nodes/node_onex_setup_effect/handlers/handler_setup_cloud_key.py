@@ -1,23 +1,30 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """Offer a provider's key that passed its test for cloud tasks too, and send it on a yes
-with `onex secret register-tenant-key` (OMN-27629 AC16)."""
+through node_cloud_provider_sync_effect (OMN-27629 AC16, OMN-28737)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
-from typing import Final, Protocol
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Final, Protocol
 
-from omnibase_core.cli.cli_user_config import user_config_path
-from omnibase_infra.gateway.client.store_gateway_credential import (
-    StoreGatewayCredential,
-)
+from pydantic import SecretStr
 from rich.text import Text
 
+from omnimarket.models.cloud_provider_sync.enum_cloud_sync import (
+    CLOUD_ANSWERS,
+    EnumCloudSyncStatus,
+    EnumCloudSyncWhy,
+)
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
+    ModelCloudKeyOfferRequest,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     CLOUD_KEPT_OUT,
+    CLOUD_SIGN_IN_FIRST,
     cloud_blocker,
     run_environment,
 )
@@ -29,36 +36,35 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models impor
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
-__all__ = ["HandlerSetupCloudKey", "ProtocolCommandCapture", "ProtocolSayEnd"]
+if TYPE_CHECKING:  # that package pulls in the inference stack, so not at the start
+    from omnimarket.nodes.node_cloud_provider_sync_effect.protocols.protocol_cloud_key_offers import (
+        ProtocolCloudKeyOffers,
+    )
+
+__all__ = [
+    "HandlerSetupCloudKey",
+    "ProtocolSayEnd",
+    "first_step",
+    "what_first",
+]
 
 #: The log of the onex TUI, which these lines belong to.
 _LOG = logging.getLogger("omnimarket.nodes.node_onex_setup_effect.cli_tui")
 
-#: What `onex secret register-tenant-key` puts around the gateway's own reason.
-_KEY_REFUSED: Final = "the gateway refused the key: "
-#: How the command says that the key would go to another cloud or team now.
-_ANOTHER_CLOUD: Final = "the cloud set up on this computer has changed"
-_NOTHING_STORED: Final = ". Nothing was stored."
-#: How the command says that the key may be saved, and the page's words for it: the
-#: answer was lost after the key went out, or the cloud could not finish.
-_MAYBE_SAVED: Final = {
-    "so the key may or may not be saved": "in_cloud_lost",
-    "so it may or may not be saved": "in_cloud_unfinished",
-}
 #: The code in front of a provider's refusal, as in "PROVIDER_BILLING (HTTP 402): ".
 _CODE: Final = re.compile(r"^[A-Z][A-Z_]+ \([^)]*\): ")
+#: Another window changed what the box named, so nothing was sent.
+_ASK_AGAIN: Final = frozenset(
+    {
+        EnumCloudSyncWhy.NO_YES,
+        EnumCloudSyncWhy.SIGNED_OUT,
+        EnumCloudSyncWhy.NO_CLOUD_KEY,
+        EnumCloudSyncWhy.OTHER_ENVIRONMENT,
+        EnumCloudSyncWhy.KEPT_HERE,
+    }
+)
 #: The longest reason that leaves room for its sentence on the page at 80 columns.
 _REASON_CHARS: Final = 60
-
-
-class ProtocolCommandCapture(Protocol):
-    """Runs one onex command and returns its exit code, output and errors."""
-
-    async def capture(
-        self, argv: tuple[str, ...], stdin: str | None = None
-    ) -> tuple[int, str, str]:
-        """The exit code, stdout and stderr."""
-        raise NotImplementedError
 
 
 class ProtocolSayEnd(Protocol):
@@ -71,24 +77,28 @@ class ProtocolSayEnd(Protocol):
 
 class HandlerSetupCloudKey:
     """Nothing is sent without a yes, or when cloud work could not start here. A yes is
-    for the cloud and the team that were set up when the box opened: when another window
-    has changed one of them, nothing is sent and the box asks again.
+    for the environment, the account and the replaced key that the box named: when another
+    window has changed one of them, nothing is sent and the box asks again. A key that
+    was answered about, here or by `onex models cloud add`, is not asked about again.
 
     The keys are saved on this computer before this, so nothing that goes wrong here may
-    say otherwise. A key goes on stdin, never on the command line, and into no log."""
+    say otherwise. A key goes into the body of one request, and into no log."""
 
     async def handle(
         self,
         request: ModelSetupCloudKeys,
-        runner: ProtocolCommandCapture,
-        ask: Callable[[str], Awaitable[bool]],
+        offers: Callable[[], ProtocolCloudKeyOffers],
+        ask: Callable[[Mapping[str, str]], Awaitable[bool]],
         say_end: ProtocolSayEnd,
         progress: Callable[[str], None] | None,
+        on_its_way: Callable[[bool], None] | None = None,
     ) -> tuple[Text, ...]:
-        """What the page says of it, each line once. ``ask`` is the box."""
+        """What the page says of it, each line once. ``ask`` is the box, and gets its words.
+        ``on_its_way`` hears True right after a yes, from when on nothing may stop this, and
+        False when nothing was sent and the box will ask again."""
         said: list[Text] = []
         for key in request.keys:
-            line = await self._offer(key, runner, ask, say_end, progress)
+            line = await self._offer(key, offers, ask, say_end, progress, on_its_way)
             if line is not None and line not in said:
                 said.append(line)
         return tuple(said)
@@ -96,86 +106,118 @@ class HandlerSetupCloudKey:
     async def _offer(
         self,
         key: ModelSetupCloudKey,
-        runner: ProtocolCommandCapture,
-        ask: Callable[[str], Awaitable[bool]],
+        offers: Callable[[], ProtocolCloudKeyOffers],
+        ask: Callable[[Mapping[str, str]], Awaitable[bool]],
         say_end: ProtocolSayEnd,
         progress: Callable[[str], None] | None,
+        on_its_way: Callable[[bool], None] | None,
     ) -> Text | None:
-        sign_in = Text(say("in_cloud_sign_in"), style("muted"))
+        asked = ModelCloudKeyOfferRequest(
+            provider=key.provider,
+            models=key.models,
+            key=SecretStr(key.key.get_secret_value().strip()),
+        )
+        leaving = False
         try:
             while True:
                 why = cloud_blocker()
                 if why == CLOUD_KEPT_OUT:  # the person's own rule: nothing to offer
                     return None
                 if why is not None:
-                    return sign_in
-                cloud, where = _stored_cloud(), _cloud_name()
-                if not await ask(key.label):
+                    return _first(why)
+                if progress is not None:
+                    progress(say("in_cloud_reading", provider=key.label))
+                offer = await asyncio.to_thread(lambda: offers().handle(asked))
+                unread = offer.why
+                if unread is EnumCloudSyncWhy.TURNED_OFF or offer.answered:
                     return None
-                if cloud_blocker() is not None:  # signed out while the box was open
-                    return sign_in
+                # Nobody knows whose key would be replaced, or who would get this one.
+                if unread in CLOUD_ANSWERS:
+                    words = say(
+                        "in_cloud_unread" if offer.listed.why else "in_cloud_unnamed",
+                        provider=key.label,
+                        reason=_reason(unread, ""),
+                    )
+                    return _end(words, say_end, ok=False)
+                if unread is not None:
+                    return _first(cloud_blocker())
+                box = {"question": offer.question, "facts": " ".join(offer.facts)}
+                if not await ask(box):
+                    try:
+                        await asyncio.to_thread(offers().decline, offer)
+                    except Exception as error:  # a no needs no word: nothing was sent
+                        _LOG.warning("a no was not kept: %s", type(error).__name__)
+                    return None
+                why = cloud_blocker()
+                if why is not None:  # signed out while the box was open
+                    return _first(why)
+                if on_its_way is not None:
+                    on_its_way(True)
                 if progress is not None:
                     progress(say("in_cloud_sending", provider=key.label))
-                refused = await self._send(key, cloud, runner)
-                if refused is None or _ANOTHER_CLOUD not in refused:
+                leaving = True
+                ended = await asyncio.to_thread(
+                    lambda agreed: offers().accept(agreed), offer
+                )
+                # What the box named has changed: the yes was for something else.
+                if ended.why not in _ASK_AGAIN:
                     break
-            maybe = next(
-                (_MAYBE_SAVED[s] for s in _MAYBE_SAVED if s in (refused or "")), ""
-            )
-            reason = None if refused is None else _refusal(refused, where)
+                leaving = False
+                if on_its_way is not None:
+                    on_its_way(False)
         except Exception as error:
             _LOG.warning("the cloud offer failed: %s", type(error).__name__)
-            maybe, reason = "", say("in_cloud_problem")
-        glyphs = tui_design().glyphs
-        if reason is None:
-            done = say("in_cloud_done", provider=key.label)
-            line = Text(f"{glyphs.done} {done}", style("success"))
-        elif maybe:
-            words = say(maybe, provider=key.label)
-            line = Text(f"{glyphs.failed} {words}", style("error"))
-        else:
+            if leaving:  # it may be there: only the cloud's own no is a no
+                return _end(_lost(key.label, None), say_end, ok=False)
+            reason = say("in_cloud_problem")
             words = say("in_cloud_refused", provider=key.label, reason=reason)
-            # A reason that was cut ends in its own mark.
-            cut = tui_design().drawing.ellipsis
-            words = words.replace(f"{cut}.", cut)
-            line = Text(f"{glyphs.failed} {words}", style("error"))
-        say_end(line, ok=reason is None)
-        return line
-
-    async def _send(
-        self,
-        key: ModelSetupCloudKey,
-        cloud: tuple[str, str],
-        runner: ProtocolCommandCapture,
-    ) -> str | None:
-        """None once ``cloud`` has it, else what the command said, without the key. The
-        command itself compares: it starts slowly, and reads where to send only then."""
-        value = key.key.get_secret_value().strip()
-        named = (part for model in key.models for part in ("--model", model))
-        code, out, err = await runner.capture(
-            (
-                "secret",
-                "register-tenant-key",
-                key.provider,
-                "--expect-cloud",
-                *cloud,
-                *named,
-            ),
-            stdin=value + "\n",
-        )
-        if not code:
-            return None
-        heard = f"{out}\n{err}".replace(value, "[key]").strip()
-        _LOG.warning("onex secret register-tenant-key ended with %s: %s", code, heard)
-        return heard
+            return _end(words, say_end, ok=False)
+        if ended.status is EnumCloudSyncStatus.DONE:
+            words = say("in_cloud_done", provider=key.label)
+            return _end(words, say_end, ok=True)
+        _LOG.warning("the cloud did not take a key: %s %s", ended.why, ended.detail)
+        if ended.status is EnumCloudSyncStatus.NOT_KNOWN:
+            return _end(_lost(key.label, ended.why), say_end, ok=False)
+        reason = _reason(ended.why, ended.detail)
+        words = say("in_cloud_refused", provider=key.label, reason=reason)
+        return _end(words, say_end, ok=False)
 
 
-def _stored_cloud() -> tuple[str, str]:
-    """The gateway and team a key would go to now."""
-    stored = StoreGatewayCredential(
-        onex_home=user_config_path().parent
-    ).load_read_credential()
-    return stored.base_url, stored.tenant_slug
+def what_first(why: str | None) -> str:
+    """What a person does before a key can go to the cloud, for what ``cloud_blocker`` says."""
+    if why is None or why == CLOUD_SIGN_IN_FIRST:
+        return say("in_cloud_sign_in")
+    return say(why, where=_cloud_name())
+
+
+def first_step() -> str:
+    """What this person does first now."""
+    return what_first(cloud_blocker())
+
+
+def _first(why: str | None) -> Text:
+    return Text(what_first(why), style("muted"))
+
+
+def _lost(label: str, why: EnumCloudSyncWhy | None) -> str:
+    """The key went out, and nobody here knows if it is stored."""
+    silent = why is EnumCloudSyncWhy.NO_ANSWER
+    return say("in_cloud_lost" if silent else "in_cloud_unfinished", provider=label)
+
+
+def _end(words: str, say_end: ProtocolSayEnd, *, ok: bool) -> Text:
+    """Say how it ended, and give the line back for the page."""
+    glyphs = tui_design().glyphs
+    # A reason that was cut ends in its own mark.
+    cut = tui_design().drawing.ellipsis
+    words = words.replace(f"{cut}.", cut)
+    line = (
+        Text(f"{glyphs.done} {words}", style("success"))
+        if ok
+        else Text(f"{glyphs.failed} {words}", style("error"))
+    )
+    say_end(line, ok=ok)
+    return line
 
 
 def _cloud_name() -> str:
@@ -187,18 +229,16 @@ def _cloud_name() -> str:
     return badge_for(run_environment()[0]) or "OmniNode"
 
 
-def _refusal(said: str, where: str) -> str:
-    """Why the cloud did not take a key, in a few words, from what the command said."""
+def _reason(why: EnumCloudSyncWhy | None, detail: str) -> str:
+    """Why the cloud did not take a key, or did not show its list, in a few words."""
     # Read here: the module is part of the TUI, which imports this one.
     from omnimarket.nodes.node_onex_setup_effect.tui_base import plain_reason
 
-    if "did not accept this sign-in" in said:
-        return say("in_cloud_key_rejected", where=where)
-    if "could not be reached" in said:
+    if why is EnumCloudSyncWhy.CLOUD_KEY_REFUSED:
+        return say("in_cloud_key_rejected", where=_cloud_name())
+    if why is EnumCloudSyncWhy.NO_ANSWER:
         return say("in_cloud_no_answer")
-    _, found, reason = said.partition(_KEY_REFUSED)
-    reason = reason.partition(_NOTHING_STORED)[0]
-    if not found or reason.startswith("HTTP "):  # a status says nothing to a person
-        return say("in_cloud_problem")
-    reason = _CODE.sub("", reason)
-    return plain_reason(reason, _REASON_CHARS).rstrip(".") or say("in_cloud_problem")
+    if why is EnumCloudSyncWhy.ACCOUNT_NOT_TOLD:
+        return say("in_cloud_not_told")
+    said = plain_reason(_CODE.sub("", detail), _REASON_CHARS) if detail else ""
+    return said.rstrip(".") or say("in_cloud_problem")

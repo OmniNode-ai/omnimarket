@@ -52,10 +52,11 @@ import socket
 import subprocess
 import time
 import tomllib
-from collections.abc import Mapping, Sequence
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import BinaryIO, Literal
 
 import yaml
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
@@ -64,6 +65,7 @@ from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
 )
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
@@ -79,6 +81,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     ModelLabWorkTimeLimitStop,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+    ModelLabWorkWriteFence,
     split_env_prefix,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
@@ -131,6 +134,12 @@ def load_time_limit_stop() -> ModelLabWorkTimeLimitStop:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
     return ModelLabWorkTimeLimitStop.model_validate(data["time_limit_stop"])
+
+
+def load_write_fence() -> ModelLabWorkWriteFence:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkWriteFence.model_validate(data["write_fence"])
 
 
 def load_recorded_time() -> ModelLabWorkRecordedTime:
@@ -392,6 +401,9 @@ _STORE_READER = SecretStoreSettingsReader()
 class HandlerLabWorkUnitEffect:
     """EFFECT handler: run one lab work unit addressed to this host."""
 
+    #: A serve process's work root, under which a held unit is marked; None marks nothing.
+    _held_root: Path | None = None
+
     def __init__(
         self,
         host_name: str | None = None,
@@ -421,12 +433,43 @@ class HandlerLabWorkUnitEffect:
     ) -> HandlerLabWorkUnitEffect:
         """The handler of a serve process: its runner holds the record limit of
         the producer that was really opened on ``bus``."""
-        return cls(
+        handler = cls(
             host_name,
             LocalShellLabWorkExecutor(work_root, ceiling=cls.producer_ceiling(bus)),
             allowed_owners=frozenset(allowed_owners),
             allowed_executables=frozenset(allowed_executables),
         )
+        handler._held_root = work_root
+        return handler
+
+    @staticmethod
+    def held_mark_directory() -> str:
+        contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+        data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+        return str(data["held_mark"]["directory"])
+
+    @contextlib.contextmanager
+    def holding(self, work_unit_id: str) -> Iterator[None]:
+        """While this serve holds the unit, a file under its work root names the serve process (OMN-28805).
+
+        The host keeps it from before the unit runs until its receipt is published, and
+        node_host_installer_serve_units reads it, so an install does not restart a serve whose unit has no process just
+        then. Each hold has its own file, so a unit delivered twice is held until both are done.
+        """
+        if self._held_root is None:
+            yield
+            return
+        name = f"{work_unit_id}.{uuid.uuid4().hex}"
+        mark = self._held_root / self.held_mark_directory() / name
+        # A mark that cannot be written never stops the unit; the installer still sees its processes.
+        with contextlib.suppress(OSError):
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(str(os.getpid()), encoding="utf-8")
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                mark.unlink(missing_ok=True)
 
     @staticmethod
     def producer_ceiling(bus: object) -> ModelProducerCeiling | None:
@@ -551,6 +594,37 @@ class HandlerLabWorkUnitEffect:
             f"{total / workers:.0f} on {workers} worker(s), over the unit's time "
             f"limit of {timeout_seconds} seconds; the command was not started. "
             "Name fewer files or raise the limit"
+        )
+
+    @staticmethod
+    def start_unit(
+        command: Sequence[str],
+        tree: Path,
+        tmp_dir: Path,
+        host: str,
+        env: Mapping[str, str],
+        out: BinaryIO,
+    ) -> subprocess.Popen[bytes]:
+        """Start the unit's command in a session of its own, behind the host's
+        write fence when the serve names one (OMN-28167). The fence is told the
+        host, its settings folder and the unit's temp folder by the serve: the
+        unit's own ``env`` may name another HOME, and is not asked."""
+        fence = load_write_fence()
+        words = json.loads(process_environment().get(fence.words_env) or "[]")
+        if words:
+            if words.pop() != "--":
+                raise OSError(f"{fence.words_env} does not end with --")
+            home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            words += ["--host", host, "--store-root", str(home / fence.settings_folder)]
+            words += ["--temp-dir", str(tmp_dir), "--"]
+        return subprocess.Popen(
+            [*words, *command],
+            cwd=tree,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            start_new_session=True,
         )
 
     @staticmethod

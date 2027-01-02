@@ -35,7 +35,13 @@ PROTOCOL = (
 NEW_WITH_DEFAULT = {
     "ModelOverflowHost": {"measured_at"},
     "ModelOverflowLoad": {"terms", "judged_at", "measured"},
-    "ModelOverflowDecision": {"terms"},
+    "ModelOverflowDecision": {
+        "terms",
+        "day_cost_micro_usd",
+        "day_cost_limit_micro_usd",
+        "cost_allows_runs",
+    },
+    "ModelOverflowOffer": {"cost_places_left"},
 }
 
 
