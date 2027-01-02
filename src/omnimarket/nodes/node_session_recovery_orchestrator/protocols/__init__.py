@@ -6,6 +6,10 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from omnimarket.models.commitment import (
+    ModelCommitmentLedgerRequest,
+    ModelCommitmentLedgerResult,
+)
 from omnimarket.models.model_lab_work_unit import (
     ModelHostCapacityAdvertisement,
     ModelLabWorkUnitReceipt,
@@ -30,6 +34,14 @@ class ProtocolPromiseReader(Protocol):
     """A lane's un-ACKed promises with due and overdue marks (RC.5)."""
 
     def promises(self, lane: str, now: datetime) -> tuple[ModelPromise, ...]: ...
+
+
+class ProtocolCommitmentLedger(Protocol):
+    """The commitment ledger handler, as far as the promise reader uses it."""
+
+    def handle(
+        self, request: ModelCommitmentLedgerRequest
+    ) -> ModelCommitmentLedgerResult: ...
 
 
 class ProtocolDeferredPlacement(Protocol):
@@ -82,6 +94,7 @@ class ProtocolRecoveryMessageSink(Protocol):
 
 __all__ = [
     "ProtocolCaptureReader",
+    "ProtocolCommitmentLedger",
     "ProtocolDeferredLabWorkCaller",
     "ProtocolDeferredPlacement",
     "ProtocolDeferredUnitRunner",

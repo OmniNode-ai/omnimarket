@@ -35,6 +35,12 @@ handler_routing:
       handler:
         name: HandlerSessionRecovery
         module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery
+    - operation: read_commitment_promises
+      handler:
+        name: HandlerCommitmentPromises
+        module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_commitment_promises
+      input_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelCommitmentPromisesRequest
+      output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelCommitmentPromisesResult
     - operation: run_deferred_phase
       handler:
         name: HandlerSessionRecoveryDeferred
@@ -80,7 +86,7 @@ dependency_ownership:
   deferred_unit_runner: "Owned by the caller that invokes the deferred handler; it registers ProtocolDeferredUnitRunner in the container (LabWorkDeferredUnit places each unit as lab work)."
   recovery_message_sink: "Owned by the caller that invokes the deferred handler; it registers ProtocolRecoveryMessageSink in the container (BusRecoveryMessageSink appends over the bus)."
   capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container."
-  promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container."
+  promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container (HandlerCommitmentPromises reads a lane's open commitment rows; its caller passes the ledger lines, rules and ledger handler)."
 inputs:
   ledger_text: {type: str, required: true, description: The ledger rows of the window.}
   session_lane: {type: str, required: true, description: The session lane whose promises are read.}
