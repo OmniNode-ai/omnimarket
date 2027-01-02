@@ -12,7 +12,9 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * its own name is no declared lock name and it contains no kernel-locked inode (a lock name inside it is not a
   lock, OMN-26097), and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there,
-* the declared keep list holds it neither by its name nor by a path inside it, and
+* the declared keep list holds it neither by its name nor by a path inside it,
+* its own name and every name inside it match no kept-name kind (database, dump or
+  restore-like names) and hold no sensitive word, and
 * no git repository inside it holds own work: uncommitted or untracked files, or a commit that is on no
   remote ref. A repository git cannot be asked about counts as holding work. The common Git store
   of a registered linked worktree also stays, even when the checkout is elsewhere. An alternate
@@ -42,7 +44,7 @@ import shutil
 import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
@@ -53,7 +55,15 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    NodeOverlayNotFoundError,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
+from omnimarket.models.overlay_documents.model_temp_retention_sensitive_names_overlay import (
+    ModelTempRetentionSensitiveNamesOverlay,
+)
 from omnimarket.nodes.node_temp_retention_effect.models.model_temp_retention import (
     ModelEntryClass,
     ModelKeepList,
@@ -74,6 +84,7 @@ NODE_NAME = "node_temp_retention_effect"
 NODE_DIR = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = NODE_DIR / "contract.yaml"
 OVERLAY_ENV = "ONEX_TEMP_RETENTION_OVERLAY"
+SENSITIVE_NAMES_OVERLAY_ID = "temp_retention_sensitive_names"
 MIB = 1024 * 1024
 LIST_CAP = 50
 # A name inside a path, as a process names it: up to the next separator or quote. A colon, comma or
@@ -205,6 +216,84 @@ def load_bounds(contract_path: Path = CONTRACT_PATH) -> ModelRetentionBounds:
     )
 
 
+def default_sensitive_words(contract_path: Path = CONTRACT_PATH) -> tuple[str, ...]:
+    return ModelTempRetentionSensitiveNamesOverlay.model_validate(
+        {
+            "name_words": load_contract(contract_path)["sensitive_names"][
+                "default_name_words"
+            ]
+        }
+    ).name_words
+
+
+def load_sensitive_words(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+) -> tuple[str, ...]:
+    try:
+        return load_structured_overlay(
+            SENSITIVE_NAMES_OVERLAY_ID,
+            ModelTempRetentionSensitiveNamesOverlay,
+            environ,
+            store=store,
+            declared_only=True,
+        ).name_words
+    except NodeOverlayNotFoundError:
+        return default_sensitive_words()
+
+
+def sensitive_name_word(name: str, words: tuple[str, ...]) -> str:
+    folded = name.casefold()
+    for word in words:
+        if not word.strip():
+            continue
+        if word.casefold() in folded:
+            return word
+    return ""
+
+
+@cache
+def _kept_name_kinds() -> tuple[
+    tuple[str, tuple[tuple[str, re.Pattern[str]], ...]], ...
+]:
+    """The contract's kinds of name that keep an entry. No settings record replaces them."""
+    return tuple(
+        (
+            item["kind"],
+            tuple(
+                (pattern, re.compile(fnmatch.translate(pattern)))
+                for pattern in item["patterns"]
+            ),
+        )
+        for item in load_contract()["kept_name_kinds"]
+    )
+
+
+@cache
+def _any_kept_name() -> re.Pattern[str]:
+    """One match over every pattern, so a name no kind holds costs one regex and not one per pattern."""
+    return re.compile(
+        "|".join(
+            regex.pattern for _, patterns in _kept_name_kinds() for _, regex in patterns
+        )
+    )
+
+
+def held_name(name: str, words: tuple[str, ...]) -> tuple[int, str, str] | None:
+    """``(rank, kind, matched)`` of the first kind or list word that ``name`` holds, or None."""
+    folded = name.casefold()
+    kinds = _kept_name_kinds()
+    if _any_kept_name().match(folded):
+        for rank, (kind, patterns) in enumerate(kinds):
+            for pattern, regex in patterns:
+                if regex.match(folded):
+                    return rank, kind, pattern
+    if word := sensitive_name_word(name, words):
+        return len(kinds), "sensitive name", word
+    return None
+
+
 def load_schedule(contract_path: Path = CONTRACT_PATH) -> ModelRetentionSchedule:
     return ModelRetentionSchedule.model_validate(
         load_contract(contract_path)["schedule"]
@@ -329,6 +418,8 @@ class _Scan:
     object_dirs: set[Path] = field(default_factory=set)
     worktree_registry: Path | None = None
     unreadable_folder: Path | None = None
+    sensitive: str = ""
+    category: str = ""
 
 
 def _scan(
@@ -339,6 +430,7 @@ def _scan(
     lock_patterns: tuple[re.Pattern[str], ...] = (),
     spent: Callable[[], bool] | None = None,
     keep_paths: tuple[str, ...] = (),
+    sensitive_words: tuple[str, ...] = (),
 ) -> _Scan:
     """The newest of the times that apply anywhere under ``path`` (symlinks not followed), read until it
     passes ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside;
@@ -357,6 +449,11 @@ def _scan(
         p.fullmatch(path.name) for p in lock_patterns
     )
     kept_path = keep_path_reason((path.name,), keep_paths)
+    best: tuple[int, str, str, str] | None = None
+    if hit := held_name(path.name, sensitive_words):
+        best = (*hit, "own name")
+    sensitive = f"{best[1]}: {best[2]} ({best[3]})" if best else ""
+    category = best[1] if best else ""
     repositories: list[Path] = []
     object_dirs: set[Path] = set()
     worktree_registries: set[Path] = set()
@@ -372,14 +469,19 @@ def _scan(
             with os.scandir(directory) as entries:
                 for entry in entries:
                     names.add(entry.name)
+                    if (hit := held_name(entry.name, sensitive_words)) and (
+                        best is None or hit[0] < best[0]
+                    ):
+                        best = (*hit, "a name inside")
+                        sensitive = f"{best[1]}: {best[2]} ({best[3]})"
+                        category = best[1]
                     kept_path = kept_path or keep_path_reason(
                         (*parts, entry.name), keep_paths
                     )
                     try:
                         child = entry.stat(follow_symlinks=False)
-                    except OSError as exc:
-                        if isinstance(exc, PermissionError):
-                            unreadable_folder = directory
+                    except OSError:
+                        unreadable_folder = directory
                         newest = float(
                             "inf"
                         )  # an unreadable child counts as just touched
@@ -391,9 +493,8 @@ def _scan(
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append((Path(entry.path), (*parts, entry.name)))
-        except OSError as exc:
-            if isinstance(exc, PermissionError):
-                unreadable_folder = directory
+        except OSError:
+            unreadable_folder = directory
             newest = float("inf")
             continue
         # A work tree holds ``.git``; a bare repository holds the three git names itself.
@@ -417,6 +518,8 @@ def _scan(
         object_dirs=object_dirs,
         worktree_registry=min(worktree_registries, default=None),
         unreadable_folder=unreadable_folder,
+        sensitive=sensitive,
+        category=category,
     )
 
 
@@ -753,6 +856,7 @@ def _pass_root(
     refresh: Callable[[], ProcessReferences | None],
     keep: ModelKeepList,
     shared_objects: Callable[[], set[Path] | None],
+    sensitive_words: tuple[str, ...] = (),
 ) -> None:
     root = _check_declared_path(
         declared.path,
@@ -796,7 +900,15 @@ def _pass_root(
         if word:
             _name_kept(out, "keep list", entry, word)
             continue
-        scan = _scan(entry, device, cutoff, locks, lock_patterns, keep_paths=keep.paths)
+        scan = _scan(
+            entry,
+            device,
+            cutoff,
+            locks,
+            lock_patterns,
+            keep_paths=keep.paths,
+            sensitive_words=sensitive_words,
+        )
         if scan.special:
             _name_kept(out, "socket, pipe or other filesystem inside")
             continue
@@ -814,6 +926,9 @@ def _pass_root(
             continue
         if scan.kept_path:
             _name_kept(out, "keep list", entry, scan.kept_path)
+            continue
+        if scan.sensitive:
+            _name_kept(out, scan.category, entry, scan.sensitive)
             continue
         try:
             work = HandlerTempRetention.git_keep_reason(
@@ -856,13 +971,20 @@ def _pass_root(
                     _name_kept(out, "changed before removal")
                     continue
             rescan = _scan(
-                entry, device, cutoff, locks, lock_patterns, keep_paths=keep.paths
+                entry,
+                device,
+                cutoff,
+                locks,
+                lock_patterns,
+                keep_paths=keep.paths,
+                sensitive_words=sensitive_words,
             )
             if (
                 rescan.special
                 or rescan.newest >= cutoff
                 or rescan.locked
                 or rescan.kept_path
+                or rescan.sensitive
                 or rescan.worktree_registry is not None
                 or rescan.object_dirs != scan.object_dirs
             ):
@@ -956,6 +1078,7 @@ def run_pass(
     budget_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     keep: ModelKeepList | None = None,
+    sensitive_words: tuple[str, ...] | None = None,
 ) -> ModelRetentionPass:
     """One pass over one host's declared temp directories and stores."""
     deadline = clock() + budget_seconds if budget_seconds is not None else None
@@ -976,6 +1099,8 @@ def run_pass(
         "classes": {},
     }
     keep = keep or ModelKeepList()
+    if sensitive_words is None:
+        sensitive_words = default_sensitive_words()
     # Every declaration is checked before the first removal, so a refusal never follows a removal.
     protected = validate_declarations(row, bounds)
 
@@ -1028,6 +1153,7 @@ def run_pass(
                 refresh=references,
                 keep=keep,
                 shared_objects=shared_objects,
+                sensitive_words=sensitive_words,
             )
         else:
             _pass_store(
@@ -1207,4 +1333,5 @@ class HandlerTempRetention:
             references=self.references,
             budget_seconds=request.budget_seconds,
             keep=overlay.keep,
+            sensitive_words=load_sensitive_words(),
         )

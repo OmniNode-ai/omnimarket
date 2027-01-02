@@ -167,6 +167,14 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
     first_document: {}
+  # OMN-28167: the names the temp retention pass never removes by. With no record the node contract's default list
+  # applies; a record replaces it whole.
+  - overlay_id: temp_retention_sensitive_names
+    loader_asserted: false
+    key: name_words
+    path: name_words
+    document_model: "omnimarket.models.overlay_documents.model_temp_retention_sensitive_names_overlay:ModelTempRetentionSensitiveNamesOverlay"
+    first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect

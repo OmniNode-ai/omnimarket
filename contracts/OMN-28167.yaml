@@ -4,9 +4,15 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC120 for the deployed drain overlay: with two bus lanes a drain verb listens once per lane
+  This change delivers AC908: the temp-directory retention pass keeps whole, and reports by kind, an entry that holds a
+  database file at any depth, a restore-like name or a word of the sensitive-name list, and keeps an entry whose inside
+  cannot be read to its end.
+  The delivery of AC122 beside it: on a host that switches it on, a lab worker or a lab work unit cannot write outside
+  its own folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's
+  log names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
+  The delivery of AC120 for the deployed drain overlay beside them: with two bus lanes a drain verb listens once per lane
   and ends, although the declared cache time is shorter than one window.
-delivers: ["AC120"]
+delivers: ["AC120", "AC122", "AC908"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -225,6 +231,11 @@ requirements:
     acceptance:
       - id: "AC132"
         statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
+  - id: "req-omn28167-temp-pass-keeps-sensitive-names"
+    statement: "The temp-directory retention pass keeps an entry that holds a sensitive name."
+    acceptance:
+      - id: "AC908"
+        statement: "AC908: isolated: the temp-directory retention pass keeps and reports, with the reason, an entry whose own name or any name inside it holds a word of the sensitive-name list (a contract default the settings store record overrides), keeps an entry whose inside cannot be read, and opens no file to decide it -- falsifier: uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_sensitive_names_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -637,6 +648,45 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-pass-keeps-sensitive-names"
+    description: >-
+      The pass over made-up files: a sensitive name of the entry itself or inside it keeps the entry with its reason, a
+      folder that fails to list keeps it, no file of the entry is opened, and the store record replaces the contract
+      default while a store that does not answer refuses. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC908"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_sensitive_names_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-pass-keeps-database-folders"
+    description: >-
+      The pass over made-up files: a folder holding a database file or a restore-like name at depth is kept whole and
+      counted by kind, whatever the stored word list says, and a database file written just before removal keeps the
+      entry. The file fails on the head before this change.
+    source: "manual"
+    binds_ac: ["AC908"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_database_folders_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-pass-kept-by-name-paths"
+    description: >-
+      The pass over made-up files: an entry with a child whose stat fails is kept and named as an unreadable folder, and
+      the handler passes the stored word list to the pass. Each test failed with its path planted out of the handler.
+    source: "manual"
+    binds_ac: ["AC908"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_by_name_paths_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-deploy-head-sensitive-names"
+    description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's temp retention contract declares the sensitive-name list."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_temp_retention_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'default_name_words:' > /dev/null"
         cwd: "."
   - id: "dod-omn28167-drain-lane-reading-kept"
     description: >-
