@@ -450,7 +450,7 @@ def test_legacy_and_derived_writes_are_visible_on_the_original_connection(
     }
     assert real_pg_adapter.upsert(
         TABLE,
-        "correlation_id",
+        "tenant_id,correlation_id",
         {**common, "delegated_to": "legacy-backend", "model_name": "legacy-label"},
     )
 
@@ -460,7 +460,7 @@ def test_legacy_and_derived_writes_are_visible_on_the_original_connection(
 
     returned = real_pg_adapter.upsert_returning(
         TABLE,
-        "correlation_id",
+        "tenant_id,correlation_id",
         {**common, "delegated_to": ""},
         insert_only_columns=frozenset({"delegated_to"}),
         returning=("correlation_id", "delegated_to", "model_name"),
@@ -479,7 +479,7 @@ def test_legacy_and_derived_writes_are_visible_on_the_original_connection(
     assert stored[0]["model_name"] == "legacy-backend"
     assert real_pg_adapter.upsert(
         TABLE,
-        "correlation_id",
+        "tenant_id,correlation_id",
         {**common, "delegated_to": "legacy-backend", "model_name": "legacy-after"},
     )
     assert (

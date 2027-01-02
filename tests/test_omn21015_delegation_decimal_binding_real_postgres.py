@@ -40,7 +40,7 @@ async def test_the_routed_sync_adapter_stores_the_reported_cent_exactly(
         returned = await asyncio.to_thread(
             adapter.upsert_returning,
             "delegation_events",
-            "correlation_id",
+            "tenant_id,correlation_id",
             {
                 "correlation_id": correlation_id,
                 "tenant_id": _TENANT,
@@ -132,7 +132,7 @@ async def test_each_scalar_money_column_binds_the_reported_decimal(
         correlation_id = str(uuid4())
         await runner._dynamic_upsert(
             table=runner._table_delegation,
-            conflict_key="correlation_id",
+            conflict_key="tenant_id,correlation_id",
             row={
                 "correlation_id": correlation_id,
                 "tenant_id": _TENANT,
@@ -160,7 +160,7 @@ async def test_a_sparse_write_does_not_reprice_an_existing_numeric_cost(
         previous = Decimal("0.010000000000000000208166817117")
         await runner._dynamic_upsert(
             table=runner._table_delegation,
-            conflict_key="correlation_id",
+            conflict_key="tenant_id,correlation_id",
             row={
                 "correlation_id": correlation_id,
                 "tenant_id": _TENANT,
@@ -171,7 +171,7 @@ async def test_a_sparse_write_does_not_reprice_an_existing_numeric_cost(
         )
         await runner._dynamic_upsert(
             table=runner._table_delegation,
-            conflict_key="correlation_id",
+            conflict_key="tenant_id,correlation_id",
             row={"correlation_id": correlation_id, "tenant_id": _TENANT},
         )
         stored = await conn.fetchval(
@@ -194,7 +194,7 @@ async def test_a_nullable_cost_keeps_an_explicit_unpriced_null(
         correlation_id = str(uuid4())
         await runner._dynamic_upsert(
             table=runner._table_delegation,
-            conflict_key="correlation_id",
+            conflict_key="tenant_id,correlation_id",
             row={
                 "correlation_id": correlation_id,
                 "tenant_id": _TENANT,
