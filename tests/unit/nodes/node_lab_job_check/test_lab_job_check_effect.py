@@ -525,9 +525,8 @@ async def test_a_full_sweep_through_the_real_store_issues_selects_only() -> None
             ],
         },
     )
-    handler = HandlerLabJobCheckEffect(
-        PostgresLabJobCheckStore(cast(AsyncpgAdapter, FakeAdapter(conn)))
-    )
+    adapter = cast(AsyncpgAdapter, FakeAdapter(conn))
+    handler = HandlerLabJobCheckEffect(PostgresLabJobCheckStore(adapter, adapter))
     sweep = await handler.handle(_request("2026-10-05T05:30:00Z"))
 
     statements = [entry for entry in log if not entry.startswith("BEGIN")]
