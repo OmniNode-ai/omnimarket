@@ -439,7 +439,7 @@ class GuardedContractGit(LocalCloneContractGit):
         self._target = (subject, head)
         return super().push_merge(subject, head_ref, head, base, merged)
 
-    def _push(self, tree: Path, head_ref: str, count: int) -> tuple[str, str]:
+    def push(self, tree: Path, head_ref: str, count: int) -> tuple[str, str]:
         subject, head = self._target
         listed = self._git(tree, "ls-remote", "origin", f"refs/heads/{head_ref}")
         live = listed.stdout.partition("\t")[0]
@@ -447,7 +447,7 @@ class GuardedContractGit(LocalCloneContractGit):
             return "head-moved", f"{head_ref} is at {live[:12]}, not {head[:12]}"
         if why := self.before_push(subject, head):
             return "held", why
-        outcome, detail = super()._push(tree, head_ref, count)
+        outcome, detail = super().push(tree, head_ref, count)
         if outcome == "healed":
             new = self._git(tree, "rev-parse", "HEAD").stdout.strip()
             detail = f"{detail}: {head} to {new}{self.after_push(subject, head, new)}"

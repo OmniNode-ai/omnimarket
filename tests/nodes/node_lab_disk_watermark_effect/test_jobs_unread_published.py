@@ -46,6 +46,7 @@ def _settings() -> ModelJobReadingSettings:
         ledger_window_hours=720,
         folder_scan_seconds=60,
         git_timeout_seconds=30,
+        total_scan_seconds=300,
         skip_folder_names=("node_modules",),
     )
 

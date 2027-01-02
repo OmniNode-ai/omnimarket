@@ -2554,6 +2554,10 @@ written_elsewhere:
     reason: local_sqlite
     files:
       - src/omnimarket/nodes/node_automation_liveness_watchdog_effect/handlers/outbox_store.py
+  - name: places
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py
   - name: plan
     reason: local_sqlite
     files:
@@ -2574,6 +2578,10 @@ written_elsewhere:
     reason: local_sqlite
     files:
       - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/migrations.py
+  - name: scope
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_lab_disk_watermark_effect/handlers/handler_lab_disk_watermark.py
   - name: task_events
     reason: local_sqlite
     files:

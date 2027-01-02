@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_red_check_repair_reducer
+version: "1.0.0"
+description: "Named red required check Repair Reducer."
+omnibase_core_compat: ">=0.47.100,<1.0.0"
+pack: red_check_repair
+display_name: "Red Check Repair Reducer"
+entry_points:
+  onex.nodes:
+    node_red_check_repair_reducer: "omnimarket.nodes.node_red_check_repair_reducer"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: [omnibase-core, pyyaml, pydantic]
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["ci", "reducer"]
+node_role: "reducer"

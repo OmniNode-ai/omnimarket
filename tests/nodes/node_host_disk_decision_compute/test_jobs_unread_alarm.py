@@ -48,6 +48,7 @@ def _settings(**changes: Any) -> ModelJobReadingSettings:
         "ledger_window_hours": 720,
         "folder_scan_seconds": 60,
         "git_timeout_seconds": 30,
+        "total_scan_seconds": 300,
         "skip_folder_names": ("node_modules",),
     }
     return ModelJobReadingSettings(**(values | changes))
@@ -234,11 +235,11 @@ def test_jobs_unread_watermark_handler_answers_true_when_record_cannot_be_read()
     None
 ):
     handler = HandlerLabDiskWatermark(ledger_rows_from=lambda _: _Rows(unread=True))
-    result = handler._read_jobs(_row(), _settings(), ())
+    result = handler._read_jobs(_row(), _settings(), (), interval_seconds=300)
     assert result[-1] is True
 
 
 def test_jobs_unread_watermark_handler_answers_false_when_record_can_be_read() -> None:
     handler = HandlerLabDiskWatermark(ledger_rows_from=lambda _: _Rows(unread=False))
-    result = handler._read_jobs(_row(), _settings(), ())
+    result = handler._read_jobs(_row(), _settings(), (), interval_seconds=300)
     assert result[-1] is False

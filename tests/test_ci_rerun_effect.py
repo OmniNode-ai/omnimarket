@@ -16,6 +16,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
 )
 from omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun import (
     HandlerCiRerunEffect,
+    superseded_head_refusal,
 )
 from omnimarket.nodes.node_ci_rerun_effect.models.model_ci_rerun_triggered_event import (
     ModelCiRerunTriggeredEvent,
@@ -241,6 +242,18 @@ def test_contract_declares_output_topic() -> None:
 # reads in_progress). Facts recorded from omnimarket#8041, 2026-12-17.
 # ---------------------------------------------------------------------------
 
+_UNSET = object()
+_REF_MISSING = object()
+
+# omnimarket#9964, 2027-01-01T21:28:18Z..21:28:30Z: four re-runs under the
+# operator's account restarted runs on ab5b7ca3 while the live head was
+# 69f71f4e. Every workflow here carries a ref-keyed concurrency group, so the
+# later-started re-run of the older head evicted the live one: all four ended
+# cancelled and the next run was blocked (OMN-28986).
+_STALE_HEAD = "ab5b7ca335b8a547615cdf5ddbf367597284f36c"
+_LIVE_HEAD = "69f71f4ea7170a07b23855e1ad7c5d107cd1fdfb"
+_HEAD_BRANCH = "omn-23013-commitment-due-successor-list"
+
 _GHOST_RUN_ID = "49938409999"
 _GHOST_JOB_ID = 153919783604
 
@@ -253,10 +266,14 @@ class _FakeTransport:
         run: dict[str, object],
         jobs: list[dict[str, object]],
         sent: list[tuple[str, str]],
+        live_head: object = _UNSET,
     ) -> None:
         self._run = run
         self._jobs = jobs
         self._sent = sent
+        # Default: the branch tip is the run's own head, so the head guard
+        # (OMN-28986) passes and the test measures what it came to measure.
+        self._live_head = run.get("head_sha") if live_head is _UNSET else live_head
 
     def send_sync(self, request: object) -> ModelGithubHttpResponse:
         method = request.method
@@ -267,6 +284,14 @@ class _FakeTransport:
         if method == "GET" and "/jobs" in path:
             return ModelGithubHttpResponse(
                 status=200, headers={}, body={"jobs": self._jobs}
+            )
+        if method == "GET" and "/git/ref/" in path:
+            if self._live_head is _REF_MISSING:
+                return ModelGithubHttpResponse(
+                    status=422, headers={}, body={"message": "Reference does not exist"}
+                )
+            return ModelGithubHttpResponse(
+                status=200, headers={}, body={"object": {"sha": self._live_head}}
             )
         return ModelGithubHttpResponse(status=200, headers={}, body=self._run)
 
@@ -287,11 +312,12 @@ def _run_whole_run_mode(
     monkeypatch: pytest.MonkeyPatch,
     run: dict[str, object],
     jobs: list[dict[str, object]],
+    live_head: object = _UNSET,
 ) -> tuple[ModelCiRerunTriggeredEvent, list[tuple[str, str]]]:
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(
         "omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun.UrllibGithubLandingTransport",
-        lambda _token: _FakeTransport(run, jobs, sent),
+        lambda _token: _FakeTransport(run, jobs, sent, live_head),
     )
     evt = asyncio.run(HandlerCiRerunEffect().handle(_rerun_run_cmd()))
     return evt, sent
@@ -301,7 +327,12 @@ def test_ghost_job_run_is_rerun_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run completed/success with job 153919783604 in_progress: POST the run rerun."""
     evt, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "success"},
+        {
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [
             {
                 "id": _GHOST_JOB_ID,
@@ -323,7 +354,12 @@ def test_ghost_job_run_is_rerun_whole(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_failed_run_is_rerun_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     evt, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "failure"},
+        {
+            "status": "completed",
+            "conclusion": "failure",
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [{"id": 1, "name": "a", "status": "completed", "conclusion": "failure"}],
     )
 
@@ -351,7 +387,12 @@ def test_whole_run_mode_refuses_a_clean_completed_run(
 ) -> None:
     evt, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "success"},
+        {
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [{"id": 1, "name": "a", "status": "completed", "conclusion": "success"}],
     )
 
@@ -395,7 +436,13 @@ def test_completed_success_requires_same_attempt_ghost(
         row["run_attempt"] = job
     event, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "success", "run_attempt": current},
+        {
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": current,
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [row],
     )
     assert event.rerun_triggered is allow
@@ -408,7 +455,13 @@ def test_combined_attempts_need_consistent_run_observation(
 ) -> None:
     event, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "success", "run_attempt": 2},
+        {
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 2,
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [
             {"status": "completed", "run_attempt": 3 if later else 1},
             {"status": "in_progress", "run_attempt": 2},
@@ -423,9 +476,159 @@ def test_same_attempt_ghost_needs_the_run_to_name_its_attempt(
 ) -> None:
     event, sent = _run_whole_run_mode(
         monkeypatch,
-        {"status": "completed", "conclusion": "success"},
+        {
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": _LIVE_HEAD,
+            "head_branch": _HEAD_BRANCH,
+        },
         [{"status": "in_progress", "run_attempt": 1}],
     )
 
     assert event.rerun_triggered is False
     assert not any(method == "POST" for method, _ in sent)
+
+
+# ---------------------------------------------------------------------------
+# OMN-28986 — a re-run on a superseded head cancels the live run.
+# ---------------------------------------------------------------------------
+
+
+def _stale_run() -> dict[str, object]:
+    return {
+        "status": "completed",
+        "conclusion": "failure",
+        "head_sha": _STALE_HEAD,
+        "head_branch": _HEAD_BRANCH,
+    }
+
+
+def test_a_whole_run_rerun_on_a_superseded_head_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The #9964 shape: the run is on ab5b7ca3, the branch tip is 69f71f4e."""
+    evt, sent = _run_whole_run_mode(monkeypatch, _stale_run(), [], live_head=_LIVE_HEAD)
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert _STALE_HEAD in evt.error
+    assert _LIVE_HEAD in evt.error
+    assert not [s for s in sent if s[0] == "POST"], (
+        "a re-run on a superseded head must never reach GitHub: it evicts the "
+        "live run through the ref-keyed concurrency group"
+    )
+
+
+def test_a_whole_run_rerun_on_the_live_head_still_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard refuses a superseded head, not every re-run."""
+    run = _stale_run()
+    run["head_sha"] = _LIVE_HEAD
+    evt, sent = _run_whole_run_mode(monkeypatch, run, [], live_head=_LIVE_HEAD)
+
+    assert evt.rerun_triggered is True
+    assert evt.error is None
+    assert (
+        "POST",
+        f"/repos/OmniNode-ai/omnimarket/actions/runs/{_GHOST_RUN_ID}/rerun",
+    ) in sent
+
+
+def test_an_unreadable_live_head_is_refused_not_assumed_current(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deleted branch answers 422; an unverified head is never treated as current."""
+    evt, sent = _run_whole_run_mode(
+        monkeypatch, _stale_run(), [], live_head=_REF_MISSING
+    )
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert not [s for s in sent if s[0] == "POST"]
+
+
+def test_an_error_body_is_not_read_as_a_live_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub leaves an error body on the response; it is not 40 hex characters."""
+    evt, sent = _run_whole_run_mode(
+        monkeypatch, _stale_run(), [], live_head={"message": "Not Found"}
+    )
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert "not a commit" in evt.error
+    assert not [s for s in sent if s[0] == "POST"]
+
+
+def test_a_run_naming_no_head_branch_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a branch the live head cannot be read, so the re-run fails closed."""
+    evt, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "failure", "head_sha": _STALE_HEAD},
+        [],
+    )
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert "head branch" in evt.error
+    assert not [s for s in sent if s[0] == "POST"]
+
+
+def test_rerun_failed_jobs_on_a_superseded_head_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default mode reads the run too, so it cannot evict the live run either."""
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun.UrllibGithubLandingTransport",
+        lambda _token: _FakeTransport(_stale_run(), [], sent, _LIVE_HEAD),
+    )
+
+    evt = asyncio.run(HandlerCiRerunEffect().handle(_cmd()))
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert _LIVE_HEAD in evt.error
+    assert not [s for s in sent if s[0] == "POST"]
+
+
+def test_rerun_failed_jobs_on_the_live_head_still_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = _stale_run()
+    run["head_sha"] = _LIVE_HEAD
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun.UrllibGithubLandingTransport",
+        lambda _token: _FakeTransport(run, [], sent, _LIVE_HEAD),
+    )
+
+    evt = asyncio.run(HandlerCiRerunEffect().handle(_cmd()))
+
+    assert evt.rerun_triggered is True
+    assert evt.error is None
+    assert [s for s in sent if s[0] == "POST" and s[1].endswith("/rerun-failed-jobs")]
+
+
+@pytest.mark.parametrize(
+    ("run_head", "live_head", "refused"),
+    [
+        (_STALE_HEAD, _LIVE_HEAD, True),
+        (_LIVE_HEAD, _LIVE_HEAD, False),
+        (_LIVE_HEAD.upper(), _LIVE_HEAD, True),
+        (_LIVE_HEAD[:7], _LIVE_HEAD, True),
+        (_LIVE_HEAD, None, True),
+        (None, _LIVE_HEAD, True),
+    ],
+)
+def test_superseded_head_refusal_reads_only_a_real_head(
+    run_head: object, live_head: object, refused: bool
+) -> None:
+    """A head is exactly 40 lowercase hexadecimal characters; nothing else counts."""
+    refusal = superseded_head_refusal({"head_sha": run_head}, live_head)
+
+    assert (refusal is not None) is refused
