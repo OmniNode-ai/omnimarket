@@ -10,6 +10,10 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_hosted_command import (
+    ModelRsdHostedCommand,
+)
+
 
 class EnumHandoverVerdict(StrEnum):
     READY = "READY"
@@ -177,11 +181,18 @@ class ModelRsdHandoverCheckResult(BaseModel):
         "Absent when the check ended before the tests were chosen.",
     )
 
+    hosted: tuple[ModelRsdHostedCommand, ...] | None = Field(
+        default=None,
+        description="Every test command of a hosted job of the tree, each ran, owed or not for "
+        "this change. It changes no verdict. Absent when the check ended before the tests were "
+        "chosen.",
+    )
+
     line: str = Field(
         description="The last line printed: the verdict, the failing item or what refused. A READY "
         "line also names each given label that delivers lacks and delivered_by names. A "
-        "CANNOT-CHECK says nothing about the change. It ends with owed=<count>, or "
-        "owed=not-selected.",
+        "CANNOT-CHECK says nothing about the change. It names each owed hosted test command after "
+        "hosted-owed=<count>, and ends with owed=<count>, or owed=not-selected.",
     )
 
 

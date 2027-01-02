@@ -7,6 +7,12 @@ contract's static checks, the hooks and commands only CI runs, the evidence the 
 tests of the CI selection that read every change or name a changed file. CI runs the rest, and the
 notes say how much that is. A red that the base shows too is not this change's.
 
+A test command is a ``pytest`` call in a workflow, including local reusable workflows, composite
+actions and shell scripts. Each is ran, owed or not for this change (OMN-28795). It is not for this change
+only when a condition was read and is false. It is ran only when every condition was read and the
+runs of this head held every test it names. All else is owed: a workflow, a condition or a command
+line that cannot be read is never taken as absent.
+
 Anything that cannot run, is refused or passes the time limit is CANNOT-CHECK, never READY; it says
 nothing about the change and stops no hand-over.
 """
@@ -26,7 +32,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from functools import partial
@@ -103,6 +109,11 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdOwedTest,
     ModelRsdRepositoryChecks,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_hosted_command import (
+    EnumHostedCommandState,
+    ModelRsdHostedCommand,
+    ModelRsdRanTests,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read import (
     ModelRsdRecordedContractRequest,
 )
@@ -154,7 +165,7 @@ from omnimarket.occ_contract_pin import canonical_ac_label
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
-_SELECTION_VERSION = "selection-6"
+_SELECTION_VERSION = "selection-7"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -504,6 +515,7 @@ def folder_shards(
 
 
 # pytest's summary line: the test's id, which may hold spaces, then " - " and the message.
+_DESELECTED = re.compile(r"\b\d+ deselected\b")
 _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 _NOT_FOUND = re.compile(r"^ERROR: not found: (.+)$", re.MULTILINE)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -826,8 +838,704 @@ class _SelectedFileReading(ClauseFaultReading):
     copy_type = _SelectedFileCopy
 
 
+# --- the hosted test commands (OMN-28795) ---------------------------------------------------
+
+WORKFLOWS = Path(".github/workflows")
+_PR_EVENT = "pull_request"
+# The activity types of a pull request that is ready for review.
+_READY_TYPES = frozenset({"opened", "synchronize", "reopened", "ready_for_review"})
+_SEPARATORS = frozenset({";", ";;", "&", "&&", "|", "||", "|&", "(", ")"})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Words that may stand before a test command without changing which tests it names.
+_PREFIXES = frozenset(
+    {"uv", "run", "python", "python3", "-m", "timeout", "exec", "time", "if", "then"}
+    | {"else", "do", "!", "{", "nice", "env", "poetry", "uvx", "coverage"}
+)
+_PREFIX_FLAGS = frozenset(
+    {
+        "--frozen",
+        "--no-sync",
+        "--locked",
+        "--all-extras",
+        "--all-groups",
+        "--no-project",
+    }
+)
+_PREFIX_VALUED = frozenset(
+    {"--with", "--extra", "--group", "--only-group", "--python", "--project"}
+)
+_PYTEST_WORD = re.compile(r"(?<![\w.-])pytest(?![\w.-])")
+_SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh"})
+# pytest options whose next word is a value and not a test.
+_VALUED = frozenset(
+    {"-k", "-m", "-n", "-p", "-o", "-W", "-c", "-r", "--timeout", "--tb", "--maxfail"}
+    | {"--durations", "--dist", "--ignore", "--ignore-glob", "--deselect", "--rootdir"}
+    | {"--junitxml", "--cov", "--cov-report", "--cov-config", "--splits", "--group"}
+    | {"--durations-path", "--splitting-algorithm", "--timeout-method", "--log-level"}
+)
+
+
+# --- the job and step conditions ------------------------------------------------------------
+
+_CONDITION_TOKEN = re.compile(
+    r"\s*(&&|\|\||==|!=|!|\(|\)|'(?:[^']|'')*'|[A-Za-z0-9_.\-*]+(?:\(\))?)"
+)
+
+
+def condition(
+    text: object, base_branch: str | None, event: str = _PR_EVENT
+) -> bool | None:
+    """A workflow ``if`` for a ready pull request against the base; None when it cannot be read."""
+    if text is None:
+        return True
+    if isinstance(text, bool):
+        return text
+    source = str(text).strip()
+    if source.startswith("${{") and source.endswith("}}"):
+        source = source[3:-2].strip()
+    tokens: list[str] = []
+    position = 0
+    while position < len(source):
+        found = _CONDITION_TOKEN.match(source, position)
+        if found is None:
+            return None
+        tokens.append(found.group(1))
+        position = found.end()
+    facts: dict[str, object] = {
+        "github.event_name": event,
+        "github.base_ref": "" if event == "push" else base_branch,
+        "github.event.pull_request.base.ref": None if event == "push" else base_branch,
+        "github.event.pull_request.draft": None if event == "push" else False,
+        "true": True,
+        "false": False,
+        "always()": True,
+        "success()": True,
+        "cancelled()": False,
+    }
+
+    def operand() -> object:
+        word = tokens.pop(0)
+        if word == "!":
+            value = operand()
+            return None if value is None else not value
+        if word == "(":
+            value = either()
+            return value if tokens.pop(0) == ")" else None
+        if word.startswith("'"):
+            return word[1:-1]
+        return facts.get(word)
+
+    def compared() -> object:
+        left = operand()
+        if tokens and tokens[0] in ("==", "!="):
+            equal = tokens.pop(0) == "=="
+            right = operand()
+            if left is None or right is None:
+                return None
+            return (str(left).lower() == str(right).lower()) is equal
+        return left
+
+    def both() -> object:
+        values = [compared()]
+        while tokens and tokens[0] == "&&":
+            tokens.pop(0)
+            values.append(compared())
+        if len(values) == 1:
+            return values[0]
+        if any(v is not None and not v for v in values):
+            return False
+        return None if None in values else True
+
+    def either() -> object:
+        values = [both()]
+        while tokens and tokens[0] == "||":
+            tokens.pop(0)
+            values.append(both())
+        if len(values) == 1:
+            return values[0]
+        if any(values):
+            return True
+        return None if None in values else False
+
+    try:
+        value = either()
+    except IndexError:
+        return None
+    if tokens or value is None:
+        return None
+    return bool(value)
+
+
+# --- the event, branch and path filters -----------------------------------------------------
+
+
+def _glob(pattern: str) -> re.Pattern[str] | None:
+    """A GitHub filter pattern; None when it uses a form not read here."""
+    if any(character in pattern for character in "[]{}+"):
+        return None
+    out, index = "", 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out, index = out + "(?:.*/)?", index + 3
+        elif pattern.startswith("**", index):
+            out, index = out + ".*", index + 2
+        elif pattern[index] == "*":
+            out, index = out + "[^/]*", index + 1
+        elif pattern[index] == "?":
+            # GitHub's "?" repeats the character before it, which is not read here.
+            return None
+        else:
+            out, index = out + re.escape(pattern[index]), index + 1
+    return re.compile(out + r"\Z")
+
+
+def _matches(value: str | None, patterns: object) -> bool | None:
+    """Whether the ordered patterns take the value; a later ``!`` pattern takes it back."""
+    if value is None or not isinstance(patterns, list) or not patterns:
+        return None
+    taken = False
+    for pattern in patterns:
+        if not isinstance(pattern, str):
+            return None
+        compiled = _glob(pattern.removeprefix("!"))
+        if compiled is None:
+            return None
+        if compiled.match(value):
+            taken = not pattern.startswith("!")
+    return taken
+
+
+def _event_filter(
+    event: str,
+    filters: object,
+    base_branch: str | None,
+    head_branch: str | None,
+    changed: Sequence[str],
+) -> bool | None:
+    """A PR filters the base branch. A push filters the branch carrying the change."""
+    if filters is None:
+        return True
+    if not isinstance(filters, dict):
+        return None
+    branch = base_branch
+    if event == "push":
+        branch = head_branch
+        if not ("branches" in filters or "branches-ignore" in filters) and (
+            "tags" in filters or "tags-ignore" in filters
+        ):
+            return False  # tags only
+        if branch is None and base_branch and filters.get("branches") == [base_branch]:
+            return False  # a push to the landing branch itself
+    answers: list[bool | None] = []
+    types = filters.get("types")
+    if types is not None:
+        types = [types] if isinstance(types, str) else types
+        if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+            return None
+        answers.append(bool(_READY_TYPES.intersection(types)))
+    if "branches" in filters:
+        answers.append(_matches(branch, filters["branches"]))
+    if "branches-ignore" in filters:
+        ignored = _matches(branch, filters["branches-ignore"])
+        answers.append(None if ignored is None else not ignored)
+    for key, wanted in (("paths", True), ("paths-ignore", False)):
+        if key not in filters:
+            continue
+        found = [_matches(path, filters[key]) for path in changed]
+        if None in found:
+            answers.append(None)
+        elif wanted:
+            answers.append(any(found))
+        else:
+            answers.append(not all(found))
+    if False in answers:
+        return False
+    return None if None in answers else True
+
+
+def _events(
+    on: object, base: str | None, head: str | None, changed: Sequence[str]
+) -> dict[str, bool | None]:
+    """Keep the trigger and each subsequent condition on the same event until the step."""
+    if isinstance(on, str):
+        on = [on]
+    if isinstance(on, list) and all(isinstance(event, str) for event in on):
+        on = dict.fromkeys(on)
+    if not isinstance(on, dict) or not on:
+        return {_PR_EVENT: None}
+    return {
+        event: _event_filter(event, on[event], base, head, changed)
+        for event in (_PR_EVENT, "pull_request_target", "push")
+        if event in on
+    }
+
+
+def _when(
+    events: dict[str, bool | None], expression: object, base: str | None
+) -> dict[str, bool | None]:
+    return {
+        event: _all(active, condition(expression, base, event))
+        for event, active in events.items()
+    }
+
+
+def _applies(events: dict[str, bool | None]) -> bool | None:
+    if any(events.values()):
+        return True
+    return None if None in events.values() else False
+
+
+# --- the command lines ----------------------------------------------------------------------
+
+
+def _script_lines(script: str) -> Iterator[str]:
+    held = ""
+    for line in script.splitlines():
+        stripped = line.strip()
+        if not held and stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            held += stripped[:-1].rstrip() + " "
+            continue
+        yield held + stripped
+        held = ""
+    if held:
+        yield held
+
+
+def _test_words(words: list[str]) -> list[str] | None:
+    """Return arguments only for launchers we can read. Discovery is independent of this."""
+    for index, word in enumerate(words):
+        before = words[index - 1] if index else ""
+        if before in _PREFIX_VALUED:
+            continue
+        if word == "pytest" or word.endswith("/pytest"):
+            return words[index + 1 :]
+        if not (
+            word in _PREFIXES
+            or word in _PREFIX_FLAGS
+            or word in _PREFIX_VALUED
+            or (before == "timeout" and word.startswith("--kill-after="))
+            or (
+                (before == "timeout" or before.startswith("--kill-after="))
+                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?[smhd]?", word)
+            )
+            or _ASSIGNMENT.match(word)
+        ):
+            return None
+    return None
+
+
+def _opaque_pytest(words: list[str]) -> bool:
+    """An unfamiliar launcher can still name a test. Ignore data and package installation."""
+    if not words or Path(words[0]).name in {"echo", "printf", "grep", "rg", "cat"}:
+        return False
+    if "install" in words and "pip" in words:
+        return False
+    # An expression in command position may expand to the entire test invocation.
+    if words[0].startswith("${{") or re.fullmatch(
+        r"\$\{?(?:\w+_)?(?:PYTEST|TESTS?|COMMAND|CMD)\}?", words[0], re.IGNORECASE
+    ):
+        return True
+    return any(
+        _PYTEST_WORD.search(word)
+        for i, word in enumerate(words)
+        if not (i and words[i - 1] in _PREFIX_VALUED) and not _ASSIGNMENT.match(word)
+    )
+
+
+def _local_file(root: Path, name: str, seen: frozenset[Path]) -> Path | None:
+    """Follow only references inside this checkout, and stop recursive calls."""
+    try:
+        path = (root / name).resolve()
+        if path in seen or not path.is_relative_to(root.resolve()):
+            return None
+        return path if path.is_file() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _shell_source(words: list[str]) -> str | None:
+    """A shell script executed directly or given to a shell, without executing it here."""
+    while words and _ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return None
+    if Path(words[0]).name in _SHELLS:
+        for word in words[1:]:
+            if not word.startswith("-"):
+                return word
+            if not word.startswith("--") and "c" in word:
+                return None  # an inline command, not a file
+    return words[0] if words[0].endswith((".sh", ".bash")) else None
+
+
+def pytest_calls(
+    script: str, root: Path | None = None, seen: frozenset[Path] = frozenset()
+) -> Iterator[tuple[str, list[str] | None]]:
+    """Each ``pytest`` call of a ``run`` script: its text and its arguments.
+
+    The arguments are None when the call cannot be read, or runs from a directory the script
+    changed to.
+    """
+    moved = False
+    for line in _script_lines(script):
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            words = list(lexer)
+        except ValueError:
+            if _PYTEST_WORD.search(line):
+                yield line, None
+            continue
+        segment: list[str] = []
+        for word in [*words, ";"]:
+            if word not in _SEPARATORS:
+                segment.append(word)
+                continue
+            arguments = _test_words(segment)
+            if segment and segment[0] in {"cd", "pushd", "popd"}:
+                moved = True
+            source = _shell_source(segment)
+            if source is not None:
+                path = _local_file(root, source, seen) if root and not moved else None
+                try:
+                    text = path.read_text(encoding="utf-8") if path else None
+                except (OSError, ValueError):
+                    text = None
+                if text is None or path is None:
+                    yield shlex.join(segment), None
+                else:
+                    yield from pytest_calls(text, root, seen | {path})
+            elif arguments is None:
+                if _opaque_pytest(segment):
+                    yield line if segment == words else shlex.join(segment), None
+            elif "--collect-only" not in arguments:
+                cut = next(
+                    (i for i, a in enumerate(arguments) if a[:1] in "<>" and a), None
+                )
+                if cut is not None:
+                    # "2>&1" leaves its descriptor number before the operator.
+                    cut -= 1 if cut and arguments[cut - 1].isdigit() else 0
+                    segment = segment[: len(segment) - len(arguments) + cut]
+                    arguments = arguments[:cut]
+                yield shlex.join(segment), None if moved else arguments
+            segment = []
+
+
+def _targets(root: Path, arguments: Sequence[str]) -> list[str] | None:
+    """The tests a call names, folders and globs expanded; None when they cannot be told."""
+    found: list[str] = []
+    value_next = False
+    for word in arguments:
+        if value_next:
+            value_next = False
+            continue
+        if "$" in word:
+            return None
+        if word.startswith("-"):
+            value_next = word in _VALUED
+            continue
+        path, selector, case = word.partition("::")
+        if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+            return None
+        matched = sorted(root.glob(path)) if "*" in path else [root / path]
+        if not matched:
+            return None
+        for target in matched:
+            if not target.resolve().is_relative_to(root.resolve()):
+                return None
+            if target.is_dir():
+                files = sorted(
+                    p.relative_to(root).as_posix()
+                    for p in target.rglob("*.py")
+                    if is_test_file(p.name)
+                )
+                if not files:
+                    return None
+                found += files
+            elif target.is_file():
+                found.append(f"{target.relative_to(root).as_posix()}{selector}{case}")
+            else:
+                return None
+    # A call that names no test runs the configured test paths, which are not told apart here.
+    return found or None
+
+
+# --- the whole answer -----------------------------------------------------------------------
+
+
+def _workflow_commands(
+    root: Path,
+    path: Path,
+    events: dict[str, bool | None],
+    base_branch: str | None,
+    head: str,
+    held: set[str],
+    seen: frozenset[Path],
+    document: dict[object, object],
+    caller: str = "",
+) -> Iterator[ModelRsdHostedCommand]:
+    name = path.name
+
+    def unread(job: str, why: str, command: str = "") -> ModelRsdHostedCommand:
+        return ModelRsdHostedCommand(
+            workflow=name,
+            job=job,
+            command=command,
+            state=EnumHostedCommandState.OWED,
+            why=why,
+        )
+
+    def read_steps(
+        steps: object,
+        label: str,
+        active: dict[str, bool | None],
+        moved: bool,
+        visited: frozenset[Path],
+    ) -> Iterator[ModelRsdHostedCommand]:
+        if not isinstance(steps, list) or not steps:
+            yield unread(label, "no readable steps")
+            return
+        for number, step in enumerate(steps, 1):
+            if not isinstance(step, dict):
+                yield unread(label, f"step {number} cannot be read")
+                continue
+            step_events = _when(active, step.get("if"), base_branch)
+            applies_here = _applies(step_events)
+            elsewhere = moved or bool(step.get("working-directory"))
+            action = step.get("uses")
+            if isinstance(action, str):
+                if not action.startswith("./"):
+                    continue
+                path = _local_file(
+                    root, f"{action}/action.yml", visited
+                ) or _local_file(root, f"{action}/action.yaml", visited)
+                document = _load(path) if path else None
+                runs = document.get("runs") if isinstance(document, dict) else None
+                if (
+                    path is None
+                    or not isinstance(runs, dict)
+                    or runs.get("using") != "composite"
+                ):
+                    if applies_here is not False:
+                        yield unread(label, "local action cannot be read", action)
+                    continue
+                yield from read_steps(
+                    runs.get("steps"), label, step_events, elsewhere, visited | {path}
+                )
+                continue
+            script = step.get("run")
+            if not isinstance(script, str) or not script.strip():
+                yield unread(label, f"step {number} cannot be read")
+                continue
+            for command, arguments in pytest_calls(script, None if elsewhere else root):
+                state, why = _decide(
+                    root, None if elsewhere else arguments, applies_here, head, held
+                )
+                yield ModelRsdHostedCommand(
+                    workflow=name, job=label, command=command, state=state, why=why
+                )
+
+    jobs = document.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        yield unread(caller, "the workflow has no readable jobs")
+        return
+    for key, job in jobs.items():
+        label = f"{caller}/{key}" if caller else str(key)
+        if not isinstance(job, dict):
+            yield unread(label, "the job cannot be read")
+            continue
+        job_events = _when(events, job.get("if"), base_branch)
+        uses = job.get("uses")
+        if isinstance(uses, str):
+            called = _local_file(root, uses, seen) if uses.startswith("./") else None
+            if called is None:
+                if _applies(job_events) is not False:
+                    yield unread(label, "the called workflow is not in this tree", uses)
+                continue
+            inner = _load(called)
+            if isinstance(inner, str):
+                yield unread(label, inner, uses)
+                continue
+            yield from _workflow_commands(
+                root,
+                called,
+                job_events,
+                base_branch,
+                head,
+                held,
+                seen | {called},
+                inner,
+                label,
+            )
+            continue
+        moved = _working_directory(document) or _working_directory(job)
+        yield from read_steps(job.get("steps"), label, job_events, moved, seen)
+
+
+def _working_directory(holder: dict[object, object]) -> bool:
+    defaults = holder.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    return isinstance(run, dict) and bool(run.get("working-directory"))
+
+
+def _all(left: bool | None, right: bool | None) -> bool | None:
+    if left is False or right is False:
+        return False
+    return None if left is None or right is None else True
+
+
+def _decide(
+    root: Path,
+    arguments: list[str] | None,
+    applies: bool | None,
+    head: str,
+    held: set[str],
+) -> tuple[EnumHostedCommandState, str]:
+    if applies is False:
+        return EnumHostedCommandState.NOT_FOR_CHANGE, "a condition is false"
+    if applies is None:
+        return EnumHostedCommandState.OWED, "a condition cannot be read"
+    try:
+        targets = None if arguments is None else _targets(root, arguments)
+    except (OSError, ValueError, NotImplementedError):
+        targets = None
+    if targets is None:
+        return EnumHostedCommandState.OWED, "the tests it names cannot be told"
+    missed = [t for t in targets if t not in held and t.partition("::")[0] not in held]
+    if missed:
+        return EnumHostedCommandState.OWED, f"not run at {head[:12]}"
+    return EnumHostedCommandState.RAN, f"run at {head[:12]}"
+
+
+def _load(path: Path) -> dict[object, object] | str:
+    """The workflow document, or why it was not read."""
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return f"not read: {type(exc).__name__}"
+    if not isinstance(document, dict):
+        return "not read: not a mapping"
+    return document
+
+
+def hosted_commands(
+    root: Path,
+    *,
+    changed: Sequence[str],
+    base_branch: str,
+    head: str,
+    runs: Sequence[ModelRsdRanTests],
+    head_branch: str | None = None,
+) -> tuple[ModelRsdHostedCommand, ...]:
+    """Every hosted test command of the tree, decided for this change at this head."""
+    folder = root / WORKFLOWS
+    # A revision is enough to compute a merge base, but cannot disprove a branch filter.
+    base = (
+        base_branch.removeprefix("refs/remotes/")
+        .removeprefix("origin/")
+        .removeprefix("refs/heads/")
+    )
+    branch = None if not base or re.fullmatch(r"[0-9a-fA-F]{7,64}", base) else base
+    held = {s for run in runs if run.head == head for s in run.selectors}
+    try:
+        paths = sorted(p for p in folder.iterdir() if p.suffix in (".yml", ".yaml"))
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        return (
+            ModelRsdHostedCommand(
+                workflow=WORKFLOWS.as_posix(),
+                state=EnumHostedCommandState.OWED,
+                why=f"not read: {type(exc).__name__}",
+            ),
+        )
+    found: list[ModelRsdHostedCommand] = []
+    for path in paths:
+        try:
+            document = _load(path)
+            if isinstance(document, str):
+                found.append(
+                    ModelRsdHostedCommand(
+                        workflow=path.name,
+                        state=EnumHostedCommandState.OWED,
+                        why=document,
+                    )
+                )
+                continue
+            # YAML 1.1 reads the key ``on`` as true.
+            on = document.get("on", document.get(True))
+            if isinstance(on, dict) and set(on) == {"workflow_call"}:
+                continue  # read where a job of this tree calls it
+            found += _workflow_commands(
+                root,
+                path,
+                _events(on, branch, head_branch, changed),
+                branch,
+                head,
+                held,
+                frozenset({path}),
+                document,
+            )
+        except Exception as exc:  # a shape not foreseen is owed, never absent
+            found.append(
+                ModelRsdHostedCommand(
+                    workflow=path.name,
+                    state=EnumHostedCommandState.OWED,
+                    why=f"not read: {type(exc).__name__}",
+                )
+            )
+    return tuple(dict.fromkeys(found))
+
+
+def owed_names(commands: Sequence[ModelRsdHostedCommand]) -> list[str]:
+    """Each owed command as the verdict line names it: the command or the file, then its job.
+
+    The job stands behind: a job key that ends in "token" before a colon reads as a secret.
+    """
+    return list(
+        dict.fromkeys(
+            f"{c.command} ({c.job})" if c.command else f"{c.workflow} ({c.why})"
+            for c in commands
+            if c.state is EnumHostedCommandState.OWED
+        )
+    )
+
+
+def _executed(files: Sequence[str], xml: str) -> tuple[str, ...]:
+    """Credit only selectors with test results, never collection errors or skipped cases.
+
+    Index the report once. One passing module in a shard says nothing about its neighbours.
+    """
+    if not xml:
+        return ()
+    modules = {
+        f.removesuffix(".py").replace("/", "."): f for f in files if "::" not in f
+    }
+    by_file: dict[str, list[ET.Element]] = {}
+    for case in ET.fromstring(xml).iter("testcase"):
+        module = case.get("classname") or case.get("name") or ""
+        while module and module not in modules:
+            module = module.rpartition(".")[0]
+        if module:
+            by_file.setdefault(modules[module], []).append(case)
+    executed = []
+    for entry in files:
+        cases = junit_cases(xml, entry) if "::" in entry else by_file.get(entry, [])
+        if cases and all(
+            c.find("error") is None and c.find("skipped") is None for c in cases
+        ):
+            executed.append(entry)
+    return tuple(executed)
+
+
 class ChangeRuns:
     """The hooks, commands and tests of one change."""
+
+    def __init__(self) -> None:
+        # The selectors with execution evidence, keyed by the run's requested selectors.
+        self.whole: dict[tuple[str, ...], tuple[str, ...]] = {}
 
     def _new(self, parts: ChangeParts, head: str, base: str) -> tuple[str, ...]:
         trees = (
@@ -951,6 +1659,8 @@ class ChangeRuns:
         code, output, xml, short = self._pytest(
             parts, files, parts.runner.root, parts.env
         )
+        if not short and code in (0, 1) and not _DESELECTED.search(output):
+            self.whole[tuple(files)] = _executed(files, xml)
         failed = list(dict.fromkeys(_FAILED_TEST.findall(output)))
         silent = [
             entry
@@ -1348,9 +2058,11 @@ class HandlerRsdHandoverCheck:
         unlisted: list[str] = []
         # Holds the owed list once the tests are chosen; empty means they never were.
         chosen: list[tuple[ModelRsdOwedTest, ...]] = []
+        # Holds what the hosted commands are judged from, once the change was read.
+        hosted_from: list[_HostedFrom] = []
         try:
             with dispatch_budget(request.time_limit_s) as budget:
-                self._check(request, budget, notes, unlisted, chosen)
+                self._check(request, budget, notes, unlisted, chosen, hosted_from)
         except NotReadyError as exc:
             verdict, item, tail = EnumHandoverVerdict.NOT_READY, exc.item, exc.tail
         except CannotCheckError as exc:
@@ -1360,6 +2072,7 @@ class HandlerRsdHandoverCheck:
             why = f"a checker raised {type(exc).__name__}: {exc}"
         seconds = time.monotonic() - started
         owed = chosen[0] if chosen else None
+        hosted = _hosted(hosted_from[0], notes) if hosted_from else None
         return ModelRsdHandoverCheckResult(
             correlation_id=request.correlation_id,
             verdict=verdict,
@@ -1370,7 +2083,10 @@ class HandlerRsdHandoverCheck:
             seconds=round(seconds),
             clause_report=_clause_report(request, seconds),
             owed=owed,
-            line=_last_line(verdict, item, " ".join(why.split()), unlisted, owed),
+            hosted=hosted,
+            line=_last_line(
+                verdict, item, " ".join(why.split()), unlisted, owed, hosted or ()
+            ),
         )
 
     def _check(
@@ -1380,6 +2096,7 @@ class HandlerRsdHandoverCheck:
         notes: list[str],
         unlisted: list[str],
         chosen: list[tuple[ModelRsdOwedTest, ...]],
+        hosted_from: list[_HostedFrom],
     ) -> None:
         root = Path(request.worktree).resolve()
         if not root.is_dir():
@@ -1457,6 +2174,7 @@ class HandlerRsdHandoverCheck:
                 }
             )
             passed = _PassedParts(runner, base, settings, notes)
+            run = ChangeRuns()
             try:
                 if parts.checks.hooks:
                     _ = parts.staged_tree
@@ -1471,11 +2189,14 @@ class HandlerRsdHandoverCheck:
                         notes,
                         uncompleted,
                         chosen,
+                        run,
+                        hosted_from,
                     ),
                     request.workers,
                     passed,
                     notes,
                     uncompleted,
+                    run,
                 )
             finally:
                 parts.close()
@@ -1493,6 +2214,8 @@ class HandlerRsdHandoverCheck:
         notes: list[str],
         uncompleted: list[str],
         chosen: list[tuple[ModelRsdOwedTest, ...]],
+        run: ChangeRuns,
+        hosted_from: list[_HostedFrom],
     ) -> list[Part]:
         changed = runner.git(
             "diff", "--name-only", "--no-renames", base, "HEAD"
@@ -1515,10 +2238,21 @@ class HandlerRsdHandoverCheck:
             notes.append(f"test files left to CI: {len(plan.left)}")
             notes.append(f"not run: {len(plan.left)} test files left to CI")
         chosen.append(plan.owed)
+        head = runner.git("rev-parse", "HEAD")
+        current = runner.git("rev-parse", "--abbrev-ref", "HEAD")
+        hosted_from.append(
+            _HostedFrom(
+                runner.root,
+                tuple(changed),
+                request.base,
+                head,
+                run,
+                None if current == "HEAD" else current,
+            )
+        )
         for test in plan.owed:
             took = "unrecorded" if test.seconds is None else f"{test.seconds} s"
             notes.append(f"owed: {test.path} ({took}) not run here")
-        run = ChangeRuns()
         found: list[Part] = [
             (name, partial(run.command, parts, name, argv), argv)
             for name, argv in checks.commands.items()
@@ -1568,10 +2302,16 @@ class HandlerRsdHandoverCheck:
         passed: _PassedParts,
         notes: list[str],
         uncompleted: list[str],
+        run: ChangeRuns,
     ) -> None:
         """Run every part, then answer once: a confirmed red before what did not complete."""
         reds: list[Red] = []
         todo = [part for part in parts if not passed.holds(part[0], part[2])]
+        for name, _, selected in parts:
+            if passed.holds(name, selected) and (
+                held := passed.executed(name, selected)
+            ):
+                run.whole[tuple(selected[1:])] = held
         if len(todo) < len(parts):
             notes.append(f"passed before on this tree: {len(parts) - len(todo)} parts")
 
@@ -1595,7 +2335,7 @@ class HandlerRsdHandoverCheck:
                 reds += found
                 notes.append(f"{name}: {len(found)} red in {seconds:.0f}s")
                 if not found:
-                    passed.add(name, selected)
+                    passed.add(name, selected, run.whole.get(tuple(selected[1:]), ()))
         passed.write(notes)
         if reds:
             notes += [f"red: {red.item}" for red in reds]
@@ -2356,12 +3096,16 @@ def _last_line(
     why: str,
     unlisted: list[str],
     owed: tuple[ModelRsdOwedTest, ...] | None,
+    hosted: tuple[ModelRsdHostedCommand, ...] = (),
 ) -> str:
     """The line printed last. A READY line names what delivers lacks and another change holds.
 
-    It ends with the count of owed tests, or says that the tests were never chosen.
+    It names each hosted test command still owed, and ends with the count of owed tests or says
+    that the tests were never chosen.
     """
-    tail = f" owed={'not-selected' if owed is None else len(owed)}"
+    named = owed_names(hosted)
+    tail = f" hosted-owed={len(named)} [{' | '.join(named)}]" if named else ""
+    tail += f" owed={'not-selected' if owed is None else len(owed)}"
     if verdict is EnumHandoverVerdict.NOT_READY:
         return f"RSD-HANDOVER NOT-READY item={item}{tail}"
     if verdict is EnumHandoverVerdict.CANNOT_CHECK:
@@ -2463,6 +3207,40 @@ def _judge_elsewhere(
     return ((), "")
 
 
+class _HostedFrom(NamedTuple):
+    """What the hosted commands are judged from, after the parts ran."""
+
+    root: Path
+    changed: tuple[str, ...]
+    base: str
+    head: str
+    run: ChangeRuns
+    head_branch: str | None
+
+
+def _hosted(source: _HostedFrom, notes: list[str]) -> tuple[ModelRsdHostedCommand, ...]:
+    """The hosted test commands of the tree, each ran, owed or not for this change."""
+    commands = hosted_commands(
+        source.root,
+        changed=source.changed,
+        base_branch=source.base,
+        head_branch=source.head_branch,
+        head=source.head,
+        runs=[
+            ModelRsdRanTests(head=source.head, selectors=selectors)
+            for selectors in source.run.whole.values()
+            if selectors
+        ],
+    )
+    states = Counter(command.state.value for command in commands)
+    if commands:
+        counted = ", ".join(f"{state} {states[state]}" for state in sorted(states))
+        notes.append(f"hosted test commands: {counted}")
+    reasons = Counter(c.why for c in commands if c.state is EnumHostedCommandState.OWED)
+    notes += [f"hosted owed: {count}, {why}" for why, count in sorted(reasons.items())]
+    return commands
+
+
 def _declared_tests(
     checks: ModelRsdRepositoryChecks, changed: list[str]
 ) -> tuple[str, ...]:
@@ -2498,16 +3276,27 @@ class _PassedParts:
         self, runner: BoundedCommands, base: str, settings: str, notes: list[str]
     ) -> None:
         tree = runner.git("rev-parse", "HEAD^{tree}")
+        self._head = runner.git("rev-parse", "HEAD")
         self._key = f"{_SELECTION_VERSION} {tree} {base} {settings}"
         name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
         self._path = runner.root / name
         self._names: set[str] = set()
+        self._whole: dict[str, tuple[str, ...]] = {}
         if not self._path.is_file():
             return
         try:
             document = json.loads(self._path.read_text(encoding="utf-8"))
             if document.get("key") == self._key:
                 self._names = set(document["passed"])
+                # A tree pass may be reused after a message-only commit, but its tests
+                # were not executed at the new head.
+                if document.get("head") == self._head:
+                    self._whole = {
+                        key: tuple(values)
+                        for key, values in document["whole"].items()
+                        if isinstance(values, list)
+                        and all(isinstance(v, str) for v in values)
+                    }
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             notes.append(f"pass record not read: {type(exc).__name__}")
 
@@ -2518,13 +3307,29 @@ class _PassedParts:
     def holds(self, name: str, selected: Sequence[str]) -> bool:
         return self._entry(name, selected) in self._names
 
-    def add(self, name: str, selected: Sequence[str]) -> None:
-        self._names.add(self._entry(name, selected))
+    def add(
+        self, name: str, selected: Sequence[str], executed: tuple[str, ...]
+    ) -> None:
+        key = self._entry(name, selected)
+        self._names.add(key)
+        if executed:
+            self._whole[key] = executed
+
+    def executed(self, name: str, selected: Sequence[str]) -> tuple[str, ...]:
+        return self._whole.get(self._entry(name, selected), ())
 
     def write(self, notes: list[str]) -> None:
         try:
             self._path.write_text(
-                json.dumps({"key": self._key, "passed": sorted(self._names)}), "utf-8"
+                json.dumps(
+                    {
+                        "key": self._key,
+                        "passed": sorted(self._names),
+                        "head": self._head,
+                        "whole": self._whole,
+                    }
+                ),
+                "utf-8",
             )
         except OSError as exc:
             notes.append(f"pass record not written: {type(exc).__name__}: {self._path}")
