@@ -119,10 +119,13 @@ class _Door:
 
 @pytest.fixture
 def door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Door:
-    return _Door(tmp_path, capsys)
+    # Folder names the intake's text scans refuse: every case runs under them, wherever the temp files are made.
+    root = tmp_path / "h000" / "scratch"
+    root.mkdir(parents=True)
+    return _Door(root, capsys)
 
 
-def _line(*said: str, proves: str = "AC2", pr: str = PR) -> str:
+def _line(*said: str, proves: str = "AC2", pr: str = PR, host: str = "lab") -> str:
     brief = "\\n".join(
         [
             "kind: code",
@@ -132,7 +135,7 @@ def _line(*said: str, proves: str = "AC2", pr: str = PR) -> str:
             *said,
         ]
     )
-    return f"q-a\tOMN-1\tomnimarket\tlab\t{pr}\t{brief}\tsonnet\n"
+    return f"q-a\tOMN-1\tomnimarket\t{host}\t{pr}\t{brief}\tsonnet\n"
 
 
 def _proves(brief: str) -> list[str]:
@@ -299,7 +302,10 @@ def test_delivers_union_or_refused_saved_patch_that_differs(
 ) -> None:
     name = _patch(door, contract)
     said = cited.format(name=name, root=door.root)
-    code, answer = door.load(_line(f"Restore the saved patch {said} first.", pr="-"))
+    # The absolute form is the temp path. The public scan skips an Evidence line and the launching-path scan
+    # skips a line placed on the launching host, so no folder name reaches either.
+    restores = ("Restore the saved patch cited below first.", f"Evidence: {said}")
+    code, answer = door.load(_line(*restores, pr="-", host="launching"))
     assert code == fill.EXIT_LINE_REFUSED, answer
     (refused,) = answer["refused"]
     assert refused["lane"] == "q-a"
