@@ -44,18 +44,26 @@ context:
       - label: AC4
         criterion_hash: "sha256:6e9274a97760c44971f6af4d27c2624e9f29522a90bc5b161054ed1f40e4965d"
         proposed_by: lane=q-rsd-evrowspush-2006
+        accepted_by: lane=q-rsd-evrowsread-2340
+        accepted_at: "2027-01-02T05:47:58Z"
     dod-omn28875-event-store-source:
       - label: AC6
         criterion_hash: "sha256:e92bb2c0ae916f5c4b5bedf47f1021ab92e91c139e66927e4c9613fc973e656e"
         proposed_by: lane=q-rsd-evrowspush-2006
+        accepted_by: lane=q-rsd-evrowsread-2340
+        accepted_at: "2027-01-02T05:47:58Z"
     dod-omn28875-call-ids:
       - label: AC7
         criterion_hash: "sha256:c515d11a5454ee48b24d9b3dda52c5910fa08a105623c860b1ee39985f8122c7"
         proposed_by: lane=q-rsd-evrowspush-2006
+        accepted_by: lane=q-rsd-evrowsread-2340
+        accepted_at: "2027-01-02T05:47:58Z"
     dod-omn28875-rows-on-the-ledger:
       - label: AC4
         criterion_hash: "sha256:6e9274a97760c44971f6af4d27c2624e9f29522a90bc5b161054ed1f40e4965d"
         proposed_by: lane=q-rsd-evrowspush-2006
+        accepted_by: lane=q-rsd-evrowsread-2340
+        accepted_at: "2027-01-02T05:47:58Z"
 requirements:
   - id: req-code-job-trace-row
     statement: One traced event per run of a code job, a resume being a run of its own, and one ledger row from each. Its checks are the last whole suite of that run and, apart from it, every other check that ran, with the turn it ran after; a formatter run is no check.
