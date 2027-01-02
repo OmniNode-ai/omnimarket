@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """``python -m omnimarket.nodes.node_floor_owner_map_publish_effect --home <registry home>``.
 
+Accepts ``--home``/``--omni-home``, ``--state-dir`` and ``--probe``.
+
 Exit 0 when the map was published; 1 when it was not (the state cannot be read, or the bus refused); 65 when the overlay cannot be read.
 """
 
@@ -24,23 +26,19 @@ from omnimarket.handlers.emission_sink import (
     JsonlEmissionSink,
     ProtocolEmissionSink,
 )
-from omnimarket.handlers.floor_projection import (
-    publish_envelope,
-    read_controller_owners,
-)
+from omnimarket.handlers.floor_projection import read_controller_owners
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.models.floor_projection import (
-    DEFAULT_SIZE_WARNING_SHARE,
-    ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishRequest,
     ModelFloorProjectionPublishResult,
 )
-from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
+from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers.handler_floor_owner_map_publish import (
+    BusEnvelopePublisher,
     HandlerFloorOwnerMapPublish,
     InMemoryEnvelopePublisher,
     ProtocolEnvelopePublisher,
@@ -58,29 +56,6 @@ def _contract() -> dict[str, Any]:
         .read_text(encoding="utf-8")
     )
     return dict(yaml.safe_load(text))
-
-
-class BusEnvelopePublisher:
-    """The real backend: one publication on the contract's topic."""
-
-    def __init__(
-        self,
-        open_bus: Callable[[], Any],
-        topic: str,
-        size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
-    ) -> None:
-        self._open_bus = open_bus
-        self._topic = topic
-        self._size_warning_share = size_warning_share
-
-    async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
-        async with self._open_bus() as bus:
-            await publish_envelope(
-                bus,
-                self._topic,
-                envelope,
-                size_warning_share=self._size_warning_share,
-            )
 
 
 def build_publisher(
@@ -147,7 +122,9 @@ async def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=NODE, description=__doc__)
-    parser.add_argument("--home", required=True, type=Path)
+    parser.add_argument("--home", "--omni-home", dest="home", required=True, type=Path)
+    parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--probe", action="store_true")
     args = parser.parse_args(argv)
     env = os.environ
     contract = _contract()["runtime"]
@@ -161,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     except NodeOverlayError as exc:
         sys.stderr.write(f"{NODE}: {exc}\n")
         return EXIT_UNREADABLE
+    if args.probe:
+        return 0
     source_dir = Path(
         env.get(contract["state_dir_env"], "").strip()
         or Path.home() / contract["state_dir_fallback"]
@@ -181,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return EXIT_NOT_PUBLISHED
     sys.stdout.write(result.model_dump_json() + "\n")
+    HandlerFloorOwnerMapPublish.leave_heartbeat(args.state_dir, result)
     return 0 if result.published else EXIT_NOT_PUBLISHED
 
 

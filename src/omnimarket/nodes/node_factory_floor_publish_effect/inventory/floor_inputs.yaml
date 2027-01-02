@@ -39,8 +39,8 @@ inputs:
     class: file
     where: $LANDING_STATE_DIR/state.json (fallback ~/.local/state/omni/landing/state.json), keys leases and causes
     read_by: [node_floor_simple_effect]
-    steps: [floor_simple, floor_projections, floor_owner_map]
-    producer: the landing controller's state file on its host
+    steps: [floor_simple, floor_projections]
+    producer: the landing controller's state file on its host, read by the floor-owner-map-publish-systemd unit there
     replacement: {node: node_floor_owner_map_publish_effect, topic: onex.snapshot.projection.floor-owner-map.v1, status: new}
     ticket: OMN-23391
     pr: omnimarket branch omn-23391-floor-owner-map-projection

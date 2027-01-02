@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-24281: the publish cycle runs the floor projections' publishers each cycle.
+"""OMN-24281: the publish cycle runs the work state projection's publisher each cycle.
 
 Nothing ran node_floor_owner_map_publish_effect or node_work_state_projection_effect, so the owner_map and
-work_state projections node_floor_projection_read_effect reads were never published. Each publisher now runs as
-its own concurrent input step, ahead of the floor_projections step that reads what they published.
+work_state projections node_floor_projection_read_effect reads were never published. The work state publisher runs
+as a concurrent input step, ahead of the floor_projections step that reads it. The owner map publisher needs the
+landing controller's state file, so it is a timer unit on that host and no step of this cycle (OMN-23391).
 
 Golden chain: one publish run calls each publisher with the args its contract step declares, before the floor
 step, and each step reads ok. Error chains: a publisher that fails (exit 65) is recorded failed and the floor
@@ -40,13 +41,9 @@ pytestmark = pytest.mark.unit
 
 RT = load_runtime().with_limits(TEST_LIMITS)
 
-OWNER_MAP = "omnimarket.nodes.node_floor_owner_map_publish_effect"
 WORK_STATE = "omnimarket.nodes.node_work_state_projection_effect"
 
-STEPS: tuple[tuple[str, str], ...] = (
-    ("floor_owner_map", OWNER_MAP),
-    ("floor_work_state", WORK_STATE),
-)
+STEPS: tuple[tuple[str, str], ...] = (("floor_work_state", WORK_STATE),)
 
 
 def _module_calls(runner: Scripted) -> list[tuple[str, list[str]]]:
