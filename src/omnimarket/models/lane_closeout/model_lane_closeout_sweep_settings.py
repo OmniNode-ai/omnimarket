@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -55,6 +57,31 @@ class ModelLaneCloseoutSweepSettings(BaseModel):
     )
     salvage_branch_prefix: str = Field(
         description="A dirty tree is committed to <prefix>/<tag> and pushed before it is removed."
+    )
+    saved_dir: str | None = Field(
+        default=None,
+        description="Absolute folder on this host the unsaved work of a lane's folders is saved into before removal; never inside a run root or the worktrees folder. None removes nothing.",
+    )
+    throwaway_names: tuple[str, ...] | None = Field(
+        default=None,
+        description="Shell patterns of one path part (environments, caches, bytecode) whose untracked content is neither saved nor kept. None removes nothing.",
+    )
+    secret_names: tuple[str, ...] | None = Field(
+        default=None,
+        description="Shell patterns of one path part that can hold a secret; such a file is never copied. None removes nothing.",
+    )
+    secret_action: Literal["remove", "keep"] | None = Field(
+        default=None,
+        description="What a folder with a secret-named file gets: remove it uncopied with the folder, or keep the folder. None removes nothing.",
+    )
+    outbox_names: tuple[str, ...] | None = Field(
+        default=None,
+        description="Shell patterns of a ledger outbox file name; one that holds a row keeps its folder. None removes nothing.",
+    )
+    save_max_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description="Unsaved work larger than this many bytes is not copied and its folder stays. None removes nothing.",
     )
     end_records_dir: str | None = Field(
         default=None,

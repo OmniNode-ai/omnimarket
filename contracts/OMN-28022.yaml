@@ -4,11 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28022"
 title: "Delegation check probe runs as a lab Kubernetes CronJob in lab-checks"
 summary: >-
-  This change delivers AC6: a check the probe cannot read prints one journal line naming each missing part, and the run
-  exits as failed. AC7, the customer-machine legs of C13, C14 and C17 measuring the shipped onex, is delivered on the
-  base branch and its evidence is carried unchanged. AC1 to AC5 (the CronJob, its settings row, the retired host
-  unit and the manifest tests) are not delivered here.
-delivers: ["AC6"]
+  This change delivers AC18: the C13 and C14 collector traces openat beside connect, so a recorded account or group
+  lookup is not counted as a host name lookup and a recorded host lookup still is. AC6 and AC7 are delivered on the base
+  branch and their evidence is carried unchanged. The other criteria of the ticket are not delivered here.
+delivers: ["AC18"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,6 +34,12 @@ requirements:
       - id: "AC7"
         statement: >-
           AC7: isolated: the CLI walk reads the click group behind the launcher function, the local run installs the launcher package, and the lab key is read by store reference -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect fails when the walk loads the function itself, the install names omnibase-core or the store is not read
+  - id: "req-omn28022-ac18-trace-records-openat"
+    statement: "an account lookup is told apart from a host name lookup in the traced delegation"
+    acceptance:
+      - id: "AC18"
+        statement: >-
+          AC18: isolated: the C13 and C14 collector traces openat beside connect, so a recorded account or group lookup is not counted as a host name lookup and a recorded host lookup still is -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_local_delegation_machine.py -q fails when the traced commands name connect alone, an account lookup is listed as egress, or a host lookup is not
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -81,4 +86,17 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28022 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28022-trace-records-openat"
+    description: >-
+      The C13 and C14 collector traces connect and openat, so the recorded lookup of the machine's own account or group
+      record is not read as a host name lookup, and a recorded host lookup still is. Red at the merge base, where only
+      connect is traced. It is also the deploy-gate evidence of this change, which adds no topic, migration or
+      image.
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_local_delegation_machine.py -q --no-cov -p no:randomly"
         cwd: "."

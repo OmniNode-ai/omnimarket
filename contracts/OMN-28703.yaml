@@ -122,3 +122,16 @@ dod_evidence:
         check_value: >-
           uv run pytest tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so.py -x -q --no-cov -n 4
         cwd: .
+  - id: dod-omn28703-away-cause
+    description: >-
+      A task that failed while the person's own computer was away says so, also for an account without a provider key. Where the person
+      has to do something about a connection that ended, the sentence about it names the step.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/delegation/test_onex_connect_away_says_so_without_a_provider_key.py
+          tests/unit/delegation/test_away_machine_answer_says_so_omn27599.py
+          tests/nodes/node_own_computer_connect_effect/test_onex_connect_away_says_so_what_next.py -x -q --no-cov -n 4
+        cwd: .

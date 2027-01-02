@@ -410,6 +410,39 @@ def _rung_reason(
     return next((gate for gate in RUNG_GATES[rung] if failing[gate]), None)
 
 
+def _next_rungs(
+    engines: ModelEngineLadder, ladder: ModelRemoteLaneLadder
+) -> tuple[int, str]:
+    """Where the ladder resumes after a failed attempt, and what a spent rung says."""
+    rung = ladder.attempts[-1].engine
+    bounds = engines.cheapest_rung_bounds
+    if (
+        bounds is None
+        or rung != engines.rungs[0]
+        or ladder.lane_kind not in bounds.bounded_kinds
+    ):
+        return engines.index(rung) + 1, ""
+    failed: list[str] = []
+    for attempt in reversed(ladder.attempts):
+        if attempt.engine != rung or attempt.outcome not in ESCALATING_OUTCOMES:
+            break
+        failed.insert(0, attempt.model)
+    if len(failed) < bounds.tries:
+        return engines.index(rung), ""
+    return (
+        engines.index(bounds.then),
+        f": {rung} failed {len(failed)} tries on {', '.join(failed)}",
+    )
+
+
+def _run_engine(engines: ModelEngineLadder, rung: str) -> str:
+    """The engine that does the rung's work; host admission uses the host engine."""
+    bounds = engines.cheapest_rung_bounds
+    if bounds is not None and bounds.own_engine and rung == engines.rungs[0]:
+        return rung
+    return engines.host_engine(rung)
+
+
 def _experiment(
     ladder: ModelRemoteLaneLadder, rung: str | None
 ) -> ModelEngineExperimentRow | None:
@@ -452,14 +485,14 @@ class HandlerRemoteLanePlacement:
         if ladder is None:
             return self._place(request)
         last_result = ModelRemoteLanePlacementResult(host=None, engine=request.engine)
-        start = 0
+        start, spent = 0, ""
         if ladder.attempts:
             last = ladder.attempts[-1]
             if last.outcome not in ESCALATING_OUTCOMES:
                 return last_result.model_copy(
                     update={"experiment": _experiment(ladder, None)}
                 )
-            start = self._engines.index(last.engine) + 1
+            start, spent = _next_rungs(self._engines, ladder)
         rungs: list[ModelRemoteLaneRungVerdict] = []
         for rung in self._engines.rungs[start:]:
             reason = _rung_reason(self._engines, ladder, rung)
@@ -480,11 +513,13 @@ class HandlerRemoteLanePlacement:
             )
             result = self._place(placement_request)
             if result.outcome == EnumRemoteLaneOutcome.ADMITTED:
-                rungs.append(ModelRemoteLaneRungVerdict(engine=rung, reason="chosen"))
+                rungs.append(
+                    ModelRemoteLaneRungVerdict(engine=rung, reason=f"chosen{spent}")
+                )
                 return result.model_copy(
                     update={
                         "rung": rung,
-                        "engine": self._engines.host_engine(rung),
+                        "engine": _run_engine(self._engines, rung),
                         "rungs": tuple(rungs),
                         "experiment": _experiment(ladder, rung),
                     }

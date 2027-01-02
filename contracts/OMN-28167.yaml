@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC182: the drift dispatch pass writes and checks a lane brief from the ledger store, and gives
-  the check command more time than it waits for a lab slot.
-delivers: ["AC182"]
+  This change delivers AC122: on a host that switches it on, a lab worker or a lab work unit cannot write outside its own
+  folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's log
+  names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
+delivers: ["AC122"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -38,6 +39,12 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-write-fence:
+      - label: AC122
+        criterion_hash: 'sha256:ca26f140a43909c01ae716829df1d7072937d371d5c58435ea561ae208b22c35'
+        proposed_by: 'lane=q-writefence28167-1630'
+        accepted_by: 'lane=q-rd9540-2320'
+        accepted_at: '2026-12-29T00:56:30Z'
     dod-omn28167-trim-consent:
       - label: AC76
         criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
@@ -155,6 +162,11 @@ requirements:
     acceptance:
       - id: "AC120"
         statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
+  - id: "req-omn28167-write-fence"
+    statement: "A lab worker writes only where its declaration says it may."
+    acceptance:
+      - id: "AC122"
+        statement: "AC122: isolated: a lab worker unit cannot write outside the paths declared for it, a write outside is refused by the system and named in the worker end record -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q` fails at the merge base and passes on the change"
   - id: "req-omn28167-trim-consent"
     statement: "A trim class on a consented root is not refused as a plain delete."
     acceptance:
@@ -205,6 +217,11 @@ requirements:
     acceptance:
       - id: "AC182"
         statement: "AC182: isolated: the drift dispatch pass writes and checks a lane brief from the ledger store, naming no ledger file, and gives the check command more time than it waits for a lab slot -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_brief_check.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-unit-slots-written-and-applied"
+    statement: "A lab host's test places are set through the settings command and applied to idle serves only."
+    acceptance:
+      - id: "AC132"
+        statement: "AC132: isolated: onex settings can write unit_slots of a lab host row, and the serve installer applies the written value, restarting a serve only when it holds no test unit, one host at a time -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q fails at the merge base, where the setting cannot be written, and passes on the change with a planted busy serve left running"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -406,7 +423,8 @@ dod_evidence:
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
-          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py
+          tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."
@@ -455,6 +473,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-write-fence"
+    description: >-
+      The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
+      and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
+      whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC122"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."
@@ -588,4 +618,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_drift_owner_dispatch_effect/adapters/runtime_adapters.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'LANE_BRIEF_LAB_WAIT_S=str(wait)' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-unit-slots-applied"
+    description: >-
+      The setter writes unit_slots and the installer runs over the table it wrote: a planted busy serve, by a child
+      process or by a held mark, is left running with its old number and takes the new one once idle. The file fails at
+      the merge base, where the key is not a declared setting.
+    source: "manual"
+    binds_ac: ["AC132"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_unit_slots_setting_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

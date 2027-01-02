@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer import (
+from omnimarket.models.cloud_provider_sync.model_cloud_key_offer import (
     ModelCloudKeyOffer,
     ModelCloudKeyOfferRequest,
 )
-from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
+from omnimarket.models.cloud_provider_sync.model_cloud_provider_sync import (
     ModelCloudSyncResult,
 )
 

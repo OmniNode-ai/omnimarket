@@ -18,3 +18,12 @@ end_records_dir: /var/lib/example/lane-guard/records
 # Remote-lane receipts whose runner died are ended as runner-lost; a receipt younger than the minimum age is left alone.
 receipts_root: ~/.local/state/omni/remote-lanes
 receipt_min_age_seconds: 600
+# What a lane's run folder, context folder and leftover files need before they are removed (OMN-28854). With any of
+# these six absent nothing is removed, and the record names the missing ones.
+saved_dir: /srv/example/lane-saved
+throwaway_names: [.venv, __pycache__, "*.pyc", node_modules, .mypy_cache, .pytest_cache, .ruff_cache]
+# A secret-named file nobody saved is worth more than a folder: keep it instead of removing it.
+secret_names: [.env, ".env.*", "*.env", auth.json, "*.pem", "*.key"]
+secret_action: keep
+outbox_names: [ledger-outbox.rows]
+save_max_bytes: 209715200

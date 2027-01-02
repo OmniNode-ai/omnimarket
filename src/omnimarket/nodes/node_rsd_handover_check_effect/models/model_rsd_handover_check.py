@@ -126,6 +126,10 @@ class ModelRsdHandoverCheckRequest(BaseModel):
         description="The settings record's ceiling for the environment's own bytes; unset "
         "reads as not judged.",
     )
+    store_unread: str = Field(
+        default="",
+        description="Why the lab's settings store was not read; empty when it was, or when there is none.",
+    )
 
 
 class ModelRsdBoundaryExample(BaseModel):

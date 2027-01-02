@@ -9,7 +9,7 @@ summary: >-
   the refusal of the known-bad control stay excused. A pass word that a denial governs records no pass, and a result
   code other than zero is a failure said about the head. The head=<sha> cell that opens a line names what the whole
   line is about and marks no clause behind it. The comparison over real Lab lines stays open.
-delivers: [AC1, AC2]
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -79,6 +79,11 @@ requirements:
         statement: 'AC1: a line with a failed clause about the head records no pass, whatever other clause passes: "unit tests passed; integration tests failed before collection", "known-good passed; head=X failed alongside known-bad", "unit tests passed; base=Y head=X exit 1", "40 passed, exited 1", "40 passed; exit_code=1", "40 passed; ERROR collecting tests/test_gate.py" -- falsifier: uv run pytest tests -k lab_line_head_failure is green at the merge base or red on the change'
       - id: AC2
         statement: 'AC2: the red of a red-first proof ("3 failed at the merge base") and the refusal of the known-bad control beside a clean known-good stay excused -- falsifier: uv run pytest tests -k lab_line_control_red is red on the change'
+  - id: req-omn28654-zero-count
+    statement: A count a Lab line writes as name and number is judged by its number.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: isolated: a count that a Lab line writes as name and number is judged by its number: failed=0, failed: 0 and failures=0 beside passed tests record a pass, failed=1, failed=10 and failures: 2 record none, and a second failure behind a failed=0 still takes the pass away -- falsifier: uv run pytest tests/unit/models/test_lab_line_zero_count.py is red on the change or green on the rule before it'
 evidence_requirements:
   - kind: tests
     description: Run the head failure and control tests.
@@ -164,4 +169,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28654 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_line_head_clause.py tests/unit/models/test_lab_line_denied_pass.py tests/unit/models/test_lab_line_proof.py tests/test_landing_proof_gate.py tests/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28654-zero-count
+    description: A count a Lab line writes as name and number is judged by its number, and a second failure behind a zero count still takes the pass away.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_zero_count.py -q --no-cov -n 0 -p no:randomly
         cwd: .

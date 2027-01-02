@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26992
 title: 'Key use picks only the newest committed revision of each key slot and still pools across slots'
-summary: 'The tenant credential projection stores each key''s slot, member and winner revision from the credential event, and the delegation key selector compares only live keys and keeps the newest revision per slot, so a replaced key is never chosen while its revocation is pending and rows from before this change are chosen as before.'
+summary: 'The tenant credential projection stores each key''s slot, member and winner revision from the credential event, and the delegation key selector compares every key that is not revoked and keeps the newest revision per slot, so a replaced key is never chosen while its revocation is pending, nor after the newer key has expired, and rows from before this change are chosen as before, except that a newer key with a revision holds back the older ones also after it has expired.'
 is_seam_ticket: false
 delivers: [AC16]
 interface_change: false
@@ -13,7 +13,7 @@ requirements:
     acceptance:
       - id: "AC16"
         statement: |-
-          AC16: key use picks only the newest committed revision of each key slot, and still pools across slots. A key whose slot has a newer revision is never chosen, even while its row is unrevoked in the projection. Rows that carry no revision (written before this change) are chosen exactly as today.
+          AC16: key use picks only the newest committed revision of each key slot, and still pools across slots. A key whose slot has a newer revision is never chosen, even while its row is unrevoked in the projection, and also when the newer key has expired. A newer key that was revoked holds nothing back. Rows that carry no revision (written before this change) are chosen exactly as today, except that a newer key with a revision holds back the older ones also after it has expired.
 evidence_requirements:
   - kind: tests
     description: The key slot revision selector tests and the real-Postgres projection tests, with the credential publisher and projection suites beside them.
@@ -49,7 +49,7 @@ dod_evidence:
         cwd: "."
     binds_ac: ["AC15"]
   - id: dod-omn26992-key-slot-revision-selector
-    description: "AC16: a key whose slot has a newer committed revision is never chosen, slots still pool, and rows without a revision are chosen as before. The test file does not exist at the merge base, so this fails there."
+    description: "AC16: a key whose slot has a newer committed revision is never chosen, also when the newer key has expired; slots still pool, and rows without a revision are chosen as before, except that an expired newer key with a revision holds back the older ones. At the merge base the old key is chosen after the newer one has expired, so this fails there."
     source: manual
     checks:
       - check_type: test_passes
