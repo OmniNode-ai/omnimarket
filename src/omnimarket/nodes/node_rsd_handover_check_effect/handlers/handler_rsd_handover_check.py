@@ -329,6 +329,86 @@ def _files(root: Path, paths: set[str], uncompleted: list[str]) -> set[str]:
     return {path for path in found if is_test_file(path)}
 
 
+def unrun_selected(
+    selected: Collection[str], ran: Collection[str], named: Collection[str]
+) -> tuple[str, ...]:
+    """Selected paths that were neither run nor already named, sorted and once each."""
+    return tuple(sorted(set(selected) - set(ran) - set(named)))
+
+
+def selected_by_the_repository(
+    runner: BoundedCommands, changed: Sequence[str], uncompleted: list[str]
+) -> set[str]:
+    """The test files the repository's own selector picks for ``changed``."""
+    if not (runner.root / "scripts/ci/detect_test_paths.py").is_file():
+        return set()
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            changed_file = Path(folder) / "changed.txt"
+            changed_file.write_text(
+                "".join(f"{path}\n" for path in changed), encoding="utf-8"
+            )
+            code, output = runner.run(
+                [
+                    "env",
+                    "PYTHONPATH=" + str(runner.root / "src"),
+                    sys.executable,
+                    "-m",
+                    "scripts.ci.detect_test_paths",
+                    "--changed-files-from",
+                    str(changed_file),
+                    "--ref-name",
+                    "handover",
+                    "--event-name",
+                    "pull_request",
+                    "--feature-flag",
+                    "on",
+                ],
+                "repository test selector",
+            )
+    except TimeLimitError:
+        raise
+    except CannotCheckError as exc:
+        uncompleted.append(f"the repository's test selector did not complete: {exc}")
+        return set()
+    if code != 0:
+        uncompleted.append(
+            f"the repository's test selector exited {code}: {output.strip()[-300:]}"
+        )
+        return set()
+    lines = [line for line in output.splitlines() if line.startswith("{")]
+    if not lines:
+        uncompleted.append("the repository's test selector printed no JSON line")
+        return set()
+    try:
+        document = json.loads(lines[-1])
+    except ValueError as exc:
+        uncompleted.append(
+            f"the repository's test selector printed a line that is no JSON: {exc}"
+        )
+        return set()
+    if not isinstance(document, dict):
+        uncompleted.append(
+            "the repository's test selector printed a value that is not an object"
+        )
+        return set()
+    selected_paths = document.get("selected_paths")
+    is_full_suite = document.get("is_full_suite")
+    if not (
+        isinstance(selected_paths, list)
+        and all(isinstance(path, str) for path in selected_paths)
+        and isinstance(is_full_suite, bool)
+    ):
+        uncompleted.append(
+            "the repository's test selector printed a value of the wrong type: "
+            f"selected_paths={selected_paths!r} is_full_suite={is_full_suite!r}"
+        )
+        return set()
+    if is_full_suite:
+        return {"tests"}
+    return _files(runner.root, set(selected_paths), uncompleted)
+
+
 def tests_naming(
     root: Path, changed: Sequence[str], uncompleted: list[str], time_limit_s: float
 ) -> set[str]:
@@ -1536,8 +1616,26 @@ class HandlerRsdHandoverCheck:
         if plan.left:
             notes.append(f"test files left to CI: {len(plan.left)}")
             notes.append(f"not run: {len(plan.left)} test files left to CI")
-        chosen.append(plan.owed)
-        for test in plan.owed:
+        selected = selected_by_the_repository(runner, changed, uncompleted)
+        ran = {
+            *plan.every,
+            *plan.changed,
+            *plan.direct,
+            *(path for files in plan.folders.values() for path in files),
+            *(entry for entry in plan.cases if "::" not in entry),
+        }
+        seconds = recorded_seconds(runner.root, uncompleted)
+        owed = (
+            *plan.owed,
+            *(
+                ModelRsdOwedTest(path=path, seconds=seconds.get(path))
+                for path in unrun_selected(
+                    selected, ran, {test.path for test in plan.owed}
+                )
+            ),
+        )
+        chosen.append(owed)
+        for test in owed:
             took = "unrecorded" if test.seconds is None else f"{test.seconds} s"
             notes.append(f"owed: {test.path} ({took}) not run here")
         run = ChangeRuns()
