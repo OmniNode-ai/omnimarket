@@ -189,6 +189,7 @@ class ModelHostDiskHostReading(_Frozen):
     classes: tuple[ModelDiskClassReading, ...]
     ended_jobs: tuple[str, ...] = ()
     open_jobs: tuple[str, ...] = ()
+    jobs_unread: bool = False
 
     @model_validator(mode="after")
     def _read_at_carries_a_timezone(self) -> Self:
@@ -266,6 +267,7 @@ class EnumHostDiskAlarmKind(StrEnum):
     STALE_READING = "stale_reading"
     MISSING_READING = "missing_reading"
     FULL_AND_NOTHING_FREED = "full_and_nothing_freed"
+    JOBS_UNREAD = "jobs_unread"
     UNOWNED_LARGE_FOLDER = "unowned_large_folder"
 
 
