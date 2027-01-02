@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, cast
 from omnimarket.handlers.delegation_readiness_scenario import scenario_main
 from omnimarket.handlers.delegation_scenario_runtime import (
     build_event_sink,
-    bus_appender,
     process_environment,
 )
 from omnimarket.handlers.delegation_scenario_settings import (
@@ -34,6 +33,7 @@ from omnimarket.handlers.delegation_scenario_settings import (
 from omnimarket.models.model_delegation_scenario import EnumScenarioTrigger
 from omnimarket.nodes.node_delegation_scenario_r1_effect.handlers.handler_scenario_r1 import (
     HandlerScenarioR1,
+    declared_appender,
 )
 from omnimarket.nodes.node_delegation_scenario_r1_effect.models.model_scenario_r1_wiring import (
     ModelScenarioR1Wiring,
@@ -47,9 +47,6 @@ from omnimarket.nodes.node_delegation_scenario_r1_effect.scenario_r1_loading imp
 )
 from omnimarket.nodes.node_delegation_scenario_r2_effect.handlers.handler_scenario_r2 import (
     HandlerSubprocessCommand,
-)
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    CommandLedgerAppender,
 )
 
 if TYPE_CHECKING:
@@ -100,11 +97,7 @@ def build_runner(
         home=home,
         environment=environment,
         runner=HandlerSubprocessCommand(environment),
-        appender=bus_appender(
-            CommandLedgerAppender(
-                append_argv, runtime.lane, host, runtime.ledger_append_timeout_seconds
-            )
-        ),
+        appender=declared_appender(append_argv, runtime, host),
         sink=build_event_sink(
             environment,
             command_env=runtime.bus_emit_command_env,

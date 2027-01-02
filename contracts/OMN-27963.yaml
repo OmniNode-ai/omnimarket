@@ -97,3 +97,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r9_effect/test_scenario_ledger_append_timeout_omn27963.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn27963-append-receipt-wait-other-ticks
+    description: >-
+      The R1 to R7 scenario ticks and the green-days reading give the append command a receipt wait shorter than their
+      kill limit, each read through its own production wiring, and a wait at or above the limit is refused. No limit is
+      raised. This asserts nothing about the capture watch or that any scenario run succeeds.
+    source: manual
+    binds_ac: [AC27963201]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scenario_ledger_append_timeout_other_ticks_omn27963.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

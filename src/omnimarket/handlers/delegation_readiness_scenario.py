@@ -30,7 +30,7 @@ from typing import Literal, Protocol
 from urllib.error import URLError
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers import delegation_scenario_runtime as runtime_parts
 from omnimarket.handlers.delegation_readiness_probe import (
@@ -58,6 +58,7 @@ from omnimarket.models.model_delegation_scenario import (
     EnumScenarioCadence,
     EnumScenarioConclusion,
     EnumScenarioTrigger,
+    ModelLedgerAppendLimits,
     ModelScenarioResult,
     floor_to_slot,
 )
@@ -82,17 +83,13 @@ class ModelDevReadiness(BaseModel):
     poll_seconds: int = Field(gt=0)
 
 
-class ModelReadinessRuntime(BaseModel):
+class ModelReadinessRuntime(ModelLedgerAppendLimits):
     """The keys every probe-ladder scenario node declares in the ``runtime`` block of its contract."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     home_env: str = Field(min_length=1)
     ledger_append_command_env: str = Field(min_length=1)
-    ledger_append_timeout_seconds: int = Field(ge=1)
-    #: The append command's receipt wait (``--timeout-s``), below the limit above so the command answers pending
-    #: before that limit kills it (OMN-27963). Absent, the command keeps its own default.
-    ledger_append_receipt_wait_seconds: int | None = Field(default=None, ge=1)
     host_env: str = Field(min_length=1)
     bus_emit_command_env: str = Field(min_length=1)
     event_journal_relpath: str = Field(min_length=1)
@@ -114,15 +111,6 @@ class ModelReadinessRuntime(BaseModel):
     #: The settings overlay (OMN-23602), relative to the node directory: where each run variable is found by existing name.
     settings_overlay_relpath: str | None = None
     dev_readiness: ModelDevReadiness | None = None
-
-    @model_validator(mode="after")
-    def _receipt_wait_ends_inside_the_limit(self) -> ModelReadinessRuntime:
-        wait = self.ledger_append_receipt_wait_seconds
-        if wait is not None and wait >= self.ledger_append_timeout_seconds:
-            raise ValueError(
-                "ledger_append_receipt_wait_seconds must be below ledger_append_timeout_seconds"
-            )
-        return self
 
 
 def with_receipt_wait(argv: Sequence[str], wait_seconds: int | None) -> list[str]:

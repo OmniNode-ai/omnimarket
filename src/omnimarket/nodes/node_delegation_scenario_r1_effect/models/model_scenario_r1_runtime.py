@@ -4,22 +4,22 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
 from omnimarket.models.model_delegation_scenario import (
     SCENARIO_ID_PATTERN,
     EnumScenarioCadence,
+    ModelLedgerAppendLimits,
 )
 
 
-class ModelScenarioR1Runtime(BaseModel):
+class ModelScenarioR1Runtime(ModelLedgerAppendLimits):
     """The contract's ``runtime`` block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     home_env: str = Field(min_length=1)
     ledger_append_command_env: str = Field(min_length=1)
-    ledger_append_timeout_seconds: int = Field(ge=1)
     host_env: str = Field(min_length=1)
     bus_emit_command_env: str = Field(min_length=1)
     event_journal_relpath: str = Field(min_length=1)

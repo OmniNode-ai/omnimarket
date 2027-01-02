@@ -30,6 +30,8 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from omnimarket.handlers.delegation_readiness_scenario import with_receipt_wait
+from omnimarket.handlers.delegation_scenario_runtime import LedgerAppender, bus_appender
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
     ModelScenarioR1RunCommand,
@@ -37,9 +39,30 @@ from omnimarket.models.model_delegation_scenario import (
     floor_to_slot,
 )
 from omnimarket.models.model_scenario_command_outcome import ModelCommandOutcome
+from omnimarket.nodes.node_delegation_scenario_r1_effect.models.model_scenario_r1_runtime import (
+    ModelScenarioR1Runtime,
+)
 from omnimarket.nodes.node_delegation_scenario_r1_effect.models.model_scenario_r1_wiring import (
     ModelScenarioR1Wiring,
 )
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerAppender,
+)
+
+
+def declared_appender(
+    append_argv: Sequence[str], runtime: ModelScenarioR1Runtime, host: str
+) -> LedgerAppender:
+    """The declared ledger appender, with the receipt wait from the runtime."""
+    return bus_appender(
+        CommandLedgerAppender(
+            with_receipt_wait(append_argv, runtime.ledger_append_receipt_wait_seconds),
+            runtime.lane,
+            host,
+            runtime.ledger_append_timeout_seconds,
+        )
+    )
+
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer

@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 SCENARIO_ID_PATTERN = r"^R[1-9]$"
 STATUS_KIND = "STATUS"
@@ -22,6 +22,24 @@ STATUS_KIND = "STATUS"
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ModelLedgerAppendLimits(BaseModel):
+    """The ledger-append timeout and receipt wait shared by scenario runtimes."""
+
+    ledger_append_timeout_seconds: int = Field(ge=1)
+    #: The append command's receipt wait (``--timeout-s``), below the limit above so the command answers pending
+    #: before that limit kills it (OMN-27963). Absent, the command keeps its own default.
+    ledger_append_receipt_wait_seconds: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _receipt_wait_ends_inside_the_limit(self) -> ModelLedgerAppendLimits:
+        wait = self.ledger_append_receipt_wait_seconds
+        if wait is not None and wait >= self.ledger_append_timeout_seconds:
+            raise ValueError(
+                "ledger_append_receipt_wait_seconds must be below ledger_append_timeout_seconds"
+            )
+        return self
 
 
 class EnumScenarioCadence(StrEnum):

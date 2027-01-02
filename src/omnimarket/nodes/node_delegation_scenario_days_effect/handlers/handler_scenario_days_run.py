@@ -20,8 +20,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
+from omnimarket.handlers.delegation_readiness_scenario import with_receipt_wait
 from omnimarket.handlers.delegation_scenario_runtime import (
     LedgerAppender,
     ModelScenarioSchedule,
@@ -31,6 +32,7 @@ from omnimarket.handlers.delegation_scenario_runtime import (
     write_atomic,
 )
 from omnimarket.models.model_delegation_scenario import (
+    ModelLedgerAppendLimits,
     ModelScenarioDaysRunCommand,
     ModelScenarioDeclaration,
     ModelScenarioGreenDays,
@@ -59,7 +61,7 @@ NODE_MODULE = f"omnimarket.nodes.{NODE_NAME}"
 Clock = Callable[[], datetime]
 
 
-class ModelScenarioDaysRuntime(BaseModel):
+class ModelScenarioDaysRuntime(ModelLedgerAppendLimits):
     """The contract's ``runtime`` block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -68,7 +70,6 @@ class ModelScenarioDaysRuntime(BaseModel):
     ledger_read_command_env: str = Field(min_length=1)
     ledger_read_timeout_seconds: int = Field(ge=1, le=600)
     ledger_append_command_env: str = Field(min_length=1)
-    ledger_append_timeout_seconds: int = Field(ge=1)
     host_env: str = Field(min_length=1)
     bus_emit_command_env: str = Field(min_length=1)
     event_journal_relpath: str = Field(min_length=1)
@@ -232,7 +233,12 @@ def build_runner(env: Mapping[str, str] | None = None) -> HandlerScenarioDaysRun
         ledger=CommandPointRead(read_argv, runtime.ledger_read_timeout_seconds),
         appender=bus_appender(
             CommandLedgerAppender(
-                append_argv, runtime.lane, host, runtime.ledger_append_timeout_seconds
+                with_receipt_wait(
+                    append_argv, runtime.ledger_append_receipt_wait_seconds
+                ),
+                runtime.lane,
+                host,
+                runtime.ledger_append_timeout_seconds,
             )
         ),
         sink=build_event_sink(

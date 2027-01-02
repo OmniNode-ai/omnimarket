@@ -33,6 +33,7 @@ from typing import Protocol
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.delegation_readiness_scenario import with_receipt_wait
 from omnimarket.handlers.delegation_scenario_runtime import (
     LedgerAppender,
     ModelScenarioSchedule,
@@ -45,6 +46,7 @@ from omnimarket.models.model_delegation_scenario import (
     EnumScenarioCadence,
     EnumScenarioConclusion,
     EnumScenarioTrigger,
+    ModelLedgerAppendLimits,
     ModelScenarioR2RunCommand,
     ModelScenarioResult,
     floor_to_slot,
@@ -76,14 +78,13 @@ class ModelOnboarding(BaseModel):
     model_env: str = Field(min_length=1)
 
 
-class ModelScenarioR2Runtime(BaseModel):
+class ModelScenarioR2Runtime(ModelLedgerAppendLimits):
     """The contract's ``runtime`` block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     home_env: str = Field(min_length=1)
     ledger_append_command_env: str = Field(min_length=1)
-    ledger_append_timeout_seconds: int = Field(ge=1)
     host_env: str = Field(min_length=1)
     bus_emit_command_env: str = Field(min_length=1)
     event_journal_relpath: str = Field(min_length=1)
@@ -679,7 +680,12 @@ def build_runner(
         runner=HandlerSubprocessCommand(environment),
         appender=bus_appender(
             CommandLedgerAppender(
-                append_argv, runtime.lane, host, runtime.ledger_append_timeout_seconds
+                with_receipt_wait(
+                    append_argv, runtime.ledger_append_receipt_wait_seconds
+                ),
+                runtime.lane,
+                host,
+                runtime.ledger_append_timeout_seconds,
             )
         ),
         sink=build_event_sink(
