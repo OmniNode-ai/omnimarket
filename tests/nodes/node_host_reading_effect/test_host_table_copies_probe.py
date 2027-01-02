@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The host-table-copies probe of the hourly host reading (OMN-24558).
 
-The drift read of the lab host table's copies has its home as one more probe of
-node_host_reading_effect. A scripted copy source stands in for the files: three copies of a
-synthetic table, and a named break per verdict. The control shows the NOT_WORKING assertion can
+The read of the store record against the copy a host has loaded is one more probe of
+node_host_reading_effect. A scripted source stands in for the two sides, with a named break per verdict. The control shows the NOT_WORKING assertion can
 fail: run against a probe that returns WORKING, it is red.
 """
 
@@ -32,6 +31,7 @@ from omnimarket.models.model_host_reading import (
 )
 from omnimarket.models.model_host_table_copies_drift import (
     ModelCopyValue,
+    ModelCopyVersion,
     ModelFieldDifference,
     ModelHostTableDriftCommand,
     ModelHostTableDriftResult,
@@ -91,8 +91,6 @@ TABLE_HOST = "example-table-host"
 PAYLOAD = json.dumps(
     {"correlation_id": CORRELATION, "probes": ["host-table-copies"], "write": True}
 )
-# A value no reading may carry: a target that differs in one copy.
-SECRET_VALUE = "leaky-target.example.test"
 
 
 class ScriptedCopies:
@@ -118,12 +116,12 @@ class ScriptedCopies:
 
 
 class RaisingSource:
-    """A copy source whose read raises, as a copy that cannot be read does."""
+    """A source whose read raises, as a side that cannot be read does."""
 
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    def text(self, name: str) -> str:
+    def version(self, name: str) -> ModelCopyVersion:
         raise self._error
 
 
@@ -153,13 +151,10 @@ def reading_of(source: ProtocolCopySource) -> ModelProbeReading:
     return read_host_table_copies(ScriptedCopies(source), TABLE_HOST, lambda: RUN_AT)
 
 
-def third_copy_differs() -> TableWorld:
-    """The failing control's world: the third copy holds one field of one host differently."""
+def older_copy_loaded() -> TableWorld:
+    """The failing control's world: the host holds an older version than the record."""
     world = TableWorld()
-    world.break_change_a_cap(copy="overlays", host="host-a", cap=9)
-    for row in world.hosts["overlays"]:
-        if row["name"] == "host-a":
-            row["target"] = SECRET_VALUE
+    world.break_hold_an_older_version()
     return world
 
 
@@ -191,10 +186,14 @@ def test_golden_chain_copies_agree_appends_a_working_row_and_a_golden_event(
     assert written["outcome"] == "read"
     assert written["cells"] == {
         "drill": "no",
-        "copies": "3",
-        "hosts": "2",
+        "copies": "2",
+        "hosts": "1",
         "differing_hosts": "0",
         "differing_fields": "0",
+        "record_revision": "7",
+        "record_digest": "a" * 12,
+        "loaded_revision": "7",
+        "loaded_digest": "a" * 12,
     }
     assert events[-1][1]["failed"] == 0
     (row,) = ledger.lines
@@ -251,7 +250,7 @@ def test_error_chain_a_copy_that_cannot_be_read_is_unknown_with_a_failure_event(
 ) -> None:
     ledger = InMemoryLedger()
     unreadable = handler(
-        ScriptedCopies(RaisingSource(CopyReadError("config: file-missing"))),
+        ScriptedCopies(RaisingSource(CopyReadError("loaded-copy: no-snapshot"))),
         tmp_path,
         ledger,
     )
@@ -269,7 +268,7 @@ def test_error_chain_a_copy_that_cannot_be_read_is_unknown_with_a_failure_event(
     assert "probe=host-table-copies" in row
     assert "verdict=UNKNOWN" in row
     assert "reason=copy-unreadable-" in row
-    assert "file-missing" in row
+    assert "no-snapshot" in row
 
 
 def test_error_chain_a_source_that_raises_an_os_error_is_a_typed_unknown(
@@ -326,9 +325,9 @@ def test_ports_not_wired_is_unknown_not_a_crash(tmp_path: Path) -> None:
     assert outcome.reasons == ("host-table-copies-ports-not-wired",)
 
 
-def test_a_copy_that_is_not_a_table_is_unknown() -> None:
+def test_a_side_that_cannot_be_read_is_unknown() -> None:
     world = TableWorld()
-    world.break_make_a_copy_not_a_table()
+    world.break_make_a_side_unreadable()
     reading = reading_of(world.source())
     assert reading.verdict is EnumReadingVerdict.UNKNOWN
     assert reading.outcome is EnumReadingOutcome.SOURCE_UNREADABLE
@@ -338,31 +337,29 @@ def test_a_copy_that_is_not_a_table_is_unknown() -> None:
 # -- the failing control ---------------------------------------------------------------------
 
 
-def assert_names_the_drifting_host_and_field(
+def assert_names_the_host_and_both_versions(
     reading: ModelProbeReading, row: str | None = None
 ) -> None:
-    """The control's assertion: NOT_WORKING, the host and the field named, no value shown."""
+    """The control's assertion: NOT_WORKING, the host and both differing fields named."""
     assert reading.verdict is EnumReadingVerdict.NOT_WORKING, reading.verdict
     assert reading.outcome is EnumReadingOutcome.READ
-    assert "drift-host-a-cap" in reading.reasons, reading.reasons
-    assert "drift-host-a-target" in reading.reasons, reading.reasons
+    assert f"drift-{TABLE_HOST}-revision" in reading.reasons, reading.reasons
+    assert f"drift-{TABLE_HOST}-digest" in reading.reasons, reading.reasons
     assert reading.cells["differing_hosts"] == "1"
-    assert reading.cells["differing_fields"] == "2"
-    shown = " ".join([*reading.reasons, *reading.cells.values(), row or ""])
-    assert SECRET_VALUE not in shown
+    assert reading.cells["record_revision"] == "7"
+    assert reading.cells["loaded_revision"] == "6"
+    assert row is None or "verdict=NOT_WORKING" in row
 
 
-def test_control_a_scripted_third_copy_that_differs_is_not_working_naming_host_and_field() -> (
-    None
-):
-    assert_names_the_drifting_host_and_field(reading_of(third_copy_differs().source()))
+def test_control_an_older_loaded_copy_is_not_working_naming_host_and_versions() -> None:
+    assert_names_the_host_and_both_versions(reading_of(older_copy_loaded().source()))
 
 
-def test_control_through_the_chain_the_row_and_event_name_the_drift_and_show_no_value(
+def test_control_through_the_chain_the_row_and_event_name_the_drift(
     tmp_path: Path,
 ) -> None:
     ledger = InMemoryLedger()
-    drifting = handler(ScriptedCopies(third_copy_differs().source()), tmp_path, ledger)
+    drifting = handler(ScriptedCopies(older_copy_loaded().source()), tmp_path, ledger)
     events = asyncio.run(
         _publish(
             World("memory", tmp_path),
@@ -379,9 +376,7 @@ def test_control_through_the_chain_the_row_and_event_name_the_drift_and_show_no_
     ]
     (row,) = ledger.lines
     assert "verdict=NOT_WORKING" in row
-    assert "drift-host-a-cap" in row
-    assert SECRET_VALUE not in row
-    assert SECRET_VALUE not in str(events)
+    assert "loaded_revision=6" in row
     assert events[0][1]["verdict"] == "NOT_WORKING"
 
 
@@ -391,87 +386,37 @@ def test_control_the_assertion_is_red_against_a_probe_that_returns_working() -> 
         probe=EnumHostProbe.HOST_TABLE_COPIES,
         verdict=EnumReadingVerdict.WORKING,
         outcome=EnumReadingOutcome.READ,
-        reasons=("copies-agree-3-copies-2-hosts",),
-        cells={
-            "copies": "3",
-            "hosts": "2",
-            "differing_hosts": "0",
-            "differing_fields": "0",
-        },
+        reasons=("loaded-matches-record-revision-7",),
+        cells={"copies": "2", "hosts": "1", "differing_hosts": "0"},
     )
     with pytest.raises(AssertionError):
-        assert_names_the_drifting_host_and_field(bypassed)
-
-
-def test_control_the_assertion_is_red_when_a_value_leaks_into_the_row() -> None:
-    reading = reading_of(third_copy_differs().source())
-    with pytest.raises(AssertionError):
-        assert_names_the_drifting_host_and_field(
-            reading, row=f"differing={SECRET_VALUE}"
-        )
-
-
-def test_only_the_named_number_of_differences_are_named() -> None:
-    world = TableWorld()
-    for row in world.hosts["overlays"]:
-        row["cap"] = 99
-        row["extra_a"] = 1
-        row["extra_b"] = 2
-    overlay_document = drift_support.overlay_document()
-    overlay_document["publish"]["max_named"] = 2
-    limited = ModelHostTableCopiesDriftOverlay.model_validate(overlay_document)
-
-    class Limited(ScriptedCopies):
-        def overlay(self) -> ModelHostTableCopiesDriftOverlay:
-            return limited
-
-    reading = read_host_table_copies(
-        Limited(world.source()), TABLE_HOST, lambda: RUN_AT
-    )
-    named = [reason for reason in reading.reasons if reason.startswith("drift-host-")]
-    assert len(named) == 2
-    assert "and-4-more" in reading.reasons
-    assert reading.cells["differing_fields"] == "6"
+        assert_names_the_host_and_both_versions(bypassed)
 
 
 # -- the drift node's own loader and source ----------------------------------------------------
 
 
-def drift_root(tmp_path: Path, world: TableWorld) -> dict[str, str]:
-    """A real overlay root and real copy files, as the node reads them on a host."""
-    paths: dict[str, str] = {}
-    for name, text in world.texts().items():
-        path = tmp_path / "copies" / f"{name}.yaml"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        paths[name] = str(path)
+def drift_root(tmp_path: Path) -> dict[str, str]:
+    """A real overlay root for the drift node, as it is read on a host."""
     overlay_file = (
         tmp_path / "roots" / "node_host_table_copies_drift_compute" / "overlay.yaml"
     )
     overlay_file.parent.mkdir(parents=True)
     overlay_file.write_text(
-        yaml.safe_dump(drift_support.overlay_document(paths)), encoding="utf-8"
+        yaml.safe_dump(drift_support.overlay_document()), encoding="utf-8"
     )
     return {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "roots")}
 
 
-def test_the_drift_nodes_loader_and_local_source_read_real_copies(
+def test_the_drift_nodes_loader_and_host_source_read_unknown_with_no_snapshot(
     tmp_path: Path,
 ) -> None:
-    environ = drift_root(tmp_path, TableWorld())
     reading = read_host_table_copies(
-        DriftNodeCopies(environ), TABLE_HOST, lambda: RUN_AT
+        DriftNodeCopies(drift_root(tmp_path)), TABLE_HOST, lambda: RUN_AT
     )
-    assert reading.verdict is EnumReadingVerdict.WORKING
-    drifting = TableWorld()
-    drifting.break_change_a_cap()
-    reading = read_host_table_copies(
-        DriftNodeCopies(drift_root(tmp_path / "other", drifting)),
-        TABLE_HOST,
-        lambda: RUN_AT,
-    )
-    assert reading.verdict is EnumReadingVerdict.NOT_WORKING
-    assert "drift-host-a-cap" in reading.reasons
+    assert reading.verdict is EnumReadingVerdict.UNKNOWN
+    assert reading.outcome is EnumReadingOutcome.SOURCE_UNREADABLE
+    assert reading.reasons[0].startswith("copy-unreadable-store-record")
 
 
 def test_with_no_overlay_root_the_probe_reads_unknown_not_found() -> None:
@@ -482,16 +427,6 @@ def test_with_no_overlay_root_the_probe_reads_unknown_not_found() -> None:
     )
     assert reading.verdict is EnumReadingVerdict.UNKNOWN
     assert reading.reasons == ("drift-overlay-not-found",)
-
-
-def test_a_missing_copy_file_reads_unknown(tmp_path: Path) -> None:
-    environ = drift_root(tmp_path, TableWorld())
-    (tmp_path / "copies" / "config.yaml").unlink()
-    reading = read_host_table_copies(
-        DriftNodeCopies(environ), TABLE_HOST, lambda: RUN_AT
-    )
-    assert reading.verdict is EnumReadingVerdict.UNKNOWN
-    assert reading.outcome is EnumReadingOutcome.SOURCE_UNREADABLE
 
 
 # -- the host reading overlay -------------------------------------------------------------------
@@ -584,8 +519,8 @@ def test_seam_the_drift_result_model_keeps_the_verdict_enum_and_field_names_the_
         "hosts_compared",
         "differing_hosts",
         "differences",
-        "declared",
-        "stale_declarations",
+        "record",
+        "loaded",
         "row_key",
         "ledger",
         "row",
@@ -600,21 +535,21 @@ def test_seam_the_drift_result_model_keeps_the_verdict_enum_and_field_names_the_
 
 def test_seam_the_drift_overlay_keeps_the_publish_bound_the_probe_reads() -> None:
     assert drift_support.overlay().publish.max_named >= 1
-    assert "copies" in ModelHostTableCopiesDriftOverlay.model_fields
+    assert "copies" not in ModelHostTableCopiesDriftOverlay.model_fields
 
 
 def test_seam_a_real_drift_result_has_the_values_the_probe_maps() -> None:
     result = HandlerHostTableCopiesDrift(
         overlay=drift_support.overlay(),
         host=TABLE_HOST,
-        source=third_copy_differs().source(),
+        source=older_copy_loaded().source(),
         appender=None,
         clock=lambda: RUN_AT,
     ).handle(ModelHostTableDriftCommand(correlation_id="c", write=False))
     assert result.verdict is EnumReadingVerdict.NOT_WORKING
     assert {(item.host, item.field) for item in result.differences} == {
-        ("host-a", "cap"),
-        ("host-a", "target"),
+        (TABLE_HOST, "revision"),
+        (TABLE_HOST, "digest"),
     }
     assert result.differing_hosts == 1
 
@@ -631,7 +566,7 @@ def test_the_reading_carries_a_drill_cell_no_by_default() -> None:
     assert healthy.cells["drill"] == "no"
 
     drifting_world = TableWorld()
-    drifting_world.break_change_a_cap()
+    drifting_world.break_hold_an_older_version()
     drifting = read_host_table_copies(
         ScriptedCopies(drifting_world.source()), TABLE_HOST, lambda: RUN_AT
     )
@@ -645,7 +580,7 @@ def test_the_reading_carries_drill_yes_when_the_settings_set_drill() -> None:
     assert healthy.cells["drill"] == "yes"
 
     drifting_world = TableWorld()
-    drifting_world.break_change_a_cap()
+    drifting_world.break_hold_an_older_version()
     drifting = read_host_table_copies(
         ScriptedCopies(drifting_world.source()), TABLE_HOST, lambda: RUN_AT, drill=True
     )

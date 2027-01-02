@@ -107,7 +107,7 @@ def assert_golden_chain(
     assert events[-1][1]["failed"] == 0
 
 
-def test_golden_chain_identical_copies_write_one_working_row() -> None:
+def test_golden_chain_a_current_copy_writes_one_working_row() -> None:
     ledger = InMemoryLedger()
     events = asyncio.run(publish(World(), ledger, PAYLOAD))
     assert_golden_chain(events)
@@ -116,8 +116,10 @@ def test_golden_chain_identical_copies_write_one_working_row() -> None:
     assert "lane=host-table-copies-drift" in row
     assert "src=host-table-copies-drift" in row
     assert "verdict=WORKING" in row
-    assert "copies=packaged,config,overlays" in row
-    assert "hosts=2" in row
+    assert "copies=store-record,loaded-copy" in row
+    assert "hosts=1" in row
+    assert "record_revision=7" in row
+    assert "loaded_revision=7" in row
     assert "differing_fields=0" in row
     assert "differing=none" in row
 
@@ -129,31 +131,25 @@ def test_golden_chain_ends_in_the_contract_terminal_event() -> None:
     assert events[-1][0] == TERMINAL_EVENT
 
 
-def test_golden_chain_a_changed_cap_is_a_reading_not_a_failure() -> None:
+def test_golden_chain_an_older_loaded_copy_is_a_reading_not_a_failure() -> None:
     """NOT WORKING is a reading: the chain still ends in success with the verdict on the row."""
     world = World()
-    world.break_change_a_cap()
+    world.break_hold_an_older_version()
     ledger = InMemoryLedger()
     events = asyncio.run(publish(world, ledger, PAYLOAD))
     assert_golden_chain(events, verdict="NOT_WORKING")
-    assert "differing=host-a.cap=packaged:3+config:6+overlays:3" in ledger.lines[0]
-    assert events[0][1]["differences"] == [
-        {
-            "host": "host-a",
-            "field": "cap",
-            "values": [
-                {"copy_name": "packaged", "value": "3"},
-                {"copy_name": "config", "value": "6"},
-                {"copy_name": "overlays", "value": "3"},
-            ],
-        }
-    ]
+    assert (
+        "differing=example-host.revision=store-record:7+loaded-copy:6"
+        in (ledger.lines[0])
+    )
+    assert events[0][1]["record"] == {"revision": 7, "digest": "a" * 64}
+    assert events[0][1]["loaded"] == {"revision": 6, "digest": "b" * 64}
 
 
 def test_named_break_turns_the_golden_assertion_red() -> None:
-    """The golden assertion is not vacuous: with a changed cap it fails."""
+    """The golden assertion is not vacuous: with an older loaded copy it fails."""
     world = World()
-    world.break_change_a_cap()
+    world.break_hold_an_older_version()
     events = asyncio.run(publish(world, InMemoryLedger(), PAYLOAD))
     with pytest.raises(AssertionError):
         assert_golden_chain(events)

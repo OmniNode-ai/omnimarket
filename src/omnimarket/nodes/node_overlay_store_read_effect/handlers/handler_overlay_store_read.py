@@ -243,6 +243,18 @@ class HandlerOverlayStoreRead:
             )
         return self.read(overlay_id, store_error=store_error)
 
+    async def store_record(self, overlay_id: str) -> ModelOverlayStoreRecord | None:
+        """The store's newest record of one overlay, read and not mirrored into the snapshot."""
+        record = await self._store.read_current(overlay_id)
+        if record is None:
+            return None
+        return ModelOverlayStoreRecord.model_validate(dict(record))
+
+    def loaded_version(self, overlay_id: str) -> tuple[int | None, str]:
+        """The revision and document digest of the snapshot this host holds; no store is touched."""
+        digest = self._snapshot.read_stamp(overlay_id).digest
+        return self._snapshot.read_revision(overlay_id), digest
+
     async def _ring_hold(
         self, overlay_id: str, loaded: ModelOverlayStoreRecord
     ) -> str | None:
