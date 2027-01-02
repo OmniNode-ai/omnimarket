@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
+from omnibase_core.cli.cli_user_config import user_config_path
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import ValidationError
@@ -30,12 +31,18 @@ from omnimarket.models.model_own_computer import (
     ModelOwnComputerSettings,
     ModelOwnComputerStateRequest,
 )
-from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_AWAY_RULE
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_AWAY_MARKER,
+    OWN_MACHINE_AWAY_RULE,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    FLAG_OFF_PROD,
     badge_for,
     sign_in_command,
 )
 
+#: The session in place of those that were lost with a damaged file.
+_DAMAGED = "unknown-damaged"
 _LOCK_TRIES = 20
 
 
@@ -181,9 +188,7 @@ class OwnComputerRecord:
             )
         settings = ModelOwnComputerSettings.model_validate({})
         until = written + timedelta(seconds=settings.still_counted_seconds)
-        return _never_connected().model_copy(
-            update={"sessions": {"unknown-damaged": until}}
-        )
+        return _never_connected().model_copy(update={"sessions": {_DAMAGED: until}})
 
 
 def _ended(record: ModelOwnComputerRecord) -> bool:
@@ -249,14 +254,20 @@ def own_computer_words(record: ModelOwnComputerRecord) -> str:
     if record.state is EnumOwnComputerState.CONNECTING:
         return f"This computer is connecting to {where}; it gets no cloud tasks yet."
     return (
-        f"This computer is connected to {where}: {record.model} on {record.server} "
-        "answers the cloud tasks of this account."
+        f"This computer is connected to {where} and can answer with {record.model} on "
+        f"{record.server}. If another computer of this account is connected too, only "
+        "one of them gets the tasks."
     )
 
 
 def still_counted(record: ModelOwnComputerRecord) -> bool:
     """Whether the cloud can still send tasks here after a disconnect it did not confirm."""
     return any(datetime.now(UTC) < until for until in record.sessions.values())
+
+
+def cloud_command_for(environment: str | None, command: str = "connect") -> str:
+    """The cloud command as it is typed for ``environment``: plain onex means prod."""
+    return f"onex{FLAG_OFF_PROD.get(environment or 'prod', '')} cloud {command}"
 
 
 def reason_words(reason: EnumOwnComputerReason, record: ModelOwnComputerRecord) -> str:
@@ -268,11 +279,14 @@ def reason_words(reason: EnumOwnComputerReason, record: ModelOwnComputerRecord) 
             model=record.model,
             where=_where(record.environment),
             sign_in=sign_in_command(record.environment or "prod"),
+            connect=cloud_command_for(record.environment),
         )
     )
 
 
-def told_plainly(receipt: ModelCloudDelegationReceipt) -> ModelCloudDelegationReceipt:
+def told_plainly(
+    receipt: ModelCloudDelegationReceipt, onex_home: Path | None
+) -> ModelCloudDelegationReceipt:
     """The receipt as it is shown: one sentence where the cloud wrote a code of a person's own computer.
 
     The same object comes back when no own computer was involved. The saved receipt stays as it came.
@@ -298,6 +312,24 @@ def told_plainly(receipt: ModelCloudDelegationReceipt) -> ModelCloudDelegationRe
                 "terminal_remediation": notes[code],
             }
         )
+    if _answered_elsewhere(receipt, onex_home):
+        return receipt.model_copy(
+            update={"own_machine_away": notes["another_computer"]}
+        )
+    # A failed task says it at the end of its reason, where the computer can stand with its internal
+    # name. The cause before it stays, with its own next step, and so do the names of failed checks,
+    # which the orchestrator writes behind a refusal.
+    reason, away, behind = (receipt.terminal_failure_reason or "").partition(
+        OWN_MACHINE_AWAY_MARKER
+    )
+    reason += "".join(behind.partition("; failed_checks=")[1:])
+    if away:
+        return receipt.model_copy(
+            update={
+                "own_machine_away": notes["own_machine_away_failed"],
+                "terminal_failure_reason": reason or None,
+            }
+        )
     if receipt.own_machine_away is None:
         return receipt
     return receipt.model_copy(
@@ -312,9 +344,35 @@ def told_plainly(receipt: ModelCloudDelegationReceipt) -> ModelCloudDelegationRe
     )
 
 
-def own_computer_lines(receipt: ModelCloudDelegationReceipt) -> tuple[str, ...]:
-    """The sentence of a task that needed the person's own computer; none for every other task."""
-    told = told_plainly(receipt)
+def causes(
+    told: ModelCloudDelegationReceipt, lines: tuple[str, ...]
+) -> tuple[str, ...]:
+    """``lines`` about why a task failed; none when one sentence stands in place of the cause."""
+    notes = ModelOwnComputerSettings.model_validate({}).task_notes
+    return () if told.terminal_remediation in notes.values() else lines
+
+
+def _answered_elsewhere(
+    receipt: ModelCloudDelegationReceipt, onex_home: Path | None
+) -> bool:
+    """Whether another computer of the account answered. Unknown while this one's own name
+    cannot be read or was lost with a damaged file; then nothing is said."""
+    if receipt.target_runtime_id is None:
+        return False
+    try:
+        mine = own_computer_state(onex_home or user_config_path().parent)
+    except ModelOnexError:
+        return False
+    return (
+        _DAMAGED not in mine.sessions and receipt.target_runtime_id != mine.computer_id
+    )
+
+
+def own_computer_lines(
+    receipt: ModelCloudDelegationReceipt, onex_home: Path | None
+) -> tuple[str, ...]:
+    """The sentence of a task that needed a person's own computer; none for every other task."""
+    told = told_plainly(receipt, onex_home)
     if told is receipt:
         return ()
     return (str(told.own_machine_away or told.terminal_remediation),)
@@ -328,6 +386,7 @@ def _where(environment: str | None) -> str:
 __all__ = [
     "HandlerOwnComputerState",
     "OwnComputerRecord",
+    "cloud_command_for",
     "disconnect_own_computer",
     "own_computer_lines",
     "own_computer_state",

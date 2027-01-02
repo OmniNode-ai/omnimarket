@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -25,6 +24,7 @@ from omnimarket.delegation.rung_eval.models import (
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
+from omnimarket.nodes.node_rung_eval_verdict_compute import HandlerRungEvalVerdict
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 
@@ -195,7 +195,7 @@ class PinnedDelegateTransport:
         if code != 0:
             tail = (stderr.strip().splitlines() or [""])[-1][:300]
             raise RuntimeError(f"onex delegate exited with status {code}: {tail}")
-        result = _receipt_result(stdout)
+        result = HandlerRungEvalVerdict().receipt_answer(stdout)
         answered_as: str | None = None
         ref: str | None = None
         if tenant is not None:
@@ -231,18 +231,3 @@ def _tenant_proof(
             f"{rung.rung_id}: the run did not use a tenant credential reference"
         )
     return tenant, ref
-
-
-def _receipt_result(stdout: str) -> dict[str, object]:
-    """The ``result`` of the typed receipt ``onex delegate --json`` prints."""
-    for line in reversed(stdout.splitlines()):
-        if not line.startswith("{"):
-            continue
-        try:
-            receipt = json.loads(line)
-        except ValueError:
-            continue
-        result = receipt.get("result") if isinstance(receipt, dict) else None
-        if isinstance(result, dict) and "response" in result:
-            return result
-    raise ValueError("onex delegate printed no receipt with a response")

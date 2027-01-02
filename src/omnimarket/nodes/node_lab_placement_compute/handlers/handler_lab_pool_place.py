@@ -386,6 +386,7 @@ class HandlerLabPoolPlace:
                     mem_available_gb=round(ad.mem_available_bytes / 1024**3, 1),
                     age_seconds=round(age, 1),
                     cause=gate_causes.get(ad.host_name),
+                    reading=ad.slot_cap_record if reason else "",
                 )
             )
         for host in sorted(down - {ad.host_name for ad in request.advertisements}):
@@ -458,11 +459,15 @@ class HandlerLabPoolPlace:
             refusal = EnumRefusalReason.MISSING_TOOLS
         else:
             refusal = EnumRefusalReason.HOST_TABLE
+        # OMN-27592: the refusal keeps each refused host's reading, printed with it.
+        readings = [
+            f"reading {v.host_name}: {v.reading}" for v in verdicts if v.reading
+        ]
         return ModelPlacement(
             decision=EnumPlacementDecision.REFUSED,
             refusal=refusal,
             verdicts=verdicts,
-            detail=detail,
+            detail="\n".join(p for p in (detail, *readings) if p),
             replaced_from=replaced_from,
         )
 
