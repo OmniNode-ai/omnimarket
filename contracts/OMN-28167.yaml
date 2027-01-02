@@ -10,7 +10,9 @@ summary: >-
   The delivery of AC122 beside it: on a host that switches it on, a lab worker or a lab work unit cannot write outside
   its own folders and the paths declared for the host; Linux refuses the write, and the guard's end record or the unit's
   log names it. Nothing is started while one of those paths lies on the host's system drive. It is installed on no host.
-delivers: ["AC122", "AC908"]
+  The delivery of AC120 for the deployed drain overlay beside them: with two bus lanes a drain verb listens once per lane
+  and ends, although the declared cache time is shorter than one window.
+delivers: ["AC120", "AC122", "AC908"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -42,6 +44,10 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-drain-lane-reading-kept:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        proposed_by: 'lane=q-cibusdrain-0210'
     dod-omn28167-write-fence:
       - label: AC122
         criterion_hash: 'sha256:ca26f140a43909c01ae716829df1d7072937d371d5c58435ea561ae208b22c35'
@@ -487,12 +493,17 @@ dod_evidence:
       The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
       and named in the end record, and the declared paths stay writable. A real lab work unit is fenced the same way,
       whatever HOME or host name it sets, and a declared path on the system drive starts nothing. The file fails at the
-      merge base.
+      merge base. A listed local
+      service socket the command could reach starts nothing, as does a socket path with a dollar sign, and the text of
+      the AppArmor profile denies each local service socket; those named tests are absent at the merge base.
     source: "manual"
     binds_ac: ["AC122"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_the_command_could_reach_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_a_socket_path_with_a_dollar_sign_starts_nothing tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py::test_the_profile_denies_every_local_service_socket -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."
@@ -660,10 +671,30 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_database_folders_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28167-temp-pass-kept-by-name-paths"
+    description: >-
+      The pass over made-up files: an entry with a child whose stat fails is kept and named as an unreadable folder, and
+      the handler passes the stored word list to the pass. Each test failed with its path planted out of the handler.
+    source: "manual"
+    binds_ac: ["AC908"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_by_name_paths_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-deploy-head-sensitive-names"
     description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's temp retention contract declares the sensitive-name list."
     source: "manual"
     checks:
       - check_type: "command"
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_temp_retention_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'default_name_words:' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28167-drain-lane-reading-kept"
+    description: >-
+      A status over two lanes, with a cache time shorter than one window, listens twice. At the merge base it listens
+      again for each later read.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly -k listens_once"
         cwd: "."

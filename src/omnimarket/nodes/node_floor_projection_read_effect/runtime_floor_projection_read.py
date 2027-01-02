@@ -43,6 +43,9 @@ from omnimarket.models.floor_projection import (
 from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
     FloorProjectionReadPass,
 )
+from omnimarket.nodes.node_floor_projection_read_effect.handlers.handler_floor_projection_snapshot_read import (
+    HandlerFloorProjectionSnapshotRead,
+)
 
 NODE = "node_floor_projection_read_effect"
 EXIT_UNREADABLE = 65
@@ -63,7 +66,7 @@ def build_source(
     env: Mapping[str, str],
     group_prefix: str,
 ) -> ProtocolSnapshotSource:
-    """The source the overlay selects: held in memory, or the broker."""
+    """A listener for one window from a topic's start, for the callers that need every publication the topic holds."""
     if overlay.bus == "inmemory":
         return InMemorySnapshotSource()
     bootstrap = overlay.kafka_bootstrap
@@ -153,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             run(
                 args.home,
                 overlay,
-                build_source(overlay, env, contract["group_prefix"]),
+                HandlerFloorProjectionSnapshotRead(overlay, env),
                 sink,
                 clock=lambda: datetime.now(UTC),
             )

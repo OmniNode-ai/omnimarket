@@ -34,6 +34,8 @@ class ModelWriteFenceRequest(BaseModel):
     command: tuple[str, ...] = Field(min_length=1)
     writable: tuple[str, ...] = Field(min_length=1)
     temp_dir: str | None = None
+    closed_sockets: tuple[str, ...] = ()
+    socket_profile: str | None = None
     report_path: str | None = None
 
 

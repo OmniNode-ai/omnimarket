@@ -58,6 +58,10 @@ class _Model:
         #: The second half of an answer in parts waits for this.
         self.go_on = threading.Event()
         self.go_on.set()
+        #: The last part waits for this: a test that needs two tellings holds the end
+        #: until it has heard the earlier one.
+        self.end = threading.Event()
+        self.end.set()
         owner = self
 
         class Server(BaseHTTPRequestHandler):
@@ -91,6 +95,16 @@ class _Model:
                     one = {"index": 0, "finish_reason": "stop", "message": message}
                     self._whole({**owner.head, "choices": [one], "usage": USAGE})
 
+            def _hold(self, heard: threading.Event) -> None:
+                """Write nothing more until the test has heard what is written.
+
+                A run reports at most ten times a second, and only as a part comes, so
+                empty parts follow: one of them makes it report all it has by then.
+                """
+                until = time.monotonic() + 60
+                while not heard.wait(0.1) and time.monotonic() < until:
+                    self._part(self._choice({"content": ""}))
+
             def _wish(self) -> None:
                 """It says a few words and asks for a file, all in parts."""
                 self._part(self._choice({"content": "Let me read it."}))
@@ -115,7 +129,9 @@ class _Model:
                 parts = ("### ", "ANSWER\n", *owner.words)
                 for number, words in enumerate(parts):
                     if number == len(parts) - 2:
-                        owner.go_on.wait(60)
+                        self._hold(owner.go_on)
+                    if number == len(parts) - 1:
+                        self._hold(owner.end)
                     if number == len(parts) - 1 and owner.way == "breaks":
                         return
                     self._part(self._choice({"content": words}))
@@ -148,6 +164,7 @@ class _Model:
 
     def close(self) -> None:
         self.go_on.set()
+        self.end.set()
         self._server.shutdown()
 
 
@@ -279,10 +296,13 @@ def test_ac196_the_answer_is_told_while_the_model_writes_it(
     server = model()
     machine.add(server)
     server.go_on.clear()  # the end of the answer waits until its start was told
+    server.end.clear()
 
     def hear(one: dict[str, Any]) -> None:
         if one["text"].startswith(WORDS[0]):
             server.go_on.set()
+        if WORDS[2].strip() in one["text"]:
+            server.end.set()
 
     code, document, told = machine.delegate(hear)
 
@@ -314,10 +334,13 @@ def test_ac196_the_answer_is_told_as_it_is_written_in_a_project_folder_too(
     code_line = "def add(a, b): return a + b"
     (machine.where / "app.py").write_text(code_line, encoding="utf-8")
     server.go_on.clear()
+    server.end.clear()
 
     def hear(one: dict[str, Any]) -> None:
         if one["text"].startswith(WORDS[0]):
             server.go_on.set()
+        if WORDS[2].strip() in one["text"]:
+            server.end.set()
 
     code, document, told = machine.delegate(hear)
 
@@ -373,7 +396,13 @@ def test_ac196_a_refused_answer_is_told_and_is_not_the_result(
     server = model()
     machine.add(server)
     server.words = NO  # only now: adding a model asks it a question of its own
-    code, document, told = machine.delegate()
+    server.end.clear()
+
+    def hear(one: dict[str, Any]) -> None:
+        if one["text"].startswith(NO[0]):
+            server.end.set()
+
+    code, document, told = machine.delegate(hear)
     assert code != 0, document
     assert not (document.get("result") or {}).get("response"), document
     assert _steps(told)[:4] == ["choosing", "asking", "writing", "checking"]
@@ -406,7 +435,13 @@ def test_ac196_half_an_answer_is_never_the_result(
     """P6."""
     server = model(way="breaks")
     machine.add(server)
-    code, document, told = machine.delegate()
+    server.end.clear()
+
+    def hear(one: dict[str, Any]) -> None:
+        if one["step"] == "writing":
+            server.end.set()
+
+    code, document, told = machine.delegate(hear)
     assert code != 0, document
     assert "writing" in _steps(told)
     assert not (document.get("result") or {}).get("response"), document
