@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_one_copy_check_compute
+contract_name: node_one_copy_check_compute
+node_name: node_one_copy_check_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+description: >
+  The pure one-copy check: one behaviour must exist as one implementation that an installed unit or tick runs, and every
+  writer of a shared resource must take its lock. It reads nothing itself; the request carries the behaviours, the
+  resources and the referrers' text. A behaviour with two or more implementations referenced is multiple_live, one with
+  none is none_live, one whose fix_landed_in implementation is not referenced is fix_not_live, and a referrer that writes a
+  resource with none of its lock markers is writer_without_lock. Comment lines count for nothing.
+handler:
+  module: omnimarket.handlers.handler_one_copy_check
+  class: HandlerOneCopyCheck
+  input_model: omnimarket.models.model_one_copy_check.ModelOneCopyCheckRequest
+  output_model: omnimarket.models.model_one_copy_check.ModelOneCopyCheckResult
+descriptor:
+  node_archetype: compute
+  runtime_profiles: []
+  purity: pure
+  idempotent: true
+  side_effects: []
+  timeout_ms: 30000
+input_model:
+  name: ModelOneCopyCheckRequest
+  module: omnimarket.models.model_one_copy_check
+  description: The behaviours, resources and referrers to decide over, and the instant to stamp.
+output_model:
+  name: ModelOneCopyCheckResult
+  module: omnimarket.models.model_one_copy_check
+  description: Each behaviour's live implementations and the copies nothing runs, each resource's writers, and the findings.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation; the effect node node_one_copy_check_effect reads the files and reports.
+  on_demand:
+    command: onex node node_one_copy_check_compute --input <request.json>
+    owner: OmniNode Platform Team
+metadata:
+  ticket: OMN-24558
+  transport_type: local
