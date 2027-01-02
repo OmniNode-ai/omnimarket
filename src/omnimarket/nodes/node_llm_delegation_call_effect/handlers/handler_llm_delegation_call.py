@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import yaml
@@ -791,7 +791,17 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
-    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        credit_guard: ClaudeCreditGuard | None = None,
+        accept_reasoning_text: bool = False,
+    ) -> None:
+        # OMN-28895: a reply with no ``content`` is read from its reasoning text.
+        self._accept_reasoning_text = accept_reasoning_text
+        #: The ``usage`` block of the last reply as sent, for a caller that must
+        #: tell a figure the provider left out from a zero (OMN-28895).
+        self.reply_usage: dict[str, Any] = {}
         # OMN-27099: every call on the operator's own Claude keys passes this guard.
         self._credit_guard = credit_guard or ClaudeCreditGuard()
 
@@ -950,6 +960,60 @@ class HandlerLlmDelegationCall:
         if not result.success:
             return result
         return self._build_completed_event(request, result)
+
+    @staticmethod
+    def chat_completions_url(base_url: str) -> str:
+        """The complete chat-completions URL of a base that may already end in ``/v1``."""
+        base = base_url.rstrip("/")
+        suffix = "" if base.endswith("/v1") else "/v1"
+        return f"{base}{suffix}/chat/completions"
+
+    def complete_chat(
+        self,
+        *,
+        base_url: str,
+        model_id: str,
+        prompt: str,
+        timeout_seconds: float,
+        task_type: str,
+        max_tokens: int,
+        temperature: float = 0.3,
+        system_prompt: str = "",
+        api_key: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+        response_format: dict[str, Any] | None = None,
+        provider_request_options: dict[str, Any] | None = None,
+    ) -> ModelLlmDelegationCallResult:
+        """One chat call for an in-process caller that holds an endpoint (OMN-28895).
+
+        An empty ``model_id`` takes the first model the endpoint lists.
+        """
+        endpoint_url = self.chat_completions_url(base_url)
+        headers = dict(extra_headers or {})
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        if not model_id:
+            served = transport.probe_served_models(endpoint_url)
+            model_id = min(served) if served else ""
+        call_id = str(uuid4())
+        request = ModelLlmDelegationCallRequest(
+            request_id=call_id,
+            correlation_id=call_id,
+            causation_id=call_id,
+            model_id=model_id,
+            endpoint_ref=endpoint_url,
+            prompt=prompt,
+            prompt_hash=_sha256(prompt),
+            system_prompt=system_prompt,
+            task_type=task_type,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout_seconds=timeout_seconds,
+            extra_headers=headers,
+            response_format=response_format,
+            provider_request_options=dict(provider_request_options or {}),
+        )
+        return self.call_endpoint(request, endpoint_url)
 
     def call_endpoint(
         self,
@@ -1850,7 +1914,13 @@ class HandlerLlmDelegationCall:
         # the local dispatch port applies it. Dropping the signal here is what
         # made a scratchpad score 1.0.
         finish_reason = finish_reason_from_choice(choices[0])
-        content: str = choices[0].get("message", {}).get("content") or ""
+        self.reply_usage = dict(response_json.get("usage") or {})
+        message = choices[0].get("message", {})
+        content: str = message.get("content") or ""
+        if not content and self._accept_reasoning_text:
+            content = str(
+                message.get("reasoning") or message.get("reasoning_content") or ""
+            )
         raw_response = _raw_reply_record(
             response_json, content, source_field="choices[0].message.content"
         )
@@ -2233,6 +2303,10 @@ class HandlerLlmDelegationCall:
         api_key, source = resolve_api_key_with_source_loop_safe(
             request.secret_ref, env_var_fallback=request.api_key_env
         )
+        if api_key is not None:
+            SENT_KEY_REMOVAL.require_sendable(
+                api_key.get_secret_value(), request.secret_ref
+            )
         if request.inference_protocol == "anthropic_messages":
             # OMN-20910: the native API takes the key in ``x-api-key`` and needs
             # ``anthropic-version``; a Bearer header is not accepted there.

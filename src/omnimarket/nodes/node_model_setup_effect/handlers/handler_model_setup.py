@@ -884,7 +884,12 @@ class HandlerModelSetup:
             request.provider == LOCAL_URL_PROVIDER
         ):
             return self._edit_local(request)
-        if request.operation in ("add_models", "reorder", "remove_model"):
+        if request.operation in (
+            "add_models",
+            "reorder",
+            "remove_model",
+            "replace_models",
+        ):
             return self._edit_models(request)
         if request.operation == "default_model":
             return self._default_model(request)
@@ -1076,6 +1081,8 @@ class HandlerModelSetup:
                     f"{', '.join(stored)}"
                 )
             wanted = (*stored, *asked)
+        elif request.operation == "replace_models":
+            wanted = asked
         elif request.operation == "reorder":
             if set(asked) != set(stored):
                 raise ModelSetupRefusedError(
@@ -1103,10 +1110,22 @@ class HandlerModelSetup:
                 "no writer for the model list was given; the list is stored by "
                 "the local secret store, which the onex models command passes in"
             )
-        return ModelModelSetupResult(
-            operation=request.operation,
-            models=self._write_model_list(provider, wanted),
-        )
+        chosen = read_first_choice() if request.operation == "replace_models" else None
+        if chosen is None or chosen[0] != provider:
+            models = self._write_model_list(provider, wanted)
+        elif chosen[1] not in stored:
+            # It no longer counted, and must not count again when its model comes back.
+            clear_first_choice()
+            models = self._write_model_list(provider, wanted)
+        else:
+            # The new list says what is tried first, not a choice made from the old one.
+            write_first_choice(provider, wanted[0])
+            try:
+                models = self._write_model_list(provider, wanted)
+            except BaseException:
+                write_first_choice(*chosen)
+                raise
+        return ModelModelSetupResult(operation=request.operation, models=models)
 
     # -- the model delegation tries first (OMN-21346) -----------------------
 

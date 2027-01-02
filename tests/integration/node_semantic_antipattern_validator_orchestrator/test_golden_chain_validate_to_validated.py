@@ -56,7 +56,7 @@ _MATCH = "node_antipattern_match_effect"
 _CLASSIFIER = "node_semantic_antipattern_classifier_compute"
 _HTTP_TARGET = (
     "omnimarket.nodes.node_antipattern_match_effect.handlers."
-    "handler_antipattern_match_effect.httpx.AsyncClient"
+    "handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect"
 )
 _ENDPOINT = "http://embed.test:8100"
 _LONG_FILE = "\n".join(f"def fn_{i}(): return {i}" for i in range(14)) + "\n"
@@ -85,7 +85,9 @@ class _MatchEffectHarness:
     """Positional-model ``handle`` over the real effect handler."""
 
     def __init__(self, *, qdrant_client: Any, endpoint: str | None) -> None:
-        self._real = HandlerAntipatternMatchEffect(qdrant_client=qdrant_client)
+        self._real = HandlerAntipatternMatchEffect(
+            container=MagicMock(), qdrant_client=qdrant_client
+        )
         self._endpoint = endpoint
 
     async def handle(
@@ -123,9 +125,8 @@ def _qdrant(hits: list[MagicMock]) -> MagicMock:
 def _mock_http() -> AsyncMock:
     mock_http = AsyncMock()
     response = MagicMock()
-    response.raise_for_status = MagicMock()
-    response.json.return_value = {"data": [{"embedding": [0.1] * 8}]}
-    mock_http.post = AsyncMock(return_value=response)
+    response.embeddings = [MagicMock(vector=[0.1] * 8)]
+    mock_http.execute = AsyncMock(return_value=response)
     mock_http.__aenter__ = AsyncMock(return_value=mock_http)
     mock_http.__aexit__ = AsyncMock(return_value=None)
     return mock_http

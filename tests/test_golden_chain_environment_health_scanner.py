@@ -539,13 +539,11 @@ def test_probe_model_endpoints_unreachable() -> None:
 
 @pytest.mark.unit
 def test_probe_model_endpoints_mock_success() -> None:
-    class MockResponse:
-        status_code = 200
-
-        def json(self) -> dict:
-            return {"data": [{"id": "qwen3-coder-30b"}]}
-
-    with patch("httpx.get", return_value=MockResponse()):
+    with patch(
+        "omnimarket.nodes.node_environment_health_scanner.handlers."
+        "prober_model_endpoints.probe_served_models",
+        return_value=frozenset({"served-model"}),
+    ):
         result = probe_model_endpoints(
             specs=[ModelEndpointSpec(env_var="LLM_CODE_URL", url="http://fake:8000")],
         )

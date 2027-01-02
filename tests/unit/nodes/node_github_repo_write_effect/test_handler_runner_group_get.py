@@ -264,6 +264,40 @@ async def test_a_body_without_the_exposure_fields_is_refused_not_defaulted() -> 
     assert "name (absent)" not in result.detail
 
 
+async def test_a_body_without_the_exposure_fields_names_an_absent_name() -> None:
+    body = {"id": _GROUP}
+    fake = _Fake([(_GROUP_REQUEST, _ok(body)), (_PAGE_1, _ok(_repos(0)))])
+    result = await _handler(
+        fake, _overlay(ModelRunnerGroupEntry(organization=_ORG, group_id=_GROUP))
+    ).handle(_request())
+    assert isinstance(result, ModelRepoWriteFailed), result
+    assert result.reason is EnumRepoWriteRefusal.GITHUB_REFUSED
+    assert "name (absent)" in result.detail
+    assert "allows_public_repositories (absent)" in result.detail
+    assert "restricted_to_workflows (absent)" in result.detail
+    assert result.detail.endswith("it held the keys id")
+
+
+async def test_a_body_without_the_exposure_fields_lacking_only_name_is_refused() -> (
+    None
+):
+    body = {
+        "id": _GROUP,
+        "allows_public_repositories": False,
+        "restricted_to_workflows": True,
+        "selected_workflows": [_WORKFLOW],
+    }
+    fake = _Fake([(_GROUP_REQUEST, _ok(body)), (_PAGE_1, _ok(_repos(0)))])
+    result = await _handler(
+        fake, _overlay(ModelRunnerGroupEntry(organization=_ORG, group_id=_GROUP))
+    ).handle(_request())
+    assert isinstance(result, ModelRepoWriteFailed), result
+    assert result.reason is EnumRepoWriteRefusal.GITHUB_REFUSED
+    assert "name (absent)" in result.detail
+    assert "allows_public_repositories (" not in result.detail
+    assert "restricted_to_workflows (" not in result.detail
+
+
 async def test_the_refusal_detail_never_carries_a_body_value() -> None:
     body = {
         "id": _GROUP,

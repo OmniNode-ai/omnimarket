@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rung_eval_verdict_compute
+lifecycle: experimental
+node_type: compute
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Exit verdict of the nightly per-rung delegation eval: the missing-cell report of the
+  table, and a failing status when a recent cell is missing or a recent night had calls
+  and none answered. Pure compute over the rows the caller read.
+input_model:
+  name: ModelRungEvalVerdictRequest
+  module: omnimarket.nodes.node_rung_eval_verdict_compute.models.model_rung_eval_verdict
+output_model:
+  name: ModelRungEvalVerdictResult
+  module: omnimarket.nodes.node_rung_eval_verdict_compute.models.model_rung_eval_verdict
+handler:
+  module: omnimarket.nodes.node_rung_eval_verdict_compute.handlers.handler_rung_eval_verdict
+  class: HandlerRungEvalVerdict
+  input_model: omnimarket.nodes.node_rung_eval_verdict_compute.models.model_rung_eval_verdict.ModelRungEvalVerdictRequest
+  output_model: omnimarket.nodes.node_rung_eval_verdict_compute.models.model_rung_eval_verdict.ModelRungEvalVerdictResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_rung_eval_verdict_compute.handlers.handler_rung_eval_verdict:HandlerRungEvalVerdict
+  handlers:
+    - operation: judge_rung_eval
+      handler:
+        name: HandlerRungEvalVerdict
+        module: omnimarket.nodes.node_rung_eval_verdict_compute.handlers.handler_rung_eval_verdict
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: >-
+    Direct Python invocation by the nightly rung eval runner, in its run and check-missing
+    commands.
+  on_demand:
+    command: uv run python scripts/ci/run_delegation_rung_eval.py check-missing --help
+    owner: OmniNode Platform Team
+  callers:
+    - path: scripts/ci/run_delegation_rung_eval.py
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+metadata:
+  transport_type: local
+  description: Exit verdict of the nightly rung eval
+  author: OmniNode Team
+  created: "2027-01-01"
+  related_tickets: [OMN-28910]

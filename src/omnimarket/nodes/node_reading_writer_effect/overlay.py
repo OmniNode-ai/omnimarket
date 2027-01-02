@@ -17,33 +17,18 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.models.ledger_read.model_ledger_read_route import (
+    ModelCommandLedgerReadRoute as ModelCommandLedgerReadRoute,
+)
+from omnimarket.models.ledger_read.model_ledger_read_route import (
+    ModelFileLedgerReadRoute as ModelFileLedgerReadRoute,
+)
+from omnimarket.models.ledger_read.model_ledger_read_route import (
+    ModelLedgerReadRoute as ModelLedgerReadRoute,
+)
 from omnimarket.models.model_reading import ModelPieceReadingSpec
 
 NODE_NAME = "node_reading_writer_effect"
-
-
-class ModelLedgerReadRoute(BaseModel):
-    """How rows are read: the ledger file and its rolls, or a configured read command."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    timeout_seconds: int = Field(ge=1)
-    row_limit: int = Field(ge=1)
-
-
-class ModelFileLedgerReadRoute(ModelLedgerReadRoute):
-    """Read a live ledger file and optionally its sibling archive directory."""
-
-    route: Literal["file"]
-    path_env: str = Field(min_length=1)
-    archive_subdir: str | None = None
-
-
-class ModelCommandLedgerReadRoute(ModelLedgerReadRoute):
-    """Read typed query responses from the command named in the overlay."""
-
-    route: Literal["command"]
-    command_env: str = Field(min_length=1)
 
 
 class ModelLedgerAppendRoute(BaseModel):

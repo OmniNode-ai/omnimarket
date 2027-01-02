@@ -348,7 +348,7 @@ async def test_only_malformed_commands_write_a_refused_before_dispatch_row(
     await bus.subscribe(host.topics.failure, on_message=record, group_id="probe")
     await host.start()
     try:
-        completed, failed = host.delegation_topics
+        completed, failed, _traced = host.delegation_topics
         # Reproduce both the stamped consume terminal and the unstamped wire payload.
         if isinstance(failure, ModelBoundaryFailureTerminal):
             payload = failure.model_dump(mode="json")
