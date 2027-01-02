@@ -25,11 +25,11 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.adapters.broker_log import (
-    SshBrokerLog,
     SshControlRuns,
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.handlers.handler_broker_auth_refusal import (
     HandlerBrokerAuthRefusal,
+    broker_log,
 )
 from omnimarket.nodes.node_broker_auth_refusal_reading_effect.handlers.schedule import (
     BrokerAuthRefusalScheduler,
@@ -64,7 +64,7 @@ def build_handler(
     handler = HandlerBrokerAuthRefusal(
         overlay=overlay,
         host=host,
-        source=SshBrokerLog(overlay.log_source, environ),
+        source=broker_log(overlay.log_source, environ),
         control_runs=SshControlRuns(overlay.log_source, overlay.control, environ),
         appender=build_appender(overlay.ledger_append, overlay.publish.lane, environ)
         if write

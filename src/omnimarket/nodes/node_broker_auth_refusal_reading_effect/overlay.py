@@ -21,15 +21,38 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import ModelLedgerAppen
 NODE_NAME = "node_broker_auth_refusal_reading_effect"
 
 
+class ModelBrokerKubernetesLog(BaseModel):
+    """A broker that runs as a Kubernetes Deployment: its pod's log, read with ``kubectl logs``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl for the broker's cluster from the host that runs the reading.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    namespace: str = Field(pattern=r"^[a-z0-9-]+$")
+    deployment: str = Field(pattern=r"^[a-z0-9.-]+$")
+
+
 class ModelBrokerLogSource(BaseModel):
-    """Where the broker's log is read: its container's log, over ssh."""
+    """Where the broker's log is read: a Compose container over ssh, or a Kubernetes Deployment."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ssh_host_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    compose_project: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
-    service: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    #: The Compose broker's project and service; absent when ``kubernetes`` names the broker.
+    compose_project: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
+    service: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
+    kubernetes: ModelBrokerKubernetesLog | None = None
     read_timeout_seconds: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _one_broker(self) -> ModelBrokerLogSource:
+        compose = (self.compose_project, self.service)
+        complete = all(compose) if self.kubernetes is None else not any(compose)
+        if not complete:
+            raise ValueError(
+                "name exactly one broker: compose_project with service, or kubernetes"
+            )
+        return self
 
 
 class ModelRefusalReading(BaseModel):
@@ -140,6 +163,7 @@ __all__ = [
     "NODE_NAME",
     "ModelBrokerAuthRefusalHost",
     "ModelBrokerAuthRefusalOverlay",
+    "ModelBrokerKubernetesLog",
     "ModelBrokerLogSource",
     "ModelControlMarker",
     "ModelRefusalBars",
