@@ -1704,6 +1704,7 @@
   "tests/nodes/node_exception_queue_effect/test_andon_stop_queue.py": 4.2,
   "tests/nodes/node_exception_queue_effect/test_class_ticket_not_umbrella.py": 1.42,
   "tests/nodes/node_exception_queue_effect/test_contract_exception_queue_effect.py": 0.01,
+  "tests/nodes/node_exception_queue_effect/test_exception_queue_declared_runner.py": 8.99,
   "tests/nodes/node_exception_queue_effect/test_exception_queue_node.py": 0.1,
   "tests/nodes/node_exception_queue_effect/test_stop_opens_only_from_an_emit.py": 0.17,
   "tests/nodes/node_execution_attribution_compute/test_execution_attribution.py": 0.02,

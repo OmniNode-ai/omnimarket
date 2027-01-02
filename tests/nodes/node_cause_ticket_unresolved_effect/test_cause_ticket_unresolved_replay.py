@@ -167,7 +167,13 @@ def test_control_with_no_standing_ticket_stays_open(tmp_path: Path) -> None:
     assert [r.resolved for r in result.resolutions] == [False, False]
     assert all(r.emitted == f"repeat:{RECORDED[1]['id']}" for r in result.resolutions)
     assert "no standing_tickets['merge-sweep-diagnose']" in result.resolutions[0].how
-    assert [r["id"] for r in open_rows(tmp_path)] == [RECORDED[1]["id"]]
+    # The class has stayed unsent for over an hour, so the queue has also raised its one alarm row (OMN-27505).
+    case, alarm = open_rows(tmp_path)
+    assert case["id"] == RECORDED[1]["id"]
+    assert (alarm["cls"], alarm["key"]) == (
+        "mechanize-unsent",
+        f"class={RECORDED[1]['cls']}",
+    )
 
 
 @pytest.mark.parametrize(

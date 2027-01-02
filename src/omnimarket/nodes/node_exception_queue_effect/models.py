@@ -6,6 +6,9 @@ without reaching into this node; this module re-exports them for the contract an
 
 from __future__ import annotations
 
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 from omnimarket.models.exception_queue import (
     ModelExceptionCliRequest,
     ModelExceptionCliResult,
@@ -36,8 +39,19 @@ __all__ = [
     "ModelExceptionResolveRequest",
     "ModelExceptionResolveResult",
     "ModelExceptionRow",
+    "ModelExceptionRunnerSettings",
     "ModelOpenStopsRequest",
     "ModelOpenStopsResult",
     "ModelStopEventRequest",
     "ModelStopEventResult",
 ]
+
+
+class ModelExceptionRunnerSettings(BaseSettings):
+    """``ONEX_EXCEPTION_RUNNER``, which overrides the contract's default remote-lane runner for one process."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="ONEX_EXCEPTION_", extra="ignore", frozen=True
+    )
+
+    runner: str = Field(default="")

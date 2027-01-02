@@ -37,11 +37,14 @@ class ModelExceptionEmitRequest:
     state_dir: Path
     row: ModelExceptionRow
     now: str
-    runner: Path | None = None  # the remote-lane runner; None never dispatches
+    runner: Path | None = (
+        None  # the remote-lane runner; None: resolved from the node contract's runner block
+    )
     parent: str | None = None
     role: str = ""  # the writer's role; a row of a stop-registry class opens a stop only from the contract's opener
     idempotency_key: str = ""  # persists across resolution, unlike class/key coalescing
     ticket_text: str = ""  # the text of the ticket the mechanize lane runs under; its Class line sets --priority-class
+    dispatch: bool = True  # False starts no lane, whatever runner is named or declared
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,7 @@ class ModelExceptionQueueReadRequest:
     state_dir: Path | None = (
         None  # default $ONEX_STATE_DIR/exception-queue, else $ONEX_REGISTRY_ROOT/.onex_state/exception-queue
     )
+    now: str | None = None  # the time the unsent-class alarm is judged at; default now
 
 
 @dataclass(frozen=True)
