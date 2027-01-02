@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-18505
+title: "A lane reads a consumer group's state, members and lag read-only on the authenticated dev lane"
+summary: >-
+  A read-only node reads named consumer groups: state, member count, the partitions each
+  member holds, lag per partition, end offsets per topic and delegation runs per hour. The broker login is resolved in
+  process from the declared lane. Runs without a terminal stay unreadable while the lane login may not read the request
+  command topic. The other criteria of the ticket stay open.
+delivers: [AC2, AC8]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn18505-group-reading
+    statement: One documented command reads a named consumer group on a bus lane.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a lane can read a named consumer group's state, member count and per-partition lag on the dev lane with one documented command -- falsifier: the command is run against a group known to exist and returns all three, cited verbatim in the output"
+      - id: AC8
+        statement: "AC8: the reading node returns state, member count and per-partition lag from a broker reading, reports an unlisted group as not found and refuses a write argument -- falsifier: uv run pytest tests/test_omn18505_consumer_group_reading.py -q fails"
+evidence_requirements:
+  - kind: tests
+    description: Run the test file of this change.
+    command: uv run --frozen pytest tests/test_omn18505_consumer_group_reading.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn18505-group-reading
+    description: A group's state, member count and per-partition lag are returned, and a name the broker does not list reads NOT_FOUND. The live read on the dev lane is dod-omn18505-integration-proof.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn18505_consumer_group_reading.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn18505-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head declares the
+      read-only group reading in its node contract. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_consumer_group_reading_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'scope: read-only' > /dev/null"
+        cwd: .
+  - id: dod-omn18505-integration-proof
+    description: >-
+      Read a consumer group known to exist on the dev lane with the node, at the pushed revision on a lab worker; the
+      check fails unless the group exists with a state, a member and a lag per partition. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18505 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -c 'import json,subprocess,sys; o=subprocess.check_output([sys.executable,"-m","omnimarket.nodes.node_consumer_group_reading_effect","--bus-lane","dev","--group","local.omnimarket.log_persistence_effect.consume.1.1.0.__i.runtime-main.__t.onex.evt.omnimarket.delegate-skill-completed.v1"]); print(o.decode()); g=json.loads(o)["groups"][0]; assert g["exists"] and g["state"] and g["member_count"] > 0 and g["partitions"] and g["partitions"][0]["lag"] is not None'
+        cwd: .

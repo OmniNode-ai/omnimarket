@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Consumer group reading EFFECT (OMN-18505)
+#
+# The one read-only way to read a consumer group on a bus lane:
+#   uv run python -m omnimarket.nodes.node_consumer_group_reading_effect --bus-lane dev --group <name> [--delegation-hours N]
+# Inferring group state from runtime log lines is not a readback. It is separate from the guard, which deletes groups:
+# this node lists, describes and reads offsets, and never resets, deletes, commits or produces. It subscribes to no
+# topic; the lane login is resolved in the process from the declared lane and is never an argument or a file it writes.
+name: node_consumer_group_reading_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Reads named consumer groups of a bus lane read-only: state, member count, the partitions each member holds, lag per
+  partition, end offsets per topic and delegation runs per hour. A name the broker does not list reads NOT_FOUND.
+input_model:
+  name: ModelConsumerGroupReadingRequest
+  module: omnimarket.models.consumer_group_reading
+output_model:
+  name: ModelConsumerGroupReading
+  module: omnimarket.models.consumer_group_reading
+handler:
+  module: omnimarket.nodes.node_consumer_group_reading_effect.handlers.handler_consumer_group_reading
+  class: HandlerConsumerGroupReading
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 120000
+# A lane or a person runs it by hand; nothing on the bus and no timer starts this node.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_consumer_group_reading_effect --bus-lane dev --group <name>
+    owner: OmniNode Platform Team
+group_reading:
+  scope: read-only
+  bounds:
+    request_timeout_seconds: 20.0
+    scan_seconds: 90.0
+    poll_seconds: 1.0
+  # Run counts match request and terminal records by correlation id.
+  delegation_runs:
+    request_topic: onex.cmd.omnimarket.delegate-skill.v1
+    terminal_topics:
+      - onex.evt.omnimarket.delegate-skill-completed.v1
+      - onex.evt.omnimarket.delegate-skill-failed.v1
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+metadata:
+  transport_type: kafka
+  description: "Read-only consumer group reading effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-18505"
