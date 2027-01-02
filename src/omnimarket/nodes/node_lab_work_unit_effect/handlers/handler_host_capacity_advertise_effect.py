@@ -176,7 +176,9 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
+        disk_wait: Callable[[], int | None] | None = None,
     ) -> None:
+        self._disk_wait = disk_wait or self.disk_wait_procs
         self._reader = reader or LocalHostReader()
         self._now = now
         self._limits = limits
@@ -186,6 +188,25 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
+
+    @staticmethod
+    def disk_wait_procs(root: Path = Path("/proc")) -> int | None:
+        """Processes in uninterruptible wait (state D, the word after the last ")" of their stat file).
+
+        A process that ends while it is read is skipped; None where ``root`` cannot be listed or is not Linux's.
+        """
+        try:
+            names = [entry for entry in root.iterdir() if entry.name.isdigit()]
+        except OSError:
+            return None
+        count = 0
+        for entry in names:
+            try:
+                text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            count += text.rpartition(")")[2].split()[:1] == ["D"]
+        return count if names else None
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -284,6 +305,7 @@ class HandlerHostCapacityAdvertiseEffect:
                     running_lanes=request.running_units,
                     cpu_psi_avg60=reading.cpu_psi_avg60,
                     io_psi_avg60=reading.io_psi_avg60,
+                    disk_wait_procs=self._disk_wait(),
                 ),
                 limits=limits,
             )

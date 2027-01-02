@@ -238,6 +238,11 @@ settable_settings:
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
   - overlay_id: node_host_capability_compute
     loader_asserted: false
+    key: admit.max_disk_wait_procs
+    path: admit/max_disk_wait_procs
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
     key: admit.headroom_gb
     path: admit/headroom_gb
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"

@@ -16,6 +16,7 @@ memory, and the cap follows headroom:
 - CPU or I/O pressure (PSI some avg60) over its bar refuses the host when the reading carries both; load per
   core refuses only a reading that does not (OMN-24927).
 - swap activity over either swap bar refuses the host.
+- Processes in disk wait over ``max_disk_wait_procs`` refuse the host, when both the count and the optional limit are present.
 - A host that passes every bar has ``free_slots`` of the smaller headroom, at least one; a refused host
   has none, whatever the floor says, so admission and the floor's slots number are one answer.
   ``slot_cap`` is the running lanes plus the headroom (refused or not), held between the floor and the
@@ -57,6 +58,14 @@ class HandlerHostCapacity:
             reasons.append(
                 f"load1 {r.load_one_minute:.1f} on {r.logical_cores} cores is "
                 f"{load_per_core:.2f} per core > {lim.max_load_per_core}"
+            )
+        if (
+            r.disk_wait_procs is not None
+            and lim.max_disk_wait_procs is not None
+            and r.disk_wait_procs > lim.max_disk_wait_procs
+        ):
+            reasons.append(
+                f"disk wait: {r.disk_wait_procs} processes in disk wait > {lim.max_disk_wait_procs}"
             )
         if free_ratio < lim.min_free_memory_ratio:
             reasons.append(
