@@ -2041,6 +2041,12 @@ settable_settings:
     key: local_endpoints.backends.{backend}.placement
     path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  # OMN-28910: the backend each rung of the nightly rung eval is pinned to, by rung id. The set value replaces the whole mapping.
+  - overlay_id: delegation_routing
+    key: rung_eval_backends
+    path: rung_eval_backends
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+    first_document: {schema_version: delegation_routing_overlay.v1}
   # OMN-27099: the Claude API backends of this overlay. ``claude_api`` is the whole section; ``claude_api.backends.{backend}.keys`` is one
   # backend's ordered key slots (slot 1 first), each a store key NAME plus its workspace id. A name, never a key value: the overlay model
   # refuses a value-shaped string, so a write of one is refused with nothing written.
