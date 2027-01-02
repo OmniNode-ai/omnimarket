@@ -20,6 +20,9 @@ description: >
   projection, reads which lane runs are alive on the lab hosts over ssh, and publishes one list of changes with the next
   step and owner of each. A record page that cannot be read fails the run as unread. It places, marks, merges and writes
   nothing; node_work_drive_queue_effect acts on the list.
+  A due step is planned only for a change written by an account the overlay names; a left-out repository or change
+  and an accepted head are listed with their reason. The list carries the overlay's limit on jobs alive at once
+  and the lanes of its own jobs whose CLAIM is open.
 
 handler:
   module: omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled
@@ -29,6 +32,15 @@ handler:
 # The tick a pass run by hand hands itself.
 hand_pass:
   tick_interval_ms: 1000
+
+# A CLAIM row that names no run is held live this long after its stamp where the schedule record names no other time.
+claims:
+  claim_without_run_seconds: 7200
+
+# An orchestrator row that names a change (name#number in its text) clears its blocked end row; this is how such a row's
+# lane or from cell begins.
+blocked:
+  clearing_lane_prefix: orchestrator
 
 handler_routing:
   routing_strategy: operation_match

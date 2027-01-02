@@ -10,6 +10,8 @@ started for them. A job is named by its change, head and kind of owner and is re
 outside the queue's index, so no placer ever reads it: a try already recorded is never sent again. A step still due
 after a try's bound gets the next try; the last try pins the backend the step list names, and a
 name that is empty or that the routing record does not resolve is an exception. A change no rule places is answered as an exception.
+No job is sent past the step list's limit on jobs alive at once: the open CLAIM lanes of the work drive, the waiting
+queue lines of the same names, and the sent jobs of steps still due and inside their bound count against it.
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
 from omnimarket.models.work_drive.model_work_drive_steps import (
+    READER_LANE_PREFIX,
+    WRITER_LANE_PREFIX,
     ModelWorkDriveStep,
     ModelWorkDriveSteps,
 )
@@ -93,8 +97,10 @@ _WRITER_TASK = {
     ),
 }
 _NO_RULE = {
-    "writer_blocked": "the writer ended blocked and no typed cell says the blocker was answered",
+    "writer_blocked": "an end row says blocked; no reader and no writer until a writer's later end, a verdict on a newer head or an orchestrator row naming the change",
     "reading_unclear": "a reading of this head has no verdict the rules know",
+    "head_unread": "the end row names several heads and none can be told",
+    "row_names_step": "the row that lifted the refusal names a step no rule takes",
 }
 _RULES = "Keep the change a draft. Mark nothing ready, arm nothing, merge nothing."
 
@@ -142,12 +148,14 @@ def _ended_without_result(
 
 def _reader_lane(repo: str, number: int, head: str) -> str:
     """The second reader's name of one change and head; the fill's queue names its reader lines the same way."""
-    return f"reading2-{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}-v"
+    return (
+        f"{READER_LANE_PREFIX}{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}-v"
+    )
 
 
 def _writer_lane(repo: str, number: int, head: str) -> str:
     """The writer's name of one change and head."""
-    return f"writer2-{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}"
+    return f"{WRITER_LANE_PREFIX}{repo.replace('_', '-')}-{number}-{head[:_HEAD_CHARS]}"
 
 
 def _route_refusal(
@@ -373,7 +381,7 @@ class HandlerWorkDriveQueue:
         worked = [step for step in request.changes if step.named_in_rows]
         raised = [
             _raised(step, step.reason, _NO_RULE[step.reason])
-            for step in worked
+            for step in (*worked, *request.blocked)
             if step.reason in _NO_RULE
         ]
         due = sorted(
@@ -421,6 +429,31 @@ class HandlerWorkDriveQueue:
 
         def left(why: str) -> None:
             skipped[why] = skipped.get(why, 0) + 1
+
+        alive: set[str] = set(request.live_job_lanes)
+        for lane_name, row in rows.items():
+            if row.get("state") not in _CLOSED and (
+                lane_name.startswith(READER_LANE_PREFIX)
+                or lane_name.startswith(WRITER_LANE_PREFIX)
+            ):
+                alive.add(lane_name)
+        for step in due:
+            if step.head is None:
+                continue
+            lane_of = _reader_lane if step.owner == "reader" else _writer_lane
+            lane = lane_of(step.repository.rsplit("/", 1)[-1], step.number, step.head)
+            newest: Mapping[str, Any] | None = None
+            for number in range(1, bounds.max_tries + 1):
+                found = queue.row(_try_key(lane, number))
+                if found is None:
+                    break
+                newest = found
+            if (
+                newest is not None
+                and newest.get("state") == "done"
+                and not _ended_without_result(newest, now, ended_after)
+            ):
+                alive.add(lane)
 
         for step in due:
             if step.head is None or step.obligation_id is None:
@@ -481,6 +514,12 @@ class HandlerWorkDriveQueue:
                     continue
             if pr in waiting:
                 left("change_already_queued")
+                continue
+            if (
+                request.max_jobs_alive is not None
+                and len(alive) + len(sent) >= request.max_jobs_alive
+            ):
+                left("alive_limit")
                 continue
             if len(sent) >= request.max_lines_per_pass:
                 left("pass_limit")

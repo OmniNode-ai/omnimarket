@@ -9,8 +9,9 @@ summary: >-
   or once by hand, reads the rows of a window, takes the open changes from the PR watcher's state where the host holds
   one, and returns the list with the next step of each. A record page that cannot be read fails the run as unread; a
   change that cannot be read is listed by name. A second effect node stores one line on the fill's work queue for each
-  due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. AC5
-  and AC6 stay open. No second worker has checked a criterion yet.
+  due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. A due
+  step is planned only for a change written by an account the settings record names; a left-out repository or change and
+  an accepted head are listed with their reason. AC5 and AC6 stay open. No second worker has checked a criterion yet.
 delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: false
@@ -56,6 +57,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_next_step
+        cwd: .
+  - id: dod-omn28857-next-step-rules
+    description: The five rules for a dead claim, a new head, several heads in one cell, a lifted refusal and a claim with no run cell.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_drive_scheduled_effect/test_golden_chain_work_drive_scheduled.py::test_work_drive_next_step_dead_claim_with_no_verdict_wants_a_reader tests/nodes/node_work_drive_scheduled_effect/test_golden_chain_work_drive_scheduled.py::test_work_drive_next_step_new_head_with_no_live_lane_wants_a_reader tests/nodes/node_work_drive_scheduled_effect/test_golden_chain_work_drive_scheduled.py::test_work_drive_state_from_rows_several_heads_take_the_one_in_place tests/nodes/node_work_drive_scheduled_effect/test_golden_chain_work_drive_scheduled.py::test_work_drive_next_step_lifted_refusal_takes_the_step_its_row_names tests/nodes/node_work_drive_scheduled_effect/test_golden_chain_work_drive_scheduled.py::test_work_drive_state_from_rows_claim_with_no_run_lives_until_its_time_is_over -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28857-unread-is-named
     description: A failed page is never taken as empty, and one unread change stops no other.

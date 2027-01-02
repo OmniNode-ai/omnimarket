@@ -76,6 +76,10 @@ from omnimarket.models.work_drive.model_work_drive_compute import (
     ModelWorkDriveComputeRequest,
     ModelWorkRow,
 )
+from omnimarket.models.work_drive.model_work_drive_steps import (
+    READER_LANE_PREFIX,
+    WRITER_LANE_PREFIX,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import read_host
 from omnimarket.nodes.node_pr_state_read_effect.freshness_judgement import (
     judge_row_freshness,
@@ -137,6 +141,8 @@ _STATES = frozenset({"OPEN", "MERGED", "CLOSED"})
 _PR_CELL = re.compile(
     r"(?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]+)#(?P<number>[1-9][0-9]*)"
 )
+#: A change named inside a row's text, not starting in the middle of a longer name or path.
+_CHANGE_REF = re.compile(r"(?<![\w./-])(?:[\w.-]+/)?[\w.-]+#[1-9][0-9]*")
 _HEAD_CELL = re.compile(r"[0-9a-f]{7,40}")
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -191,6 +197,7 @@ def _reading(record: Mapping[str, Any], settings: Mapping[str, Any]) -> ChangeRe
         else bool(red_required),
         red_contexts=red_required,
         ticket=_ticket_of(str(facts.get("title", ""))),
+        author=str(facts.get("author") or "") or None,
     )
 
 
@@ -240,9 +247,15 @@ def _changes_named(cell: str | None, repositories: Sequence[str]) -> list[Change
     return named
 
 
-def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> ModelWorkRow:
+def _work_row(
+    row: ModelLedgerEvidenceRow,
+    *,
+    lane_ended: bool = False,
+    head_cell: str | None = None,
+    head_unclear: bool = False,
+) -> ModelWorkRow:
     """One row by its typed cells only; no word of its sentence is read."""
-    head = row.cells.get("head", "").lower()
+    head = (head_cell if head_cell is not None else row.cells.get("head", "")).lower()
     return ModelWorkRow(
         stamp=row.stamp.astimezone(UTC).strftime(_STAMP),
         row_id=row.key,
@@ -252,6 +265,9 @@ def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> Model
         head=head if _HEAD_CELL.fullmatch(head) else None,
         verdict=row.cells.get("verdict"),
         lane_ended=lane_ended,
+        blocker=row.cells.get("blocker"),
+        needs=row.cells.get("needs"),
+        head_unclear=head_unclear,
     )
 
 
@@ -275,13 +291,63 @@ def _ended(
     return latest is not None and row.stamp <= latest
 
 
+def _live_job_lanes(
+    rows: Sequence[ModelLedgerEvidenceRow],
+    running: frozenset[str],
+    answered: frozenset[str],
+    now: datetime,
+    claim_without_run: timedelta,
+) -> tuple[str, ...]:
+    """The work drive's own lanes with an open CLAIM; one whose host could not be read still counts."""
+    terminal_stamp = _terminal_stamps(rows)
+    live: set[str] = set()
+    for row in rows:
+        if row.row_type != "CLAIM" or not row.lane or _ended(row, terminal_stamp):
+            continue
+        if not row.lane.startswith((READER_LANE_PREFIX, WRITER_LANE_PREFIX)):
+            continue
+        run = row.cells.get("run")
+        if not run and now - row.stamp >= claim_without_run:
+            continue
+        if run and run not in running and row.cells.get("host") in answered:
+            continue
+        live.add(row.lane)
+    return tuple(sorted(live))
+
+
+def _last_named(
+    rows: Sequence[ModelLedgerEvidenceRow], repositories: Sequence[str]
+) -> dict[str, list[Change]]:
+    """The change or changes each lane's newest row with a pr cell names."""
+    found: dict[str, list[Change]] = {}
+    for row in sorted(rows, key=lambda r: (r.stamp, r.key)):
+        if row.lane and (named := _changes_named(row.cells.get("pr"), repositories)):
+            found[row.lane] = named
+    return found
+
+
+def _head_for(row: ModelLedgerEvidenceRow, index: int) -> tuple[str, bool]:
+    heads = row.cells.get("head", "").split(",")
+    if len(heads) == 1:
+        return (heads[0], False)
+    parts = row.cells.get("pr", "").split(",")
+    if len(parts) == len(heads):
+        return (heads[index].strip(), False)
+    return ("", True)
+
+
 def _rows_by_change(
     rows: Sequence[ModelLedgerEvidenceRow],
     repositories: Sequence[str],
     running: frozenset[str],
     answered: frozenset[str],
+    now: datetime,
+    claim_without_run: timedelta,
 ) -> tuple[dict[Change, list[ModelWorkRow]], set[Change]]:
-    """Each change the pr cells name, with its rows and the claims that name only its ticket."""
+    """Each change the pr cells name, with its rows and the claims with no pr cell that hold it.
+
+    Such a claim holds only the change its lane last named, or its ticket's sole change when the lane named none.
+    """
     terminal_stamp = _terminal_stamps(rows)
 
     def lane_ended(row: ModelLedgerEvidenceRow) -> bool:
@@ -289,7 +355,10 @@ def _rows_by_change(
             return False
         if _ended(row, terminal_stamp):
             return True
-        return row.cells.get("run") not in running
+        run = row.cells.get("run")
+        if run:
+            return run not in running
+        return now - row.stamp >= claim_without_run
 
     def unread(row: ModelLedgerEvidenceRow) -> bool:
         if row.row_type != "CLAIM" or _ended(row, terminal_stamp):
@@ -306,8 +375,19 @@ def _rows_by_change(
     for row in rows:
         named = _changes_named(row.cells.get("pr"), repositories)
         for change in named:
+            index = next(
+                i
+                for i, part in enumerate(row.cells.get("pr", "").split(","))
+                if change in _changes_named(part, repositories)
+            )
+            head_cell, head_unclear = _head_for(row, index)
             changes.setdefault(change, []).append(
-                _work_row(row, lane_ended=lane_ended(row))
+                _work_row(
+                    row,
+                    lane_ended=lane_ended(row),
+                    head_cell=head_cell,
+                    head_unclear=head_unclear,
+                )
             )
             if unread(row):
                 unread_changes.add(change)
@@ -315,9 +395,18 @@ def _rows_by_change(
                 tickets.setdefault(ticket, set()).add(change)
         if row.row_type == "CLAIM" and not row.cells.get("pr"):
             unnamed.append(row)
+    last_named = _last_named(rows, repositories)
     for row in unnamed:
-        for change in tickets.get(row.cells.get("ticket", ""), ()):
-            changes[change].append(_work_row(row, lane_ended=lane_ended(row)))
+        targets = last_named.get(row.lane or "", [])
+        if not targets:
+            # A lane that named no change holds its ticket's change only where the ticket has one.
+            ticket_changes = tickets.get(row.cells.get("ticket", ""), set())
+            if len(ticket_changes) == 1:
+                targets = list(ticket_changes)
+        for change in targets:
+            changes.setdefault(change, []).append(
+                _work_row(row, lane_ended=lane_ended(row))
+            )
             if unread(row):
                 unread_changes.add(change)
     return changes, unread_changes
@@ -357,6 +446,25 @@ def _holds_on(
     return tuple(texts)
 
 
+def _cleared_at(
+    rows: Sequence[ModelLedgerEvidenceRow],
+    repositories: Sequence[str],
+    prefix: str,
+) -> dict[Change, str]:
+    """The newest stamp of a clearing row naming each change in its text, a pr cell being part of it."""
+    cleared: dict[Change, str] = {}
+    for row in rows:
+        if not (row.lane or row.cells.get("from", "")).startswith(prefix):
+            continue
+        stamp = row.stamp.astimezone(UTC).strftime(_STAMP)
+        for match in _CHANGE_REF.finditer(row.raw):
+            # The same reading of a name as a pr cell's: a short name takes the owner the overlay gives it.
+            for change in _changes_named(match[0], repositories):
+                if change not in cleared or stamp > cleared[change]:
+                    cleared[change] = stamp
+    return cleared
+
+
 def _page_reading(
     change: Change,
     page: ModelPrStateProjectionPage | ModelPrStateProjectionRefusal,
@@ -384,6 +492,7 @@ def _page_reading(
             required_red=None if row.required_verdict == "NONE" else red,
             red_contexts=row.red_contexts if red else (),
             ticket=_ticket_of(row.title),
+            author=row.author or None,
         ),
         judgement.fresh,
     )
@@ -404,6 +513,7 @@ def _state_of(
         fresh=fresh,
         holds=holds,
         required_red=reading.required_red,
+        author=reading.author,
     )
 
 
@@ -433,6 +543,8 @@ def _listed(
         red_contexts=reading.red_contexts if reading else (),
         refusals=_refusals(rows),
         named_in_rows=bool(rows),
+        accepted_head=answer.accepted_head,
+        blocker=answer.blocker,
     )
 
 
@@ -449,6 +561,7 @@ def _step_line(step: ModelWorkDriveStep) -> str:
             f"ticket={step.ticket or '-'}",
             f"writer={step.writer or '-'}",
             f"since={step.since or '-'}",
+            *((f"accepted={step.accepted_head[:8]}",) if step.accepted_head else ()),
         )
     )
 
@@ -589,9 +702,27 @@ class HandlerWorkDriveScheduled:
             return self._event(
                 request, "failed", "unread: the ledger route is not bound"
             )
+        prefix = cast("Mapping[str, str]", CONTRACT_SECTION(NODE_NAME, "blocked"))[
+            "clearing_lane_prefix"
+        ]
+        queries = (
+            *queries,
+            *(
+                ModelLedgerQuery(
+                    since=since,
+                    until=now,
+                    row_type=row_type,
+                    correlation_id=str(request.correlation_id),
+                    term=prefix,
+                )
+                for row_type in ("MSG", "RULING", "STATUS")
+            ),
+        )
         reads: tuple[ModelLedgerRead, ...] = read_queries(ledger, queries)
-        claims, ends, holds, releases = reads
-        if error := claims.error or ends.error:
+        claims, ends, holds, releases, msgs, rulings, statuses = reads
+        if error := (
+            claims.error or ends.error or msgs.error or rulings.error or statuses.error
+        ):
             return self._event(request, "failed", f"unread: {error}")
         holds_unread = holds.error or releases.error
         rows = (*claims.rows, *ends.rows)
@@ -629,8 +760,25 @@ class HandlerWorkDriveScheduled:
             page = self._read_page()
         counts: Counter[str] = Counter()
         listed: list[ModelWorkDriveStep] = []
+        blocked: list[ModelWorkDriveStep] = []
+        claim_without_run = timedelta(
+            seconds=overlay.claim_without_run_seconds
+            or cast("Mapping[str, int]", CONTRACT_SECTION(NODE_NAME, "claims"))[
+                "claim_without_run_seconds"
+            ]
+        )
         by_change, unread_changes = _rows_by_change(
-            rows, overlay.repositories, running, answered
+            rows,
+            overlay.repositories,
+            running,
+            answered,
+            now,
+            claim_without_run,
+        )
+        cleared = _cleared_at(
+            (*msgs.rows, *rulings.rows, *statuses.rows),
+            overlay.repositories,
+            prefix,
         )
         # Every open change gets an answer, not only those a row of the window names.
         for change, seen in readings.items():
@@ -655,6 +803,11 @@ class HandlerWorkDriveScheduled:
                 repository=change[0],
                 number=change[1],
                 generation=0,
+                planned_authors=overlay.planned_authors,
+                left_out_repositories=overlay.left_out_repositories,
+                left_out_changes=overlay.left_out_changes,
+                accepted_heads=overlay.accepted_heads,
+                block_cleared_at=cleared.get(change),
             )
             answer = self._compute.handle(asked).answer
             if answer.step.due and change in unread_changes:
@@ -664,15 +817,27 @@ class HandlerWorkDriveScheduled:
                 ).answer
             counts[answer.step.reason] += 1
             if answer.step.reason != "no_head":
-                listed.append(_listed(change, answer, state, reading, work_rows))
-        listed.sort(key=lambda s: (s.since or "", s.repository, s.number))
+                (blocked if answer.step.reason == "writer_blocked" else listed).append(
+                    _listed(change, answer, state, reading, work_rows)
+                )
+        for entries in (listed, blocked):
+            entries.sort(key=lambda s: (s.since or "", s.repository, s.number))
         steps = ModelWorkDriveSteps(
             made_at=now,
             window_start=since,
             counts=dict(sorted(counts.items())),
             changes=tuple(listed),
+            blocked=tuple(blocked),
             placing=overlay.placing,
             max_lines_per_pass=overlay.max_lines_per_pass,
+            max_jobs_alive=overlay.max_jobs_alive,
+            live_job_lanes=_live_job_lanes(
+                rows,
+                running,
+                answered,
+                now,
+                claim_without_run,
+            ),
             last_try_backend_id=overlay.last_try_backend_id,
         )
         detail = " ".join(
@@ -680,6 +845,7 @@ class HandlerWorkDriveScheduled:
                 f"rows={len(rows)}",
                 f"changes={sum(counts.values())}",
                 f"listed={len(listed)}",
+                f"blocked={len(blocked)}",
                 f"state={page.error if isinstance(page, ModelPrStateProjectionRefusal) else 'watcher' if page is None else 'read'}",
                 f"holds={'unread' if holds_unread else 'read'}",
                 f"hosts_unread={','.join(sorted(h.host for h in hosts if h.unread)) or 'none'}",
@@ -813,6 +979,10 @@ def _run_by_hand(argv: Sequence[str]) -> int:
         _step_line(step)
         for step in sorted(steps.changes, key=lambda s: (s.repository, s.number))
         if step.due or not args.due_only
+    ]
+    out += [
+        f"blocked {_step_line(step)} blocker={step.blocker or 'unnamed'}"
+        for step in sorted(steps.blocked, key=lambda s: (s.repository, s.number))
     ]
     if args.place:
         out.append(asyncio.run(_place_by_hand(steps, args.bus_lane)))

@@ -15,13 +15,14 @@ from uuid import UUID
 import pytest
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import ValidationError
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
-from omnimarket.models.lane_settlement import ModelHostRuns
+from omnimarket.models.lane_settlement import ModelHostRuns, ModelLaneHost
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
     ModelPrStatePageResult,
@@ -55,12 +56,20 @@ from omnimarket.nodes.node_work_drive_compute.handlers.handler_work_drive_comput
 from omnimarket.nodes.node_work_drive_scheduled_effect.handlers import (
     handler_work_drive_scheduled,
 )
+from omnimarket.nodes.node_work_drive_scheduled_effect.handlers import (
+    handler_work_drive_scheduled as scheduled_handler,
+)
 from omnimarket.nodes.node_work_drive_scheduled_effect.handlers.handler_work_drive_scheduled import (
     HandlerWorkDriveScheduled,
 )
 from omnimarket.nodes.node_work_drive_scheduled_effect.models import (
     ModelWorkDriveScheduleOverlay,
     ModelWorkDriveSteps,
+)
+from tests.node_overlay_support import install_lab_host_table
+from tests.nodes.node_work_drive_queue_effect.test_golden_chain_work_drive_queue import (
+    place,
+    queue,
 )
 
 pytestmark = pytest.mark.unit
@@ -162,6 +171,7 @@ def overlay_declaration() -> ModelWorkDriveScheduleOverlay:
         window_seconds=172800,
         ended_with_draft=frozenset({"done"}),
         repositories=("example-org/alpha", "example-org/beta"),
+        planned_authors=frozenset({"writer"}),
         ledger_read=ModelCommandLedgerReadRoute(
             route="command", command_env="UNUSED", timeout_seconds=1, row_limit=1
         ),
@@ -395,7 +405,8 @@ def test_work_drive_state_from_rows_accepted_head_is_not_carried_to_a_new_head()
             page(change_row(7, head_sha="f" * 40)),
         )
     )[1]
-    assert [(s.reason, s.owner) for s in steps.changes] == [("head_moved", "reader")]
+    assert [(s.reason, s.owner) for s in steps.changes] == [("reader_due", "reader")]
+    assert steps.changes[0].accepted_head is None
 
 
 def test_work_drive_state_from_rows_claim_of_the_ticket_counts() -> None:
@@ -480,7 +491,7 @@ def test_work_drive_state_from_rows_claim_of_a_dead_worker_holds_nothing() -> No
 
 def test_work_drive_state_from_rows_claim_with_no_worker_holds_nothing() -> None:
     claim = (
-        "2026-12-30T21:53:43Z | CLAIM | lane=session-lane | ticket=OMN-28116 "
+        "2026-12-30T20:00:00Z | CLAIM | lane=session-lane | ticket=OMN-28116 "
         "| a sentence"
     )
     steps = run(
@@ -541,9 +552,11 @@ def watched(
     failing: str = "lint",
     base: str = "dev",
     draft: bool = True,
+    author: str | None = "writer",
 ) -> dict[str, dict[str, object]]:
     return {
         "facts": {
+            **({} if author is None else {"author": author}),
             "state": "OPEN",
             "draft": draft,
             "base": base,
@@ -1133,6 +1146,66 @@ def test_work_drive_places_once_a_hand_pass_places_only_when_asked(
     assert len(queue_node.handed) == handed
 
 
+def test_work_drive_unread_is_named_hand_pass_fails_without_a_list(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = FailingPage([end("alpha#7")], "TERMINAL")
+    event = node(ledger, page(change_row(7))).handle(tick())
+    assert isinstance(event, ModelScheduleRunEvent)
+    monkeypatch.setattr(HandlerWorkDriveScheduled, "handle", lambda *_args: event)
+
+    assert handler_work_drive_scheduled._run_by_hand([]) == 1
+    assert capsys.readouterr().out == f"no list: {event.detail}\n"
+
+
+def test_work_drive_places_once_oldest_due_change_gets_the_only_slot(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        tick_at=NOW.isoformat(),
+        branch=None,
+        **{"alpha#7": watched(7), "beta#8": watched(8)},
+    )
+    ledger = InMemoryLedger([end("alpha#7"), end("beta#8", stamp="20:00:00")])
+    _, steps = run(
+        watcher_node(ledger, path, placing=True, max_lines_per_pass=1, max_jobs_alive=2)
+    )
+    # Give the queue the newer change first, regardless of the scheduler's order.
+    by_name = tuple(sorted(steps.changes, key=lambda step: step.repository))
+    result = place(queue(), steps.model_copy(update={"changes": by_name}))
+
+    assert [(line.repository, line.number) for line in result.sent] == [
+        ("example-org/beta", 8)
+    ]
+    assert result.skipped == {"pass_limit": 1}
+
+
+def test_work_drive_places_once_unrelated_waiting_lane_leaves_a_slot(
+    tmp_path: Path,
+) -> None:
+    held = queue()
+    held.enqueue_documents(
+        {"other": "other\tOMN-9\talpha\tlab\talpha#9\tbrief\tsonnet"}
+    )
+    path = watcher_file(
+        tmp_path, tick_at=NOW.isoformat(), branch=None, **{"alpha#7": watched(7)}
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            placing=True,
+            max_lines_per_pass=1,
+            max_jobs_alive=1,
+        )
+    )
+    result = place(held, steps)
+    assert result.skipped == {}
+    assert [line.number for line in result.sent] == [7]
+    assert set(held.pending()) == {"other"}
+
+
 def test_work_drive_places_once_a_hand_pass_publishes_each_delegation_request(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1217,7 +1290,11 @@ def test_work_drive_state_from_rows_claim_naming_another_change_stays_there() ->
             page(change_row(7), change_row(8)),
         )
     )[1]
-    assert {s.number: s.reason for s in steps.changes} == {7: "reader_due"}
+    assert {s.number: s.reason for s in steps.changes} == {
+        7: "reader_due",
+        # Its own claim names a run no host holds and it left no verdict.
+        8: "reader_due",
+    }
 
 
 def test_work_drive_state_from_rows_only_a_claim_spreads_over_its_ticket() -> None:
@@ -1260,8 +1337,12 @@ def test_work_drive_next_step_list_takes_the_live_head_or_the_end_rows() -> None
         node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha="")))
     )[1]
     assert [s.head for s in unread.changes] == [HEAD]
+    working = line("20:30:00", "CLAIM", "build-two", "pr=alpha#7")
     moved = run(
-        node(InMemoryLedger([end("alpha#7")]), page(change_row(7, head_sha="f" * 40)))
+        node(
+            InMemoryLedger([end("alpha#7"), working]),
+            page(change_row(7, head_sha="f" * 40)),
+        )
     )[1]
     assert [(s.reason, s.head) for s in moved.changes] == [("head_moved", "f" * 40)]
 
@@ -1349,6 +1430,130 @@ def test_work_drive_unread_is_named_the_given_latch_hears_the_refusal() -> None:
     assert len(heard) == 1
 
 
+def test_work_drive_next_step_only_our_own_accounts_changes_are_planned(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        **{
+            "alpha#7": watched(7),
+            "alpha#8": watched(8, author="a-colleague"),
+            "alpha#9": watched(9, author=None),
+        },
+    )
+    lines = [end("alpha#7"), end("alpha#8"), end("alpha#9")]
+    steps = run(
+        watcher_node(InMemoryLedger(lines), path, planned_authors=frozenset({"writer"}))
+    )[1]
+    assert {s.number: (s.reason, s.owner, s.due) for s in steps.changes} == {
+        7: ("reader_due", "reader", True),
+        8: ("author_not_ours", "nobody", False),
+        9: ("author_unread", "observer", False),
+    }
+    assert steps.counts == {
+        "author_not_ours": 1,
+        "author_unread": 1,
+        "reader_due": 1,
+    }
+
+
+def test_work_drive_next_step_a_record_that_names_no_author_plans_nothing(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]), path, planned_authors=frozenset()
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("author_not_ours", False)]
+
+
+def test_work_drive_next_step_left_out_repository_and_change_are_named(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7), "beta#3": watched(3)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7"), end("beta#3")]),
+            path,
+            left_out_repositories=frozenset({"beta"}),
+            left_out_changes=frozenset({"alpha#7"}),
+        )
+    )[1]
+    assert {s.number: (s.reason, s.due) for s in steps.changes} == {
+        3: ("repository_left_out", False),
+        7: ("left_out_by_decision", False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("accepted", "expected", "named"),
+    [
+        (HEAD[:8], ("accepted_by_record", "nobody", False), HEAD[:8]),
+        ("ffffffff", ("reader_due", "reader", True), "ffffffff"),
+    ],
+)
+def test_work_drive_next_step_accepted_head_of_the_record_counts_as_decided(
+    tmp_path: Path, accepted: str, expected: tuple[str, str, bool], named: str
+) -> None:
+    path = watcher_file(tmp_path, **{"alpha#7": watched(7)})
+    steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            accepted_heads=(f"alpha#7@{accepted}",),
+        )
+    )[1]
+    (step,) = steps.changes
+    assert (step.reason, step.owner, step.due) == expected
+    # A head that moved past the accepted one is listed with both.
+    assert (step.head, step.accepted_head) == (HEAD, named)
+
+
+def test_work_drive_next_step_full_repository_name_matches_the_change(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path, tick_at=NOW.isoformat(), branch=None, **{"alpha#7": watched(7)}
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7")]),
+            path,
+            left_out_changes=frozenset({"example-org/alpha#7"}),
+        )
+    )
+    (step,) = steps.changes
+    assert (step.reason, step.owner, step.due) == (
+        "left_out_by_decision",
+        "nobody",
+        False,
+    )
+
+
+def test_work_drive_state_from_rows_acceptance_is_scoped_to_one_change(
+    tmp_path: Path,
+) -> None:
+    path = watcher_file(
+        tmp_path,
+        tick_at=NOW.isoformat(),
+        branch=None,
+        **{"alpha#7": watched(7), "alpha#8": watched(8)},
+    )
+    _, steps = run(
+        watcher_node(
+            InMemoryLedger([end("alpha#7"), end("alpha#8")]),
+            path,
+            accepted_heads=(f"alpha#7@{HEAD}",),
+        )
+    )
+    assert {s.number: (s.accepted_head, s.reason, s.due) for s in steps.changes} == {
+        7: (HEAD, "accepted_by_record", False),
+        8: (None, "reader_due", True),
+    }
+
+
 def test_work_drive_state_from_rows_pr_cell_with_a_space_names_both_changes() -> None:
     seen = page(change_row(7), change_row(3, "example-org/beta"))
     steps = run(node(InMemoryLedger([end("alpha#7, beta#3")]), seen))[1]
@@ -1381,6 +1586,185 @@ def test_work_drive_next_step_id_is_of_the_first_generation() -> None:
     assert steps.changes[0].obligation_id == expected
 
 
+def test_work_drive_next_step_jobs_alive_are_counted_from_open_claim_rows() -> None:
+    lines = [
+        claim("20:30:00", "reading2-alpha-1-abc-v", "ticket=OMN-2"),
+        claim("20:31:00", "writer2-alpha-2-abc", "ticket=OMN-2"),
+        end("alpha#7", stamp="20:40:00", lane="writer2-alpha-2-abc"),
+        claim("20:32:00", "build-two", "ticket=OMN-2"),
+    ]
+    workers = (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),)
+    steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
+    assert steps.live_job_lanes == ("reading2-alpha-1-abc-v",)
+    assert steps.max_jobs_alive == 0
+
+
+def test_work_drive_state_from_rows_jobs_alive_skip_a_dead_run_and_keep_an_unread_host() -> (
+    None
+):
+    lines = [
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-dead",
+            "ticket=OMN-2",
+            "host=h1",
+            "run=rlane-dead",
+        ),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-live",
+            "ticket=OMN-2",
+            "host=h1",
+            "run=rlane-live",
+        ),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "writer2-unread",
+            "ticket=OMN-2",
+            "host=h2",
+            "run=rlane-unread",
+        ),
+    ]
+    workers = (
+        ModelHostRuns(host="h1", live=("rlane-live",)),
+        ModelHostRuns(host="h2", unread="exit 255"),
+    )
+    steps = run(node(InMemoryLedger(lines), page(change_row(7)), workers))[1]
+    assert steps.live_job_lanes == ("reading2-live", "writer2-unread")
+
+
+def test_work_drive_state_from_rows_claim_with_a_pr_cell_stays_off_the_tickets_other_change() -> (
+    None
+):
+    lines = [
+        end("alpha#7"),
+        end("alpha#8"),
+        line(
+            "20:30:00",
+            "CLAIM",
+            "reading2-eight",
+            "ticket=OMN-1",
+            "pr=alpha#8",
+            "host=h1",
+            "run=rlane-eight",
+        ),
+    ]
+    workers = (ModelHostRuns(host="h1", live=("rlane-eight",)),)
+    steps = run(
+        node(InMemoryLedger(lines), page(change_row(7), change_row(8)), workers)
+    )[1]
+    assert {s.number: (s.reason, s.due) for s in steps.changes} == {
+        7: ("reader_due", True),
+        8: ("claimed", False),
+    }
+
+
+def test_work_drive_next_step_scheduled_pass_reads_the_lab_hosts_but_the_local_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = install_lab_host_table(
+        monkeypatch,
+        tmp_path,
+        [
+            {"name": "h1", "target": "192.0.2.1", "fallback_targets": ["192.0.2.2"]},
+            {"name": "here", "target": "192.0.2.3", "local": True},
+            {
+                "name": "off",
+                "target": "192.0.2.4",
+                "available": False,
+                "unavailable_reason": "out of service",
+            },
+        ],
+    )
+    asked: list[ModelLaneHost] = []
+
+    def answer_of(row: ModelLaneHost, *_: object) -> ModelHostRuns:
+        asked.append(row)
+        return ModelHostRuns(host=row.name, live=("rlane-live",))
+
+    monkeypatch.setattr(scheduled_handler, "read_host", answer_of)
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "reading2-live",
+        "ticket=OMN-1",
+        "host=h1",
+        "run=rlane-live",
+    )
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        row_source=lambda _route, _environ: InMemoryLedger([end("alpha#7"), claim]),
+        page_source=lambda _client: Source(page(change_row(7))),
+        open_client=lambda _url: Client(),
+        address={"projection_api_url": "projection.invalid"},
+        environ={"ONEX_LAB_RUN_HOSTS": str(table)},
+        clock=lambda: NOW,
+    )
+    steps = run(handler)[1]
+    assert [(row.name, row.targets) for row in asked] == [
+        ("h1", ("192.0.2.1", "192.0.2.2"))
+    ]
+    assert [(s.reason, s.due) for s in steps.changes] == [("claimed", False)]
+    assert steps.live_job_lanes == ("reading2-live",)
+
+
+def test_work_drive_unread_is_named_record_with_a_watcher_needs_its_age() -> None:
+    record = overlay_declaration().model_dump()
+    record["watcher_state_env"] = "WATCHER"
+    with pytest.raises(ValidationError, match="needs watcher_max_age_seconds"):
+        ModelWorkDriveScheduleOverlay.model_validate(record)
+    record["watcher_max_age_seconds"] = 480
+    assert ModelWorkDriveScheduleOverlay.model_validate(record).watcher_state_env
+
+
+def test_work_drive_unread_is_named_claim_naming_the_change_on_an_unread_host() -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "pr=alpha#7",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    ledger = InMemoryLedger([end("alpha#7"), claim])
+    workers = (ModelHostRuns(host="h1", unread="exit 255"),)
+    steps = run(node(ledger, page(change_row(7)), workers))[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
+def test_work_drive_unread_is_named_unreadable_host_table_still_lists_the_change(
+    tmp_path: Path,
+) -> None:
+    claim = line(
+        "20:30:00",
+        "CLAIM",
+        "read-one",
+        "ticket=OMN-1",
+        "pr=alpha#7",
+        "host=h1",
+        "run=rlane-read-one-1",
+    )
+    handler = HandlerWorkDriveScheduled(
+        gate=ScheduleGate(
+            "node_work_drive_scheduled_effect", declaration=overlay_declaration()
+        ),
+        row_source=lambda _route, _environ: InMemoryLedger([end("alpha#7"), claim]),
+        page_source=lambda _client: Source(page(change_row(7))),
+        open_client=lambda _url: Client(),
+        address={"projection_api_url": "projection.invalid"},
+        environ={"ONEX_LAB_RUN_HOSTS": str(tmp_path / "no_such_table.yaml")},
+        clock=lambda: NOW,
+    )
+    steps = run(handler)[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("change_unread", False)]
+
+
 def test_work_drive_places_once_the_record_s_last_try_backend_reaches_the_steps() -> (
     None
 ):
@@ -1392,3 +1776,419 @@ def test_work_drive_places_once_the_record_s_last_try_backend_reaches_the_steps(
     )
     _, steps = run(handler)
     assert steps.last_try_backend_id == "example-pin-only-backend"
+
+
+def test_work_drive_next_step_blocked_writer_is_on_the_blocked_list() -> None:
+    ended = line(
+        "20:22:40",
+        "TERMINAL",
+        "build-one",
+        "ticket=OMN-1",
+        "outcome=blocked",
+        "blocker=a required check could not run",
+        "pr=alpha#7",
+        f"head={HEAD}",
+    )
+    _, steps = run(node(InMemoryLedger([ended]), page(change_row(7))))
+    assert steps.changes == ()
+    (blocked,) = steps.blocked
+    assert (blocked.number, blocked.reason, blocked.owner, blocked.due) == (
+        7,
+        "writer_blocked",
+        "writer",
+        False,
+    )
+    assert blocked.blocker == "a required check could not run"
+    assert steps.counts == {"writer_blocked": 1}
+
+
+def _two_changes(*lines: str) -> dict[int, str]:
+    workers = (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),)
+    seen = page(change_row(7), change_row(8))
+    ledger = InMemoryLedger([end("alpha#7"), end("alpha#8"), *lines])
+    steps = run(node(ledger, seen, workers))[1]
+    return {s.number: s.reason for s in steps.changes}
+
+
+def test_work_drive_state_from_rows_claim_with_no_pr_holds_the_lanes_last_change() -> (
+    None
+):
+    first = line("20:23:00", "TERMINAL", "read-one", "ticket=OMN-9", "pr=alpha#7")
+    last = line("20:24:00", "TERMINAL", "read-one", "ticket=OMN-9", "pr=alpha#8")
+    assert _two_changes(first, last, claim("20:30:00", "read-one")) == {
+        7: "reader_due",
+        8: "claimed",
+    }
+
+
+def test_work_drive_state_from_rows_claim_of_a_lane_that_named_none_holds_no_change_of_several() -> (
+    None
+):
+    assert _two_changes(claim("20:30:00", "read-one")) == {
+        7: "reader_due",
+        8: "reader_due",
+    }
+
+
+HAND_READING = json.loads(
+    (Path(__file__).parent / "fixtures" / "hand_reading_30.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+def test_work_drive_next_step_recorded_hand_reading_of_30_changes() -> None:
+    """30 changes read by hand before a pass: each answer is recorded, and each difference from the hand has its cause."""
+    at = datetime.fromisoformat(HAND_READING["made_at"])
+    cases = HAND_READING["cases"]
+    seen = page(
+        *(
+            change_row(
+                case["number"],
+                head_sha=case["head"],
+                draft=case["draft"],
+                author="writer" if case["planned_author"] else "outsider",
+                observed_at=at,
+            )
+            for case in cases
+        )
+    )
+    handler = node(
+        InMemoryLedger(HAND_READING["rows"]),
+        seen,
+        tuple(
+            ModelHostRuns(host=host, live=tuple(HAND_READING["live_runs"]))
+            for host in HAND_READING["hosts"]
+        ),
+        overlay_declaration().model_copy(
+            update={
+                "window_seconds": HAND_READING["window_seconds"],
+                "ended_with_draft": frozenset({"done", "partial", "handed-off"}),
+            }
+        ),
+    )
+    _, steps = run(handler, at)
+    reasons = {s.number: s.reason for s in (*steps.changes, *steps.blocked)}
+
+    assert len(cases) == 30
+    assert {c["case"]: reasons.get(c["number"], "not_listed") for c in cases} == {
+        c["case"]: c["expected"] for c in cases
+    }
+    for case in cases:
+        agrees = case["expected"] == case["hand"] or (
+            case["hand"] == "nobody"
+            and case["expected"] in ("read", "closed", "author_not_ours")
+        )
+        assert agrees != bool(case["why_hand_differs"]), case["case"]
+
+
+NEW_HEAD = "f" * 40
+
+
+def listed(
+    lines: Sequence[str], seen: ModelPrStateRow | None = None, **declared: object
+) -> list[tuple[int, str, str, bool]]:
+    steps = run(
+        node(
+            InMemoryLedger(lines),
+            page(seen or change_row(7)),
+            declaration=overlay_declaration().model_copy(update=declared),
+        )
+    )[1]
+    return [(s.number, s.reason, s.owner, s.due) for s in steps.changes]
+
+
+def test_work_drive_next_step_dead_claim_with_no_verdict_wants_a_reader() -> None:
+    claimed = line("20:00:00", "CLAIM", "read-one", "pr=alpha#7", "host=h1", "run=r1")
+    closing = line("20:10:00", "TERMINAL", "read-one", "outcome=failed")
+    assert listed([claimed, closing]) == [(7, "reader_due", "reader", True)]
+    assert listed([claimed]) == [(7, "reader_due", "reader", True)]
+
+
+def test_work_drive_next_step_new_head_with_no_live_lane_wants_a_reader() -> None:
+    moved = change_row(7, head_sha=NEW_HEAD)
+    assert listed([end("alpha#7")], moved) == [(7, "reader_due", "reader", True)]
+    working = line("20:30:00", "CLAIM", "build-two", "pr=alpha#7")
+    assert listed([end("alpha#7"), working], moved) == [
+        (7, "head_moved", "reader", False)
+    ]
+
+
+def several(prs: str, heads: str) -> str:
+    return line("20:22:40", "TERMINAL", "build-one", "outcome=done", f"pr={prs}", heads)
+
+
+def test_work_drive_state_from_rows_several_heads_take_the_one_in_place() -> None:
+    cell = several("alpha#8,alpha#7", f"head={'b' * 40},{HEAD}")
+    seen = page(change_row(7), change_row(8, head_sha="b" * 40))
+    steps = run(node(InMemoryLedger([cell]), seen))[1]
+    assert {s.number: (s.head, s.reason) for s in steps.changes} == {
+        7: (HEAD, "reader_due"),
+        8: ("b" * 40, "reader_due"),
+    }
+    # Each head names its writer only where it is the live head of its own change.
+    assert {s.number: s.writer for s in steps.changes} == {
+        7: "build-one",
+        8: "build-one",
+    }
+
+
+def test_work_drive_unread_is_named_heads_that_cannot_be_told() -> None:
+    cell = several("alpha#7", f"head={'b' * 40},{HEAD}")
+    steps = run(node(InMemoryLedger([cell]), page(change_row(7))))[1]
+    assert [(s.reason, s.owner, s.due) for s in steps.changes] == [
+        ("head_unread", "orchestrator", False)
+    ]
+    assert [e.reason for e in place(queue(), steps).exceptions] == ["head_unread"]
+    later = end("alpha#7", stamp="20:30:00")
+    assert listed([cell, later]) == [(7, "reader_due", "reader", True)]
+
+
+def reading(stamp: str, lane: str, *cells: str) -> str:
+    return line(
+        stamp,
+        "TERMINAL",
+        lane,
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={HEAD}",
+        *cells,
+    )
+
+
+@pytest.mark.parametrize(
+    ("cells", "expected"),
+    [
+        ((), ("reader_due", "reader", True)),
+        (("needs=reader",), ("reader_due", "reader", True)),
+        (("needs=writer",), ("refused", "writer", True)),
+        (("needs=ruling",), ("row_names_step", "orchestrator", False)),
+    ],
+)
+def test_work_drive_next_step_lifted_refusal_takes_the_step_its_row_names(
+    cells: tuple[str, ...], expected: tuple[str, str, bool]
+) -> None:
+    refused = reading("20:30:00", "read-one", "verdict=refused")
+    lifted = reading("20:40:00", "body-one", *cells)
+    assert listed([end("alpha#7"), refused, lifted]) == [(7, *expected)]
+
+
+def test_work_drive_next_step_a_row_of_the_refusing_lane_lifts_nothing() -> None:
+    refused = reading("20:30:00", "read-one", "verdict=refused")
+    again = reading("20:40:00", "read-one")
+    assert listed([end("alpha#7"), refused, again]) == [(7, "refused", "writer", True)]
+
+
+def test_work_drive_next_step_a_failed_row_lifts_no_refusal() -> None:
+    refused = reading("20:30:00", "read-one", "verdict=refused")
+    failed = line(
+        "20:40:00",
+        "TERMINAL",
+        "body-one",
+        "outcome=failed",
+        "pr=alpha#7",
+        f"head={HEAD}",
+    )
+    assert listed([end("alpha#7"), refused, failed]) == [(7, "refused", "writer", True)]
+
+
+def test_work_drive_next_step_a_step_no_rule_takes_is_raised() -> None:
+    refused = reading("20:30:00", "read-one", "verdict=refused")
+    lifted = reading("20:40:00", "body-one", "needs=ruling")
+    ledger = InMemoryLedger([end("alpha#7"), refused, lifted])
+    steps = run(node(ledger, page(change_row(7))))[1]
+    assert [e.reason for e in place(queue(), steps).exceptions] == ["row_names_step"]
+
+
+def test_work_drive_state_from_rows_reader_of_a_dead_claim_waits_since_its_end() -> (
+    None
+):
+    claimed = line("20:00:00", "CLAIM", "read-one", "pr=alpha#7", "host=h1", "run=r1")
+    closing = line("20:10:00", "TERMINAL", "read-one", "pr=alpha#7", "outcome=failed")
+    steps = run(node(InMemoryLedger([closing, claimed]), page(change_row(7))))[1]
+    assert [(s.since, s.writer) for s in steps.changes] == [
+        ("2026-12-30T20:10:00Z", None)
+    ]
+    only_end = line("20:10:00", "TERMINAL", "read-one", "pr=alpha#7", "outcome=failed")
+    assert listed([only_end]) == []
+
+
+def test_work_drive_state_from_rows_claim_with_no_run_lives_until_its_time_is_over() -> (
+    None
+):
+    claimed = line("20:30:00", "CLAIM", "read-one", "pr=alpha#7")
+    # The claim is 1800 seconds old at the tick.
+    assert listed([end("alpha#7"), claimed], claim_without_run_seconds=1801) == [
+        (7, "claimed", "reader", False)
+    ]
+    # Unnamed in the record, the contract's time holds it.
+    assert listed([end("alpha#7"), claimed]) == [(7, "claimed", "reader", False)]
+    assert listed([end("alpha#7"), claimed], claim_without_run_seconds=1800) == [
+        (7, "reader_due", "reader", True)
+    ]
+
+
+def test_work_drive_places_once_claim_with_no_run_past_its_time_is_not_alive() -> None:
+    old = line("18:00:00", "CLAIM", "reading2-old")
+    young = line("20:30:00", "CLAIM", "reading2-young")
+    steps = run(node(InMemoryLedger([end("alpha#7"), old, young]), page(change_row(7))))
+    assert steps[1].live_job_lanes == ("reading2-young",)
+    at_the_bound = overlay_declaration().model_copy(
+        update={"claim_without_run_seconds": 1800}
+    )
+    ledger = InMemoryLedger([end("alpha#7"), young])
+    bound = run(node(ledger, page(change_row(7)), declaration=at_the_bound))[1]
+    assert bound.live_job_lanes == ()
+
+
+def test_work_drive_next_step_record_naming_no_author_plans_nothing() -> None:
+    declaration = overlay_declaration().model_dump(exclude={"planned_authors"})
+    steps = run(
+        node(
+            InMemoryLedger([end("alpha#7")]),
+            page(change_row(7)),
+            declaration=ModelWorkDriveScheduleOverlay.model_validate(declaration),
+        )
+    )[1]
+    assert [(s.reason, s.due) for s in steps.changes] == [("author_not_ours", False)]
+
+
+class AnyRowType(InMemoryLedger):
+    """A record whose claim page also returns a row of another type."""
+
+    def __init__(self, lines: Sequence[str], extra: str) -> None:
+        super().__init__(lines)
+        self.extra = InMemoryLedger([extra])
+
+    def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        found = super().read(query)
+        if query.row_type != "CLAIM":
+            return found
+        rows = self.extra.read(query.model_copy(update={"row_type": "STATUS"})).rows
+        return found.model_copy(update={"rows": (*found.rows, *rows)})
+
+
+def test_work_drive_places_once_only_a_claim_is_a_job_alive() -> None:
+    status = line("20:30:00", "STATUS", "reading2-status")
+    young = line("20:30:00", "CLAIM", "reading2-young")
+    ledger = AnyRowType([end("alpha#7"), young], status)
+    steps = run(node(ledger, page(change_row(7))))[1]
+    assert steps.live_job_lanes == ("reading2-young",)
+
+
+def _blocked_end(stamp: str, lane: str, *cells: str) -> str:
+    return line(stamp, "TERMINAL", lane, "outcome=blocked", "pr=alpha#7", *cells)
+
+
+def _sides(lines: Sequence[str], seen: ModelPrStateRow | None = None) -> list[str]:
+    """The reason of the change, marked where it stands on the blocked list."""
+    steps = run(node(InMemoryLedger(lines), page(seen or change_row(7))))[1]
+    assert not any(s.due for s in steps.blocked)
+    return [f"blocked:{s.reason}" for s in steps.blocked] + [
+        s.reason for s in steps.changes
+    ]
+
+
+def test_work_drive_state_from_rows_a_blocked_end_wins_until_it_is_cleared() -> None:
+    claimed = line("20:00:00", "CLAIM", "build-one", "pr=alpha#7")
+    headless = _blocked_end("20:22:40", "build-one")
+    at_head = _blocked_end("20:22:40", "build-one", f"head={HEAD}")
+    blocked = ["blocked:writer_blocked"]
+    # A missing head cell never turns blocked into due, and neither does a newer live head.
+    assert _sides([claimed, headless]) == blocked
+    assert _sides([end("alpha#7", stamp="20:00:00"), headless]) == blocked
+    assert _sides([at_head], change_row(7, head_sha=NEW_HEAD)) == blocked
+    # A writer's later end that is not blocked clears it: the blocked lane, or a lane that brings a new head.
+    again = end("alpha#7", stamp="20:30:00")
+    pushed = line(
+        "20:30:00",
+        "TERMINAL",
+        "build-two",
+        "outcome=done",
+        "pr=alpha#7",
+        f"head={NEW_HEAD}",
+    )
+    moved = change_row(7, head_sha=NEW_HEAD)
+    assert _sides([at_head, again]) == ["reader_due"]
+    assert _sides([at_head, pushed], moved) == ["reader_due"]
+    assert _sides([pushed, _blocked_end("20:40:00", "read-one")], moved) == blocked
+    # A reading without a verdict ends no block, and neither does a verdict on the blocked head.
+    assert _sides([at_head, end("alpha#7", stamp="20:30:00", lane="read-one")]) == (
+        blocked
+    )
+    assert _sides([at_head, reading("20:30:00", "read-one", "verdict=accepted")]) == (
+        blocked
+    )
+    # A verdict on a newer head ends it.
+    newer = pushed.replace("build-two", "read-one") + " | verdict=accepted"
+    assert _sides([at_head, newer], moved) == ["writer_unseen"]
+    # So does an orchestrator row that names the change, by a pr cell or in its text, and no other lane's row.
+    order = "2026-12-30T20:50:00Z | MSG | from=orchestrator-1 | pr=alpha#7 | cleared"
+    assert _sides([at_head, order], moved) == ["reader_due"]
+    assert _sides([at_head, order]) == ["writer_not_finished"]
+    ruling = line("20:50:00", "RULING", "orchestrator-1", "pr=alpha#7")
+    assert _sides([at_head, ruling]) == ["writer_not_finished"]
+    for named in ("alpha#7", "example-org/alpha#7"):
+        text = f"2026-12-30T20:50:00Z | MSG | from=orchestrator-1 | {named}: go on."
+        assert _sides([at_head, text]) == ["writer_not_finished"], named
+    for other in (
+        order.replace("orchestrator-1", "read-one"),
+        order.replace("alpha#7", "alpha#8"),
+        order.replace("alpha#7", "alpha#70"),
+        order.replace("alpha#7", "other-alpha#7"),
+        order.replace("alpha#7", "other-org/alpha#7"),
+        order.replace("20:50:00", "20:10:00"),
+    ):
+        assert _sides([at_head, other]) == blocked, other
+
+
+#: A row of the record as the orchestrator wrote it, without its principal, delivery and author cells and cut after its rule.
+_ORCHESTRATOR_ROW = (
+    "2027-01-02T09:18:18Z | MSG | from=orchestrator-31d9-swarm | id=2027-01-02T09:18:18Z-orchestrator-31d9-swarm"
+    " | to=labplan-1010 | ticket=OMN-28857 | P0, omnimarket#9915"
+    " 3129f41e, refused 09:17Z for one red test. My rule, settled: the test is right, the code changes. A writer"
+    " block ends only by a later end row of a WRITER that is not blocked, by a reader end row WITH a verdict on a"
+    " newer head, or by an orchestrator row that names the change."
+)
+
+
+def test_work_drive_state_from_rows_a_real_orchestrator_row_clears_by_its_text() -> (
+    None
+):
+    ended = (
+        "2027-01-02T07:23:47Z | TERMINAL | lane=build-one | outcome=blocked"
+        f" | pr=omnimarket#9915 | head={HEAD}"
+    )
+    at = datetime(2027, 1, 2, 9, 30, tzinfo=UTC)
+    seen = page(change_row(9915, "OmniNode-ai/omnimarket", observed_at=at))
+    declaration = overlay_declaration().model_copy(
+        update={"repositories": ("OmniNode-ai/omnimarket",)}
+    )
+    blocked = run(node(InMemoryLedger([ended]), seen, declaration=declaration), at)[1]
+    assert [s.reason for s in blocked.blocked] == ["writer_blocked"]
+    ledger = InMemoryLedger([ended, _ORCHESTRATOR_ROW])
+    cleared = run(node(ledger, seen, declaration=declaration), at)[1]
+    assert cleared.blocked == ()
+    assert [(s.number, s.reason) for s in cleared.changes] == [
+        (9915, "writer_not_finished")
+    ]
+
+
+def test_work_drive_next_step_blocked_change_reaches_the_orchestrator_list() -> None:
+    ended = _blocked_end("20:22:40", "build-one", f"head={HEAD}")
+    steps = run(node(InMemoryLedger([ended]), page(change_row(7))))[1]
+    assert steps.changes == ()
+    raised = place(queue(), steps).exceptions
+    assert [(e.number, e.reason) for e in raised] == [(7, "writer_blocked")]
+
+
+def test_work_drive_unread_is_named_a_newer_clear_end_replaces_an_unclear_one() -> None:
+    cell = several("alpha#7", f"head={'b' * 40},{HEAD}")
+    clear = end("alpha#7", stamp="20:30:00")
+    pushed = change_row(7, head_sha=NEW_HEAD)
+    assert listed([cell, clear], pushed) == [(7, "reader_due", "reader", True)]
+    # An unclear row newer than the clear one still cannot be told.
+    again = cell.replace("20:22:40", "20:40:00")
+    assert listed([cell, clear, again], pushed) == [
+        (7, "head_unread", "orchestrator", False)
+    ]

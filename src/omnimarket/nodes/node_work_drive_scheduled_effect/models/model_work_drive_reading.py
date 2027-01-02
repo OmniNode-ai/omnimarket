@@ -21,6 +21,7 @@ class ChangeReading:
     required_red: bool | None
     red_contexts: tuple[str, ...]
     ticket: str | None
+    author: str | None = None
 
 
 __all__ = ["ChangeReading", "WatcherUnreadError"]

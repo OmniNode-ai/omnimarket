@@ -651,3 +651,92 @@ async def test_work_drive_places_once_a_pass_with_the_switch_off_publishes_no_co
     assert await published_by_one_pass(placing=False) == [
         "onex.evt.omnimarket.work-drive-queued.v1"
     ]
+
+
+def test_work_drive_places_once_jobs_alive_are_held_to_the_limit() -> None:
+    request = steps(step(7), step(8), step(9)).model_copy(
+        update={"max_jobs_alive": 3, "live_job_lanes": ("reading2-alpha-1-abc-v",)}
+    )
+    answered = place(queue(), request)
+    assert [job.number for job in answered.sent] == [7, 8]
+    assert answered.skipped == {"alive_limit": 1}
+
+
+def test_work_drive_places_once_a_sent_job_still_due_counts_as_a_job_alive() -> None:
+    held = queue()
+    limit = {"max_jobs_alive": 1}
+    first = place(held, steps(step(7)).model_copy(update=limit))
+    # The new step comes first in the pass, so the sent job counts before it is met.
+    older = step(8, since="2026-12-30T20:00:00Z")
+    again = place(held, steps(step(7), older).model_copy(update=limit))
+    assert [job.number for job in first.sent] == [7]
+    assert again.sent == ()
+    assert again.skipped == {"alive_limit": 1, "already_sent": 1}
+
+
+def test_work_drive_places_once_a_jobs_alive_limit_of_zero_sends_nothing() -> None:
+    held = queue()
+    result = place(held, steps(step()).model_copy(update={"max_jobs_alive": 0}))
+    assert result.sent == ()
+    assert result.skipped == {"alive_limit": 1}
+    assert held.documents() == {}
+
+
+@pytest.mark.parametrize(
+    ("closed_as", "sent"), [(None, []), ("done", [8]), ("refused", [8])]
+)
+def test_work_drive_places_once_only_a_waiting_line_is_a_job_alive(
+    closed_as: str | None, sent: list[int]
+) -> None:
+    held = queue()
+    lane = "reading2-alpha-1-abc-v"
+    held.enqueue_documents({lane: f"{lane}\tOMN-9\talpha\tlab\talpha#1\tbrief\tsonnet"})
+    if closed_as is not None:
+        assert held.lease(lane, "placer")
+        if closed_as == "done":
+            assert held.complete(lane, "placer")
+        else:
+            assert held.refuse(lane, "placer", "no host")
+    result = place(held, steps(step(8)).model_copy(update={"max_jobs_alive": 1}))
+    assert [job.number for job in result.sent] == sent
+
+
+def limited(*changes: ModelWorkDriveStep) -> ModelWorkDriveSteps:
+    return steps(*changes).model_copy(update={"max_jobs_alive": 1})
+
+
+def writer_step(number: int = 7, **changes: Any) -> ModelWorkDriveStep:
+    return step(number, owner="writer", reason="refused", **changes)
+
+
+def test_work_drive_places_once_a_job_past_its_bound_is_not_alive() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    place(held, limited(step()))
+    later = NOW + timedelta(seconds=3601)
+    clock[0] = later
+    again = place(held, limited(step()), at=later)
+    assert [(job.number, job.attempt) for job in again.sent] == [(7, 2)]
+
+
+def test_work_drive_places_once_a_sent_writer_job_counts_as_alive() -> None:
+    held = queue()
+    assert len(place(held, limited(writer_step())).sent) == 1
+    other = step(8, since="2026-12-30T20:30:00Z")
+    again = place(held, limited(writer_step(), other))
+    assert again.sent == ()
+    assert again.skipped == {"already_sent": 1, "alive_limit": 1}
+
+
+def test_work_drive_places_once_the_newest_try_of_a_job_counts_as_alive() -> None:
+    clock = [NOW]
+    held = queue(clock)
+    place(held, limited(step()))
+    later = NOW + timedelta(seconds=3601)
+    clock[0] = later
+    place(held, limited(step()), at=later)
+    again = place(
+        held, limited(step(), step(8, since="2026-12-30T20:30:00Z")), at=later
+    )
+    assert again.sent == ()
+    assert again.skipped == {"already_sent": 1, "alive_limit": 1}

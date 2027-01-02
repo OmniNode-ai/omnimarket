@@ -34,6 +34,9 @@ class ModelWorkRow(BaseModel):
     head: Annotated[str, Field(min_length=7)] | None
     verdict: str | None
     lane_ended: bool = False
+    blocker: str | None = None
+    needs: str | None = None
+    head_unclear: bool = False
 
     @field_validator("verdict")
     @classmethod
@@ -69,6 +72,8 @@ class ModelChangeNow(BaseModel):
     holds: tuple[str, ...] | None
     #: Whether a required check of this head is red; None when that was not read.
     required_red: bool | None = None
+    #: The account that wrote the change; None when that was not read.
+    author: str | None = None
 
 
 class ModelStepDue(BaseModel):
@@ -89,6 +94,9 @@ class ModelWorkDriveAnswer(BaseModel):
     step: ModelStepDue
     owner: str
     obligation_id: str | None
+    #: The head the record names as accepted for this change, or None.
+    accepted_head: str | None = None
+    blocker: str | None = None
 
 
 class ModelWorkDriveComputeRequest(BaseModel):
@@ -102,6 +110,15 @@ class ModelWorkDriveComputeRequest(BaseModel):
     repository: str
     number: int
     generation: int
+    #: The accounts whose changes are planned; None applies no author rule.
+    planned_authors: frozenset[str] | None = None
+    #: Repositories and changes (name#number) that are never planned.
+    left_out_repositories: frozenset[str] = frozenset()
+    left_out_changes: frozenset[str] = frozenset()
+    #: Heads already decided as accepted, each name#number@head.
+    accepted_heads: tuple[str, ...] = ()
+    #: The stamp of the newest orchestrator row that names the change; it clears a blocked end row stamped before it.
+    block_cleared_at: str | None = None
 
 
 class ModelWorkDriveComputeResult(BaseModel):
