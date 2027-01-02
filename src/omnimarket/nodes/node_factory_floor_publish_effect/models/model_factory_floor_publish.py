@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.floor_projection import ModelFloorProjectionDeclaration
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_friction_rollup_source import (
     ModelFrictionRollupStepSettings,
 )
@@ -541,6 +542,9 @@ class ModelFactoryFloorPublishRuntime(BaseModel):
     process_health_relpath: str = Field(min_length=1)
     process_health_payload: ModelProcessHealthPayloadPolicy
     delegation_relpath: str = Field(min_length=1)
+    # OMN-23391: the bundle node_floor_projection_read_effect writes, which the delegation documents are served from.
+    projection_reads_relpath: str = Field(min_length=1)
+    window_projection: ModelFloorProjectionDeclaration
     lines_overlay: ModelLinesOverlay
     # The step whose status the record's completeness is judged on: not ok while a declared line is not drawn.
     record_step: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")

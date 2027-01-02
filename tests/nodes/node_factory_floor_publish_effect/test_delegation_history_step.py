@@ -4,19 +4,24 @@
 
 The publish runs ``node_floor_delegation_history_effect`` as an optional input step beside the delegation tracker and serves the
 file it writes. The step's output path is declared twice (the node's contract, the publish's contract) and a rename on one side
-alone leaves the file unserved; this test fails when either side changes shape. Golden chain: a cycle serves the history file and
-reports it published. Error chain: a cycle with no history file reports it absent and serves none; a refused cycle still serves
-the last history file, as it does the tracker.
+alone leaves the file unserved; this test fails when either side changes shape. Golden chain: a cycle serves the history projection and
+reports it published. Error chain: a cycle with no history projection serves it as unread; a refused cycle still serves
+the history projection, as it does the tracker.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionBundle,
+    ModelFloorProjectionEntry,
+)
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_factory_floor_publish import (
     HandlerFactoryFloorPublish,
     PublishRefusedError,
@@ -49,9 +54,24 @@ HISTORY = {
 def _history_home(tmp_path: Path, *, write: bool) -> Path:
     home = _home(tmp_path, previous=None)
     if write:
-        target = home / load_runtime().delegation_history_data_relpath
+        now = datetime.now(UTC)
+        entry = ModelFloorProjectionEntry(
+            projection_id="delegation_history",
+            status="read",
+            max_age_s=900,
+            read_at=now,
+            as_of=now,
+            producer="test",
+            payload=HISTORY,
+        )
+        target = home / load_runtime().projection_reads_relpath
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(HISTORY), encoding="utf-8")
+        target.write_text(
+            ModelFloorProjectionBundle(
+                read_at=now, entries={"delegation_history": entry}
+            ).model_dump_json(),
+            encoding="utf-8",
+        )
     return home
 
 
@@ -98,16 +118,17 @@ def test_golden_a_cycle_serves_the_history_file_and_reports_it_published(
     assert status["delegation_history"] == "published"
 
 
-def test_error_a_cycle_with_no_history_file_reports_it_absent_and_serves_none(
+def test_error_a_cycle_with_no_history_projection_serves_it_unread(
     tmp_path: Path,
 ) -> None:
     site = _cycle(tmp_path, write=False)
-    assert not (site / "delegation-history.json").exists()
+    served = json.loads((site / "delegation-history.json").read_text())
+    assert served["status"] == "unread"
     status = json.loads((site / load_runtime().names.status).read_text())
-    assert status["delegation_history"] == "absent"
+    assert status["delegation_history"] == "unread"
 
 
-def test_error_a_refused_cycle_still_serves_the_last_history_file(
+def test_error_a_refused_cycle_still_serves_the_history_projection(
     tmp_path: Path,
 ) -> None:
     site = _cycle(tmp_path, write=True, refuse=True)

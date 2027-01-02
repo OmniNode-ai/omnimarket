@@ -21,6 +21,10 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
 from omnimarket.models.floor_delegation_history import (
     ModelDelegationHistory,
 )
+from omnimarket.models.floor_projection import ModelFloorProjectionPublishOverlay
+from omnimarket.nodes.node_floor_delegation_history_effect.handlers import (
+    handler_floor_delegation_history as history_module,
+)
 from omnimarket.nodes.node_floor_delegation_history_effect.handlers.handler_floor_delegation_history import (
     HandlerFloorDelegationHistory,
 )
@@ -267,6 +271,59 @@ def test_error_a_broken_routing_overlay_is_named_and_the_settings_stay_unrecorde
     assert routing["ok"] is False
     assert routing["detail"] == "RuntimeError"
     assert all(m["context_tokens"] is None for m in doc["models"])
+
+
+def _capture_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str, object]]:
+    sent: list[tuple[str, str, object]] = []
+
+    def declared(
+        *_args: object, **_kwargs: object
+    ) -> ModelFloorProjectionPublishOverlay:
+        return ModelFloorProjectionPublishOverlay(
+            bus="kafka", bus_lane="lane-x", projection_id="any"
+        )
+
+    async def publish(
+        overlay: object, env: object, topic: str, envelope: object
+    ) -> bool:
+        sent.append((topic, envelope.projection_id, envelope.as_of))
+        return True
+
+    monkeypatch.setattr(history_module, "load_store_setting", declared)
+    monkeypatch.setattr(history_module, "publish_with_overlay", publish)
+    return sent
+
+
+def test_successful_handle_publishes_history_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = _capture_publish(monkeypatch)
+    result = _run(_handler(FakeRunner(reports=_hosts())), tmp_path)
+    assert result.ok
+    assert sent == [
+        (
+            "onex.snapshot.projection.floor-delegation-history.v1",
+            "delegation_history",
+            NOW,
+        )
+    ]
+
+
+def test_failed_projection_read_with_no_previous_file_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = _capture_publish(monkeypatch)
+    result = _run(
+        _handler(
+            FakeRunner(projection=(124, "", "timed out after 40 s"), reports=_hosts())
+        ),
+        tmp_path,
+    )
+    assert not result.ok
+    assert (tmp_path / RT.output_relpath).exists()
+    assert sent == []
 
 
 def test_error_no_registry_home_is_refused_by_name() -> None:

@@ -13,6 +13,7 @@ URL and the bus lane are deployment facts from the overlay; the paths, names and
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -30,9 +31,23 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.floor_projection import (
+    load_bundle,
+    max_record_bytes,
+    projection_payload,
+    publish_with_overlay,
+    split_envelope,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.models.floor_projection import (
+    ModelFloorProjectionEnvelope,
+    ModelFloorProjectionPublishOverlay,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.cache_tally_status import (
     cache_tally_status,
@@ -501,7 +516,9 @@ class HandlerFactoryFloorPublish:
             )
         )
         tracker_data = self._read_simple(home / rt.delegation_tracker_data_relpath)
-        history_data = self._read_simple(home / rt.delegation_history_data_relpath)
+        history_data, history_fresh = self._delegation_document(
+            rt, home, "delegation_history", now
+        )
         cost_data = self._read_simple(home / rt.cost_throughput_data_relpath)
         floor_page = (NODE_DIR / rt.floor_page_relpath).read_bytes()
         theme_css = [
@@ -529,7 +546,14 @@ class HandlerFactoryFloorPublish:
             write_atomic(
                 home / rt.delegation_relpath, json.dumps(reading.report).encode()
             )
-        delegation = self._read_delegation(home / rt.delegation_relpath)
+            unsent = self._publish_window(rt, reading.report, env)
+            if unsent:
+                sys.stderr.write(
+                    f"{NODE_NAME}: delegation window not published: {unsent}\n"
+                )
+        delegation, delegation_fresh = self._delegation_document(
+            rt, home, "delegation_window", now
+        )
         phases["delegation"] = self._clock() - delegation_start
         status_document: dict[str, Any] = {
             "cycle_seconds_before_copy": round(self._clock() - cycle_start, 3),
@@ -541,10 +565,10 @@ class HandlerFactoryFloorPublish:
             "simple_floor": "published" if simple_data is not None else "absent",
             "floor_compare": "published" if compare_data is not None else "absent",
             "delegation_tracker": "published" if tracker_data is not None else "absent",
-            "delegation_history": "published" if history_data is not None else "absent",
+            "delegation_history": "published" if history_fresh else "unread",
             "process_health": "published" if health is not None else "absent",
             "process_health_reason": health_payload.reason,
-            "delegation": "published" if delegation is not None else "absent",
+            "delegation": "published" if delegation_fresh else "unread",
             "lines_declared": self._declared_lines(rt, env),
             "serve_urls": list(overlay.serve_urls),
             "local_copy": overlay.local_copy_relpath or "",
@@ -570,16 +594,14 @@ class HandlerFactoryFloorPublish:
             files.append((rt.names.compare_data, compare_data))
         if tracker_data is not None:
             files.append((rt.names.delegation_tracker_data, tracker_data))
-        if history_data is not None:
-            files.append((rt.names.delegation_history_data, history_data))
+        files.append((rt.names.delegation_history_data, history_data))
         if cost_data is not None:
             files.append((rt.names.cost_throughput_data, cost_data))
         if health is not None:
             if health_payload.detail is not None:
                 files.append((health_payload.detail_file, health_payload.detail))
             files.append((rt.names.process_health, health))
-        if delegation is not None:
-            files.append((rt.names.delegation, delegation))
+        files.append((rt.names.delegation, delegation))
         files.append((rt.names.data, data))
         # The snapshot is stored before the live record, so a record that is shown has always been kept.
         snapshot = snapshot_name(rt.history, rt.names.data, now)
@@ -668,7 +690,7 @@ class HandlerFactoryFloorPublish:
             source_cache_lines=tuple(read_tally_lines(home, now)),
             after_publish=tuple(after),
             process_health_published=health is not None,
-            delegation_published=delegation is not None,
+            delegation_published=delegation_fresh,
             history_snapshot=snapshot,
             history_pruned=pruned,
             serve_urls=overlay.serve_urls,
@@ -717,8 +739,9 @@ class HandlerFactoryFloorPublish:
         if tracker is not None:
             with contextlib.suppress(PublishRefusedError):
                 self._copy(rt, overlay, rt.names.delegation_tracker_data, tracker)
-        history = self._read_simple(home / rt.delegation_history_data_relpath)
-        if history is not None:
+        # With no projection reads written there is nothing new to say, so the served history is left alone.
+        if (home / rt.projection_reads_relpath).exists():
+            history, _ = self._delegation_document(rt, home, "delegation_history", now)
             with contextlib.suppress(PublishRefusedError):
                 self._copy(rt, overlay, rt.names.delegation_history_data, history)
         cost = self._read_simple(home / rt.cost_throughput_data_relpath)
@@ -1060,20 +1083,61 @@ class HandlerFactoryFloorPublish:
         return data
 
     @staticmethod
-    def _read_delegation(path: Path) -> bytes | None:
-        """The delegation counts, or ``None`` when absent or not that shape (the page then draws the card unread)."""
+    def _delegation_document(
+        rt: ModelFactoryFloorPublishRuntime,
+        home: Path,
+        projection_id: str,
+        now: datetime,
+    ) -> tuple[bytes, bool]:
+        """The bytes to serve and whether they are a fresh reading; older than its bound reads unread (OMN-23391)."""
+        read = projection_payload(
+            load_bundle(home / rt.projection_reads_relpath), projection_id, now
+        )
+        if read.payload is not None:
+            return json.dumps(read.payload).encode(), True
+        unread = {
+            "status": "unread",
+            "generated_at": now.astimezone(UTC).isoformat(),
+            "reason": read.reason,
+            "outcomes": [],
+        }
+        return json.dumps(unread).encode(), False
+
+    @staticmethod
+    def _publish_window(
+        rt: ModelFactoryFloorPublishRuntime,
+        report: Mapping[str, Any],
+        env: Mapping[str, str],
+    ) -> str:
+        """Send a read window with the database's time; "" when sent, else why not. Unsent, the projection ages."""
+        if report.get("status") != "read":
+            return "the window was not read"
+        declared = rt.window_projection
         try:
-            data = path.read_bytes()
-            record = json.loads(data)
-        except (OSError, ValueError):
-            return None
-        if (
-            not isinstance(record, dict)
-            or not isinstance(record.get("generated_at"), str)
-            or not isinstance(record.get("outcomes"), list)
-        ):
-            return None
-        return data
+            overlay = load_store_setting(
+                declared.overlay_id, ModelFloorProjectionPublishOverlay, env
+            )
+        except NodeOverlayError as exc:
+            return str(exc)
+        envelope = ModelFloorProjectionEnvelope(
+            projection_id=declared.projection_id,
+            as_of=datetime.fromisoformat(str(report["generated_at"])),
+            producer=NODE_NAME,
+            payload=dict(report),
+        )
+
+        async def send() -> bool:
+            sent = True
+            limit = max_record_bytes(declared.headroom_bytes)
+            for part in split_envelope(envelope, limit):
+                sent = await publish_with_overlay(overlay, env, declared.topic, part)
+            return sent
+
+        try:
+            sent = asyncio.run(send())
+        except Exception as exc:  # the broker being down is a reading, not a crash
+            return f"publish failed ({type(exc).__name__})"
+        return "" if sent else "the overlay names no broker"
 
     @staticmethod
     def _declared_fragments(
