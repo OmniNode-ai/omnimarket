@@ -84,6 +84,8 @@ class ModelCodeJobAttempt(BaseModel):
     #: Calls with the same turn asked the same question; absent on an older event.
     turn: int | None = Field(default=None, ge=1)
     run_id: str
+    #: The name the work ledger gives this call; empty on an older event or when none was printed.
+    correlation_id: str = ""
     model: str = ""
     tokens_in: int = Field(default=0, ge=0)
     tokens_out: int = Field(default=0, ge=0)

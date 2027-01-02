@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -85,15 +86,18 @@ class CodeJobEventsNotConfiguredError(LookupError):
 
 
 def code_job_event_publisher_from_environment(
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] = os.environ,
     *,
     store: ProtocolOverlayStore | None = None,
 ) -> BusCodeJobEventPublisher | None:
     """The publisher the store's record names, or None when it holds no record."""
-    environ = os.environ if env is None else env
     try:
         setting = load_store_setting(
-            SETTING_ID, CodeJobEventSettings, environ, store=store
+            SETTING_ID,
+            CodeJobEventSettings,
+            env,
+            store=store
+            or declared_source.resolve_declared_or_lane_store(SETTING_ID, env)[0],
         )
     except NodeOverlayNotFoundError:
         return None
@@ -103,7 +107,7 @@ def code_job_event_publisher_from_environment(
             bus="kafka",
             lane=setting.bus_lane,
             kafka_bootstrap=setting.kafka_bootstrap,
-            root=workspace_root(environ),
+            root=workspace_root(env),
         ),
     )
 

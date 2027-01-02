@@ -81,6 +81,7 @@ def turn_reply(
     cut_text = cut_off and bool(text)
     reply = ModelTurnReply(
         run_id=request.run_id,
+        correlation_id=request.correlation_id,
         ok=False,
         tokens_in=receipt.tokens_in,
         tokens_out=receipt.tokens_out,
@@ -144,6 +145,7 @@ def left_the_pin(
     )
     error.reply = ModelTurnReply(
         run_id="" if run.problem else run.run_id,
+        correlation_id="" if run.problem else run.correlation_id,
         ok=False,
         invalid_reason=bound_error(str(error)),
         tokens_in=receipt.tokens_in,
