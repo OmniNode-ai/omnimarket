@@ -242,7 +242,9 @@ def _lab_pass_declared() -> dict[str, Any]:
         Path(__file__).resolve().parents[3]
         / "src/omnimarket/nodes/node_merged_running_count_effect/contract.yaml"
     )
-    return yaml.safe_load(contract.read_text())["runtime"]["lab_pass"]
+    declared: dict[str, Any] = yaml.safe_load(contract.read_text())
+    block: dict[str, Any] = declared["runtime"]["lab_pass"]
+    return block
 
 
 def _overlay_root(tmp_path: Path, url: str, lane: str = "lane-a") -> Path:
