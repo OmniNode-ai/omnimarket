@@ -216,7 +216,9 @@ async def test_other_work_keeps_its_ordinary_route(over: dict[str, Any]) -> None
 
 
 async def test_a_check_of_the_ordinary_route_and_a_shaped_request_stay_on_it() -> None:
-    from omnimarket.handlers.routing.claude_api_credits import claude_backend_first
+    from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_claude_backend_first import (
+        claude_backend_first,
+    )
 
     request = {
         "prompt": "p",
