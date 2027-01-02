@@ -56,6 +56,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayResponse,
     ModelJobLogFillResult,
     ModelJobLogTailResult,
+    ModelNotCachedResult,
     ModelNotFoundResult,
     ModelRateLimitedResult,
 )
@@ -171,6 +172,10 @@ class _SpoolWindow(JobLogWindow):
         self.stream.flush()
 
 
+class _CacheOnlyMissError(GitHubTransportError):
+    """A read that may not reach GitHub found no cached log; answered as ``not_cached``."""
+
+
 class JobLogCacheTransport:
     """Job-scoped transport inside the existing gateway handler and event contract."""
 
@@ -198,10 +203,18 @@ class JobLogCacheTransport:
         ModelJobLogTailResult
         | ModelJobLogFillResult
         | ModelNotFoundResult
+        | ModelNotCachedResult
         | ModelRateLimitedResult
     ):
         try:
             return self._handle(request)
+        except _CacheOnlyMissError as exc:
+            return ModelNotCachedResult(
+                requested_operation=request.operation.value,
+                repo=request.repo,
+                job_id=cast(int, request.job_id),
+                detail=str(exc),
+            )
         except GitHubNotFoundError as exc:
             return not_found_result(request, exc)
         except GitHubRateLimitedError as exc:
@@ -326,7 +339,7 @@ class JobLogCacheTransport:
 
     def _network(self) -> GitHubReadTransportProtocol:
         if self.request.cache_only or self.transport is None:
-            raise GitHubTransportError(
+            raise _CacheOnlyMissError(
                 f"{JOB_LOG_CACHE_MISS}: no GitHub call made; job {self.request.job_id} "
                 f"of {self.request.repo} is not under the job-log cache path "
                 f"{self.root} (entry {self.raw.name}); node_job_log_filler_effect "

@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-23962
+title: "A cache-only job-log read that misses is answered with a typed not-cached result"
+summary: >-
+  The gateway completes a cache-only job-log read that misses with a typed not_cached result and raises nothing for it.
+  The filler's two readers and onex scm job-log read that result as a miss. A live read that fails stays an error.
+  This change delivers AC4; AC1, AC2 and AC3 belong to the hold delivered before it and stay open here.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23962-ac4-cache-miss-typed:
+      - label: AC4
+        criterion_hash: "5900b55b930d0bda70f877bcf40ee440c64495f96ff2e1e74490f8542ce8beea"
+        proposed_by: "lane=q-jobmisstyped23962-1223"
+requirements:
+  - id: req-omn23962-typed-miss
+    statement: A cache-only job-log miss is an ordinary completed read.
+    acceptance:
+      - id: AC4
+        statement: "AC4: isolated: a cache-only job-log read that misses is answered as a completed read with a typed not-cached result, the gateway raises nothing for it, and the filler and onex scm job-log still read it as a miss and not as a 404 -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_cache_miss_typed.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the typed cache-miss tests.
+    command: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_cache_miss_typed.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn23962-ac4-cache-miss-typed
+    description: >-
+      A cache-only miss is a completed not_cached answer, both filler readers and onex scm job-log read it as a miss,
+      and a failing live read still raises. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_cache_miss_typed.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn23962-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      typed result.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_github_gateway_io.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class ModelNotCachedResult(' > /dev/null"
+        cwd: .
+  - id: dod-omn23962-integration-proof
+    description: Run the typed cache-miss tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23962 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_cache_miss_typed.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

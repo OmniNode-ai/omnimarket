@@ -177,9 +177,6 @@ def test_unreadable_cache_fails_closed_without_network(tmp_path, damage):
     import os
     import time
 
-    from omnimarket.models.github_landing.model_transport_error import (
-        GitHubTransportError,
-    )
     from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
         JobLogCacheTransport,
     )
@@ -197,8 +194,8 @@ def test_unreadable_cache_fails_closed_without_network(tmp_path, damage):
         cache.raw.write_bytes(b"x")
     else:
         cache.meta.write_text("broken")
-    with pytest.raises(GitHubTransportError, match="CACHE-MISS"):
-        JobLogCacheTransport(tmp_path, None).handle(request(cache_only=True))
+    miss = JobLogCacheTransport(tmp_path, None).handle(request(cache_only=True))
+    assert miss.operation == "not_cached"
     assert len(transport.sent) == 1
 
 
@@ -251,9 +248,6 @@ def test_completed_step_metadata_is_reused_with_cached_bytes(tmp_path):
 def test_legacy_partial_log_supplies_only_covered_bytes(tmp_path):
     import json
 
-    from omnimarket.models.github_landing.model_transport_error import (
-        GitHubTransportError,
-    )
     from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
     from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
         JobLogCacheTransport,
@@ -294,11 +288,11 @@ def test_legacy_partial_log_supplies_only_covered_bytes(tmp_path):
     assert result.start_offset == 101100
     assert result.next_offset == 101300
     assert result.truncated
-    with pytest.raises(GitHubTransportError, match="CACHE-MISS"):
-        cache.handle(request(cache_only=True, offset_bytes=0, length_bytes=200))
+    miss = cache.handle(request(cache_only=True, offset_bytes=0, length_bytes=200))
+    assert miss.operation == "not_cached"
     other = request(cache_only=True).model_copy(update={"job_id": JOB + 1})
-    with pytest.raises(GitHubTransportError, match="CACHE-MISS"):
-        cache.handle(other)
+    miss = cache.handle(other)
+    assert miss.operation == "not_cached"
 
 
 def test_failed_download_is_not_cached_and_can_be_retried(tmp_path):
@@ -348,10 +342,10 @@ def test_stream_ceiling_never_publishes_an_incomplete_cache(tmp_path, monkeypatc
     assert not list(tmp_path.glob("*.log"))
     assert not list(tmp_path.glob("*.meta.json"))
     assert not list(tmp_path.glob("*.tmp"))
-    with pytest.raises(GitHubTransportError, match="CACHE-MISS"):
-        handler_job_log_cache.JobLogCacheTransport(tmp_path, None).handle(
-            request(cache_only=True)
-        )
+    miss = handler_job_log_cache.JobLogCacheTransport(tmp_path, None).handle(
+        request(cache_only=True)
+    )
+    assert miss.operation == "not_cached"
     assert len(transport.sent) == 1
 
 
