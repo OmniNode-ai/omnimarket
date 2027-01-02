@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract — node_meeting_contact_filter_compute (OMN-28994)
+---
+name: node_meeting_contact_filter_compute
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Filters meeting attendees down to outside people, once each; an unread page answers not read.
+
+lab_proof_surface:
+  runs_by: command
+  reason: "Names and addresses must not reach the bus, so the node subscribes to no topic and is called in process."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_meeting_contact_filter_compute.handlers.handler_meeting_contact_filter_compute
+  class: HandlerMeetingContactFilterCompute
+  input_model: omnimarket.nodes.node_meeting_contact_filter_compute.models.model_meeting_contact_filter_request.ModelMeetingContactFilterRequest
+  output_model: omnimarket.nodes.node_meeting_contact_filter_compute.models.model_meeting_contact_filter_result.ModelMeetingContactFilterResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: filter_meeting_contacts
+      handler:
+        name: HandlerMeetingContactFilterCompute
+        module: omnimarket.nodes.node_meeting_contact_filter_compute.handlers.handler_meeting_contact_filter_compute
+      input_model: omnimarket.nodes.node_meeting_contact_filter_compute.models.model_meeting_contact_filter_request.ModelMeetingContactFilterRequest
+      output_model: omnimarket.nodes.node_meeting_contact_filter_compute.models.model_meeting_contact_filter_result.ModelMeetingContactFilterResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: []
+
+# Called in process by the meeting contacts dry run (not built yet); names never go over the bus.
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure transform over names and addresses; no bus topic may carry them.
+  external_trigger: The meeting contacts dry-run step hands the facts to the handler in process.
+  on_demand:
+    command: uv run pytest tests/nodes/node_meeting_contact_filter_compute
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  transport_type: local
