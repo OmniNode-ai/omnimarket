@@ -9,6 +9,7 @@ A source that cannot read ends in the typed failed event and replaces no earlier
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -69,6 +70,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.protocols.protocol_poo
     ProtocolHostTableSource,
     ProtocolPoolSnapshotPublisher,
     ProtocolPoolSnapshotStore,
+    ProtocolPreloadablePublisher,
     ProtocolRunningLanesSource,
 )
 
@@ -282,12 +284,16 @@ class HandlerPoolSnapshot:
         # process start, because the unit's run limit does (OMN-23664, measured 7 to 15 s on a loaded host).
         self._elapsed_before = elapsed_before_seconds
         self._publish_deadline = self._monotonic() + 1e9
+        self._read_deadline = self._publish_deadline
+        self._publisher_load: StepRead[None] | None = None
 
     def handle(self, request: ModelPoolSnapshotRequest) -> ModelPoolSnapshotResult:
         read_at = self._clock()
         started = self._monotonic() - self._elapsed_before
         budget = self._overlay.tick_budget_seconds
         deadline = started + budget
+        self._read_deadline = deadline
+        self._publisher_load = None
         # The publishes after the reads wait until here and no longer: a bus that stalls must not hold the pass to the unit's kill.
         self._publish_deadline = deadline + self._overlay.publish_grace_seconds
 
@@ -325,6 +331,15 @@ class HandlerPoolSnapshot:
             if rows_error is None and rows
             else None
         )
+        # The publisher's client is loaded beside the far reads, never inside the publish step: the first import of the bus client
+        # took 6 to 7 s on a loaded host against a 4 s publish grace, while connect, publish and close took under 0.5 s (OMN-28047).
+        if request.write and isinstance(self._publisher, ProtocolPreloadablePublisher):
+            self._publisher_load = StepRead(
+                "publisher-load",
+                self._publisher.preload,
+                budget_seconds=budget,
+                monotonic=self._monotonic,
+            )
 
         try:
             ads = ads_read.result(deadline)
@@ -493,6 +508,10 @@ class HandlerPoolSnapshot:
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses or does not answer in time, else None."""
+        if self._publisher_load is not None:
+            # A load that failed or is still running is judged by the publish below, which meets the same error or the same wait.
+            with contextlib.suppress(Exception):
+                self._publisher_load.result(self._read_deadline)
         read = StepRead(
             "publish",
             lambda: self._publisher.publish(topic, event),
