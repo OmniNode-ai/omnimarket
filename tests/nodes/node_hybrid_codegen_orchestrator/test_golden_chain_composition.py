@@ -36,6 +36,7 @@ feeds source that passes validation but fails REAL mypy, which the old hardcoded
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -203,7 +204,7 @@ _MISSING_IMPORT_SOURCE = (
 # handler from the top-level package the acceptance control lays out.
 _HANDLER_TEST_SOURCE = """\
 from node_greeter_compute.handlers.handler_greeter_compute import (
-    NodeGreeterCompute,
+    HandlerNodeGreeterCompute,
 )
 from node_greeter_compute.models.model_greeter_compute import (
     ModelNodeGreeterComputeRequest,
@@ -212,7 +213,7 @@ from node_greeter_compute.models.model_greeter_compute import (
 
 def test_handle_greets_by_name():
     request = ModelNodeGreeterComputeRequest(name="omni")
-    assert NodeGreeterCompute().handle(request).greeting == "hello omni"
+    assert HandlerNodeGreeterCompute().handle(request).greeting == "hello omni"
 """
 
 # Behaviorally broken but structurally clean (real body, type-checks): only the
@@ -426,6 +427,14 @@ class _RealFactory:
         )
 
 
+def _statements(source: str) -> str:
+    """The module's statements without its docstring, so the header and line breaks do not count."""
+    body = ast.parse(source).body
+    if isinstance(body[0], ast.Expr):
+        body = body[1:]
+    return ast.dump(ast.Module(body=body, type_ignores=[]))
+
+
 def _joined(answer: str) -> str:
     """The handler module the program makes of an answer."""
     frame = render_decision_frame(_spec("NodeGreeterCompute", Path("unused")))
@@ -440,6 +449,11 @@ def _spec(node_name: str, target_root: Path) -> ModelCodegenSpec:
         node_name=node_name,
         namespace="omninode.services.greeter.compute",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         base_class="NodeCompute",
         handler_method="handle",
         description="Greets a subject by name",
@@ -477,9 +491,8 @@ async def test_real_factory_produces_compliant_node(
     # metadata.yaml, handlers/{__init__.py, handler_<x>.py},
     # .rsd_provenance.json}.
     pkg_dir = target_root / "omnimarket" / "nodes" / "node_greeter_compute"
-    assert (pkg_dir / "handlers" / "handler_greeter_compute.py").read_text() == _joined(
-        _GENERATED_NODE_SOURCE
-    )
+    written = (pkg_dir / "handlers" / "handler_greeter_compute.py").read_text()
+    assert _statements(written) == _statements(_joined(_GENERATED_NODE_SOURCE))
     # The contract.yaml carries the REAL serializer's lint-passed body plus the
     # canonical envelope, and its handler_routing names the generated class
     # (OMN-21152).
@@ -488,7 +501,7 @@ async def test_real_factory_produces_compliant_node(
     contract = yaml.safe_load(contract_text)
     assert contract["name"] == "node_greeter_compute"
     routing = contract["handler_routing"]
-    assert routing["handlers"][0]["handler"]["name"] == "NodeGreeterCompute"
+    assert routing["handlers"][0]["handler"]["name"] == "HandlerNodeGreeterCompute"
     assert (
         routing["handlers"][0]["handler"]["module"]
         == "omnimarket.nodes.node_greeter_compute.handlers.handler_greeter_compute"
@@ -499,8 +512,12 @@ async def test_real_factory_produces_compliant_node(
     # OMN-21153: the per-handler test ships in the package.
     assert (pkg_dir / "tests" / "__init__.py").exists()
     assert (
-        pkg_dir / "tests" / "test_handler_greeter_compute.py"
-    ).read_text() == _HANDLER_TEST_SOURCE
+        (pkg_dir / "tests" / "test_handler_greeter_compute.py")
+        .read_text()
+        .endswith(
+            _HANDLER_TEST_SOURCE.replace("from node_", "from omnimarket.nodes.node_")
+        )
+    )
     assert (pkg_dir / ".rsd_provenance.json").exists()
 
     await factory.close()
@@ -654,14 +671,16 @@ async def test_real_handler_accepted_and_written(
         factory.completed[0]
     )
     assert factory.handler_test.calls == 1
-    assert (
-        target_root
-        / "omnimarket"
-        / "nodes"
-        / "node_greeter_compute"
-        / "handlers"
-        / "handler_greeter_compute.py"
-    ).read_text() == _joined(_GENERATED_NODE_SOURCE)
+    assert _statements(
+        (
+            target_root
+            / "omnimarket"
+            / "nodes"
+            / "node_greeter_compute"
+            / "handlers"
+            / "handler_greeter_compute.py"
+        ).read_text()
+    ) == _statements(_joined(_GENERATED_NODE_SOURCE))
 
     await factory.close()
     await event_bus.close()

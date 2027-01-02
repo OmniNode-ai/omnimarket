@@ -117,6 +117,11 @@ def _spec() -> ModelCodegenSpec:
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         base_class="NodeCompute",
         handler_method="handle",
         description="Greets a subject",
@@ -165,8 +170,8 @@ class TestSeamMatch:
         # nested `expected` must match the consumer's ModelExpectedStructure fields.
         assert set(dump["expected"]) <= _VALIDATOR_EXPECTED_ALLOWED
         # and it must be populated from the spec (the real seam content).
-        assert dump["expected"]["class_name"] == "NodeGreeterCompute"
-        assert dump["expected"]["base_class"] == "NodeCompute"
+        assert dump["expected"]["class_name"] == "HandlerNodeGreeterCompute"
+        assert dump["expected"]["base_class"] is None
         assert dump["expected"]["required_methods"] == ("handle",)
 
     def test_mypy_seam_matches(self) -> None:

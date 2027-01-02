@@ -77,6 +77,11 @@ def _command() -> ModelLlmGenerateCommand:
         node_name="Counter",
         namespace="omninode.services.counter",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         inputs={"count": {"type": "int"}, "flag": {"type": "bool"}},
         outputs={"total": {"type": "int"}},
         rule=_RULE,
@@ -103,10 +108,10 @@ async def test_model_writes_logic_only_and_the_program_joins_it() -> None:
     for needed in (_SIGNATURE, frame.models_source.strip(), _RULE):
         assert needed in prompt
     assert "write only" in (model.systems[0] + prompt).lower()
-    assert "class Counter(" not in prompt
+    assert "class HandlerCounter" not in prompt
 
     source = result.state.source_text
-    assert "class Counter(NodeCompute):" in source
+    assert "class HandlerCounter:" in source
     assert "import math" in source
     assert "def _step" in source
     assert result.state.models_source == frame.models_source
@@ -114,7 +119,7 @@ async def test_model_writes_logic_only_and_the_program_joins_it() -> None:
     seam = HandlerHybridCodegenOrchestrator().handle(result)
     assert isinstance(seam, ModelValidatorRequestSeam)
     assert seam.source_text.index("class ModelCounterResult") < seam.source_text.index(
-        "class Counter("
+        "class HandlerCounter"
     )
     checked = HandlerMypyCheck().handle(
         ModelMypyCheckRequest(
@@ -172,7 +177,10 @@ def test_model_writes_logic_only_mypy_gets_the_single_module() -> None:
             f"import math as ModelCounterResult\n\n{_SIGNATURE}\n    return None\n",
             "ModelCounterResult",
         ),
-        (f"{_SIGNATURE}\n    global Counter\n    return None\n", "Counter"),
+        (
+            f"{_SIGNATURE}\n    global HandlerCounter\n    return None\n",
+            "HandlerCounter",
+        ),
         (
             f"def __getattr__(name: str) -> int:\n    return 1\n\n{_SIGNATURE}\n    return None\n",
             "__getattr__",
@@ -210,7 +218,7 @@ async def test_undefined_name_asks_again_for_the_decision_only() -> None:
     assert "line " in second
     assert _UNDEFINED.strip() in second
     assert _SIGNATURE in second
-    assert "class Counter(" not in second
+    assert "class HandlerCounter" not in second
     assert "range(c)" not in result.state.source_text
 
 

@@ -231,7 +231,7 @@ def evaluate_handler_test(
                 ),
             )
         mutant = _stub_mutant(
-            command.state.source_text, spec.node_name, spec.handler_method
+            command.state.source_text, spec.handler_class_name, spec.handler_method
         )
         if mutant is None:
             return ModelCodegenHandlerTestResult(
@@ -242,7 +242,7 @@ def evaluate_handler_test(
                 accepted=False,
                 reason=(
                     f"could not derive a stub mutant: no method "
-                    f"{spec.handler_method!r} on class {spec.node_name!r}"
+                    f"{spec.handler_method!r} on class {spec.handler_class_name!r}"
                 ),
             )
     with tempfile.TemporaryDirectory(prefix="codegen_handler_mutant_") as tmp:

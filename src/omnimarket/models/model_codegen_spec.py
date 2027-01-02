@@ -8,6 +8,8 @@ follows from the declarations; the model writes one decision function from the r
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -26,6 +28,25 @@ class ModelCodegenDeclaredField(BaseModel):
     minimum: float | None = None
     maximum: float | None = None
     schema_ref: str = ""
+
+    def row_declaration(self) -> ModelCodegenRows | None:
+        """The declared rows of a list, when ``items`` names their fields.
+
+        Raises:
+            pydantic.ValidationError: ``items`` names fields and is not a usable row declaration.
+        """
+        if self.items is None or "fields" not in self.items:
+            return None
+        return ModelCodegenRows.model_validate(self.items)
+
+
+class ModelCodegenRows(BaseModel):
+    """The named, typed fields of each row of a list."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["object", "dict"]
+    fields: dict[str, ModelCodegenDeclaredField] = Field(min_length=1)
 
 
 class ModelCodegenSpec(BaseModel):
@@ -65,6 +86,21 @@ class ModelCodegenSpec(BaseModel):
             "so the envelope-free orchestrator can seed reducer state."
         ),
     )
+    command_topic: str = Field(
+        default="",
+        description="Topic that asks the node to run; declared, not derived.",
+    )
+    terminal_topic: str = Field(
+        default="",
+        description="Topic the result is published on; declared, not derived.",
+    )
+    owner: str = Field(default="", description="Who answers for the node.")
+    caller_ticket: str = Field(
+        default="", description="Ticket that owes the node its caller (OMN-n)."
+    )
+    caller_criterion: str = Field(
+        default="", description="Acceptance criterion of that ticket (ACn)."
+    )
     handler_test_source: str = Field(
         default="",
         description=(
@@ -77,6 +113,29 @@ class ModelCodegenSpec(BaseModel):
             "(node_<stem>.handlers.handler_<stem>)."
         ),
     )
+
+    @property
+    def handler_class_name(self) -> str:
+        """Class name of the generated handler; a compute node's carries the prefix."""
+        if self.archetype == "compute":
+            return f"Handler{self.node_name}"
+        return self.node_name
+
+    def missing_compute_facts(self) -> tuple[str, ...]:
+        """Declared facts a compute spec lacks; other kinds declare none here."""
+        if self.archetype != "compute":
+            return ()
+        return tuple(
+            name
+            for name in (
+                "command_topic",
+                "terminal_topic",
+                "owner",
+                "caller_ticket",
+                "caller_criterion",
+            )
+            if not str(getattr(self, name)).strip()
+        )
 
 
 class ModelDecisionFrame(BaseModel):
@@ -94,6 +153,15 @@ class ModelDecisionFrame(BaseModel):
     decide_signature: str = Field(
         min_length=1, description="The decision function's ``def`` line."
     )
+    row_models: tuple[str, ...] = Field(
+        default=(),
+        description="Row model names in the models module, nested ones first.",
+    )
 
 
-__all__ = ["ModelCodegenDeclaredField", "ModelCodegenSpec", "ModelDecisionFrame"]
+__all__ = [
+    "ModelCodegenDeclaredField",
+    "ModelCodegenRows",
+    "ModelCodegenSpec",
+    "ModelDecisionFrame",
+]
