@@ -31,6 +31,7 @@ from omnimarket.enums.enum_eval_step_verdict import (
     EnumEvalStepVerdictSource,
 )
 from omnimarket.enums.enum_eval_unscorable_reason import EnumEvalUnscorableReason
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.eval_item.model_eval_field_score import ModelEvalFieldScore
 from omnimarket.models.model_factor_arm import EnumArmLabel
@@ -163,6 +164,8 @@ class ModelEvalItemScored(BaseModel):
     lane: EnumEvalLane = EnumEvalLane.DEV
     host: str = ""
     install_revision: str = ""
+    #: Ordered ids of the try's model calls (OMN-28551): None is not known, empty is none asked.
+    model_call_ids: tuple[str, ...] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -223,6 +226,15 @@ class ModelEvalItemScored(BaseModel):
     def _unscorable_needs_a_reason(self) -> ModelEvalItemScored:
         if self.passed is None and self.unscorable_reason is None:
             raise ValueError("unscorable_reason is required while passed is null")
+        return self
+
+    @model_validator(mode="after")
+    def _an_engine_without_a_model_is_for_rsd_only(self) -> ModelEvalItemScored:
+        if (
+            self.engine in (EnumEvalEngine.NO_MODEL, EnumEvalEngine.UNKNOWN)
+            and self.task_set_id != RSD_TASK_SET_ID
+        ):
+            raise ValueError(f"engine {self.engine.value} is accepted only for rsd")
         return self
 
     @model_validator(mode="after")

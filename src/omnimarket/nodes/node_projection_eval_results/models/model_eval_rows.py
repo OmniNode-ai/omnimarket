@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.enums.enum_eval_engine import EnumEvalEngine
 from omnimarket.enums.enum_eval_run_state import EnumEvalRunState
 from omnimarket.enums.enum_eval_scorer import EnumEvalScorer
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
 from omnimarket.models.eval_item.model_eval_item_scored import ModelEvalItemScored
 
 SIZE_BAND_ALL = "all"
@@ -37,6 +38,11 @@ class EnumEvalRefusal(StrEnum):
     INVALID_ITEM = "invalid_item"
     TRACE_DIGEST_MISMATCH = "trace_digest_mismatch"
     INVALID_EVENT = "invalid_event"
+    UNKNOWN_TASK_SET = "unknown_task_set"
+    SIZE_NOT_MEASURED = "size_not_measured"
+    CONFLICTING_ANSWER = "conflicting_answer"
+    RUN_MISMATCH = "run_mismatch"
+    UNDECIDABLE_ANSWER = "undecidable_answer"
 
 
 class ModelEvalItemRow(ModelEvalItemScored):
@@ -46,13 +52,17 @@ class ModelEvalItemRow(ModelEvalItemScored):
     form of every other stored field, so two events that differ in any stored value have
     different digests and, at an equal ``scored_at``, the greater digest stands whatever the
     arrival order.
+
+    An rsd row is never replaced, so its digest says which answer it is instead: it leaves out
+    the deployment's stamps and takes in the diff the try judged. ``scoring_id`` is left out
+    too, as it follows from fields that are in.
     """
 
     item_key: str
     outcome_digest: str = Field(min_length=64, max_length=64)
 
     @classmethod
-    def of(cls, item: ModelEvalItemScored) -> ModelEvalItemRow:
+    def of(cls, item: ModelEvalItemScored, *, diff_hash: str = "") -> ModelEvalItemRow:
         """The stored row of a scored-item record: its key and its outcome digest filled in."""
         draft = cls.model_validate(
             {
@@ -61,17 +71,33 @@ class ModelEvalItemRow(ModelEvalItemScored):
                 "outcome_digest": "0" * 64,
             }
         )
-        digest = hashlib.sha256(draft.digest_material()).hexdigest()
+        digest = hashlib.sha256(draft.digest_material(diff_hash=diff_hash)).hexdigest()
         return draft.model_copy(update={"outcome_digest": digest})
 
-    def digest_material(self) -> bytes:
-        """The canonical bytes ``outcome_digest`` covers: every stored field but the digest."""
+    def digest_material(self, *, diff_hash: str = "") -> bytes:
+        """The canonical bytes ``outcome_digest`` covers: every stored field but the digest.
+
+        For rsd see the class: fewer stored fields, plus ``diff_hash``, which is not stored.
+        """
+        # An absent model_call_ids is left out, so a row without it keeps the digest it had.
+        excluded = {"outcome_digest"}
+        if self.model_call_ids is None:
+            excluded.add("model_call_ids")
+        evidence: dict[str, str] = {}
+        if self.task_set_id == RSD_TASK_SET_ID:
+            excluded |= {"lane", "host", "install_revision", "scoring_id"}
+            if diff_hash:
+                evidence["diff_hash"] = diff_hash
         return json.dumps(
-            self.model_dump(mode="json", exclude={"outcome_digest"}),
+            self.model_dump(mode="json", exclude=excluded) | evidence,
             sort_keys=True,
             ensure_ascii=True,
             separators=(",", ":"),
         ).encode("utf-8")
+
+    def same_answer(self, other: ModelEvalItemRow) -> bool:
+        """True when ``other`` is this rsd answer again, whichever deployment wrote it."""
+        return self.outcome_digest == other.outcome_digest
 
     def supersedes(self, standing: ModelEvalItemRow) -> bool:
         """True when this row replaces ``standing``: a later ``scored_at``, or at an equal one the greater digest."""

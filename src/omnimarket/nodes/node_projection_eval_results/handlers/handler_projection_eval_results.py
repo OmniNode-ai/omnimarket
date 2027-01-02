@@ -17,12 +17,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
 from omnimarket.models.eval_item.model_eval_item_traced import (
     ModelEvalItemTracePart,
     assemble_trace,
 )
 from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_mapping import (
     code_try_items,
+    conflicting_answer,
     judged_item,
     live_week_run_id,
     run_record_of,
@@ -138,6 +140,14 @@ class HandlerProjectionEvalResults:
         changed: list[ModelEvalItemRow] = []
         for item in incoming:
             held = standing.get(item.item_key)
+            if held is not None and RSD_TASK_SET_ID in (
+                held.task_set_id,
+                item.task_set_id,
+            ):
+                # An rsd answer is never replaced: the same one again changes nothing.
+                if not held.same_answer(item):
+                    refused += (conflicting_answer(item),)
+                continue
             if held is None or item.supersedes(held):
                 standing[item.item_key] = item
                 changed.append(item)

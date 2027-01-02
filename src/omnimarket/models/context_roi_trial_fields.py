@@ -7,13 +7,34 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.nodes.node_code_contract_score_effect.models.enum_code_score import (
     EnumCodeScoreSource,
     EnumCodeScoreVerdict,
 )
+
+WEEKLY_TASK_SET_ID = "code_eval_suite"
+"""The task set of the weekly coding trial; a row that names none belongs to it."""
+
+RSD_TASK_SET_ID = "rsd"
+"""The task set of the function loop's own tries (OMN-28551)."""
+
+
+def is_weekly_task_set(task_set_id: str | None) -> bool:
+    """True for a try of the weekly trial, the only kind live routing may learn from."""
+    return task_set_id is None or task_set_id == WEEKLY_TASK_SET_ID
+
+
+def _absent(value: object) -> bool:
+    return value is None
 
 
 class EnumContextRoiRowKind(StrEnum):
@@ -172,3 +193,37 @@ class ModelTrialFields(BaseModel):
                 "unscorable_source must be None unless check_verdict is UNSCORABLE"
             )
         return self
+
+
+class ModelRsdTryFields(ModelTrialFields):
+    """What a try of the function loop says on top of a trial's own fields (OMN-28551).
+
+    Kept apart from ModelTrialFields because the context score table stores no such try, so
+    these are no columns of it. Each is left off the wire while absent, so a weekly row is
+    byte for byte what it was before them.
+    """
+
+    task_set_id: str | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="Task set of this try; absent means the weekly trial.",
+    )
+    scored_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="When this try was scored; required of an rsd try.",
+    )
+    trace_sha256: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        exclude_if=_absent,
+        description="SHA-256 hex digest of this try's trace.",
+    )
+    model_call_ids: tuple[str, ...] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description=(
+            "Ordered ids of this try's model calls; absent means not known, "
+            "empty means no model was asked."
+        ),
+    )

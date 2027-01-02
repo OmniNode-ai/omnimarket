@@ -124,6 +124,13 @@ def test_the_migration_holds_a_column_for_every_stored_field() -> None:
         1
     ].split("PRIMARY KEY", 1)[0]
     columns = set(re.findall(r"^\s+(\w+) [A-Z]", block, re.MULTILINE))
+    for later in sorted(_MIGRATION.parent.glob("*.sql")):
+        columns |= set(
+            re.findall(
+                r"ALTER TABLE public\.eval_item_scores ADD COLUMN IF NOT EXISTS (\w+)",
+                later.read_text(),
+            )
+        )
     assert set(ITEM_COLUMNS) <= columns
 
 

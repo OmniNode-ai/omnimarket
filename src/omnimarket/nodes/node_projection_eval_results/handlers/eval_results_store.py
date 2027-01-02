@@ -16,9 +16,14 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
+from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_mapping import (
+    conflicting_answer,
+)
 from omnimarket.nodes.node_projection_eval_results.models.model_eval_projection_io import (
     ModelEvalProjectionResult,
     ModelEvalReadPlan,
+    ModelEvalRefusedPart,
 )
 from omnimarket.nodes.node_projection_eval_results.models.model_eval_rows import (
     RATE_KEY_COLUMNS,
@@ -32,7 +37,7 @@ from omnimarket.nodes.node_projection_eval_results.models.model_eval_rows import
 ITEM_COLUMNS: tuple[str, ...] = tuple(ModelEvalItemRow.model_fields)
 """Every field of the stored item, in order: the columns ``eval_item_scores`` must hold."""
 
-_ITEM_JSON = frozenset({"field_scores"})
+_ITEM_JSON = frozenset({"field_scores", "model_call_ids"})
 _TRACE_COLUMNS = tuple(ModelEvalTraceRow.model_fields)
 _RUN_COLUMNS = tuple(ModelEvalRunRecord.model_fields)
 _RUN_JSON = frozenset({"sequences", "band_usable", "band_target"})
@@ -66,6 +71,19 @@ def _build_upsert_item() -> str:
 
 
 UPSERT_ITEM = _build_upsert_item()
+
+#: An rsd answer is written once: a second delivery of its key writes nothing, whichever of two
+#: readers gets there first.
+INSERT_FIRST_ITEM = (
+    f"INSERT INTO public.eval_item_scores ({', '.join(ITEM_COLUMNS)})\n"
+    f"VALUES ({_placeholders(ITEM_COLUMNS, _ITEM_JSON)})\n"
+    "ON CONFLICT (tenant_id, item_key) DO NOTHING\n"
+    "RETURNING projection_cursor"
+)
+SELECT_ITEM = (
+    f"SELECT {', '.join(ITEM_COLUMNS)} FROM public.eval_item_scores "
+    "WHERE tenant_id = $1 AND item_key = $2"
+)
 
 INSERT_TRACE = (
     f"INSERT INTO public.eval_item_traces ({', '.join(_TRACE_COLUMNS)})\n"
@@ -136,6 +154,8 @@ def _param(name: str, value: Any, json_columns: frozenset[str]) -> Any:
     if name in _UUID_COLUMNS:
         return value if isinstance(value, UUID) else UUID(str(value))
     if name in json_columns:
+        if value is None:
+            return None
         return json.dumps(_json_plain(value), sort_keys=True)
     if name == "engine" and value is None:
         return ""
@@ -211,19 +231,39 @@ class EvalResultsStore:
 
     async def apply(
         self, plan: ModelEvalReadPlan, result: ModelEvalProjectionResult
-    ) -> dict[str, int]:
-        """Write what the fold decided; returns the counts of rows that changed a table."""
+    ) -> tuple[dict[str, int], tuple[ModelEvalRefusedPart, ...]]:
+        """Write what the fold decided.
+
+        Returns the counts of rows that changed a table, and each rsd answer that another
+        reader's different first answer kept out.
+        """
         tenant = plan.tenant_id
         counts = {"items": 0, "traces": 0, "run": 0, "rates": 0}
         for scoring in result.drop_scoring_ids:
             await self._db.execute(
                 DELETE_TRACE_PARTS, UUID(tenant), UUID(scoring), tenant=tenant
             )
+        refused: list[ModelEvalRefusedPart] = []
         for item in result.items:
+            rsd = item.task_set_id == RSD_TASK_SET_ID
             returned = await self._db.execute(
-                UPSERT_ITEM, *item_params(item), tenant=str(item.tenant_id)
+                INSERT_FIRST_ITEM if rsd else UPSERT_ITEM,
+                *item_params(item),
+                tenant=str(item.tenant_id),
             )
             counts["items"] += int(bool(returned))
+            if rsd and not returned:
+                for stored in await self._db.execute(
+                    SELECT_ITEM,
+                    UUID(str(item.tenant_id)),
+                    item.item_key,
+                    tenant=str(item.tenant_id),
+                ):
+                    standing = ModelEvalItemRow.model_validate(
+                        _loaded(stored, _ITEM_JSON)
+                    )
+                    if not standing.same_answer(item):
+                        refused.append(conflicting_answer(item))
         for part in result.traces:
             returned = await self._db.execute(
                 INSERT_TRACE,
@@ -257,7 +297,7 @@ class EvalResultsStore:
                 tenant=rate_tenant,
             )
             counts["rates"] += len(result.rates)
-        return counts
+        return counts, tuple(refused)
 
     async def snapshot_inputs(
         self, tenant_id: str
