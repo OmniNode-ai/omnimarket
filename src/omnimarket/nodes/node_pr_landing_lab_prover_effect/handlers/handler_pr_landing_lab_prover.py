@@ -268,6 +268,33 @@ class HandlerPrLandingLabProver:
             cands = candidates(prs, repo, st, pending, queued, passed)
             if not cands:
                 continue
+            kept: list[dict[str, Any]] = []
+            for c in cands:
+                refused = next(
+                    (
+                        r
+                        for r in request.prejudged
+                        if not r.can_pass
+                        and r.head == c["head"]
+                        and f"{r.repo.rsplit('/', 1)[-1]}#{r.pr_number}" == c["short"]
+                    ),
+                    None,
+                )
+                if refused is None:
+                    kept.append(c)
+                else:
+                    outcomes.append(
+                        ModelLabOutcome(
+                            kind="lab_refused",
+                            subject=c["short"],
+                            lease_id=0,
+                            outcome="refused",
+                            detail=refused.evidence,
+                        )
+                    )
+            cands = kept
+            if not cands:
+                continue
             for c in cands:  # the planner proves a risky or lab:solo PR alone
                 c["labels"] = [str(x) for x in (labels or {}).get(c["short"], ())]
             lid = int(st["next_id"])

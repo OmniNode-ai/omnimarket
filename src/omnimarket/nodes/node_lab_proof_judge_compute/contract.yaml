@@ -8,7 +8,9 @@
 # surface and no runtime profiles. The driver calls its CLI verbs
 # (changed-path-live, select-tests, focused-tests, retention) with one JSON
 # request on stdin; `record-substitute` writes a node's own lab run as the
-# substitute receipt a change is judged by.
+# substitute receipt a change is judged by. A changed-path-live request that
+# carries the head contracts instead of a probe is answered before any runtime
+# is taken: which changed nodes stop the run.
 name: node_lab_proof_judge_compute
 contract_name: node_lab_proof_judge_compute
 node_name: node_lab_proof_judge_compute

@@ -30,6 +30,8 @@ node_version:
 description: >
   Starts, probes and reaps the per-repository lab prover of the landing pass over
   an injected port, and records each prover's result in the lab state it returns.
+  Candidates with a failing pre-runtime prejudge for the same head are refused
+  before any lease is taken.
 input_model:
   name: "ModelLandingLabProverRequest"
   module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover"

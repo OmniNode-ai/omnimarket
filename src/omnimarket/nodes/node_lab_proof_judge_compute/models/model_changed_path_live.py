@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_lab_prejudge_result import ModelLabPrejudgeResult
 from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_judge_verdict import (
     EnumJudgeVerdict,
 )
@@ -30,12 +34,19 @@ class ModelChangedPathLiveRequest(BaseModel):
     base_changed_path_live: bool | None = None
     contract_local_nodes: tuple[str, ...] = ()
     probe: str | None = None
+    head_contracts: Mapping[str, Mapping[str, Any]] | None = Field(
+        default=None,
+        description="Node name to parsed contract.yaml at the head, for the answer given before a runtime is taken.",
+    )
     substitute_receipts: tuple[ModelSubstituteReceipt, ...] = ()
 
     @model_validator(mode="after")
     def _one_source_of_the_base_verdict(self) -> ModelChangedPathLiveRequest:
-        if (self.probe is None) == (self.base_changed_path_live is None):
-            raise ValueError("give exactly one of probe and base_changed_path_live")
+        sources = (self.probe, self.base_changed_path_live, self.head_contracts)
+        if sum(source is not None for source in sources) != 1:
+            raise ValueError(
+                "give exactly one of probe, base_changed_path_live and head_contracts"
+            )
         if self.probe is not None and self.contract_local_nodes:
             raise ValueError("contract_local_nodes are read from the probe")
         return self
@@ -98,3 +109,4 @@ class ModelChangedPathLiveResult(BaseModel):
     notes: tuple[str, ...] = ()
     owed_after_deploy: tuple[str, ...] = ()
     use: ModelNotApplicableUse | None = None
+    prejudge: ModelLabPrejudgeResult | None = None

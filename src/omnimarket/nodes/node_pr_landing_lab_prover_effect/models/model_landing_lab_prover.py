@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_lab_prejudge_result import ModelLabPrejudgeResult
+
 
 class ModelLandingLabProverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -28,6 +30,7 @@ class ModelLandingLabProverRequest(BaseModel):
     passed: dict[str, list[str]] = Field(default_factory=dict)
     labels: dict[str, list[str]] = Field(default_factory=dict)
     skip_repos: list[str] = Field(default_factory=list)
+    prejudged: list[ModelLabPrejudgeResult] = Field(default_factory=list)
 
 
 class ModelLabOutcome(BaseModel):

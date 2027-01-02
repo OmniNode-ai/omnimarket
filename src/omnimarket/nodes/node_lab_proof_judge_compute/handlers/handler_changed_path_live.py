@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import re
 
+from pydantic import ValidationError
+
+from omnimarket.models.model_lab_prejudge_result import ModelLabPrejudgeResult
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_live_probe import (
     HandlerLiveProbe,
 )
@@ -27,10 +30,15 @@ from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_liv
     ModelNotApplicableUse,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    SURFACE_KEY,
+    ModelContractLabSurface,
     ModelDeclaredSurface,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_live_probe import (
     ModelLiveProbeRequest,
+)
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_substitute_receipt import (
+    ModelSubstituteReceipt,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.overlay import (
     ModelLabProofJudgeOverlay,
@@ -46,6 +54,25 @@ class HandlerChangedPathLive:
     def __init__(self, overlay: ModelLabProofJudgeOverlay) -> None:
         self._overlay = overlay
 
+    @staticmethod
+    def find_substitute_receipt(
+        receipts: tuple[ModelSubstituteReceipt, ...],
+        repo: str,
+        node: str,
+        head: str,
+        host_classes: tuple[str, ...],
+    ) -> ModelSubstituteReceipt | None:
+        """The first passing receipt of ``node`` at exactly ``head`` on an accepted host class, else ``None``."""
+        return next(
+            (
+                r
+                for r in receipts
+                if (r.repo, r.node, r.head, r.exit_code) == (repo, node, head, 0)
+                and r.host_class in host_classes
+            ),
+            None,
+        )
+
     def qualify(self, repo: str) -> str:
         """The declared repository a bare name stands for (the clone phase prints ``omnimarket``), else ``repo`` as given."""
         named = [
@@ -55,7 +82,7 @@ class HandlerChangedPathLive:
         ]
         return named[0] if len(named) == 1 else repo
 
-    def _repo_declaration(
+    def repo_declaration(
         self, repo: str, declared_surfaces: tuple[ModelDeclaredSurface, ...]
     ) -> ModelNotApplicableRepo | None:
         """The repository's overlay declaration with the contracts' own declared surfaces laid over it (a contract wins).
@@ -97,7 +124,10 @@ class HandlerChangedPathLive:
         """Compute the changed-path-live verdict for the request.
 
         A request that carries the lab probe's text has the base verdict and the contract-local nodes read from it.
+        A request that carries the head contracts is answered before a runtime is taken.
         """
+        if request.head_contracts is not None:
+            return self._prejudge(request)
         if request.probe is None:
             return self._judge(
                 request,
@@ -119,6 +149,94 @@ class HandlerChangedPathLive:
         notes = (*probed.notes, *result.notes)
         return result.model_copy(update={"evidence": evidence, "notes": notes})
 
+    def _prejudge(
+        self, request: ModelChangedPathLiveRequest
+    ) -> ModelChangedPathLiveResult:
+        """Which changed nodes stop a run, read before a runtime is taken.
+
+        A node the declaration lists needs its substitute receipt at the head. A node it does not list stops the run
+        only when the runtime cannot show it: its contract subscribes to nothing yet declares a profile or a topic.
+        A node absent at the head is not judged.
+        """
+        contracts = request.head_contracts or {}
+        surfaces: list[ModelDeclaredSurface] = []
+        for name, document in sorted(contracts.items()):
+            try:
+                block = ModelContractLabSurface.model_validate(
+                    document.get(SURFACE_KEY)
+                )
+            except ValidationError:
+                continue
+            surfaces.append(ModelDeclaredSurface(node=name, surface=block))
+        repo = self.qualify(request.repo)
+        declaration = self.repo_declaration(repo, tuple(surfaces))
+        if declaration is None:
+            package = re.escape(repo.rsplit("/", 1)[-1])
+            node_path = rf"^src/{package}/nodes/(?P<node>[^/]+)/"
+            skipped: tuple[str, ...] = ("/tests/",)
+            listed: dict[str, ModelNotApplicableEntry] = {}
+        else:
+            node_path = declaration.node_path_regex
+            skipped = declaration.non_runtime_regex
+            listed = {e.node: e for e in declaration.entries}
+        changed = sorted(
+            {
+                m.group("node")
+                for path in request.changed_paths
+                if not any(re.search(rx, path) for rx in skipped)
+                and (m := re.search(node_path, path))
+                and m.group("node") in contracts
+            }
+        )
+        undeclared: list[str] = []
+        missing: list[str] = []
+        for node in changed:
+            document = contracts[node]
+            bus = document.get("event_bus") or {}
+            descriptor = document.get("descriptor") or {}
+            topics = any(v for k, v in bus.items() if k != "version")
+            profiles = document.get("runtime_profiles") or descriptor.get(
+                "runtime_profiles"
+            )
+            local = not topics and not profiles and SURFACE_KEY not in document
+            if node not in listed:
+                if not local and not bus.get("subscribe_topics"):
+                    undeclared.append(node)
+            elif not local and not self.find_substitute_receipt(
+                request.substitute_receipts,
+                repo,
+                node,
+                request.head,
+                listed[node].substitute_proof.host_classes,
+            ):
+                missing.append(node)
+        reasons = [
+            f"{label}: {', '.join(nodes)}"
+            for label, nodes in (
+                ("not declared", undeclared),
+                ("no substitute proof at this head", missing),
+            )
+            if nodes
+        ]
+        answer = ModelLabPrejudgeResult(
+            repo=repo,
+            pr_number=request.pr_number,
+            head=request.head,
+            can_pass=not reasons,
+            unlisted_nodes=tuple(n for n in changed if n not in listed),
+            undeclared_nodes=tuple(undeclared),
+            missing_proof_nodes=tuple(missing),
+            evidence="; ".join(reasons) or "no changed node stops the run",
+        )
+        return ModelChangedPathLiveResult(
+            verdict=EnumJudgeVerdict.FAIL if reasons else EnumJudgeVerdict.NO_CHECK,
+            ok=not reasons,
+            unmatched_nodes=answer.undeclared_nodes,
+            missing_proof_nodes=answer.missing_proof_nodes,
+            evidence=answer.evidence,
+            prejudge=answer,
+        )
+
     def _judge(
         self,
         request: ModelChangedPathLiveRequest,
@@ -136,7 +254,7 @@ class HandlerChangedPathLive:
             )
 
         # 2. Look up the repo's not-applicable declaration.
-        repo_decl = self._repo_declaration(request.repo, declared_surfaces)
+        repo_decl = self.repo_declaration(request.repo, declared_surfaces)
         if repo_decl is None:
             return ModelChangedPathLiveResult(
                 verdict=EnumJudgeVerdict.FAIL,
@@ -194,17 +312,13 @@ class HandlerChangedPathLive:
                     focused_tests=node in proofs and proofs[node].focused_tests,
                 )
             )
-            found = None
-            for rcpt in request.substitute_receipts:
-                if (
-                    rcpt.repo == request.repo
-                    and rcpt.node == node
-                    and rcpt.head == request.head
-                    and rcpt.exit_code == 0
-                    and rcpt.host_class in entry.substitute_proof.host_classes
-                ):
-                    found = rcpt
-                    break
+            found = self.find_substitute_receipt(
+                request.substitute_receipts,
+                request.repo,
+                node,
+                request.head,
+                entry.substitute_proof.host_classes,
+            )
             if found is not None:
                 substitute_proofs.append(
                     ModelFoundProof(

@@ -11,6 +11,7 @@ summary: >-
   provides one; otherwise it is reported not-run with its reason, never a pass). node_lab_proof_judge_use_effect records each
   use as one event on the bus and one ledger row naming the change, head, class and substitute proof. Every value is in an
   overlay; the pool driver script only passes facts to the node's command.
+delivers: [AC5, AC6]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -26,6 +27,11 @@ requirements:
         statement: 'AC3: every use is an event on the bus and a ledger row naming change, head, class and substitute proof, and the proof log is kept beside the receipt with a declared retention -- falsifier: pytest tests/unit/nodes/node_lab_proof_judge_use_effect -q'
       - id: AC4
         statement: 'AC4: integrated: the judge run on a lab host at the head of omnimarket 5689 reads NOT-APPLICABLE with its substitute proof recorded in the running runtime -- falsifier: the judge receipt on the lab host reads FAIL or names no substitute proof'
+      - id: AC5
+        statement: 'AC5: isolated: before the lab prover takes the runtime, the judge names every changed node the declaration does not list and every declared one with no substitute proof at that head, and no run that cannot pass for that reason is started -- falsifier: uv run pytest tests/nodes/node_lab_proof_judge_compute/test_prejudge_before_runtime_omn23642.py -q fails at the merge base, where the declaration is read only after the run''s log lacks the name, and passes on the change'
+      - id: AC6
+        statement: 'AC6: isolated: before a runtime is taken, a changed node that is not declared or has no substitute proof at that head stops the run -- falsifier: a test with an undeclared changed node fails at the merge base, where the run starts, and passes on the change'
+
 evidence_requirements:
   - kind: tests
     description: The two nodes' focused tests, golden and error chain tests and the failing control.
@@ -77,4 +83,21 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_golden_chain_lab_proof_judge.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn23642-prejudge-tests
+    description: The pre-runtime check names every changed node the declaration does not list and every listed one with no substitute receipt at the head, and the prover step starts no run for a pull request that reading refuses. A node the runtime consumes does not stop a run. The check is absent at the merge base, so the command fails there.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5, AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_proof_judge_compute/test_prejudge_before_runtime_omn23642.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn23642-prejudge-integration-proof
+    description: Runs the pre-runtime check's tests at the pushed head on a lab host through the lab work runner; hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23642-prejudge --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_proof_judge_compute/test_prejudge_before_runtime_omn23642.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
