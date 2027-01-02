@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The profile the lane write fence moves a command into (OMN-28167). Loaded as root by a host install.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onex-lane-sockets flags=(attach_disconnected) {
+  allow all,
+
+  deny /run/docker.sock rw,
+  deny /run/containerd/containerd.sock rw,
+  deny /run/user/*/systemd/private rw,
+  deny /run/user/*/bus rw,
+}

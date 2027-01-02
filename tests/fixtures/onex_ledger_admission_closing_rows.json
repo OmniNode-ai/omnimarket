@@ -1,0 +1,620 @@
+[
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done"
+  ],
+  "refused": false,
+  "times": 753
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 368
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=failed"
+  ],
+  "refused": false,
+  "times": 349
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial"
+  ],
+  "refused": false,
+  "times": 197
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked"
+  ],
+  "refused": false,
+  "times": 169
+ },
+ {
+  "cells": [
+   "actor=script:x",
+   "model=none",
+   "outcome=handed-off"
+  ],
+  "refused": false,
+  "times": 162
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 73
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 62
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=skipped-owned"
+  ],
+  "refused": false,
+  "times": 31
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=needs-split"
+  ],
+  "refused": false,
+  "times": 16
+ },
+ {
+  "cells": [
+   "outcome=done"
+  ],
+  "refused": false,
+  "times": 13
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 12
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "outcome=done"
+  ],
+  "refused": false,
+  "times": 12
+ },
+ {
+  "cells": [
+   "outcome=done",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 12
+ },
+ {
+  "cells": [
+   "outcome=done",
+   "actor=worker",
+   "model=some-model"
+  ],
+  "refused": false,
+  "times": 10
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 8
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=unknown"
+  ],
+  "refused": false,
+  "times": 6
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=needs-split",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 5
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=skipped-owned",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 5
+ },
+ {
+  "cells": [
+   "outcome=blocked",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 5
+ },
+ {
+  "cells": [
+   "outcome=partial"
+  ],
+  "refused": false,
+  "times": 5
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1"
+  ],
+  "refused": true,
+  "times": 3
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=needs-pr-open"
+  ],
+  "refused": false,
+  "times": 3
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word"
+  ],
+  "refused": true,
+  "times": 3
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "outcome=partial"
+  ],
+  "refused": false,
+  "times": 3
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "head=0123456789abcdef0123456789abcdef01234567 word"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=ended-unrecorded"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=handed-off"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "outcome=partial",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "outcome=done"
+  ],
+  "refused": false,
+  "times": 2
+ },
+ {
+  "cells": [
+   "actor=script:x",
+   "model=none",
+   "outcome=died"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "pr=repo#1"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "head=0123456789abcdef0123456789abcdef01234567 word repo#1"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=none"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=repo#1"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word 01234567. word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=blocked",
+   "pr=repo#1,repo#1,repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567,0123456789abcdef0123456789abcdef01234567,0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=completed",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "head=0123456789abcdef0123456789abcdef01234567 word ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff word 01234567, word"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "head=0123456789abcdef0123456789abcdef01234567, word"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=none"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word 0123456789, word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567; word none word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=done",
+   "pr=repo#1 word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=ended-waiting"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=needs-split",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "head=0123456789abcdef0123456789abcdef01234567. word repo#1 word"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "head=none"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "pr=none",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567 word unread. word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial",
+   "pr=repo#1 head=0123456789abcdef0123456789abcdef01234567. repo#1 word 01234567 word"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "actor=worker",
+   "outcome=done",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=blocked",
+   "actor=worker",
+   "model=some-model"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=blocked",
+   "actor=worker",
+   "model=some-model",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=blocked",
+   "head=none",
+   "pr=none"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=done",
+   "actor=worker",
+   "model=some-model",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=partial",
+   "actor=worker",
+   "model=some-model",
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "outcome=partial",
+   "pr=repo#1"
+  ],
+  "refused": true,
+  "times": 1
+ },
+ {
+  "cells": [
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "actor=worker",
+   "model=some-model",
+   "outcome=done"
+  ],
+  "refused": false,
+  "times": 1
+ },
+ {
+  "cells": [
+   "pr=repo#1",
+   "head=0123456789abcdef0123456789abcdef01234567",
+   "actor=worker",
+   "model=some-model",
+   "outcome=partial"
+  ],
+  "refused": false,
+  "times": 1
+ }
+]

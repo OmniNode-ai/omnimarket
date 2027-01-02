@@ -14,6 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 HostName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 StoredPath = Annotated[str, StringConstraints(min_length=1)]
+# written out in full: a variable would be read from the environment of the command being fenced
+SocketPath = Annotated[str, StringConstraints(pattern=r"^/[^$]+$")]
+ProfileName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
 
 
 class ModelLaneWriteFenceHost(BaseModel):
@@ -30,6 +33,14 @@ class ModelLaneWriteFenceHost(BaseModel):
     )
     system_drive: StoredPath = Field(
         description="A path on the host's system drive. Nothing is started while a path it may write lies on that drive."
+    )
+    closed_sockets: list[SocketPath] = Field(
+        min_length=1,
+        description="Local service sockets a fenced command must not reach. Nothing is started while one can be.",
+    )
+    socket_profile: ProfileName | None = Field(
+        default=None,
+        description="A loaded AppArmor profile the command is moved into, which denies those sockets.",
     )
 
 

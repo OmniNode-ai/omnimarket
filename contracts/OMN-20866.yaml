@@ -22,7 +22,7 @@ context:
         proposed_by: lane=q-rsd-goalatwrite-1345
         accepted_by: lane=q-rsd-goalbindshort-0430
         accepted_at: '2026-12-30T04:55:51Z'
-delivers: ["AC9"]
+delivers: ["AC2", "AC9"]
 requirements:
   - id: "req-ac1"
     statement: "The handler builds PrLandingOrchestratorConfig from contract.yaml, and a test refuses a handler that ignores the declared mode."
@@ -87,14 +87,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_leaves_shadow_omn_20866.py -q -k enforce"
-        cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC2"]
-  - id: "dod-omn20866-gate-facts-held-prs-skipped"
-    description: "A green, clean head whose PR has a ledger HOLD row in force is not armed: no GitHub request is emitted, the transition stays CHECKS_PENDING and names ledger_hold_in_force. The test file is added by this pull request; it fails on the merge base."
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_gate_facts_omn_20866.py -q -k test_held_prs_skipped"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn20866-gate-facts-missing-receipt-not-armed"
@@ -297,3 +289,11 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_goal_at_write_omn_20866.py -q -k 'goal_at_write_a_refusal_gives_no_hold_facts or goal_at_write_an_unread_age_limit or goal_at_write_the_row_is_the_last_thing_read'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC9"]
+  - id: "dod-omn20866-ac2-merge-at-head-late-in-a-session"
+    description: "AC2 landing step: the merge at the exact head and the arm are still sent when the test session is older than the goal judgment's age limit, so this evidence does not depend on where in a split the tests run. The two cases fail at the parent of this change."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_github_effect/test_clean_pr_merges_omn_20866.py -q -k older_than_the_age_limit"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]

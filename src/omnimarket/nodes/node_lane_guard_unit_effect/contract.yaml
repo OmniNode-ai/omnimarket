@@ -65,6 +65,9 @@ handler_routing:
 # ONEX_LANE_WRITE_FENCE, a JSON word list the guard program puts before the lane's command (python -m
 # ...runtime_lane_write_fence --), and by the host's row of the settings record lane_write_fence, which
 # holds the shared folders, the temp root and a path on the system drive. A host with no row runs unfenced and says so.
+# The row's closed_sockets are local service sockets the command must not reach, and socket_profile the AppArmor profile
+# that denies them (apparmor/onex-lane-sockets beside this file; a host's declared install loads it, as root). The fence
+# tries each socket after taking the profile, and starts nothing while one is not refused.
 # Nothing is started while one path of the list lies on the system drive, so the list cannot give that drive back. A lab
 # work unit takes the same fence from the same variable of its serve's environment; its runner adds --host, --store-root
 # and --temp-dir before the last "--", because a unit may set HOME and every other variable itself. Give the
