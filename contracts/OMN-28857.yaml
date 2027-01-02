@@ -11,7 +11,7 @@ summary: >-
   change that cannot be read is listed by name. A second effect node stores one line on the fill's work queue for each
   due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. AC5
   and AC6 stay open. No second worker has checked a criterion yet.
-delivers: [AC1, AC2, AC3, AC4]
+delivers: [AC11]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +30,11 @@ requirements:
         statement: "AC3: a page of the record that cannot be read ends the pass as unread, and a change that cannot be read is named and stops no other change"
       - id: AC4
         statement: "AC4: a step that wants a reader or a successor is stored once through the existing queue door while the placing switch of the settings store is on, and none is stored while it is off"
+  - id: req-omn28857-promise-intake
+    statement: A promise is taken in once and read back after a restart.
+    acceptance:
+      - id: AC11
+        statement: "AC11: a promise is taken in through the commitment writer node, which appends one row with its due time once per request id, and the recovery block reads a lane's open promises from those rows"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
@@ -74,6 +79,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly -k work_drive_places_once
+        cwd: .
+  - id: dod-omn28857-promise-intake-and-recovery-read
+    description: A commitment row with its due time is appended once per request id, and the recovery block reads a lane's open promises from those rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_commitment_writer_effect tests/nodes/node_session_recovery_orchestrator -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28857-integration-proof
     description: Run the three nodes' tests at the pushed revision on a lab worker. It binds no criterion.

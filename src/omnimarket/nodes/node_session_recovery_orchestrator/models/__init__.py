@@ -33,6 +33,23 @@ class ModelPromise(BaseModel):
     text: str
 
 
+class ModelCommitmentPromisesRequest(BaseModel):
+    """Which lane's promises to read, and the time to judge them at."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    now: datetime
+
+
+class ModelCommitmentPromisesResult(BaseModel):
+    """The lane's promises that are still owed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    promises: tuple[ModelPromise, ...] = ()
+
+
 class ModelSessionRecoveryRequest(BaseModel):
     """One recovery read: the ledger text of the window and the limits."""
 
@@ -61,6 +78,8 @@ class ModelSessionRecoveryResult(BaseModel):
 
 __all__ = [
     "ModelCapture",
+    "ModelCommitmentPromisesRequest",
+    "ModelCommitmentPromisesResult",
     "ModelPromise",
     "ModelSessionRecoveryRequest",
     "ModelSessionRecoveryResult",

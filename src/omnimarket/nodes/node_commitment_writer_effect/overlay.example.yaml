@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Routes of node_commitment_writer_effect, read only when the command is given --append.
+#   ledger_append   the command in command_env appends rows; host_env holds the host name
+ledger_append:
+  command_env: ONEX_LEDGER_APPEND_COMMAND
+  host_env: ONEX_HOST_NAME
+  timeout_seconds: 60
