@@ -26,6 +26,7 @@ from omnimarket.nodes.node_silent_failure_alarm_effect.models import (
     ModelSilentFailureAlarmOptions,
     ModelSilentFailureAlarmRequest,
 )
+from tests.helpers.fake_alarm_ledger import wait_for_child_rows
 from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_failure_alarm_compute import (
     HOST_NOW,
     world,
@@ -158,14 +159,9 @@ def test_a_written_job_exit_brief_passes_the_lane_brief_check(tmp_path: Path) ->
 def test_a_brief_the_check_refuses_puts_the_typed_refusal_in_the_childs_status_row(
     tmp_path: Path, child_ledger_file: Path
 ) -> None:
-    import time
-
     options, calls = _options(tmp_path, 1, dispatch=True, rules="no rules heading here")
     _tick(options)
-    deadline = time.monotonic() + 20
-    while not child_ledger_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    status = child_ledger_file.read_text()
+    status = wait_for_child_rows(child_ledger_file)
     assert "| STATUS |" in status
     assert "dispatched=no" in status
     assert "REMOTE-LANE-BRIEF-UNCHECKED" in status

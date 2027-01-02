@@ -11,6 +11,7 @@ could not read.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,9 @@ def install_child_ledger(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Pa
     The child is a separate process, so the in-process fake above cannot reach it; it appends through the
     bus command named by ``ONEX_WORK_LEDGER_COMMAND`` like the alarm's real ledger, and the child inherits
     this environment.
+    The stand-in reads the whole row before it opens the file: ``open(...).write(sys.stdin.read())``
+    would create the file first and leave it empty until the child had sent the row. Read it with
+    ``wait_for_child_rows``, which also waits past the moment between that open and the write.
     Returns the file the child's rows land in.
     """
     import sys
@@ -87,8 +91,22 @@ def install_child_ledger(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Pa
     script = directory / "child_ledger_append.py"
     script.write_text(
         "import sys\n"
-        f"open({str(rows)!r}, 'a', encoding='utf-8').write(sys.stdin.read().rstrip('\\n') + '\\n')\n",
+        "row = sys.stdin.read().rstrip('\\n') + '\\n'\n"
+        f"open({str(rows)!r}, 'a', encoding='utf-8').write(row)\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("ONEX_WORK_LEDGER_COMMAND", f"{sys.executable} {script}")
     return rows
+
+
+def wait_for_child_rows(rows: Path, timeout_s: float = 20.0) -> str:
+    """The child ledger file's text once it holds a whole row; what it holds at the deadline otherwise.
+
+    The file existing is not the row being in it: the stand-in creates it before its write lands.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        text = rows.read_text(encoding="utf-8") if rows.is_file() else ""
+        if text.endswith("\n") or time.monotonic() >= deadline:
+            return text
+        time.sleep(0.05)

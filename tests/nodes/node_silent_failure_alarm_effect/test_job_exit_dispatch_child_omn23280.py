@@ -10,12 +10,17 @@ refuse stale once; the tick starts a detached child that retries and appends its
 
 from __future__ import annotations
 
+import os
+import shlex
+import subprocess
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from omnimarket.nodes.node_silent_failure_alarm_effect.handlers import job_exit_brief
+from tests.helpers.fake_alarm_ledger import wait_for_child_rows
 from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_brief_checked_omn18603 import (
     RULES_HEAD,
     _options,
@@ -82,13 +87,36 @@ def test_the_child_appends_its_own_dispatched_yes_row(
     rows = _tick(options)
     assert [r for r in rows if "| STATUS |" in r and "dispatched=" in r] == []
     _wait_for(calls, 1)
-    deadline = time.monotonic() + 20
-    while not child_ledger_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    row = child_ledger_file.read_text()
+    row = wait_for_child_rows(child_ledger_file)
     assert "| STATUS |" in row
     assert "dispatched=yes" in row
     assert "episode=ep-" in row
+
+
+def test_the_stand_in_ledger_creates_no_file_before_it_has_the_row(
+    child_ledger_file: Path,
+) -> None:
+    command = shlex.split(os.environ["ONEX_WORK_LEDGER_COMMAND"])
+    with subprocess.Popen(command, stdin=subprocess.PIPE, text=True) as stand_in:
+        # The row is held back: a stand-in that opens its file first leaves it there, empty.
+        deadline = time.monotonic() + 1.0
+        while not child_ledger_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        early = child_ledger_file.exists()
+        stand_in.communicate("| STATUS | held back\n", timeout=20)
+    assert not early, "the file appeared before the row was sent"
+    assert child_ledger_file.read_text() == "| STATUS | held back\n"
+
+
+def test_an_empty_child_ledger_file_is_not_read_as_the_row(tmp_path: Path) -> None:
+    rows = tmp_path / "rows.md"
+    rows.write_text("")
+    later = threading.Timer(0.5, rows.write_text, args=("| STATUS | late\n",))
+    later.start()
+    try:
+        assert wait_for_child_rows(rows) == "| STATUS | late\n"
+    finally:
+        later.join()
 
 
 def test_the_tick_does_not_wait_for_the_check(tmp_path: Path) -> None:
