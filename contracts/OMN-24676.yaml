@@ -21,6 +21,12 @@ context:
         proposed_by: "lane=q-rsd-zonekey-1750"
         accepted_by: "lane=q-rsd-zoneread-2200"
         accepted_at: "2027-01-01T03:42:04Z"
+    dod-omn24676-stored-refusal-before-launch:
+      - label: AC6
+        criterion_hash: "b91a14ada44a920602f3dc234797e44cdee935077878e4a2a03696d2a58ffaca"
+        proposed_by: "lane=q-rsd-quotajoin-0805"
+        accepted_by: "lane=q-rsd-quotaread2-0104"
+        accepted_at: "2027-01-02T07:28:46Z"
 requirements:
   - id: req-omn24676-quota-gate
     statement: A quota rule accepts the optional naive-reset zone key without changing what installed readers receive.
