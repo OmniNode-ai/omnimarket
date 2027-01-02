@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane Verdict Close Effect (OMN-27913)
+#
+# Reads lane TERMINAL rows with outcome=superseded, a superseded-by cell and a head cell, for a lane whose
+# CLAIM names the pull request in pr=, reads the pull request live, applies the landing controller's close
+# rule, takes the PR claim, comments the verdict and closes it, once per pull request per head.
+name: node_lane_verdict_close_effect
+contract_name: node_lane_verdict_close_effect
+node_name: node_lane_verdict_close_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Closes a draft pull request a lane found superseded, under the close rule of the landing controller: the
+  pull request is open at the head the lane judged and either its net diff is empty or the superseder the
+  lane named is merged. A refusal names its reason. Each pull request is judged once per head; each close or
+  refusal writes one STATUS row.
+
+handler:
+  module: omnimarket.nodes.node_lane_verdict_close_effect.handlers.handler_lane_verdict_close
+  class: HandlerLaneVerdictClose
+  input_model: omnimarket.nodes.node_lane_verdict_close_effect.models.ModelLaneVerdictCloseCommand
+
+# HandlerLaneVerdictClose takes the ledger row source, the appender, the pull request port and the clock as
+# constructor parameters, so the node runs through its own CLI, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [ledger-read, ledger-append, pr-read, pr-claim, pr-comment, pr-close]
+  timeout_ms: 600000
+
+input_model:
+  name: ModelLaneVerdictCloseCommand
+  module: omnimarket.nodes.node_lane_verdict_close_effect.models
+  description: The window start and whether to write.
+output_model:
+  name: ModelLaneVerdictCloseResult
+  module: omnimarket.nodes.node_lane_verdict_close_effect.models
+  description: The pull requests closed, refused with a reason, found closed, skipped, and any failure.
+
+terminal_event: onex.evt.omnimarket.lane-verdict-close-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lane_verdict_close_effect
+    owner: OmniNode Platform Team
+
+topics:
+  lane_verdict_close_requested: onex.cmd.omnimarket.lane-verdict-close-requested.v1
+  lane_verdict_close_completed: onex.evt.omnimarket.lane-verdict-close-completed.v1
+  lane_verdict_close_failed: onex.evt.omnimarket.lane-verdict-close-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-verdict-close-completed.v1
+  - onex.evt.omnimarket.lane-verdict-close-failed.v1
+
+metadata:
+  ticket: OMN-27913
+  transport_type: inmemory
