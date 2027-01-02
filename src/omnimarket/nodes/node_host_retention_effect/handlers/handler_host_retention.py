@@ -37,6 +37,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_st
     run_cold_store,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
+    _held_by_mount,
     _Pass,
     describe_error,
 )
@@ -60,6 +61,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_trim im
     trim_runs,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
+    UvEvictionGuards,
     evict_for_free_disk,
     evict_over_cap,
 )
@@ -399,12 +401,6 @@ _DAY = 86400
 # The most one entry's tree walk may take: one huge or slow tree is kept and named, and the class goes on to the entries
 # after it (a recorded 502 s walk of one lane run root spent the class budget and removed 0 entries).
 _ENTRY_SCAN_SECONDS = 60.0
-
-
-def _held_by_mount(entry: Path, sources: set[str]) -> bool:
-    """A running container bind-mounts the entry or something inside it."""
-    text = str(entry)
-    return any(source == text or source.startswith(text + "/") for source in sources)
 
 
 _LANE_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -1107,7 +1103,7 @@ def _uv_cache_free_disk(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
-    refs: ProcessReferences | None,
+    guards: UvEvictionGuards,
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
@@ -1128,7 +1124,7 @@ def _uv_cache_free_disk(
         now=now,
         dry_run=dry_run,
         buckets=buckets,
-        refs=refs,
+        guards=guards,
         ports=ports,
         out=out,
     )
@@ -1140,7 +1136,7 @@ def _uv_cache(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
-    refs: ProcessReferences | None,
+    guards: UvEvictionGuards,
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
@@ -1155,7 +1151,7 @@ def _uv_cache(
             now=now,
             dry_run=dry_run,
             buckets=buckets,
-            refs=refs,
+            guards=guards,
             ports=ports,
             out=out,
         )
@@ -1193,7 +1189,7 @@ def _uv_cache(
             now=now,
             dry_run=True,
             buckets=buckets,
-            refs=refs,
+            guards=guards,
             ports=ports,
             out=out,
         )
@@ -1224,7 +1220,7 @@ def _uv_cache(
         now=now,
         dry_run=False,
         buckets=buckets,
-        refs=refs,
+        guards=guards,
         ports=ports,
         out=out,
     )
@@ -1364,23 +1360,42 @@ class HandlerHostRetention:
             if (age_classes or wants_uv_cap or wants_superseded)
             else None
         )
-        if age_classes:
+        # The age classes and the uv cache eviction share one reading of the guards.
+        live: set[str] | None = None
+        mounts: set[str] | None = None
+        units: list[str] | None = None
+        unread: tuple[str, ...] = ()
+        if age_classes or wants_uv_cap:
             live = ports.lane_liveness.live_lanes(row.lane_run_roots, row.receipt_roots)
             mounts = (
                 ports.container_mounts.mount_sources()
                 if row.docker_mount_guard
                 else set()
             )
-            # A guard that cannot be read refuses the age classes: nothing is removed on a guess.
             units = ports.unit_files.unit_texts(row.unit_roots)
-            for text, unread in (
-                ("process table unreadable", refs is None),
-                ("unit files unreadable", units is None),
-                ("lane run roots and receipts unreadable", live is None),
-                ("container mounts unreadable", mounts is None),
-            ):
-                if unread:
-                    out.errors.append(text)
+            unread = tuple(
+                text
+                for text, missing in (
+                    ("process table unreadable", refs is None),
+                    ("unit files unreadable", units is None),
+                    ("lane run roots and receipts unreadable", live is None),
+                    ("container mounts unreadable", mounts is None),
+                )
+                if missing
+            )
+        uv_guards = UvEvictionGuards(
+            refs=refs if refs is not None else ProcessReferences(),
+            unit_refs=ProcessReferences(blobs=units or []),
+            mounts=mounts or set(),
+            live=live or set(),
+            # The uv pass has always named the process guard "process references".
+            unread=tuple(
+                text.replace("process table", "process references") for text in unread
+            ),
+        )
+        if age_classes:
+            # A guard that cannot be read refuses the age classes: nothing is removed on a guess.
+            out.errors.extend(unread)
             if (
                 refs is not None
                 and live is not None
@@ -1472,7 +1487,7 @@ class HandlerHostRetention:
                     now=now,
                     dry_run=request.dry_run,
                     buckets=bounds.uv_evictable_buckets,
-                    refs=refs,
+                    guards=uv_guards,
                     ports=ports,
                     out=out,
                 )

@@ -7,12 +7,19 @@ from __future__ import annotations
 import errno as errno_module
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelRetentionError,
     ModelRetentionItem,
     ModelRetentionKept,
 )
+
+
+def _held_by_mount(entry: Path, sources: set[str]) -> bool:
+    """A running container bind-mounts the entry or something inside it."""
+    text = str(entry)
+    return any(source == text or source.startswith(text + "/") for source in sources)
 
 
 def describe_error(exc: BaseException) -> str:
