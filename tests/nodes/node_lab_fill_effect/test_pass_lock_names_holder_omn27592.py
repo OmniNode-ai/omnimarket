@@ -5,23 +5,40 @@
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from omnimarket.nodes.node_lab_fill_effect import runtime_lab_fill_tick
+from omnimarket.nodes.node_lab_fill_effect.handlers import HandlerLabFillLaunch
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_pass_lock import (
     HandlerLabFillPassLock,
+)
+from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select import (
+    HandlerLabFillSelect,
 )
 from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_effect import (
     LabFillCommandOutcome,
 )
+from omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick import main
 from tests.nodes.node_lane_host_pool_snapshot_effect.pool_inputs import T0
 
-from .fakes import FakeRunner
-from .test_golden_chain_lab_fill_tick import _row, _tick
-from .test_runtime_lab_fill_tick import main_with, run, write_snapshot, write_unit
+from .fakes import FakeBlocks, FakeChecks, FakeClock, FakeMerged, FakeRunner
+from .test_golden_chain_lab_fill_tick import _owners, _row, _tick
+from .test_lab_fill_select import FakeLedgerRows
+from .test_runtime_lab_fill_tick import (
+    clock_at,
+    main_with,
+    run,
+    write_snapshot,
+    write_unit,
+)
 
 
 @dataclass
@@ -86,3 +103,61 @@ def test_a_refused_pass_says_the_holder_left_no_record(
     assert "holder=unrecorded" in err
     heartbeat = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
     assert "holder=unrecorded" in heartbeat["reason"]
+
+
+@dataclass
+class _RecordingRunner(FakeRunner):
+    """Record the lock file's step at each launch, before delegating."""
+
+    root: Path | None = None
+    steps: list[str] = field(default_factory=list)
+
+    def run(
+        self, args: Sequence[str], *, env: Mapping[str, str], timeout_s: float
+    ) -> LabFillCommandOutcome:
+        assert self.root is not None
+        record = json.loads((self.root / "launch.lock").read_text(encoding="utf-8"))
+        self.steps.append(str(record["step"]))
+        return super().run(args, env=env, timeout_s=timeout_s)
+
+
+def test_runtime_without_ticker_names_each_launch_in_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a supplied ticker the runtime builds its own, wrapped in the pass lock."""
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    runner = _RecordingRunner(root=tmp_path)
+    real_launch = HandlerLabFillLaunch
+
+    def fake_launch(
+        *, approved: Any, checks: Any, appender: Any
+    ) -> HandlerLabFillLaunch:
+        return real_launch(
+            approved=approved,
+            merged=FakeMerged(),
+            checks=FakeChecks(),
+            blocks=FakeBlocks(),
+            runner=runner,
+            clock=FakeClock(),
+        )
+
+    monkeypatch.setattr(
+        runtime_lab_fill_tick,
+        "StateTableOwnerReader",
+        lambda _reader: _owners(),
+    )
+    monkeypatch.setattr(runtime_lab_fill_tick, "HandlerLabFillLaunch", fake_launch)
+
+    code = main(
+        ["--state-dir", str(tmp_path / "state")],
+        environ=env,
+        clock=clock_at(),
+        selector=HandlerLabFillSelect(FakeLedgerRows()),
+        ledger_rows=FakeLedgerRows(),
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+    )
+
+    assert code == 0
+    assert runner.steps == ["launch:OMN-1@h1", "launch:OMN-2@h1"]

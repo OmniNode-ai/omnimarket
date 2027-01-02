@@ -58,6 +58,7 @@ OPERATIONS = (
     "enumerate_lab_fill_approved_work",
     "enumerate_lab_fill_sprint_tickets",
     "run_lab_fill_tick",
+    "read_lab_fill_pass_holder",
 )
 POOL = [
     {"name": "h1", "cores": 32, "load1": 3.0, "mem_avail_gb": 90.0, "runner_slots": 4}
