@@ -27,6 +27,7 @@ class ModelCommitment(BaseModel):
     requires: tuple[str, ...] = ()
     status: EnumCommitmentStatus
     opened_at: datetime
+    due: datetime | None = None
     last_checked_at: datetime | None = None
     last_exit: int | None = None
     regressions: int = 0

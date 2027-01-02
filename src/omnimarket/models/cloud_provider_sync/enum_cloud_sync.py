@@ -7,7 +7,12 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Final
 
-__all__ = ["CLOUD_ANSWERS", "EnumCloudSyncStatus", "EnumCloudSyncWhy"]
+__all__ = [
+    "CLOUD_ANSWERS",
+    "EnumCloudOrderState",
+    "EnumCloudSyncStatus",
+    "EnumCloudSyncWhy",
+]
 
 
 class EnumCloudSyncStatus(StrEnum):
@@ -50,9 +55,10 @@ class EnumCloudSyncWhy(StrEnum):
     GONE = "gone"
 
 
-#: The cloud gave these answers to the key itself, or to the list read just before it.
+#: The cloud gave these answers to the key itself, or to the list or the account asked for before it.
 CLOUD_ANSWERS: Final = frozenset(
     {
+        EnumCloudSyncWhy.ACCOUNT_NOT_TOLD,
         EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
         EnumCloudSyncWhy.CLOUD_PROBLEM,
         EnumCloudSyncWhy.NO_ANSWER,
@@ -60,3 +66,16 @@ CLOUD_ANSWERS: Final = frozenset(
         EnumCloudSyncWhy.REFUSED,
     }
 )
+
+
+class EnumCloudOrderState(StrEnum):
+    """One provider's models here, against the cloud's list of them."""
+
+    SAME = "same"
+    CHANGED_HERE = "changed_here"
+    CHANGED_THERE = "changed_there"
+    #: Both sides, or nobody knows which.
+    CHANGED_BOTH = "changed_both"
+    NOT_IN_BOTH = "not_in_both"
+    #: A server from before the list had models and versions.
+    NOT_SHOWN = "not_shown"

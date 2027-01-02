@@ -978,13 +978,68 @@ class HandlerConcordLedger:
         except ValidationError as exc:
             result = _failed(request, f"unusable settings: {type(exc).__name__}")
         else:
-            result = await self._open_and_run(request, settings)
+            if request.mode is EnumConcordLedgerMode.RECORD_WHEN_DUE:
+                try:
+                    due = self._claim_start(request, settings)
+                except OSError as exc:
+                    result = _failed(
+                        request,
+                        f"Concord start mark unavailable: {type(exc).__name__}",
+                    )
+                else:
+                    result = (
+                        ModelConcordLedgerResult(
+                            mode=request.mode, status="ok", not_due=True
+                        )
+                        if not due
+                        else await self._open_and_run(request, settings)
+                    )
+            else:
+                result = await self._open_and_run(request, settings)
         if result.error:
             logger.error("%s: %s", NODE, result.error)
         if request.mode is EnumConcordLedgerMode.CHECK:
             for message_id in result.missing:
                 logger.error("missing %s", message_id)
         return result
+
+    def _claim_start(
+        self, request: ModelConcordLedgerRequest, settings: ModelConcordLedgerSettings
+    ) -> bool:
+        """A mark that cannot be read counts as due; one that cannot be written raises."""
+        root = Path(settings.state_root) if settings.state_root else default_state_dir()
+        scope = uuid5(
+            NAMESPACE_URL,
+            json.dumps(
+                [
+                    str(Path.cwd()),
+                    settings.workspace_root,
+                    settings.bus_lane,
+                    settings.ledger_lane,
+                ]
+            ),
+        )
+        folder = root / NODE / "starts" / str(scope)
+        outbox.outbox_dir(folder).mkdir(parents=True, exist_ok=True)
+        with outbox.try_hold_drain_lock(folder) as held:
+            if not held:
+                return False
+            mark = folder / "last_start"
+            try:
+                last = datetime.fromisoformat(mark.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                due = True
+            else:
+                due = (
+                    last.tzinfo is None
+                    # A request is stamped before the lock, so the mark may be a moment newer than it.
+                    or abs(request.now - last)
+                    >= timedelta(seconds=settings.check_min_age_seconds / 2)
+                )
+            if not due:
+                return False
+            write_atomic(mark, request.now.isoformat().encode("utf-8"))
+            return True
 
     async def _open_and_run(
         self,

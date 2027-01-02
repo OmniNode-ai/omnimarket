@@ -7,8 +7,8 @@ rungs:
     kind: local
   - rung_id: lab-202
     kind: local
-  - rung_id: planner-200
-    kind: planner
+  # OMN-28910: the planner-200 rung is removed: no declared backend serves it, and
+  # another server's answers recorded under its label would not measure it.
   # OMN-20173: the cloud-glm rung is removed. The nightly eval called z.ai's
   # GLM Coding Plan directly, which the plan's terms bar (knowledge-base-internal
   # reference/zai-glm-coding-plan-terms.md, OMN-20154).

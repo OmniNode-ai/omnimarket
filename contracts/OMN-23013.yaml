@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23013
 title: Every operator ask becomes a ledger commitment with a runnable acceptance check, and the work-state projection lists the open ones as work
 summary: An operator ask is recorded as a ledger commitment row (the ask verbatim, an owner, a runnable check argv) by node_commitment_ledger_compute; node_commitment_check_runner_effect runs each due commitment's check on a schedule and writes the reading that closes it (verified) or reopens it (regressed); the work-state projection reads the commitments as a source and lists every unfinished one as available, blocked or stopped work that the fill dispatches through ready().
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,6 +41,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_work_state_projection_compute/test_work_state_commitments.py -q --no-cov
+    cwd: .
+- id: dod-omn23013-ac1-due-successor
+  description: The commitment row takes a due time and the successor list is folded from the rows, every open and regressed commitment with the earliest due first and the overdue ones marked; verified and withdrawn ones are left out, a due value that is no UTC stamp is refused, an unreadable due cell keeps the commitment and is named.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_commitment_ledger_compute/test_commitment_due_successor.py -q --no-cov
     cwd: .
 - id: dod-omn23013-integration-proof
   description: Run the commitment node tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
