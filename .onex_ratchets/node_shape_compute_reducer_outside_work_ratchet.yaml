@@ -1615,24 +1615,6 @@ entries:
       src/omnimarket/nodes/node_insights_to_plan_compute/handlers/handler_insights_to_plan_compute.py
     rule: file_read
     text: html_path.read_text(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/container/container_inmemory.py
-    rule: direct_bus
-    text: EventBusInmemory(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/container/container_inmemory.py
-    rule: direct_bus
-    text: EventBusInmemory(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/di_profiles.py
-    rule: direct_bus
-    text: EventBusKafka(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/di_profiles.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/pytest_runner.py
-    rule: clock
-    text: time.monotonic(...)
-  - path: src/omnimarket/nodes/node_integration_test_runner/pytest_runner.py
-    rule: clock
-    text: time.monotonic(...)
   - path: src/omnimarket/nodes/node_intelligence_reducer/handlers/handler_pattern_lifecycle.py
     rule: clock
     text: datetime.now(...)

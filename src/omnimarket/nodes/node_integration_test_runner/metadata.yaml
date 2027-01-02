@@ -20,7 +20,7 @@ dependencies:
   - "pytest-asyncio>=1.3.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
-tags: ["testing", "integration", "runner", "compute"]
+tags: ["testing", "integration", "runner", "effect"]
 pack: "testing"
 display_name: "Integration Test Runner"
-node_role: "compute"
+node_role: "effect"

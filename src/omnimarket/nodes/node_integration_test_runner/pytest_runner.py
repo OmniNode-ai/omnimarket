@@ -14,6 +14,12 @@ from omnimarket.nodes.node_integration_test_runner.di_profiles import (
     build_conftest_plugin_for_profile,
 )
 from omnimarket.nodes.node_integration_test_runner.discovery import NodeTestMapping
+from omnimarket.nodes.node_integration_test_runner.handlers.handler_run_node_tests import (
+    HandlerRunNodeTests,
+)
+from omnimarket.nodes.node_integration_test_runner.models.model_run_node_tests import (
+    ModelRunNodeTests,
+)
 from omnimarket.nodes.node_integration_test_runner.models.model_test_runner_request import (
     EnumDIProfile,
 )
@@ -24,6 +30,8 @@ from omnimarket.nodes.node_integration_test_runner.models.model_test_runner_resu
 )
 
 logger = logging.getLogger(__name__)
+
+RUN_NODE_TESTS = HandlerRunNodeTests()
 
 
 class _ResultCollector:
@@ -90,46 +98,28 @@ def run_node_tests(
         mapping: NodeTestMapping from discover_node_test_modules().
         profile: Which DI profile to inject.
         dry_run: If True, discover tests but do not execute them.
-        timeout_s: Per-node pytest timeout in seconds.
+        timeout_s: Seconds the whole node may take; then it is stopped and errored.
 
     Returns:
         ModelNodeTestResult with per-test details.
-
-    Note:
-        pytest.main() re-uses the current process. When called from within an existing
-        pytest session (e.g. running our own test suite) this can corrupt global pytest
-        state. run_node_tests() is designed for CLI use and for the handler called outside
-        a test session. Do not call it from within a pytest test function — use subprocess
-        isolation in that case.
     """
-    if mapping.test_module_path is None:
-        return ModelNodeTestResult(
-            node_name=mapping.node_name,
-            test_module=mapping.handler_class_path,
-            total=0,
-            passed=0,
-            failed=0,
-            errored=0,
-            status=EnumTestRunStatus.SKIPPED,
+    return RUN_NODE_TESTS.handle(
+        ModelRunNodeTests(
+            mapping=mapping, profile=profile, dry_run=dry_run, timeout_s=timeout_s
         )
+    )
 
-    if dry_run:
-        return ModelNodeTestResult(
-            node_name=mapping.node_name,
-            test_module=mapping.test_module_path,
-            total=0,
-            passed=0,
-            failed=0,
-            errored=0,
-            status=EnumTestRunStatus.DRY_RUN,
-        )
 
+def run_here(
+    module: str, node_name: str, profile: EnumDIProfile
+) -> ModelNodeTestResult:
+    """Run one test module in THIS process; only the child process of the handler calls it."""
     collector = _ResultCollector()
     di_plugin = build_conftest_plugin_for_profile(profile)
 
     # Convert dotted module path to file path understood by pytest
     # e.g. "tests.test_golden_chain_create_ticket" -> "tests/test_golden_chain_create_ticket.py"
-    test_path = mapping.test_module_path.replace(".", "/") + ".py"
+    test_path = module.replace(".", "/") + ".py"
 
     # Suppress pytest's own progress output so it doesn't pollute the caller's stdout.
     # Test output (print/logging) is captured separately via --capture=sys.
@@ -154,7 +144,7 @@ def run_node_tests(
     duration_ms = round((time.monotonic() - start) * 1000, 2)
     logger.debug(
         "[pytest_runner] node=%s profile=%s exit_code=%s duration_ms=%.0f",
-        mapping.node_name,
+        node_name,
         profile,
         exit_code,
         duration_ms,
@@ -168,8 +158,8 @@ def run_node_tests(
         overall = EnumTestRunStatus.PASS
 
     return ModelNodeTestResult(
-        node_name=mapping.node_name,
-        test_module=mapping.test_module_path,
+        node_name=node_name,
+        test_module=module,
         total=collector.total,
         passed=collector.passed,
         failed=collector.failed,
