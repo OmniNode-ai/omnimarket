@@ -750,3 +750,23 @@ def test_a_row_that_names_no_socket_starts_nothing(lab: Lab) -> None:
     )
 
     _refused_start(lab, "lane_write_fence")
+
+
+def test_a_socket_path_with_a_dollar_sign_starts_nothing(lab: Lab) -> None:
+    lab.fenced_host(closed_sockets=("/run/$ONEX_TEST_NOPE.sock",))
+
+    _refused_start(lab, "lane_write_fence")
+
+
+def test_the_profile_denies_every_local_service_socket() -> None:
+    """The AppArmor profile is not loaded in the tests, so only its text is read."""
+    profile = Path(host.__file__).parent / "apparmor" / "onex-lane-sockets"
+    denies = {
+        line.strip()
+        for line in profile.read_text().splitlines()
+        if line.strip().startswith("deny ")
+    }
+    assert "deny /run/docker.sock rw," in denies
+    assert "deny /run/containerd/containerd.sock rw," in denies
+    assert "deny /run/user/*/systemd/private rw," in denies
+    assert "deny /run/user/*/bus rw," in denies
