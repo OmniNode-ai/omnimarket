@@ -1072,6 +1072,9 @@ class ModelFloorSimpleInput(_Frozen):
     slots_total: int | None
     slots_unread_hosts: tuple[str, ...] = ()
     record_read_at: datetime | None
+    # Set by a producer whose lane list is not the floor record's: when it was read, and why it is not to be trusted.
+    lane_list_read_at: datetime | None = None
+    lane_list_unread_reason: str = ""
     pr_class_counts: dict[str, int] = Field(default_factory=dict)
     pr_class_tickets: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     pr_class_prs: dict[str, tuple[str, ...]] = Field(default_factory=dict)

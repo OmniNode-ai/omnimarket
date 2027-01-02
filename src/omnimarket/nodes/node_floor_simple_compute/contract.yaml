@@ -61,6 +61,9 @@ terminal_event: onex.evt.omnimarket.floor-simple-computed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.floor-simple-compute-requested.v1
+  # The scheduled floor computes its document with this node's handler.
+  callers:
+    - path: src/omnimarket/nodes/node_floor_simple_scheduled_effect/handlers/handler_floor_simple_scheduled.py
 
 event_bus:
   subscribe_topics:

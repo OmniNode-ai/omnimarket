@@ -93,11 +93,19 @@ def owner_inputs_reading(r: ModelFloorSimpleInput) -> ModelOwnerInputs | None:
     The owner map is read through the lab source the overlay names (the overlay store): it is unknown when that source
     was not reported, was not read, or its read is older than the source's own declared bound. The lane list is the
     floor record's lanes: unknown when the record was not read or is older than the overlay's bound. Either makes a row
-    with no lane on it read owner unknown, with the age, rather than unowned.
+    with no lane on it read owner unknown, with the age, rather than unowned. A lane list the producer of the input
+    names as unread (``lane_list_unread_reason``) is unknown whether or not the overlay declares the judgment.
     """
     spec = r.overlay.causes.owner_inputs
     if spec is None:
-        return None
+        if not r.lane_list_unread_reason:
+            return None
+        return ModelOwnerInputs.model_validate(
+            {
+                "unknown": True,
+                "reason": f"lane list unreadable: {r.lane_list_unread_reason}",
+            }
+        )
     reasons: list[str] = []
     verdict = next(
         (v for v in (r.lab.verdicts if r.lab else ()) if v.id == spec.owner_map_source),
@@ -117,12 +125,17 @@ def owner_inputs_reading(r: ModelFloorSimpleInput) -> ModelOwnerInputs | None:
         reasons.append(
             f"owner map read {_age_span(map_age)} ago, the limit is {_age_span(map_max)}"
         )
+    lane_read_at = (
+        r.lane_list_read_at if r.lane_list_read_at is not None else r.record_read_at
+    )
     lanes_age = (
-        max(int((r.now - r.record_read_at).total_seconds()), 0)
-        if r.record_read_at is not None
+        max(int((r.now - lane_read_at).total_seconds()), 0)
+        if lane_read_at is not None
         else None
     )
-    if lanes_age is None:
+    if r.lane_list_unread_reason:
+        reasons.append(f"lane list unreadable: {r.lane_list_unread_reason}")
+    elif lanes_age is None:
         reasons.append("lane list unreadable: the floor record was not read")
     elif lanes_age > spec.lanes_max_age_s:
         reasons.append(
@@ -1646,12 +1659,24 @@ class HandlerFloorSimple:
         red = [c for c in causes if c.state == "red"]
         if red:
             top = red[0]
-            many = (
-                f"{len(red)} things have nobody on them or need you"
-                if len(red) > 1
-                else "One thing has nobody on it or needs you"
-            )
-            who = "It needs you." if top.needs_operator else "Nobody is on it."
+            if any(c.owner_state == "unknown" for c in red):
+                many = (
+                    f"{len(red)} things need attention"
+                    if len(red) > 1
+                    else "One thing needs attention"
+                )
+            else:
+                many = (
+                    f"{len(red)} things have nobody on them or need you"
+                    if len(red) > 1
+                    else "One thing has nobody on it or needs you"
+                )
+            if top.needs_operator:
+                who = "It needs you."
+            elif top.owner_state == "unknown":
+                who = "Who is on it is unknown."
+            else:
+                who = "Nobody is on it."
             return f"{many}: {top.title.rstrip('.')}.", f"{top.detail} {who}".strip()
         if causes:
             top = causes[0]

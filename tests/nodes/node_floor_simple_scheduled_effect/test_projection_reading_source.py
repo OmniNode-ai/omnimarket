@@ -16,12 +16,20 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_infra.event_bus import kafka_transport
+from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from omnibase_infra.topics.topic_namespace import apply_topic_namespace
 
 from omnimarket.handlers.floor_projection import InMemorySnapshotSource
-from omnimarket.models.floor_17a import ModelFloorSimpleInput
+from omnimarket.models.floor_17a import (
+    ModelFloorSimpleInput,
+    ModelFloorSimpleOverlay,
+)
 from omnimarket.models.floor_17a.model_floor_document_event import (
     ModelFloorScheduleOverlay,
+    ModelFloorSimpleDocumentEvent,
 )
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionEnvelope,
@@ -39,6 +47,7 @@ from tests.nodes.node_floor_simple_effect.test_work_state_lanes_floor_simple imp
     claim,
     project,
 )
+from tests.nodes.node_gateway_batch_pull_effect.test_bus_record_reader import Broker
 
 pytestmark = pytest.mark.unit
 
@@ -71,14 +80,16 @@ def published(as_of: datetime) -> dict[str, list[bytes]]:
 READER_OVERLAY_FILE = ROOT / "node_floor_projection_read_effect/overlay.example.yaml"
 
 
-def handler(event_bus: object | None = None) -> HandlerFloorSimpleScheduled:
+def handler(
+    event_bus: object | None = None, overlay: ModelFloorSimpleOverlay | None = None
+) -> HandlerFloorSimpleScheduled:
     return HandlerFloorSimpleScheduled(
         schedule=ModelFloorScheduleOverlay(
             run_interval_seconds=60,
             reading_source="projection",
             floor_overlay_id="node_floor_simple_compute",
         ),
-        floor_overlay=floor_overlay(),
+        floor_overlay=overlay or floor_overlay(),
         environ={"ONEX_FLOOR_PROJECTION_OVERLAY": str(READER_OVERLAY_FILE)},
         event_bus=event_bus,
     )
@@ -166,3 +177,88 @@ def test_the_contract_declares_every_topic_the_source_reads() -> None:
     assert declared == {
         READER_OVERLAY.projections[name].topic for name in ("work_state", "integration")
     }
+
+
+def judged_overlay() -> ModelFloorSimpleOverlay:
+    base = floor_overlay().model_dump(mode="json")
+    base["causes"]["owner_inputs"] = {
+        "owner_map_source": "overlay-store",
+        "lanes_max_age_s": 900,
+    }
+    return ModelFloorSimpleOverlay.model_validate(base)
+
+
+def tick_over_bus(
+    monkeypatch: pytest.MonkeyPatch,
+    as_of: datetime,
+    overlay: ModelFloorSimpleOverlay | None = None,
+) -> ModelFloorSimpleDocumentEvent:
+    """One tick through the binding a deployed runtime takes: the handler is given the runtime's Kafka bus and reads it
+    by position with the real reader. Only the broker behind the offset consumer is a stand-in."""
+    broker = Broker(
+        {
+            (apply_topic_namespace(WORK_STATE_TOPIC), 0): (
+                0,
+                published(as_of)[WORK_STATE_TOPIC],
+            )
+        }
+    )
+    logins: list[object] = []
+
+    def consumer(config: object) -> object:
+        logins.append(config)
+        return broker.consumer()
+
+    monkeypatch.setattr(kafka_transport, "create_offset_consumer", consumer)
+    bus = EventBusKafka(
+        config=ModelKafkaEventBusConfig(bootstrap_servers="h1:9092", environment="test")
+    )
+    event = asyncio.run(handler(event_bus=bus, overlay=overlay).handle(tick()))
+    # The runtime's own login was used, and every consumer the read opened was closed.
+    assert logins
+    assert all(config is bus.config for config in logins)
+    assert broker.opened == broker.closed > 0
+    assert event is not None
+    return event
+
+
+@pytest.mark.parametrize("judged", [False, True])
+def test_over_the_bus_an_old_projection_reads_owner_unknown(
+    monkeypatch: pytest.MonkeyPatch, judged: bool
+) -> None:
+    bound = READER_OVERLAY.projections["work_state"].max_age_s
+    document = tick_over_bus(
+        monkeypatch,
+        T0 - timedelta(seconds=bound + 1),
+        judged_overlay() if judged else None,
+    ).document
+    row = next(c for c in document.causes if c.id == "piece:17")
+    assert row.lanes == ()
+    assert row.owner_state == "unknown"
+    assert f"{bound + 1}s old" in row.owner_note
+    assert all(c.owner_state != "unowned" for c in document.causes)
+    assert "Nobody is on it" not in document.subline
+    assert "nobody on" not in document.sentence
+
+
+def test_over_the_bus_a_fresh_projection_is_a_read_lane_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tick_over_bus(
+        monkeypatch, T0 - timedelta(seconds=30), judged_overlay()
+    ).document
+    row = next(c for c in document.causes if c.id == "piece:17")
+    assert row.lanes == ("piece-lane",)
+    assert row.owner_state == "owned"
+    assert document.owner_inputs is not None
+    assert document.owner_inputs.lanes_age_s == 30
+    assert "lane list" not in document.owner_inputs.reason
+
+
+def test_over_the_bus_a_fresh_projection_without_judgment_reads_unowned_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The control: a lane list that was read still says nobody is on a row with no lane."""
+    document = tick_over_bus(monkeypatch, T0 - timedelta(seconds=30)).document
+    assert document.owner_inputs is None
+    assert any(c.owner_state == "unowned" for c in document.causes)

@@ -217,9 +217,8 @@ class HandlerFloorSimpleScheduled:
             overlay=overlay.model_copy(update={"projections": wanted}),
             clock=lambda: now,
         ).handle()
-        work_state = work_state_from_payload(
-            projection_payload(bundle, WORK_STATE_PROJECTION, now).payload
-        )
+        work_state_projection = projection_payload(bundle, WORK_STATE_PROJECTION, now)
+        work_state = work_state_from_payload(work_state_projection.payload)
         integration = read_integration(bundle, INTEGRATION_PROJECTION, now)
         delegation_spec = floor_overlay.causes.delegation_idle
         delegation_tickets = (
@@ -230,6 +229,13 @@ class HandlerFloorSimpleScheduled:
         unread = await UnreadFloorReadings().read(now, floor_overlay)
         return unread.model_copy(
             update={
+                "lane_list_read_at": work_state_projection.as_of
+                if work_state is not None
+                else None,
+                "lane_list_unread_reason": ""
+                if work_state is not None
+                else work_state_projection.reason
+                or "the payload is not a work-state projection",
                 "lanes": work_state_lanes(work_state) if work_state else (),
                 "unticketed_prs": work_state_unticketed_prs(work_state)
                 if work_state
