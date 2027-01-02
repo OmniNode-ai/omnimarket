@@ -45,6 +45,8 @@ from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_se
     HandlerHookCloudSend,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_BUDGET_SECONDS = 200.0
 # The launchd wrapper kills the process at 280 s from launch (exit 124, no last-run.json). On a loaded Mac the
 # imports and the settings read alone took 150 s (measured 2026-12-09, load 85), so the drain budget, which
@@ -126,6 +128,8 @@ def run_tick(
         spool, handler = build(spool_dir)
     if source is None:
         source = HookCloudSettingsSource(live_store_document, bootstrap_file_document)
+    # Each phase line is logged on entry, so a pass its runner kills has already said how far it got.
+    logger.info("phase: settings read")
     settings = source.read()
     started = time.monotonic()
     totals = {"sent": 0, "parked": 0, "cycles": 0, "retries": 0}

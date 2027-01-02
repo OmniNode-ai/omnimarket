@@ -6,6 +6,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
+import sys
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -365,3 +369,138 @@ def test_a_tick_past_its_hard_deadline_starts_no_cycle(
     )
     assert summary["cycles"] == 0
     assert spool.depth() == 2
+
+
+_AWS_STDERR = {
+    "expired sign-in": (
+        "Error when retrieving token from sso: Token has expired and refresh failed"
+    ),
+    "denied read": (
+        "An error occurred (AccessDeniedException) when calling the GetSecretValue "
+        "operation: not authorized"
+    ),
+    "secret not found": (
+        "An error occurred (ResourceNotFoundException) when calling the "
+        "GetSecretValue operation: no such secret"
+    ),
+    "profile not found": "The config profile (nobody) could not be found",
+    "no credentials": "Unable to locate credentials",
+    "endpoint unreachable": "Could not connect to the endpoint URL",
+    "unrecognised aws error": "something nobody has seen",
+}
+
+
+def _failing_aws(directory: Path, stderr: str) -> str:
+    script = directory / "aws"
+    script.write_text(
+        "#!/bin/sh\n"
+        "echo stdout-marker\n"
+        f"cat >&2 <<'END'\n{stderr} stderr-marker\nEND\n"
+        "exit 255\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    return str(script)
+
+
+@pytest.mark.parametrize(("named", "stderr"), sorted(_AWS_STDERR.items()))
+def test_token_error_class_is_named_and_no_output_is_printed(
+    tmp_path: Path, named: str, stderr: str
+) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
+        RefIngestToken,
+    )
+
+    spool_dir = tmp_path / "spool"
+    _spool_events(spool_dir, 1)
+    transport = _Transport(_status(202))
+    handler = HandlerHookCloudSend(
+        spool=CloudSpool(spool_dir),
+        transport=transport,
+        **{"token": RefIngestToken(aws_cli=_failing_aws(tmp_path, stderr))},
+    )
+    outcome = handler.drain_once(_direct(token_ref="aws-sm:dev:door/token#value"))
+    assert outcome.state is EnumHookCloudSendState.RETRY
+    assert outcome.detail == (
+        f"no door token: aws secretsmanager exited 255 for door/token: {named}"
+    )
+    assert "marker" not in outcome.model_dump_json()
+    assert transport.bodies == []
+
+
+_KILLED_CHILD = """
+import sys
+import time
+
+from omnimarket.nodes.node_hook_cloud_send_effect import (
+    runtime_hook_cloud_send_tick as tick,
+)
+
+stage, state_dir = sys.argv[1], sys.argv[2]
+
+
+def hang(*args, **kwargs):
+    sys.stderr.write("stub-hung\\n")
+    sys.stderr.flush()
+    time.sleep(600)
+
+
+def document():
+    return {
+        "route": "direct",
+        "endpoint": "https://door.example/v1/gateway/batch-ingest",
+        "token_ref": "env:GATEWAY_INGEST_TOKEN",
+        "topic": "onex.evt.omniclaude.tool-executed.v1",
+    }
+
+
+tick.live_store_document = hang if stage == "settings read" else document
+if stage == "token read":
+    tick.RefIngestToken.token = hang
+if stage == "post":
+    tick.HttpsIngestTransport.post = hang
+tick.main(["--state-dir", state_dir])
+"""
+
+
+@pytest.mark.parametrize(
+    ("stage", "reached"),
+    [
+        ("settings read", ["settings read"]),
+        ("token read", ["settings read", "token read"]),
+        ("post", ["settings read", "token read", "post"]),
+    ],
+)
+def test_a_killed_pass_logs_phase_it_reached(
+    tmp_path: Path, stage: str, reached: list[str]
+) -> None:
+    spool_dir = tmp_path / "spool"
+    _spool_events(spool_dir, 1)
+    env = {
+        **os.environ,
+        "ONEX_HOOK_CLOUD_SPOOL_DIR": str(spool_dir),
+        "GATEWAY_INGEST_TOKEN": "dev-token",
+    }
+    child = subprocess.Popen(
+        [sys.executable, "-c", _KILLED_CHILD, stage, str(tmp_path / "state")],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    watchdog = threading.Timer(120, child.kill)
+    watchdog.start()
+    lines: list[str] = []
+    try:
+        assert child.stderr is not None
+        for line in child.stderr:
+            lines.append(line.rstrip("\n"))
+            if lines[-1] == "stub-hung":
+                break
+    finally:
+        watchdog.cancel()
+        child.kill()
+        child.wait()
+    assert lines[-1:] == ["stub-hung"], lines
+    logged = [line.split("phase: ", 1)[1] for line in lines if "phase: " in line]
+    assert logged == reached

@@ -1,0 +1,62 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28291"
+title: "The hook cloud sender names why a door token read failed and the phase a killed pass reached"
+summary: >-
+  A token read that exits non-zero names the class of the aws error read from stderr, and the class reaches the cycle's
+  outcome and log line. A send pass logs each phase (settings read, token read, post) on entering it. AC3 is read on the
+  operator's machine after the merge.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28291-sender-says-why"
+    statement: "a failed door token read and a killed send pass say what happened"
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: a token read that exits non-zero names the class of the aws error taken from stderr (for example an expired sign-in or a denied read), and never prints stdout or a value -- falsifier: `uv run pytest tests/unit/nodes/node_hook_cloud_send_effect -q -k token_error_class` in omnimarket fails at the merge base and passes on the change'
+      - id: "AC2"
+        statement: 'AC2: a pass that is killed before its first send cycle returns has already logged the phase it reached (settings read, token read, post) -- falsifier: `uv run pytest tests/unit/nodes/node_hook_cloud_send_effect -q -k killed_pass_logs_phase` in omnimarket fails at the merge base and passes on the change'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28291-token-error-class"
+    description: "Each class of aws failure is named in the cycle outcome and neither output stream is copied. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_hook_cloud_send_effect -q -k token_error_class --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28291-killed-pass-phase"
+    description: "A send pass killed with SIGKILL in each phase has already written its phase lines. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_hook_cloud_send_effect -q -k killed_pass_logs_phase --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28291-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the send tick and its token adapter change, and no topic, migration or image is added. Reads
+      the checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'logger.info(\"phase: settings read\")' src/omnimarket/nodes/node_hook_cloud_send_effect/runtime_hook_cloud_send_tick.py"
+        cwd: "."
+  - id: "dod-omn28291-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's test directory passes. It binds no acceptance criterion; AC3 is read on the
+      operator's machine after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28291 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_cloud_send_effect -q --no-cov -p no:randomly"
+        cwd: "."

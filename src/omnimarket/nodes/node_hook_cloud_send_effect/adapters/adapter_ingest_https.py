@@ -36,6 +36,37 @@ class IngestTokenUnavailableError(RuntimeError):
     """The reference named no token this process could read."""
 
 
+# What the AWS CLI writes to stderr, by the class of failure. Only the class name leaves this module: the
+# stderr and stdout text are never copied into an error, a log line or an outcome. First match wins.
+_AWS_ERROR_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "expired sign-in",
+        (
+            "token has expired",
+            "expiredtoken",
+            "error loading sso token",
+            "error when retrieving token from sso",
+            "sso session",
+        ),
+    ),
+    ("denied read", ("accessdenied", "not authorized")),
+    ("secret not found", ("resourcenotfoundexception",)),
+    ("profile not found", ("config profile",)),
+    ("no credentials", ("unable to locate credentials",)),
+    ("rejected credentials", ("unrecognizedclientexception", "invalidclienttokenid")),
+    ("endpoint unreachable", ("could not connect to the endpoint", "connect timeout")),
+    ("throttled", ("throttlingexception",)),
+)
+
+
+def _aws_error_class(stderr: str) -> str:
+    lowered = stderr.lower()
+    for name, markers in _AWS_ERROR_CLASSES:
+        if any(marker in lowered for marker in markers):
+            return name
+    return "unrecognised aws error"
+
+
 class HttpsIngestTransport:
     """Posts with httpx; one client per process."""
 
@@ -99,7 +130,7 @@ class RefIngestToken:
         if kind == "file":
             return self._from_file(rest)
         if kind != "aws-sm":
-            raise IngestTokenUnavailableError(f"unknown token reference kind {kind}")
+            raise IngestTokenUnavailableError("unknown token reference kind")
         profile, _, locator = rest.partition(":")
         secret_id, _, field = locator.partition("#")
         cli = self._aws_cli or shutil.which("aws", path=self._environ.get("PATH"))
@@ -113,7 +144,8 @@ class RefIngestToken:
             ) from None
         if done.returncode != 0:
             raise IngestTokenUnavailableError(
-                f"aws secretsmanager exited {done.returncode} for {secret_id}"
+                f"aws secretsmanager exited {done.returncode} for {secret_id}: "
+                f"{_aws_error_class(done.stderr)}"
             )
         try:
             value = json.loads(done.stdout)[field]
