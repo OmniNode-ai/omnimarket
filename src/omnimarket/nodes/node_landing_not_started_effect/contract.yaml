@@ -11,8 +11,8 @@ contract_version:
 node_version: 1.0.0
 description: Write one marker and journal row for each refused dispatch that never
   started a worker. Preserve the first refusal, and refund the refused PR dispatch
-  stamps and head counts in the supplied sidecar. Successful dispatches and cause
-  dispatch budgets are unchanged.
+  stamps and head counts in the supplied sidecar once, only for a refusal recorded
+  for the first time. Successful dispatches and cause dispatch budgets are unchanged.
 input_model:
   name: ModelLandingNotStartedRequest
   module: omnimarket.nodes.node_landing_not_started_effect.models.model_landing_not_started
@@ -37,6 +37,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the landing controller.
+  on_demand:
+    command: uv run onex node node_landing_not_started_effect --input <request.json>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
