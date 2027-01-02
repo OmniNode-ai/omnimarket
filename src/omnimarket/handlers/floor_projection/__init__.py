@@ -33,12 +33,15 @@ from omnimarket.handlers.floor_projection.owner_map import (
     read_controller_owners,
 )
 from omnimarket.handlers.floor_projection.snapshot_source import (
+    BusPositionSnapshotSource,
     BusSnapshotSource,
     InMemorySnapshotSource,
     ProtocolSnapshotSource,
+    ProtocolTopicEndReader,
 )
 
 __all__ = [
+    "BusPositionSnapshotSource",
     "BusSnapshotSource",
     "EnvelopeAssembler",
     "FoldedPublication",
@@ -46,6 +49,7 @@ __all__ = [
     "LaneOwners",
     "ProjectionPayload",
     "ProtocolSnapshotSource",
+    "ProtocolTopicEndReader",
     "change_publication",
     "emissions_from_payload",
     "envelope_key",
