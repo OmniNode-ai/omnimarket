@@ -534,7 +534,13 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
     _record(t, pr, lease.lease_id, outcome, reason)
-    t.put_record(pr, upstream_hold=_upstream_hold_of(t, pr, result, outcome))
+    hold = _upstream_hold_of(t, pr, result, outcome)
+    if hold is not None:
+        t.put_record(pr, upstream_hold=hold)
+    else:
+        p = t.prs.get(pr)
+        if p is None or not _upstream_hold_stands(t, p):
+            t.put_record(pr, upstream_hold=None)
     if reason is not EnumLandingOutcomeReason.BARE_BLOCKED:
         t.put_record(pr, **_NO_BLOCKED)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
@@ -879,7 +885,10 @@ def _try_dispatch(
         last_seen_head=head,
         dispatch_red_checks=tuple(sorted(red_checks)),
     )
-    t.put_record(subject, awaiting_head=None, upstream_hold=None)
+    if target is not None and _upstream_hold_stands(t, target):
+        t.put_record(subject, awaiting_head=None)
+    else:
+        t.put_record(subject, awaiting_head=None, upstream_hold=None)
     t.emit(
         ModelLandingAction(
             kind=EnumLandingActionKind.DISPATCH_WORKER,
@@ -2429,7 +2438,7 @@ def _upstream_hold_of(
 ) -> ModelLandingUpstreamHold | None:
     """The upstream change the last worker's ``upstream_open`` result waits on, if read open with a head.
 
-    Any other result replaces the hold with None: only the last worker's answer counts.
+    Any other result gives None, and the caller keeps a hold that still stands.
     """
     p = t.prs.get(pr)
     ref = _short_ref(result.blocker_ref or "")
@@ -2449,7 +2458,8 @@ def _upstream_hold_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
 
     It moves when it gets a new head or is no longer read open, which is where a merged one goes.
     Neither a new head of the held pull request nor the controller dropping its own memory of the
-    ref ends the hold. The record keeps an ended hold until the next worker is sent.
+    ref ends the hold. The record keeps an ended hold until the next worker is sent, which clears it.
+    Neither sending a worker nor reading a result that names no upstream drops a hold that stands.
     """
     hold = t.record_of(p.pr).upstream_hold
     return hold is not None and _open_upstream(t, p, hold.ref) == hold

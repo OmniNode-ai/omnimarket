@@ -18,8 +18,10 @@ import pytest
 from omnimarket.nodes.node_pr_landing_decision_compute import decide_landing
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingActionKind,
+    EnumLandingBriefClass,
     EnumLandingCi,
     EnumLandingExternalBlockerKind,
+    EnumLandingMergeState,
     EnumLandingPrState,
     EnumLandingRedClass,
     EnumLandingResultKind,
@@ -218,6 +220,69 @@ def test_a_moved_upstream_still_gets_its_worker_after_a_tick_that_could_not_send
     )
     assert _workers(busy) == []
     assert _workers(_tick(4, busy.next_state, moved)) == [HELD]
+
+
+def _proof_worker_ends_with_no_result(
+    upstream: ModelLandingPrFacts,
+) -> tuple[ModelLandingControllerState, ModelLandingDecision]:
+    """After a fix worker ended upstream_open, HELD goes green with no Lab line, so a proof worker
+    is sent; it ends with no result. Returns the state after it, and the tick that sent it."""
+    state, _ = _ended_upstream_open(HELD)
+    green = _pr(
+        HELD,
+        HEAD_2,
+        ci=EnumLandingCi.GREEN,
+        red_class=None,
+        red_checks=(),
+        merge_state=EnumLandingMergeState.CLEAN,
+        lab_line={"named_head": None},
+    )
+    sent = _tick(3, state, (green, upstream))
+    assert [
+        a.brief.brief_class
+        for a in sent.actions
+        if a.brief is not None and a.subject == HELD
+    ] == [EnumLandingBriefClass.PROOF]  # the control: a proof worker does go
+    ended = _tick(4, sent.next_state, (green, upstream))
+    assert ended.next_state.leases == ()
+    return ended.next_state, sent
+
+
+def test_a_proof_worker_sent_while_the_upstream_stands_keeps_the_hold() -> None:
+    """Red when sending any worker drops the hold: a fix worker goes on an unmoved upstream."""
+    state, sent = _proof_worker_ends_with_no_result(_upstream())
+    assert sent.next_state.records[0].upstream_hold is not None
+    assert _workers(_tick(5, state, (_pr(HELD, HEAD_2), _upstream()))) == []
+
+
+def test_a_proof_worker_sent_after_the_upstream_moved_clears_the_hold() -> None:
+    state, sent = _proof_worker_ends_with_no_result(_upstream("4" * 40))
+    assert sent.next_state.records[0].upstream_hold is None
+    assert _workers(_tick(5, state, (_pr(HELD, HEAD_2), _upstream("4" * 40)))) == [HELD]
+
+
+def test_a_proof_worker_result_that_names_no_upstream_keeps_a_standing_hold() -> None:
+    """Red when any later result replaces the hold, though the upstream has not moved."""
+    state, _ = _ended_upstream_open(HELD)
+    green = _pr(
+        HELD,
+        HEAD_2,
+        ci=EnumLandingCi.GREEN,
+        red_class=None,
+        red_checks=(),
+        merge_state=EnumLandingMergeState.CLEAN,
+        lab_line={"named_head": None},
+    )
+    sent = _tick(3, state, (green, _upstream()))
+    (lease,) = sent.next_state.leases
+    result = ModelLandingWorkerResult(
+        lease_id=lease.lease_id,
+        pr=HELD,
+        kind=EnumLandingResultKind.WAITING_CI,
+        head_sha=HEAD_2,
+    )
+    read = _tick(4, sent.next_state, (green, _upstream()), (result,))
+    assert read.next_state.records[0].upstream_hold is not None
 
 
 def test_the_hold_survives_the_state_being_stored_and_read_back() -> None:
