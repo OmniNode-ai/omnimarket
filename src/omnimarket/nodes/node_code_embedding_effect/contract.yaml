@@ -242,6 +242,9 @@ tags:
 metadata:
   transport_type: postgres
 
+timeouts:
+  embedding_request_timeout_seconds: 30.0  # Bounds embedding requests.
+
 # OMN-18013 -- explicit external PRODUCER declaration (contract topic graph closure).
 # Replaces the deleted contract_topic_graph_baseline.yaml external_producers map:
 # the declaration now lives beside the subscription it explains.

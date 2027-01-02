@@ -11,7 +11,8 @@ from typing import NoReturn, Protocol, runtime_checkable
 class ProtocolHostedServerSave(Protocol):
     """Refuses such a save, whatever the address is."""
 
-    def handle(self, provider: str) -> NoReturn: ...
+    def handle(self, provider: str) -> NoReturn:
+        """Raises the refusal for ``provider``; it never returns."""
 
 
 __all__ = ["ProtocolHostedServerSave"]

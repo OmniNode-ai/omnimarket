@@ -24,9 +24,7 @@ class ModelInferenceRequest(BaseModel):
         ...,
         description="Model identifier passed to the API (e.g. cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit).",  # onex-allow-model-id OMN-10580 reason="field description example only; no runtime default"
     )
-    protocol: str = Field(
-        ..., description="Transport protocol: openai_compatible | anthropic."
-    )
+    protocol: str = Field(..., description="Transport protocol: openai_compatible.")
     prompt: str = Field(..., description="User prompt text.")
     system_prompt: str = Field(default="", description="System prompt text.")
     correlation_id: str = Field(

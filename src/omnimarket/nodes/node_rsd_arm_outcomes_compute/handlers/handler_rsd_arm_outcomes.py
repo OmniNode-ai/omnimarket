@@ -24,18 +24,17 @@ from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.enums.enum_closing_refusal import EnumClosingRefusal
+from omnimarket.models.model_closing_row import ModelClaimStart, ModelClosingFacts
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
-    EnumClosingRefusal,
     EnumComparisonState,
     EnumRsdArm,
     EnumRsdVersionVerdict,
     ModelArmReport,
     ModelBlockedOutcome,
-    ModelClaimStart,
-    ModelClosingFacts,
     ModelClosingRefusalCount,
     ModelComparison,
     ModelPrFact,
@@ -505,8 +504,12 @@ class HandlerRsdArmOutcomes:
         # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
         rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
         jobs = _jobs(rows, cfg.handoff_recipient, binding)
-        # the January comparison judges one process: a ticket any of whose CLAIMs runs version 2 is in neither arm
-        version2 = {j.ticket for j in jobs if j.claim.get("rsd") == _NEW_VERSION}
+        # the January comparison judges one process: only jobs started before the intake end count, and a ticket any of whose such CLAIMs runs version 2 is in neither arm
+        version2 = {
+            j.ticket
+            for j in jobs
+            if j.claim.get("rsd") == _NEW_VERSION and j.claimed_at < cfg.intake_end
+        }
         version2 -= standing | rollout
         groups, violations, history_excluded, notes = self._groups(
             tickets,
@@ -612,9 +615,23 @@ class HandlerRsdArmOutcomes:
         claim_ticket: dict[int, str] = {}
         closed: set[int] = set()
         last_row: dict[str, datetime] = {}
+        late_claims: set[int] = set()
+        late_lanes: set[str] = set()  # lanes whose newest CLAIM came after the intake
         for index, row in enumerate(rows):
             tickets = row.tickets()
             lane = row.cells.get("lane", "")
+            if row.kind == "CLAIM" and tickets:
+                if row.at >= cfg.intake_end:
+                    late_claims.add(index)
+                    late_lanes.add(_lane_of(row))
+                else:
+                    late_lanes.discard(_lane_of(row))
+            if index in binding.ends:
+                late = binding.ends[index] in late_claims
+            else:
+                late = _lane_of(row) in late_lanes
+            if late:
+                continue  # a job started after the intake joins no arm, no violation, no hours
             if tickets and any(c in row.cells for c in _RSD_CELLS):
                 found[tickets[0]].rsd_marked = True
             if index in binding.refused:

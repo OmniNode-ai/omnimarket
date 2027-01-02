@@ -104,6 +104,8 @@ def test_the_contract_declares_the_routing_rows_with_the_loaders_model() -> None
         # OMN-27099: the Claude API backends and their ordered key slots.
         "claude_api": "claude_api",
         "claude_api.backends.{backend}.keys": "claude_api/backends/[backend_id={backend}]/keys",
+        # OMN-28910: the backend each nightly eval rung is pinned to.
+        "rung_eval_backends": "rung_eval_backends",
     }
     assert {
         row["document_model"]

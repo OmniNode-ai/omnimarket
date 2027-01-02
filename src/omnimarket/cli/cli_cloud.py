@@ -481,11 +481,9 @@ def cloud_status(onex_home: Path | None) -> None:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        environment, _ = environment_in_use(onex_home)
-        if environment is not None:
-            # AC7: plain words with the fix, never the store's error code.
-            raise _fail(_needs_a_key(environment)) from exc
-        raise _fail(str(exc)) from exc
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from exc
+    except ValidationError as exc:  # a damaged saved address, which the error quotes
+        raise _call_failed(exc, "", no_key=_CLOUD_LOGIN_REMEDIATION) from None
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
     click.echo("api_key:          stored by reference (not shown)")
@@ -672,6 +670,7 @@ def cloud_delegate(
         budget_source = None
 
     ack = None
+    status = None
     try:
         with transport_factory(
             base_url=resolved_base_url,
@@ -694,7 +693,7 @@ def cloud_delegate(
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except (ModelOnexError, ValidationError) as exc:
         raise _call_failed(
-            exc, resolved_base_url, sends_a_task=True, accepted=ack
+            exc, resolved_base_url, sends_a_task=True, accepted=ack, ended=status
         ) from exc
 
     # Both envelopes bind to the submission before the first byte is written.
@@ -714,7 +713,7 @@ def cloud_delegate(
     )
     record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
     plain = own_state.told_plainly(
-        receipt
+        receipt, onex_home
     )  # OMN-28703: no code of a person's own computer
 
     failure = None
@@ -769,9 +768,8 @@ def cloud_delegate(
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        # A task that needed the person's own computer is told in one sentence, below.
-        same = plain.terminal_remediation == receipt.terminal_remediation
-        found = _failure_attribution_lines(receipt) if same else ()
+        # A code of the person's own computer is told in one sentence, below.
+        found = own_state.causes(plain, _failure_attribution_lines(plain))
         known = {o for p in click.get_current_context().command.params for o in p.opts}
         for line in CLOUD_FAILURE_CAUSE.without_options(found, known):
             click.echo(line, err=True)
@@ -880,4 +878,4 @@ def cloud_receipt(
     click.echo(f" receipt: {written['receipt']}", err=True)
     record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     _echo_model(receipt)
-    _OWN_COMPUTER.say_own_computer(receipt)
+    _OWN_COMPUTER.say_own_computer(receipt, onex_home)

@@ -3,12 +3,12 @@
 name: node_remote_lane_compute
 contract_version:
   major: 1
-  minor: 2
+  minor: 3
   patch: 0
 node_type: compute
 node_version:
   major: 1
-  minor: 2
+  minor: 3
   patch: 0
 description: >
   Decide which pool host takes a remote lane from supplied facts without I/O:
@@ -25,6 +25,8 @@ description: >
   otherwise its verdict says why (OMN-21599).
   An optional engine ladder starts at the cheapest eligible rung and escalates
   failed attempts up to the route ceiling (OMN-21396).
+  The cheapest rung answers its own engine. A red-test-fix lane tries it twice and then goes to
+  Sonnet, naming the models of the failed tries (OMN-28945).
   A lane declaring a capability the Codex sandbox cannot grant skips the Codex rung.
   A brief that reads another host or a port names each route as a route:<target> required input; a host whose
   reading lacks one takes no lane and its verdict reads no-route (OMN-22887).
@@ -51,6 +53,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.remote-lane-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.remote-lane-decision-requested.v1
+  callers:
+  # The lane start orchestrator runs this handler in its own process to place a lane.
+  - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/orchestration/core.py
 externally_consumed_topics:
 - onex.evt.omnimarket.remote-lane-decided.v1
 metadata:
@@ -68,3 +73,12 @@ config:
   - {rung: codex, host_engine: codex}
   - {rung: sonnet, host_engine: claude_sonnet}
   - {rung: opus, host_engine: claude_opus}
+  # OMN-28945: the first rung above is work its own engine does, the delegated code edit node on a lab
+  # model with no Claude session around it; its host_engine only admits a host. For a lane kind in
+  # bounded_kinds, tries bounds the failed attempts on it and then names the rung that takes over; any
+  # other kind goes one rung up after one failure.
+  cheapest_rung_bounds:
+    own_engine: true
+    bounded_kinds: [red-test-fix]
+    tries: 2
+    then: sonnet

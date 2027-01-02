@@ -50,6 +50,15 @@ LINUX_PYTHON = "/usr/bin/python3.12"
 OVERLAYS_REPO = "OmniNode-ai/overlays"
 
 
+@pytest.fixture(autouse=True)
+def mac_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of the launchd job, and the unit they use also declares a Linux timer (OMN-26662)."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 def table(*rows: ModelLabHostRow) -> ModelLabHostsTable:
     """The smallest valid lab host table: the rows given, and nothing else."""
     return ModelLabHostsTable(hosts=rows)

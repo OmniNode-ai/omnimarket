@@ -59,7 +59,7 @@ CAUSE = "host-drift:h-example:env-file:host-env"
 LANE_BRIEF = f"""
 import os, sys
 args = sys.argv[1:]
-sub = args[args.index("--ledger") + 2]
+sub = next(a for a in args if a in ("ticket-text", "constraints", "check"))
 if sub == "ticket-text":
     if not os.environ.get("{ENV}"):
         print("ticket-text read needs the Linear key", file=sys.stderr)

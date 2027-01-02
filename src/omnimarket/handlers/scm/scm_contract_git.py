@@ -166,9 +166,9 @@ class LocalCloneContractGit:
             raise RuntimeError(
                 f"git commit exited {done.returncode}: {(done.stdout + done.stderr).strip()[-200:]}"
             )
-        return self._push(tree, head_ref, len(merged))
+        return self.push(tree, head_ref, len(merged))
 
-    def _push(self, tree: Path, head_ref: str, count: int) -> tuple[str, str]:
+    def push(self, tree: Path, head_ref: str, count: int) -> tuple[str, str]:
         argv = ("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{head_ref}")
         killed = (
             "refused",

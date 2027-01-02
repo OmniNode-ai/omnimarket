@@ -37,6 +37,7 @@ NODE = "omnimarket.nodes.node_sent_key_removal_compute"
 KEY = "acme.customer.41f7c2d9e0"
 KEY_WITH_SLASH = "acme/customer/41f7c2d9e0"
 KEY_OF_DIGITS = "4071" * 4
+KEY_OF_TWO_LINES = "acme\ncustomer.41f7c2d9e0"
 
 
 def _contract() -> dict[str, Any]:
@@ -80,8 +81,29 @@ def _through_the_contract(value: Any, *secrets: str) -> Any:
         ),
         (f"{KEY}-and-more", (KEY, f"{KEY}-and-more"), "[redacted]"),
         (f"bad key {KEY}", (f" {KEY}\n",), "bad key [redacted]"),
+        (
+            f"bad {f'Bearer {KEY_OF_TWO_LINES}'.encode()!r}",
+            (KEY_OF_TWO_LINES,),
+            "bad b'Bearer [redacted]'",
+        ),
+        (r"bad acme\u000acustomer.41f7c2d9e0", (KEY_OF_TWO_LINES,), "bad [redacted]"),
+        (r"bad acme\x0bcustomer.41f7", ("acme\vcustomer.41f7",), "bad [redacted]"),
+        (r"bad acme\u00fc.41f7c2d9e0", ("acme\u00fc.41f7c2d9e0",), "bad [redacted]"),
     ],
-    ids=["whole", "masked", "slash", "unicode", "twice", "body", "longer", "blanks"],
+    ids=[
+        "whole",
+        "masked",
+        "slash",
+        "unicode",
+        "twice",
+        "body",
+        "longer",
+        "blanks",
+        "two lines",
+        "two lines unicode",
+        "control",
+        "umlaut",
+    ],
 )
 def test_golden_the_key_is_cut_and_the_rest_stays(
     said: Any, secrets: tuple[str, ...], left: Any
@@ -120,7 +142,7 @@ def test_error_a_wrong_request_is_refused_and_the_error_shows_no_key(
 @pytest.mark.parametrize("times", [1, 2, 3])
 def test_a_key_in_json_in_json_in_json_is_cut(times: int, unicode: bool) -> None:
     """Each time JSON is written into JSON, there are more backslashes before a sign."""
-    key = r"""-acme/cust+omer"41\f7c2d9e0"""
+    key = r"""-acme/cust+omer"41\f7c2""" + "\nd9e0"
     said = f"bad key {key}!"
     if unicode:
         for sign in "/+":
@@ -133,6 +155,7 @@ def test_a_key_in_json_in_json_in_json_is_cut(times: int, unicode: bool) -> None
     assert "bad key [redacted]!" in left
     assert "acme" not in left
     assert "41" not in left
+    assert "d9e0" not in left
 
 
 @pytest.mark.parametrize("first", ["-", "\\"], ids=["dash", "backslash"])

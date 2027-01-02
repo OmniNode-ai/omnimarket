@@ -188,6 +188,44 @@ async def test_a_busy_first_model_keeps_its_retries_and_the_404_after_it_is_aske
     assert _on_the_key(provider) == [FIRST] * (budget + 1) + [SECOND]
 
 
+async def test_a_model_that_was_busy_once_answers_and_no_other_is_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, [503, 200])
+
+    assert _on_the_key(provider) == [FIRST, FIRST]
+    assert response.status == "completed", response.error_message
+    assert [(a.model_id, a.failure_class) for a in response.attempts] == [
+        (FIRST, "model_unavailable"),
+        (FIRST, None),
+    ]
+
+
+async def test_a_model_removed_from_the_list_during_the_task_is_not_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The person takes the second model off the list while the first one is asked."""
+    answer = _Provider.response
+
+    def remove_the_second(
+        self: _Provider, url: str, payload: dict[str, Any], headers: dict[str, str]
+    ) -> httpx.Response:
+        if payload["model"] == FIRST:
+            credentials.register_local_byok_credential(
+                "openrouter",
+                KEY,
+                models=(FIRST, THIRD),
+                model_chosen_by="customer",
+            )
+        return answer(self, url, payload, headers)
+
+    monkeypatch.setattr(_Provider, "response", remove_the_second)
+    response, provider = await _run(monkeypatch, tmp_path, [404, 200])
+
+    assert _on_the_key(provider) == [FIRST, THIRD]
+    assert response.status == "completed", response.error_message
+
+
 async def test_the_last_reason_names_a_refused_and_a_busy_model(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

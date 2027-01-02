@@ -452,6 +452,17 @@ class ModelThroughputTickRequest(BaseModel):
             "open pull request as waiting only when its author is one of them."
         ),
     )
+    our_person_logins: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Logins of the people declared ours; with the watcher's operator, the only people whose "
+            "open pull requests the floors count. Empty: every person's is counted."
+        ),
+    )
+    our_person_logins_error: str | None = Field(
+        default=None,
+        description="Why the declared people could not be read; the floors then count every person's.",
+    )
 
     lab_headroom: ModelLabHeadroomFacts | None = Field(
         default=None,

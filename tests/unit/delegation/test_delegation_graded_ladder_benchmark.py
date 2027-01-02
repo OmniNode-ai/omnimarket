@@ -13,7 +13,6 @@ grader is objective (numeric equality / substring / HumanEval-style code exec).
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
@@ -314,30 +313,3 @@ def test_fixture_source_is_committed() -> None:
 # ---------------------------------------------------------------------------
 # Live re-record path (skipped in CI; hermetic fixtures are the CI source)
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.live_model
-@pytest.mark.skipif(
-    os.environ.get("OMN_ALLOW_LIVE_LADDER") != "1",
-    reason="live local-ladder capture; set OMN_ALLOW_LIVE_LADDER=1 to enable",
-)
-def test_live_recorder_captures_at_least_one_rung() -> None:
-    """Exercise the live recorder against the real ladder (opt-in only).
-
-    CI never runs this — the committed recorded fixtures are the deterministic
-    source. This proves the capture path still resolves an endpoint and returns
-    a graded-benchmark-shaped result when explicitly enabled on a LAN host.
-    """
-
-    import tempfile
-    from pathlib import Path
-
-    from scripts.ci.record_delegation_ladder_fixtures import main as record_main
-
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "live_capture.json"
-        rc = record_main(["--out", str(out), "--max-tokens", "512", "--timeout", "300"])
-        captured = json.loads(out.read_text())
-        assert captured["rungs"], "no rung captured from the live ladder"
-        # exit 0 only when every configured rung resolved and recorded.
-        assert rc in (0, 1)

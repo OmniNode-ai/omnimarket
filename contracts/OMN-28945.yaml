@@ -1,0 +1,63 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28945
+title: "The code-edit rung answers the code-edit engine, and a red-test-fix lane goes to Sonnet after two failed tries"
+summary: >-
+  node_remote_lane_compute answers the code-edit engine for its code-edit rung. A red-test-fix lane tries that rung twice and then goes
+  to Sonnet, naming the models of the failed tries. Every other lane kind still goes one rung up after one failure. The run on a lab
+  host, AC2, stays open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28945-code-edit-rung
+    statement: "The code-edit rung is the code edit node on a lab model, with a bounded number of tries before Sonnet."
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: isolated: the code-edit rung runs the existing code edit node on a lab model with no Claude session around it and goes to
+          Sonnet after two failed tries, naming the model -- falsifier: pytest of the rung resolves to claude_sonnet on the first try
+evidence_requirements:
+  - kind: tests
+    description: Engine ladder tests of the placement node.
+    command: >-
+      uv run pytest tests/nodes/node_remote_lane_compute/test_engine_ladder_remote_lane_compute.py
+      tests/nodes/node_remote_lane_compute/test_engine_ladder_contract.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28945-integration-proof
+    description: >-
+      Run the tests of the placement node at the pushed revision on a lab worker. It needs the pushed commit, so it is open until the
+      pull request names its result. It binds no criterion; AC2 stays open.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28945 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_compute -q --no-cov'
+        cwd: .
+  - id: dod-omn28945-code-edit-rung
+    description: >-
+      The first try answers the code-edit engine. A red-test-fix lane runs it a second time after one failure and goes to Sonnet after
+      two, naming both models. Fails before the change, which answers claude_sonnet and goes to GLM after one failure.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_remote_lane_compute/test_engine_ladder_remote_lane_compute.py -q --no-cov
+        cwd: .
+  - id: dod-omn28945-deploy-probe
+    description: >-
+      Deploy check: the installed placement node is given a red-test-fix lane. After one failed try it must answer the code-edit engine,
+      and after two claude_sonnet. Runs on the hosted runner with no credentials or services.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/nodes/node_remote_lane_compute/test_engine_ladder_remote_lane_compute.py -q --no-cov
+          -k "omn28945_two_failed_code_edit_tries or omn28945_first_failed_code_edit_try"
+        cwd: .

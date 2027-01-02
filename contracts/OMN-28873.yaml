@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28873
+title: "No new job is dealt to the comparison group any more, and the recorded comparison stays as it was"
+summary: >-
+  The intake of the RSD comparison ends at 2026-12-31T17:53:48Z, the moment no new ticket was dealt to the control
+  group any more: the comparison of the outcomes report counts no job that started at or after the end of the intake,
+  neither in an arm nor in the version 2 exclusion, and every recorded job keeps its group. The holdout modulus stays 5.
+  The digit rule of the rsd_version settings document becomes settable in the settings store, with the same document
+  model as split_enabled and v2_steps, so a caller can write a rule with an empty control group. The contract default
+  of the digit rule now has an empty control group, so a process that reads no stored record deals no job to control,
+  and it logs that it read none. A stored rule with a control group still deals as before. This change writes no stored
+  value.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28873-no-new-control
+    statement: The comparison group takes no new job, and the recorded comparison stays as it was.
+    acceptance:
+      - id: AC2
+        statement: "AC2: isolated: the outcomes report counts no job that started after the end of the intake and gives the recorded jobs the same group as before -- falsifier: `uv run pytest tests -q -k rsd_arm_outcomes_intake_end` turns red when a recorded job changes its group"
+evidence_requirements:
+  - kind: tests
+    description: Run the RSD arm outcomes and RSD version tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute tests/nodes/node_rsd_version_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28873-intake-end
+    description: >-
+      The outcomes report's intake ends at the last moment a ticket was dealt to the control group, a job first claimed
+      at or after that moment joins no arm of the primary cohort, and the holdout modulus keeps every recorded job in
+      its group.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -n 0 -p no:randomly -k rsd_arm_outcomes_intake_end
+        cwd: .
+  - id: dod-omn28873-version2-after-intake
+    description: >-
+      A version 2 job that starts at or after the end of the intake removes no recorded ticket from the comparison, a
+      version 2 job that starts before it still excludes its ticket, and a recorded job closed after its lane name is
+      reused keeps its hours.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -n 0 -p no:randomly -k "intake_end_a_later_version_2_job or intake_end_an_earlier_version_2_job or intake_end_a_recorded_job_closed_after"
+        cwd: .
+  - id: dod-omn28873-integration-proof
+    description: Run the three touched nodes' test folders at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28873 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute tests/nodes/node_rsd_version_compute tests/nodes/node_overlay_setting_set_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

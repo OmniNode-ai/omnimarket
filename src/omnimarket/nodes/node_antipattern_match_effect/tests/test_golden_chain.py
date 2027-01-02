@@ -44,11 +44,10 @@ def _qdrant(results: list[Any]) -> MagicMock:
 
 def _http_client(embedding: list[float]) -> AsyncMock:
     response = MagicMock()
-    response.raise_for_status = MagicMock()
-    response.json.return_value = {"data": [{"embedding": embedding}]}
+    response.embeddings = [MagicMock(vector=embedding)]
 
     client = AsyncMock()
-    client.post = AsyncMock(return_value=response)
+    client.execute = AsyncMock(return_value=response)
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
     return client
@@ -57,17 +56,18 @@ def _http_client(embedding: list[float]) -> AsyncMock:
 @pytest.mark.asyncio
 async def test_golden_chain_antipattern_match_returns_ordered_typed_response() -> None:
     handler = HandlerAntipatternMatchEffect(
+        container=MagicMock(),
         qdrant_client=_qdrant(
             [
                 _hit(score=0.82, name="lower_similarity_boundary_violation"),
                 _hit(score=0.94, name="direct_runtime_boundary_import"),
                 _hit(score=0.61, name="below_threshold"),
             ]
-        )
+        ),
     )
 
     with patch(
-        "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.httpx.AsyncClient",
+        "omnimarket.nodes.node_antipattern_match_effect.handlers.handler_antipattern_match_effect.HandlerAntipatternMatchEffect._resolve_embedding_effect",
         return_value=_http_client([0.1, 0.2, 0.3]),
     ):
         result = await handler.handle(
