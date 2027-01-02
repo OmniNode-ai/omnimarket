@@ -4059,6 +4059,9 @@ units:
   # clone. --agent-hosts-file names the host data (how each host is reached, its wakers and turns) and --host-name picks
   # the row. System scope with sudo; each replaced file and environment is copied first and --rollback restores it.
   # The waker's environment files (/opt/onex-agent/dev-lane.env, ~/.onex/agent-message.env) are host-owned and untouched.
+  # A host with isolate_waker: true pins only one existing active waker. Name one matching waker, no turns.
+  # The live template and YAML must match. Status accepts --expected-revision for a branch pin.
+  # --rollback restores that instance to its shared interpreter only if the pinned drop-in is unchanged.
   agent-wake-units:
     platform: any
     kind: agent_wake_units

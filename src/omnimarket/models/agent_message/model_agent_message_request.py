@@ -24,6 +24,10 @@ class ModelAgentMessageRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: EnumAgentMessageOperation
+    require_signed_reply: bool = Field(
+        default=False,
+        description="Local send constraint. Never emit an unsigned or unverifiable automated reply.",
+    )
     message: dict[str, object] | None = Field(
         default=None,
         description="send: the message, in the wire spelling (from, to, thread, kind, text, sent_at, platform).",
@@ -41,6 +45,10 @@ class ModelAgentMessageRequest(BaseModel):
         ge=1,
         le=MAX_READ_LIMIT,
         description="read: at most this many messages; the newest are kept.",
+    )
+    wake_handled: frozenset[str] | None = Field(
+        default=None,
+        description="Waker only. Select the oldest unhandled messages before limiting the result. Ordinary reads keep the newest.",
     )
     since: AwareDatetime | None = Field(
         default=None, description="read: only messages sent at or after this time."

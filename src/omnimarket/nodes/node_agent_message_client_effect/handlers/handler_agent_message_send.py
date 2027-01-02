@@ -203,6 +203,7 @@ class HandlerAgentMessageSend:
             text=text,
             target_message_id=target or None,
             stable_id=request.stable_id.strip() or None,
+            require_signed_reply=request.require_signed_reply,
             sent_at=self._clock().astimezone(UTC),
         )
         event_id = self._node.send(message)

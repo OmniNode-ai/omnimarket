@@ -22,6 +22,10 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.enums.enum_agent_message_kind import (
+    TARGETED_KINDS,
+    EnumAgentMessageKind,
+)
 from omnimarket.enums.enum_agent_message_operation import EnumAgentMessageOperation
 from omnimarket.enums.enum_agent_message_refusal import EnumAgentMessageRefusal
 from omnimarket.enums.enum_agent_message_verification_reason import (
@@ -134,6 +138,38 @@ def decode_message(value: bytes) -> ModelAgentMessage:
         ) from exc
 
 
+def _read_page(
+    request: ModelAgentMessageRequest, matched: dict[str, ModelAgentMessage]
+) -> tuple[ModelAgentMessage, ...]:
+    """Page only after verification and deduplication, including across equal timestamps."""
+    handled = request.wake_handled
+    if handled is None:
+        return tuple(
+            sorted(matched.values(), key=lambda m: m.sent_at)[-request.limit :]
+        )
+
+    # A later signed withdrawal can sit outside the oldest page. Only the
+    # original sender may retract, and legacy text cannot cancel signed work.
+    withdrawn = {
+        (m.sender, m.target_message_id)
+        for m in matched.values()
+        if m.kind is EnumAgentMessageKind.RETRACT and m.sender_proof is not None
+    }
+    waiting = (
+        m
+        for event_id, m in matched.items()
+        if event_id not in handled
+        and m.kind not in TARGETED_KINDS
+        and (m.sender, event_id) not in withdrawn
+        and (request.thread is not None or m.to == request.to)
+    )
+    return tuple(sorted(waiting, key=lambda m: m.sent_at)[: request.limit])
+
+
+class _LoginMismatchError(AgentMessageVerificationError):
+    """The login lacks ownership. Key rotation can share the wire reason."""
+
+
 class HandlerAgentMessage:
     """Send one agent message, or read the messages addressed to one recipient."""
 
@@ -212,12 +248,7 @@ class HandlerAgentMessage:
         return declared_login_principal()
 
     async def _check_login_owns_sender(self, message: ModelAgentMessage) -> None:
-        """Refuse a declared sender whose registered principal is not the login that is sending.
-
-        The registry row (settings store) names the broker principal each agent name publishes as; the login's own
-        principal is the one its broker credential authenticates as. A sender with no registry row is left to the
-        existing unknown-sender path, and a login that declares no principal (no SASL user) cannot be compared.
-        """
+        """Match a known sender to the declared broker principal, if present."""
         login = self._authenticated_login()
         if login is None:
             return
@@ -225,11 +256,27 @@ class HandlerAgentMessage:
         if registered is None:
             return
         if _principal_name(registered.principal) != _principal_name(login):
-            raise AgentMessageVerificationError(
+            raise _LoginMismatchError(
                 EnumAgentMessageVerificationReason.SENDER_MISMATCH,
                 f"{message.sender!r} is registered to {registered.principal!r}; "
                 f"this login publishes as {login!r}",
             )
+
+    async def can_sign_reply(self, sender: str) -> bool:
+        """Check readiness without publishing or returning signing material."""
+        try:
+            record = await self._resolve_directory().lookup(sender)
+            if not record or self._signing_keys is None:
+                return False
+            login = self._authenticated_login()
+            if login is not None and _principal_name(login) != _principal_name(
+                record.principal
+            ):
+                return False
+            key = await self._signing_keys.signing_key(sender)
+            return key is not None and key.key_id == record.key_id
+        except Exception:  # A directory outage must not consume an assignment.
+            return False
 
     async def _sign(self, message: ModelAgentMessage) -> ModelAgentMessage:
         """Fix the id and version, then sign with the key this host holds for the declared sender.
@@ -277,16 +324,32 @@ class HandlerAgentMessage:
             )
         try:
             message = await self._sign(message)
-        except AgentMessageVerificationError as exc:
-            return self._refuse(
-                operation,
-                EnumAgentMessageRefusal.INVALID_MESSAGE,
-                exc.detail,
-                exc.reason,
-            )
-        except (
-            Exception
-        ) as exc:  # effect boundary: an unreadable store or key is a typed result
+            if request.require_signed_reply and (
+                message.sender_proof is None
+                or not await AgentMessageVerifier(self._resolve_directory()).verify(
+                    message
+                )
+            ):
+                raise AgentMessageVerificationError(
+                    EnumAgentMessageVerificationReason.MISSING_PROOF,
+                    "Automated replies require a verified signature",
+                )
+        except Exception as exc:  # Boundary before any spool or publish operation.
+            if request.require_signed_reply and not isinstance(
+                exc, _LoginMismatchError
+            ):
+                return self._refuse(
+                    operation,
+                    EnumAgentMessageRefusal.REPLY_SIGNER_UNAVAILABLE,
+                    "Cannot verify a signed automated reply before publication",
+                )
+            if isinstance(exc, AgentMessageVerificationError):
+                return self._refuse(
+                    operation,
+                    EnumAgentMessageRefusal.INVALID_MESSAGE,
+                    exc.detail,
+                    exc.reason,
+                )
             return self._refuse(
                 operation, EnumAgentMessageRefusal.PUBLISH_FAILED, repr(exc)
             )
@@ -408,12 +471,11 @@ class HandlerAgentMessage:
             if event_id not in matched and not verified:
                 unverified += 1
             matched.setdefault(event_id, message)
-        ordered = sorted(matched.values(), key=lambda m: m.sent_at)
         return ModelAgentMessageResult(
             operation=EnumAgentMessageOperation.READ,
             accepted=True,
             topic=self._topic,
-            messages=tuple(ordered[-request.limit :]),
+            messages=_read_page(request, matched),
             skipped=skipped,
             unverified=unverified,
             rejections=tuple(rejections),

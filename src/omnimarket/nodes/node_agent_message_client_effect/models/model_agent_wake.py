@@ -102,11 +102,22 @@ class ModelAgentWakeState(BaseModel):
     started_at: datetime | None = None
     since: datetime | None = None
     handled: dict[str, datetime] = {}
+    unreported_replies: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="Reserved inbound ids whose delivery is unknown after a restart.",
+    )
     attempts: dict[str, int] = {}
     turns_at: tuple[datetime, ...] = ()
     exchanges_at: tuple[datetime, ...] = ()
     consecutive_failures: int = 0
     stopped_reason: str = ""
+
+    def interrupted_replies(self) -> tuple[ModelAgentWakeFailure, ...]:
+        return tuple(
+            ModelAgentWakeFailure(message_id=i, cause="send_outcome_unknown")
+            for i in self.unreported_replies
+        )
 
 
 class ModelAgentWakeRequest(BaseModel):
@@ -128,4 +139,10 @@ class ModelAgentWakeReport(BaseModel):
     retry_after_seconds: float | None = None
     unverified: int = 0
     rejections: int = 0
+    awaiting_reply_signer: bool = False
+    awaiting_registration: int = Field(
+        default=0,
+        ge=0,
+        description="Records awaiting another sender lookup, never admitted without verification.",
+    )
     state: ModelAgentWakeState

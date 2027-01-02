@@ -740,7 +740,7 @@ def test_the_apply_script_keeps_the_old_version_and_rollback_restores_it(
     fake_uv = tools / "uv"
     fake_uv.write_text(
         '#!/bin/sh\nif [ "$1" = venv ]; then mkdir -p "$4/bin"; '
-        'ln -s /bin/true "$4/bin/python"; fi\n',
+        'ln -s "$0" "$4/bin/python"; fi\n',
         encoding="utf-8",
     )
     (tools / "systemctl").write_text("#!/bin/sh\n", encoding="utf-8")

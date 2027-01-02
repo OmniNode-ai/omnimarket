@@ -25,7 +25,7 @@ handler:
 input_model:
   name: ModelAgentMessageRequest
   module: omnimarket.models.agent_message.model_agent_message_request
-  description: "One operation: send (a message) or read (a recipient, optional thread, count and since-time)."
+  description: "One operation: send (a message) or read (a recipient, optional thread, count, since-time and waker checkpoint IDs)."
 output_model:
   name: ModelAgentMessageResult
   module: omnimarket.models.agent_message.model_agent_message_result

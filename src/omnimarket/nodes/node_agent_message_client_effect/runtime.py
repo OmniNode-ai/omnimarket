@@ -88,6 +88,9 @@ class _LazyNode:
             self._node = self._stack.enter_context(self._opener())
         return self._node
 
+    def can_sign_reply(self, sender: str) -> bool:
+        return self._open().can_sign_reply(sender)
+
     def send(self, message: ModelAgentMessage) -> str | None:
         return self._open().send(message)
 

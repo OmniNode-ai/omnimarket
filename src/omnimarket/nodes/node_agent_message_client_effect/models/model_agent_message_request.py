@@ -29,6 +29,7 @@ class ModelAgentMessageSendRequest(BaseModel):
     sender: str | None = None
     target_message_id: str = ""
     stable_id: str = ""
+    require_signed_reply: bool = False
 
 
 class ModelAgentMessageReadRequest(BaseModel):
@@ -39,6 +40,7 @@ class ModelAgentMessageReadRequest(BaseModel):
     since: str | None = None
     limit: int = 50
     kind: str | None = None
+    wake_handled: frozenset[str] | None = None
 
 
 class ModelAgentMessageSendResult(BaseModel):
