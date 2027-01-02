@@ -284,3 +284,38 @@ def test_content_launcher_missing_from_path_mutation(
     )
     assert result.installed_matches_manifest is False
     assert K.LAUNCHER_OUTSIDE_ENVIRONMENT in _kinds(result)
+
+
+def test_content_distribution_version_mutation(
+    manifest: ModelReleaseCandidateManifest, untouched: tuple[str, str]
+) -> None:
+    prefix, onex = untouched
+    name = next(
+        dist.name
+        for dist in manifest.distributions
+        if dist.name.replace("_", "-") == "omnibase-core"
+    )
+    metadata = _site(prefix) / "omnibase_core-1.0.0.dist-info/METADATA"
+    metadata.write_text(
+        metadata.read_text().replace("Version: 1.0.0", "Version: 1.0.1")
+    )
+    result = _verify(manifest, prefix, onex)
+    assert result.installed_matches_manifest is False
+    finding = next(f for f in result.findings if f.kind is K.DISTRIBUTION_VERSION)
+    assert finding.subject == name
+    assert finding.detail == "installed 1.0.1, manifest 1.0.0"
+
+
+def test_content_distribution_missing_mutation(
+    manifest: ModelReleaseCandidateManifest, untouched: tuple[str, str]
+) -> None:
+    prefix, onex = untouched
+    name = next(
+        dist.name
+        for dist in manifest.distributions
+        if dist.name.replace("_", "-") == "omnibase-core"
+    )
+    shutil.rmtree(_site(prefix) / "omnibase_core-1.0.0.dist-info")
+    result = _verify(manifest, prefix, onex)
+    assert result.installed_matches_manifest is False
+    assert _kinds(result)[K.DISTRIBUTION_MISSING] == name

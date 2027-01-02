@@ -5,6 +5,8 @@ summary: Defines the launch candidate manifest model and a verifier node, node_r
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC2
 requirements:
 - id: req-omn23343-manifest-verifier
   statement: A launch candidate manifest and a verifier that refuses an installed environment, a plugin install, a PyPI read or a cut that does not match it.
@@ -48,6 +50,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_release_candidate_verify_effect/test_installed_content.py -q --no-cov -p no:randomly -k untouched
+    cwd: .
+- id: dod-omn23343-package-difference
+  description: An installed distribution whose version differs from the manifest, and one whose dist-info is removed, each read installed_matches_manifest=false with the distribution_version or distribution_missing finding naming the distribution.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_release_candidate_verify_effect/test_installed_content.py -q --no-cov -p no:randomly -k distribution
     cwd: .
 - id: dod-omn23343-integration-proof
   description: Run the verifier's tests on a lab host at the pushed head, over real uv tool, pipx and venv installs of the stub candidate wheels. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
