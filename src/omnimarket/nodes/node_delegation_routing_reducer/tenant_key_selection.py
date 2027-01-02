@@ -112,7 +112,8 @@ def _select_pool_secret_ref(
       tenant key from the lane secret store, where a host-bound key is never
       written. On the dev lane on 2026-11-04 and 2026-11-05 the h200 review key
       was chosen here for 1,262 delegations, and every one failed with
-      "Failed to resolve secret from Infisical".
+      "Failed to resolve secret from Infisical". With a revision it still holds
+      back the older keys of its slot (OMN-26992 AC16).
     * With ``selector_key`` (the request's correlation id) the choice is a hash
       of it over the candidates sorted by ref: stable for one request, spread
       across the pool over many, and independent of the order a read returns.
@@ -181,14 +182,14 @@ def _select_pool_secret_ref(
                 [
                     row
                     for row in catalogued
-                    if row.get("api_key_ref")
-                    and row.get("revoked_at") is None
-                    and not row.get("bound_host")
+                    if row.get("api_key_ref") and row.get("revoked_at") is None
                 ]
             )
-            # After the newest revision is known: an expired key is never used,
-            # and the older key that it replaced does not come back either.
+            # After the newest revision is known: an expired key or one bound to
+            # a host is never used here, and the older key that it replaced does
+            # not come back either.
             if _not_expired(row.get("expires_at"), now)
+            if not row.get("bound_host")
             if not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref
         ]
     )
@@ -346,9 +347,9 @@ def _newest_revision_per_slot(rows: list[dict[str, object]]) -> list[dict[str, o
     the previous revision must answer again rather than leave the company with
     no key (spec: a failed candidate write never takes away a working key). A
     replaced key is retired by the writer right after its replacement commits.
-    An expired key is compared, so the caller drops expired keys only after
-    this: the customer replaced the older key, and the end of the newer one does
-    not bring it back.
+    An expired key and a key bound to one host are compared, so the caller drops
+    both only after this: the customer replaced the older key, and a newer one
+    that cannot be used does not bring it back.
 
     Rows with no revision (saved before revisions existed, or by an older
     writer) keep today's rules: in a slot with no revisioned row they all stay;

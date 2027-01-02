@@ -111,6 +111,8 @@ class ModelClaudeApiCreditsOverlay(_Row):
     prices: dict[str, ModelClaudeApiCreditPrice] = Field(default_factory=dict)
     # Task class to the Claude backend tried first for it.
     routes: dict[str, str] = Field(default_factory=dict)
+    # Task class to the Claude backend tried first only when no local server has a free place.
+    routes_when_local_full: dict[str, str] = Field(default_factory=dict)
     # A prompt that holds one of these words never goes to a Claude backend.
     never_send: tuple[str, ...] = ()
 
@@ -123,7 +125,9 @@ class ModelClaudeApiCreditsOverlay(_Row):
         strangers = [r for r in refs if not is_house_claude_ref(r)]
         if strangers:
             raise ValueError(f"not a house Claude API key reference: {strangers}")
-        if self.routes and not any(word.strip() for word in self.never_send):
+        if (self.routes or self.routes_when_local_full) and not any(
+            word.strip() for word in self.never_send
+        ):
             raise ValueError("routes need never_send: the words no routed prompt holds")
         return self
 

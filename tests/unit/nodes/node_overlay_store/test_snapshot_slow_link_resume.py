@@ -49,6 +49,13 @@ PER_TICK = 4
 FIRST = datetime.now(UTC) - timedelta(hours=1)
 
 
+@pytest.fixture(autouse=True)
+def _times_of_this_test() -> None:
+    """Take the time when the test runs: one taken at load ages past the limit."""
+    global FIRST
+    FIRST = datetime.now(UTC) - timedelta(hours=1)
+
+
 def _version(n: int) -> ModelOverlayStoreRecord:
     table = {**TABLE, "bus_lane": f"lane-{n}"}
     return ModelOverlayStoreRecord(

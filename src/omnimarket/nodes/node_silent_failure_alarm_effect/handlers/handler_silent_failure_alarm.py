@@ -27,7 +27,6 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -203,10 +202,6 @@ def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
 
 def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
-
-
-# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
-_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
 
 class ControllerDecisionsUnreadableError(RuntimeError):
@@ -1628,55 +1623,15 @@ class HandlerSilentFailureAlarm:
         gate (CRITERIA_DRIFT, needs-proof) is rightly held and not counted. Unreadable decisions.jsonl
         raises ``ControllerDecisionsUnreadableError``; an absent file is a controller that has decided
         nothing here: no deferral, so no alarm (a stopped controller is the tick-liveness alarm's finding)."""
-        since = now - timedelta(minutes=window_minutes)
-        merged, enqueued = set[str](), set[str]()
-        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
         try:
             with path.open(encoding="utf-8") as lines:
-                for line in lines:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict) or row.get("kind") != "merge":
-                        continue
-                    at = _parse_stamp(str(row.get("ts") or ""))
-                    if at is None or not since < at <= now:
-                        continue
-                    who = str(row.get("subject") or "unknown")
-                    if row.get("outcome") == "merged":
-                        merged.add(who)
-                    elif row.get("outcome") == "enqueued":
-                        enqueued.add(who)
-                    elif row.get("outcome") == "deferred":
-                        detail = one_line(row.get("detail") or "", "no detail recorded")
-                        own = (
-                            row.get("needs_proof") is True
-                            or row.get("pipeline") is True
-                        )
-                        own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
-                        if at >= newest_by.get(who, (at,))[0]:
-                            newest_by[who] = (at, detail, own)
+                return HandlerControllerMergesAlarm().tally(lines, now, window_minutes)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        acted = merged | enqueued
-        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
-        newest = max(held.values(), key=lambda v: v[0], default=None)
-        mix = Counter(
-            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
-            for v in held.values()
-        ).most_common()
-        return (
-            len(merged),
-            len(enqueued - merged),
-            len(held),
-            newest[1][:300] if newest else "",
-            ", ".join(f"{gate} x{n}" for gate, n in mix),
-        )
 
     def _gate_decision(
         self, text: str

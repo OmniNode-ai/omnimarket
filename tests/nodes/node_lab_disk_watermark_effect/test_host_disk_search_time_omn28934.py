@@ -83,7 +83,7 @@ def _read(
         return found
 
     handler.own_work = slow
-    classes, _, _ = handler._read_jobs(
+    classes, _, _, _ = handler._read_jobs(
         row,
         settings,
         (reading,),
