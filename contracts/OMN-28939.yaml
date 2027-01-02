@@ -7,8 +7,8 @@ summary: >-
   The disk watermark node serves the evict command for the host it is started for: the existing evict handler
   carries it out with the existing folder checks, and the answer goes out as completed with bytes or as failed.
   A served host removes only when its row names a records file and turns practice off; each removal is recorded first.
-  AC2, the run on a lab host, stays open.
-delivers: [AC1]
+  AC2, the tests of this slice, are read on a lab host.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,7 +39,7 @@ dod_evidence:
       and a host on practice removes nothing.
     source: manual
     execution_scope: hosted_and_local
-    binds_ac: [AC1]
+    binds_ac: [AC1, AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_host_disk_evict_consumer_omn28939.py -q --no-cov

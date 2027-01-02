@@ -95,6 +95,9 @@ externally_produced_topics:
 - topic: onex.evt.omnimarket.host-disk-low-reported.v1
   producer: the host disk reporter, which reports a host below its floor; not a node contract in this graph
 externally_consumed_topics:
+# OMN-28939: read by the serve process of each host (node_lab_disk_watermark_effect runtime_dispatch.command_topic), not
+# by a subscribe_topics entry: a shared runtime attaches nothing to another host's folders.
+- onex.cmd.omnimarket.host-disk-evict-requested.v1
 - onex.evt.omnimarket.host-disk-run-completed.v1
 - onex.evt.omnimarket.schedule-run.v1
 config:
