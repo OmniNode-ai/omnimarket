@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: MIT
 schema_version: 1.0.0
 ticket_id: OMN-27838
-title: A draft whose lane asked for a second reader gets one stored reading line from the lab fill
-summary: The plan step reads the ledger rows that ask for a second reader and loads one line per draft head
-  through the queue's own load. The other criteria of the ticket are delivered elsewhere or open.
+title: A finished draft gets one stored reading line from the lab fill, asked in words or by a READY ending
+summary: A writer's TERMINAL that ends READY asks for a second reader without words, once it is bound to the writer's
+  own CLAIM. The other criteria of the ticket are delivered elsewhere or open.
 delivers:
-- AC8
+- AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn27838-ac7-ready-ending:
+    - label: AC7
+      criterion_hash: sha256:3cd223338cdf4e5238fd83740e9cbacb7f57d90de5380c29948901e5dd92d757
+      proposed_by: lane=q-fill27838-0230-r4
+      accepted_by: lane=q-rsd-askread-2041
+      accepted_at: '2027-01-02T02:23:36Z'
     dod-omn27838-ac6-second-reader-lines:
     - label: AC6
       criterion_hash: sha256:8feb149bd2d895d8b32b95919da210291177217e74788a6292e1d20f0e3c8049
@@ -33,7 +39,15 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: isolated: a queue plan pass that loads no second-reader line for a change that asked leaves the reason in what that pass returns (eligible, loaded, refused, held, unread or the failure), readable after the run has ended -- falsifier: a test under tests/nodes/node_lab_fill_temporal_effect whose pass fails to read its rows finds the reason in the returned result, failing at the merge base'
+- id: req-omn27838-ready-ending-asks-reader
+  statement: A writer's READY ending becomes a queued reading line without any words asking for it.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: a finished draft whose writer ended READY at its present head gets one stored reading line without any words asking for it, bound to the writer''s own claim, while a reader''s ending, an unbound ending, an old head and NOT-READY give none and CANNOT-CHECK neither asks nor withdraws, and a dry pass says how many are eligible and loads nothing -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k ready_ending_asks_for_reader` fails at the merge base'
 evidence_requirements:
+- kind: tests
+  description: Run the READY ending tests.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_ready_ending_asks_for_reader_omn27838.py -q --no-cov -n 0 -p no:randomly
 - kind: tests
   description: Run the second-reader outcome tests.
   command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly
@@ -84,4 +98,24 @@ dod_evidence:
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
       --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac8 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn27838-ac7-ready-ending
+  description: The plan verb stores one line for a writer's bound READY ending, and none for the cases the criterion names.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_ready_ending_asks_for_reader_omn27838.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27838-ac7-integration-proof
+  description: The same tests run through lab placement at the pushed head. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac7 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_ready_ending_asks_for_reader_omn27838.py -q --no-cov -n 0 -p no:randomly'
     cwd: .

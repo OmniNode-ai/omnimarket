@@ -27,7 +27,6 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -178,12 +177,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_HOST_CELL = re.compile(r"^h\d+$")
-# A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
-# sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
-# reading node (``node:``) writes the same kind of row: its ``host=`` cell names the host it probed,
-# and it ran on the host that runs the readings (OMN-23019).
-_NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -209,10 +202,6 @@ def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
 
 def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
-
-
-# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
-_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
 
 class ControllerDecisionsUnreadableError(RuntimeError):
@@ -1589,45 +1578,9 @@ class HandlerSilentFailureAlarm:
         now: datetime,
         kinds: tuple[str, ...] = ("CLAIM", "STATUS", "TERMINAL"),
     ) -> dict[str, tuple[datetime, ...]]:
-        """The stamps of the rows of ``kinds`` naming a pool host, by host id.
-
-        A row written by a host timer (``actor=timer:``) or a reading node (``actor=node:``) names
-        its host without a lane having run there, so it is not read as one (OMN-22778, OMN-23019).
-        Neither is a lane's own row naming a host its
-        CLAIM never put the lane on: the ``host=`` cell of a STATUS that reports an install on h051,
-        written by a lane running on h053, describes h051 and sends no hook event for it (OMN-23023).
-        A lane with no CLAIM host in the window is counted as before.
-        """
+        """The stamps of the rows of ``kinds`` naming a pool host, by host id."""
         floor, ceiling = _stamp(now - LOOKBACK), _stamp(now + timedelta(minutes=5))
-        rows = []
-        ran_on: dict[str, set[str]] = {}
-        for line in text.splitlines():
-            head = line[:20]
-            if head < floor or head > ceiling or " | host=h" not in line:
-                continue
-            row = parse_row(line)
-            stamp = _parse_stamp(head)
-            host = row.token("host") if row is not None else None
-            if (
-                row is None
-                or stamp is None
-                or host is None
-                or not _HOST_CELL.match(host)
-                or (row.token("actor") or "").startswith(_NON_LANE_ACTOR_PREFIXES)
-            ):
-                continue
-            lane = row.token("lane")
-            if row.row_type == "CLAIM" and lane is not None:
-                ran_on.setdefault(lane, set()).add(host)
-            if row.row_type in kinds:
-                rows.append((stamp, host, lane))
-        found: dict[str, list[datetime]] = {}
-        for stamp, host, lane in rows:
-            claimed = ran_on.get(lane or "")
-            if claimed and host not in claimed:
-                continue
-            found.setdefault(host, []).append(stamp)
-        return {host: tuple(sorted(stamps)) for host, stamps in found.items()}
+        return HandlerQuietHostAlarm.lane_stamps(text, floor, ceiling, kinds)
 
     def _read_hook_events(self) -> tuple[dict[str, datetime], str]:
         """The newest hook event of each pool host, and why they could not be read ('' when read).
@@ -1670,55 +1623,15 @@ class HandlerSilentFailureAlarm:
         gate (CRITERIA_DRIFT, needs-proof) is rightly held and not counted. Unreadable decisions.jsonl
         raises ``ControllerDecisionsUnreadableError``; an absent file is a controller that has decided
         nothing here: no deferral, so no alarm (a stopped controller is the tick-liveness alarm's finding)."""
-        since = now - timedelta(minutes=window_minutes)
-        merged, enqueued = set[str](), set[str]()
-        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
         try:
             with path.open(encoding="utf-8") as lines:
-                for line in lines:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict) or row.get("kind") != "merge":
-                        continue
-                    at = _parse_stamp(str(row.get("ts") or ""))
-                    if at is None or not since < at <= now:
-                        continue
-                    who = str(row.get("subject") or "unknown")
-                    if row.get("outcome") == "merged":
-                        merged.add(who)
-                    elif row.get("outcome") == "enqueued":
-                        enqueued.add(who)
-                    elif row.get("outcome") == "deferred":
-                        detail = one_line(row.get("detail") or "", "no detail recorded")
-                        own = (
-                            row.get("needs_proof") is True
-                            or row.get("pipeline") is True
-                        )
-                        own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
-                        if at >= newest_by.get(who, (at,))[0]:
-                            newest_by[who] = (at, detail, own)
+                return HandlerControllerMergesAlarm().tally(lines, now, window_minutes)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        acted = merged | enqueued
-        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
-        newest = max(held.values(), key=lambda v: v[0], default=None)
-        mix = Counter(
-            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
-            for v in held.values()
-        ).most_common()
-        return (
-            len(merged),
-            len(enqueued - merged),
-            len(held),
-            newest[1][:300] if newest else "",
-            ", ".join(f"{gate} x{n}" for gate, n in mix),
-        )
 
     def _gate_decision(
         self, text: str

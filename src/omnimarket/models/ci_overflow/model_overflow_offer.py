@@ -21,6 +21,7 @@ class ModelOverflowOffer(BaseModel):
     day: date
     places_left: int
     load: ModelOverflowLoad
+    cost_places_left: int | None = None
 
 
 __all__ = ["ModelOverflowOffer"]

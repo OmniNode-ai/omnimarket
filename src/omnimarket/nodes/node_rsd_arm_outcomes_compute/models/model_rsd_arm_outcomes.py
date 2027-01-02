@@ -14,6 +14,8 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_closing_refusal import EnumClosingRefusal
+
 
 class EnumRsdArm(StrEnum):
     """The groups a ticket falls into. ``baseline`` is the current process before the adoption; ``unassigned`` is a ticket first
@@ -246,46 +248,6 @@ class ModelRsdVersionReport(BaseModel):
     handover_not_ready: int
     handover_cannot_check: int
     line: str
-
-
-class EnumClosingRefusal(StrEnum):
-    """Why a closing row closed no start. A refused row gives no minutes, closure, pull request, check or block."""
-
-    BLANK_NAME = "blank-name"
-    TWO_NAMES = "two-names"
-    UNKNOWN_CLAIM = "unknown-claim"
-    NOT_OBSERVED = "not-observed"  # the named start is before the history read
-    FUTURE_CLAIM = "future-claim"
-    WRONG_TICKET = "wrong-ticket"
-    RUN_MISMATCH = "run-mismatch"
-    AMBIGUOUS_CLAIM = "ambiguous-claim"
-    ALREADY_CLOSED = "already-closed"
-    NO_TICKET = "no-ticket"
-    NO_OPEN_CLAIM = "no-open-claim"
-
-
-class ModelClaimStart(BaseModel):
-    """One CLAIM of a lane, as the binding of a closing row sees it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    row: int  # its place in the rows read; a later row of the same instant has the higher one
-    at: AwareDatetime
-    tickets: frozenset[str]
-    run: str = ""
-    closed: bool = False
-
-
-class ModelClosingFacts(BaseModel):
-    """One TERMINAL, as the binding sees it. ``names`` are its closes-CLAIM=, closes-claim= and closes= values in row order."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    at: AwareDatetime
-    lane: str
-    tickets: frozenset[str]
-    run: str = ""
-    names: tuple[str, ...] = ()
 
 
 class ModelClosingRefusalCount(BaseModel):
