@@ -6,7 +6,32 @@ title: "A ticket closer run in which every ticket errored ends as failed, not as
 summary: >-
   A compute node answers from the listed tickets, the errors and the tickets not reached whether a closer run is
   completed, degraded or failed. The closer run asks it at its end, carries the answer and ends as failed in the
-  workflow server when the answer is failed. AC4, the real runs on a lab host, stays open.
+  workflow server when the answer is failed. AC4, the real runs on a lab host, stays open: it is not bound here and
+  no second worker has accepted it.
+
+  AC4 readings of 2026-12-26, on a private workflow server on a lab host, not in the running unit. Code revision
+  3ef1d8c44030d01fd6a51f8474184280b0fd4b95, the worker's own run_worker function, the workflow and its three
+  activities unchanged, writing off, real ticket reads, the ticket list given in the run's plan. Expected endings
+  were written before any run and compared with the history the server returned.
+
+  Parent of the fix (c519d1baa85255d6e5b25bf35b51094319b72d16), OMN-999999 and OMN-999998: COMPLETED with no verdict,
+  both reads failed.
+
+  OMN-22687, OMN-22917 and OMN-27008: COMPLETED, verdict completed, checked 3, errored 0, not reached 0. All three
+  were already Done, so none of their checks ran.
+
+  OMN-22687 and OMN-999999: COMPLETED, verdict degraded, checked 1, errored 1 (OMN-999999).
+
+  OMN-999999 and OMN-999998: FAILED, verdict failed, checked 0, errored 2, not reached 0, the whole result in the
+  failure's details.
+
+  Swapping the expected endings of the completed and the failed run on the fix revision made the comparison refuse
+  both. The ticket system answers "Entity not found" for the two missing numbers; the run records each as
+  InfraConnectionError.
+
+  Read by an earlier job and not by this one: one run of the running unit on this revision, started
+  2026-12-26T08:00Z, status Completed, verdict degraded, 279 listed, 8 checked, 271 not reached. No run of the
+  running unit in which every read failed has been read.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: true
