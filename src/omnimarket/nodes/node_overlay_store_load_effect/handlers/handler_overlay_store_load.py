@@ -230,6 +230,15 @@ class HandlerOverlayStoreLoad:
                     )
                     for found in merged.drift
                 )
+        repository_only = getattr(model, "REPOSITORY_ONLY_KEYS", ())
+        if any(key in document for key in repository_only):
+            document = {
+                key: value
+                for key, value in document.items()
+                if key not in repository_only
+            }
+            # What is published states none of them, so it is held to the model without them.
+            self._validate(overlay_id, model, document)
         try:
             record = ModelOverlayStoreRecord(
                 overlay_id=overlay_id,
