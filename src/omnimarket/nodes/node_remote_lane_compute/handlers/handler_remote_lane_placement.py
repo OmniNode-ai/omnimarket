@@ -13,8 +13,8 @@ A port of the remote-lane runner's ``eligible``, ``choose_codex`` and the shared
   memory, the launching host, the name).
 - A Codex lane holds no Claude login, so no Claude mark keeps it off a host. A
   Codex-specific usage mark does keep it off that host. It takes
-  the admitted host the Codex bar passes with the most free capacity, then memory,
-  then the name.
+  an admitted host with a free lane place, preferring more free places, then spare
+  cores, memory and the name.
 
 Collaborator machines (OMN-21599, operator RULING 2026-10-30T16:45:31Z): a host whose reading is a
 ``contributor`` takes a lane only bound to the lane its own row declares, never to a lane the
@@ -259,8 +259,13 @@ def _spread_key(
     )
 
 
-def _codex_key(reading: ModelRemoteLaneHostReading) -> tuple[float, float, str]:
-    return (_rank(reading), reading.mem_avail_gb, reading.name)
+def _codex_slots(reading: ModelRemoteLaneHostReading) -> int:
+    """The probe limits capacity, and placements since the probe can only reduce it."""
+    return max(0, min(reading.lane_slots, reading.lane_cap - reading.placed))
+
+
+def _codex_key(reading: ModelRemoteLaneHostReading) -> tuple[int, float, float, str]:
+    return (_codex_slots(reading), _rank(reading), reading.mem_avail_gb, reading.name)
 
 
 def _drift_judged(request: ModelRemoteLanePlacementRequest) -> bool:
@@ -338,10 +343,12 @@ def _select(
     if codex:
         fit = []
         for reading in admitted:
-            if reading.codex_refusal is None:
-                fit.append(reading)
-            else:
+            if reading.codex_refusal is not None:
                 reasons[reading.name] = f"codex: {reading.codex_refusal}"
+            elif not _codex_slots(reading):
+                reasons[reading.name] = "no-lane-slot"
+            else:
+                fit.append(reading)
         if fit:
             pick = max(fit, key=_codex_key)
     else:

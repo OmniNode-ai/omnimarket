@@ -20,6 +20,9 @@ import yaml
 from omnibase_spi.contracts.services import ModelLanePluginTree
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_lane_place_effect.handlers.handler_lane_place import (
+    HandlerLanePlace,
+)
 from omnimarket.nodes.node_remote_lane_start_effect.adapters.adapter_scripted_transport import (
     ModelScriptedTransportScript,
 )
@@ -437,6 +440,7 @@ def test_build_real_hands_the_overlays_runtime_config_to_the_transport(
     handler: Any = build_real(
         settings(provisioning=overlay_provisioning()),
         InMemoryLaneHostPool(snapshot()),
+        places=HandlerLanePlace(),
         stop_requested=lambda: False,
         sleep=lambda _s: None,
         echo=lambda _line: None,

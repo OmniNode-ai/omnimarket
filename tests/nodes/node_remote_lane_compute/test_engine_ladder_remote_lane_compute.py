@@ -21,6 +21,15 @@ from omnimarket.nodes.node_remote_lane_compute.handlers.handler_remote_lane_plac
 pytestmark = pytest.mark.unit
 
 
+_CODEX_ONLY: dict[str, object] = {
+    "name": "worker",
+    "engines": [],
+    "codex_refusal": None,
+    "lane_slots": 1,
+    "lane_cap": 1,
+}
+
+
 def place(
     *, ladder: dict[str, Any] | None = None, **request: Any
 ) -> ModelRemoteLanePlacementResult:
@@ -301,7 +310,8 @@ def test_pinned_route_only_uses_ceiling() -> None:
 )
 def test_low_risk_and_landing_worker_gates(ladder: dict[str, Any], reason: str) -> None:
     result = place(
-        ladder=ladder, readings=[{"name": "h201", "engines": [], "codex_refusal": None}]
+        ladder=ladder,
+        readings=[_CODEX_ONLY],
     )
     assert result.rung == "codex"
     assert [v.reason for v in result.rungs[:2]] == [reason, reason]
@@ -314,7 +324,7 @@ def test_code_edit_requires_writable_globs_and_check() -> None:
 
 
 def test_no_capacity_continues_upward() -> None:
-    result = place(readings=[{"name": "h201", "engines": [], "codex_refusal": None}])
+    result = place(readings=[_CODEX_ONLY])
     assert result.rung == "codex"
     assert [v.reason for v in result.rungs[:2]] == ["no-capacity: NO_HOST"] * 2
 

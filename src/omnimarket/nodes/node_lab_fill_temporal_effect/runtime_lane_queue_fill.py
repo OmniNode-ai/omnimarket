@@ -123,6 +123,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_read
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
+    ENDED_UNREAD,
     AlreadyMet,
     EmptyEndings,
     LaneQueueError,
@@ -374,8 +375,11 @@ def with_store_limits(
 
 
 #: One plan of the lane queue, with the handler that shares its places out.
-plan_lines = partial(plan_tick, places=HandlerQueuePlaces())
-read_refused_starts = HandlerRefusedStarts().handle
+queue_places = HandlerQueuePlaces()
+plan_lines = partial(plan_tick, places=queue_places)
+finished_reading_reason = queue_places.finished_reading_reason
+refused_starts = HandlerRefusedStarts()
+read_refused_starts = refused_starts.handle
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 _APPEND_CHARS = 60000
@@ -881,7 +885,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 12
+_DIGEST_SHAPE = 14
 
 
 class ModelLaneRows(NamedTuple):
@@ -909,6 +913,8 @@ class ModelLaneRows(NamedTuple):
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
+    #: Completed readings by change and full head, even if the queue uses a different lane name.
+    finished_readings: frozenset[tuple[str, str]] = frozenset()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -1112,6 +1118,13 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for named in [cells.get("ticket") or cells.get("tickets", "")]
             if named
         ],
+        "finished_readings": [
+            key
+            for r in rows
+            if r["row_type"] == "TERMINAL"
+            if (key := queue_places.finished_reading(_cells(r), str(r["raw_row"])))
+            is not None
+        ],
         "terminals": [
             [
                 str(r["row_lane"]),
@@ -1122,45 +1135,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for r in rows
             if r["row_type"] == "TERMINAL"
         ],
-        "no_host": [
-            [str(r["row_lane"]), _stamp_of(r), reason]
-            for r in rows
-            if r["row_type"] == "STATUS"
-            for cells in [_cells(r)]
-            for reason in [cells.get("reason", "")]
-            if cells.get("status") == "no-host" and reason
-        ],
-        "starts": read_refused_starts(
-            ModelRefusedStartsRequest(
-                rows=[
-                    (str(r["row_lane"]), _stamp_of(r), str(r["raw_row"]))
-                    for r in rows
-                    if r["row_type"] == "STATUS"
-                ]
-            )
-        ).kept,
-        "runner_refused": [
+        **refused_starts.status_digest(
             [
-                str(r["row_lane"]),
-                _stamp_of(r),
-                int(cells["exit"]),
-                _refusal_lines(str(r["raw_row"]), cells),
+                (str(row["row_lane"]), _stamp_of(row), str(row["raw_row"]), _cells(row))
+                for row in rows
+                if row["row_type"] == "STATUS"
             ]
-            for r in rows
-            if r["row_type"] == "STATUS"
-            for cells in [_cells(r)]
-            if cells.get("status")
-            and cells.get("host") == "none"
-            and cells.get("exit", "").isdigit()
-            and cells["exit"] not in ("0", "75")
-        ],
+        ),
     }
-
-
-def _refusal_lines(raw: str, cells: Mapping[str, str]) -> str:
-    """What the runner printed when it refused a line on its host, one statement a line, as a placement's output reads."""
-    said = raw.rsplit(" | ", 1)[-1].split("; ")
-    return "\n".join([*said, f"status={cells['status']} exit={cells['exit']}"])
 
 
 def _stamp_of(row: Mapping[str, Any]) -> str:
@@ -1350,6 +1332,11 @@ def lane_rows(
             if host
         ),
         claimed_tickets=claimed_tickets,
+        finished_readings=frozenset(
+            (pr, head)
+            for start in starts
+            for pr, head in digests[start]["finished_readings"]
+        ),
     )
 
 
@@ -1404,6 +1391,8 @@ def _end_why(row: Mapping[str, Any]) -> str:
         return "ended-failed"
     if outcome == "blocked" and _gate_blocked_with_saved_work(raw):
         return "ended-blocked"
+    if queue_places.unread_end(_cells(row), raw):
+        return ENDED_UNREAD
     return ""
 
 
@@ -2331,6 +2320,7 @@ def _answer(
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),
             claimed=lanes.claimed,
+            finished_readings=lanes.finished_readings,
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             why=lanes.why,
             notes=lanes.notes,

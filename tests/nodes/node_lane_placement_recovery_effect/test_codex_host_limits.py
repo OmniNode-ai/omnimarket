@@ -148,12 +148,14 @@ def test_placement_skips_codex_mark_but_claude_keeps_host() -> None:
                 "rank_free": 100,
                 "engines": ["claude_sonnet"],
                 "lane_slots": 3,
+                "lane_cap": 4,
             },
             {
                 "name": "h201",
                 "rank_free": 1,
                 "engines": ["claude_sonnet"],
                 "lane_slots": 3,
+                "lane_cap": 4,
             },
         ],
     }

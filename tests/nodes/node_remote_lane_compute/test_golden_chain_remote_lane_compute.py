@@ -136,10 +136,12 @@ def test_codex_lane_ignores_claude_marks_and_takes_the_codex_bar() -> None:
             limited_hosts=("host_a",),
             auth_expired_hosts=("host_a",),
             readings=(
-                {"name": "host_a", "rank_free": 5.0},
+                {"name": "host_a", "rank_free": 5.0, "lane_slots": 1, "lane_cap": 1},
                 {
                     "name": "host_b",
                     "rank_free": 50.0,
+                    "lane_slots": 1,
+                    "lane_cap": 1,
                     "codex_refusal": "NO-CODEX-LOGIN",
                 },
             ),

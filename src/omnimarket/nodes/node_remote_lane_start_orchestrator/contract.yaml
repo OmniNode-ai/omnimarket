@@ -4,8 +4,8 @@
 #
 # The remote-lane runner's run path for the Claude engine on lab placement, as a sequence of
 # nodes: (1) refuse an unsupported shape before any read; (2) place through
-# node_remote_lane_compute from ProtocolLaneHostPool readings (no host: exit 75, nothing
-# written); (3) append the CLAIM through node_work_ledger_append_effect with the request id of
+# node_remote_lane_compute from ProtocolLaneHostPool readings (no host: exit 75, no
+# CLAIM); (3) append the CLAIM through node_work_ledger_append_effect with the request id of
 # lane-claim:<lane>:<attempt>, deduplicated durably by that effect; (3b, OMN-23528) provision the
 # host around the engine: each step of the overlay's remote_lane_start.provisioning plan is a host
 # call to node_remote_lane_start_effect, in the remote-lane runner's order, a failed fatal step
@@ -39,8 +39,11 @@ description: >
   Starts one lab lane on the Claude engine: refuses any other shape (unsupported-shape) before
   any placement or CLAIM, places it (no-host, exit 75), draws its login from the host's token pool
   (login-refused, exit 75, when the pool refuses the start at its lanes-per-label cap; nothing is
-  claimed), appends its CLAIM (claim-refused or
-  already-claimed, exit 70, before any host call), starts the engine detached (start-unresolved:
+  claimed), takes one lease for a place on the chosen host in the store every launcher shares (a host whose
+  last place another launcher took is passed over; a store that cannot be read is no-host), gives it back
+  once no engine of the start can be running. A keyed fill holds a waiting entry for its launcher
+  until it takes a place or the entry expires. Other launchers receive no-host for that lane.
+  The leader appends its CLAIM (claim-refused or already-claimed, exit 70, before any host call), starts the engine detached (start-unresolved:
   no TERMINAL, exit 1), supervises it and appends one TERMINAL. A stop request ends the engine and
   closes the lane only when the stop is confirmed (exit 143); a survivor leaves the CLAIM open.
   Between the CLAIM and the engine it issues the overlay's provisioning steps; a failing fatal step

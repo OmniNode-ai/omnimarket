@@ -173,6 +173,7 @@ class ModelLaneQueuePlan(BaseModel):
     leased: int = Field(ge=0)
     pending: int = Field(ge=0)
     already_claimed: tuple[str, ...] = ()
+    already_read: tuple[str, ...] = ()
     never_started: tuple[str, ...] = ()
     gave_up: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
@@ -286,6 +287,8 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
+#: Why a reader's line is sent again: its lane ended done and no reading happened.
+ENDED_UNREAD = "ended-unread"
 #: The reason prefix of a line that ended done because its criteria already pass: it is never reopened and holds no label.
 ALREADY_MET_REASON_PREFIX = "already-met"
 ALREADY_MET = "already-met"
@@ -681,69 +684,6 @@ def _carry_end(
     queue.put_document(lane, end_line(_line_of(queue, lane), note).raw)
 
 
-def _in_flight(
-    row: Mapping[str, Any],
-    placer: str,
-    now: datetime,
-    *,
-    claimed: bool,
-    settle: timedelta,
-    grace: timedelta,
-) -> bool:
-    """Whether another pass holds this line, or it was sent and its lane may still be on its way to a CLAIM."""
-    state = row.get("state")
-    if state == STATE_DONE:
-        placed = _age(dict(row), "placed_at", now)
-        return (
-            not claimed
-            and placed is not None
-            and placed <= grace
-            and not str(row.get("reason", "")).startswith(
-                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
-            )
-        )
-    if state == STATE_REFUSED:
-        return False
-    started = _age(dict(row), "started_at", now)
-    if started is not None and started < settle:
-        return True
-    until = row.get("expires_at")
-    return (
-        state == STATE_LEASED
-        and row.get("holder") != placer
-        and bool(until)
-        and datetime.fromisoformat(str(until)) > now
-    )
-
-
-def _lines_in_flight(
-    queue: HandlerFloorFillWorkQueue,
-    rows: Mapping[str, Mapping[str, Any]],
-    placer: str,
-    claimed: Collection[str],
-    now: datetime,
-    *,
-    settle: timedelta,
-    grace: timedelta,
-) -> list[ModelLaneQueueLine]:
-    """The lines in flight: a second line of their ticket, or a second lane of their pull request, is never sent beside
-    them."""
-    lines: list[ModelLaneQueueLine] = []
-    for lane, row in rows.items():
-        if not _in_flight(
-            row,
-            placer,
-            now,
-            claimed=lane in claimed,
-            settle=settle,
-            grace=grace,
-        ):
-            continue
-        with contextlib.suppress(LaneQueueError):
-            lines.append(_line_of(queue, lane))
-    return lines
-
-
 def _repairs_draft(
     queue: HandlerFloorFillWorkQueue, lane: str, draft_pr: DraftPrReader
 ) -> bool:
@@ -765,6 +705,7 @@ def plan_tick(
     placer: str,
     room: int,
     claimed: Collection[str],
+    finished_readings: Collection[tuple[str, str]] = (),
     now: datetime,
     bounds: ModelLaneQueueBounds,
     crashed: Mapping[str, datetime] | None = None,
@@ -804,9 +745,16 @@ def plan_tick(
     with no attempt counted. ``holders`` names the running lane that holds each busy ticket and pull request, so the
     reason names it; a holding line or a line taken earlier in the plan is named the same way.
     """
-    crashed = crashed or {}
-    every_claim = set(claimed)
     why = why or {}
+    # A lane ended without reading is sent again only where its line asks for a reading: a writer that says a reading
+    # is still to come has done its own work.
+    crashed = {
+        lane: at
+        for lane, at in (crashed or {}).items()
+        if why.get(lane) != ENDED_UNREAD
+        or places.is_reading_line(queue.document(lane) or "", END_MARK)
+    }
+    every_claim = set(claimed)
     notes = notes or {}
     claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
@@ -817,12 +765,31 @@ def plan_tick(
     # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
     rows = queue.rows()
     changed: list[str] = []
+    already_read: list[str] = []
+    # One bulk read for the whole pass, including lines the retry paths may reopen.
+    documents = queue.documents() if finished_readings and rows else {}
+
+    def retire_reading(lane: str, *, resumed: bool = False) -> bool:
+        reason = places.finished_reading_reason(
+            documents.get(lane, ""), finished_readings, END_MARK
+        )
+        if reason is None:
+            return False
+        close = queue.refuse if resumed else queue.retire
+        if close(lane, placer, reason):
+            already_read.append(lane)
+        # Even if another placer won the conditional write, never lease a known duplicate.
+        return True
+
     for lane, (at, code, said) in (runner_refused or {}).items():
         row = rows.get(lane) or {}
         age = _age(row, "placed_at", now)
         if row.get("state") != STATE_DONE or age is None or at <= now - age:
             continue
-        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+        if not queue.reopen(lane, "refused-on-host"):
+            continue
+        if retire_reading(lane) or not queue.lease(lane, placer):
+            rows[lane] = queue.row(lane) or {}
             continue
         line = _line_of(queue, lane)
         verdict = judge(
@@ -871,8 +838,11 @@ def plan_tick(
         ):
             continue
         changed.append(lane)
+        if retire_reading(lane):
+            continue
         if (
             reason.startswith("ended-")
+            and reason != ENDED_UNREAD
             and _is_analysis_line(queue, lane)
             and queue.lease(lane, placer)
         ):
@@ -932,8 +902,17 @@ def plan_tick(
         _line_of(queue, lane) for lane in resumed if rows[lane].get("started_at")
     ]
     hosts = {line.lane: line.host for line in started_lines}
-    holding = started_lines + _lines_in_flight(
-        queue, rows, placer, every_claim, now, settle=settle, grace=grace
+    holding = started_lines + places.lines_in_flight(
+        lambda name: _line_of(queue, name),
+        rows,
+        placer,
+        every_claim,
+        now,
+        done=STATE_DONE,
+        leased=STATE_LEASED,
+        refused=STATE_REFUSED,
+        settle=settle,
+        grace=grace,
     )
     owners = places.owners((*busy_tickets, *busy_prs), holders, holding)
     already, unsettled, malformed = [], [], []
@@ -942,7 +921,7 @@ def plan_tick(
     held_draft: list[str] = []
     waiting = queue.pending_ranks(rows)
     for lane in waiting:
-        if lane in hosts:
+        if lane in hosts or retire_reading(lane, resumed=lane in resumed):
             continue
         row = rows.get(lane) or {}
         if lane in claimed:
@@ -1006,9 +985,9 @@ def plan_tick(
             places=bounds.ordinary_places,
         )
     )
-    # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
+    # Completed readings, claimed lines and merged changes no longer need a place.
     take = order.take
-    finished = {*take, *already, *pr_merged}
+    finished = {*take, *already, *already_read, *pr_merged}
     marked = [lane for lane in gave_up if queue.is_p0(lane)]
     p0_unplaced = tuple(
         ModelLaneQueueUnplaced(
@@ -1034,8 +1013,13 @@ def plan_tick(
         start_groups=order.groups,
         room=room,
         leased=len(take),
-        pending=len(set(waiting).difference(already, malformed, pr_merged, pr_closed)),
+        pending=len(
+            set(waiting).difference(
+                already, already_read, malformed, pr_merged, pr_closed
+            )
+        ),
         already_claimed=tuple(already),
+        already_read=tuple(already_read),
         never_started=tuple(never_started),
         gave_up=tuple(gave_up),
         unsettled=tuple(unsettled),
