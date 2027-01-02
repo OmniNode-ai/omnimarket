@@ -30,7 +30,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
     terminal_event_time,
 )
-from omnimarket.models.model_code_job_event import ModelCodeJobTraced
+from omnimarket.models.model_code_job_event import (
+    ModelCodeJobPlanned,
+    ModelCodeJobTraced,
+)
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
     ModelDelegationLedgerReason,
@@ -68,6 +71,10 @@ class HandlerWorkLedgerDelegationMirror:
         if payload.get("kind") == "code_job_traced":
             traced_payload = {k: v for k, v in payload.items() if k != "_envelope"}
             return self._code_job_row(ModelCodeJobTraced.model_validate(traced_payload))
+        if "number_of_parts" in payload:
+            # Only the planned event of a code job has parts and no kind.
+            planned = {k: v for k, v in payload.items() if k != "_envelope"}
+            return self._planned_row(ModelCodeJobPlanned.model_validate(planned))
         status = payload.get("status")
         if (status == "completed") != completed_topic:
             raise ValueError("delegation terminal status disagrees with topic")
@@ -113,6 +120,55 @@ class HandlerWorkLedgerDelegationMirror:
             )
         return self.handle(ModelDelegateSkillTerminalProjection.from_payload(payload))
 
+    def _planned_row(self, event: ModelCodeJobPlanned) -> ModelWorkLedgerAppendRequest:
+        """One ledger row of a code job that was planned and has asked no model yet.
+
+        1. The request id is uuid5 of NAMESPACE_URL and the text
+           ``onex:work-ledger:code-job-planned:`` followed by the correlation id.
+        2. The row is these cells joined with " | ", in this order: the time of
+           ``observed_at`` in UTC as 2026-10-09T00:10:00Z; STATUS; lane=rsd; src=rsd;
+           step=code-edit-planned; run=; size=; functions=; limit=; fit=; parts=;
+           req= with the request id; via=bus:delegation; RSD step planned.
+        3. run= is the correlation id, size= is size_of_work, functions= is
+           functions_to_write, limit= is limit_used, fit= is the fit, parts= is
+           number_of_parts. A value that is None is written ``unreported``.
+        4. Texts that come from the event (run, limit, fit) are percent-encoded with
+           ``quote`` and the safe characters "-_.:/".
+        5. The request names lane rsd, host delegation-bus and observed_at as its time.
+        """
+        request_id = uuid5(
+            NAMESPACE_URL, "onex:work-ledger:code-job-planned:" + event.correlation_id
+        )
+        stamp = event.observed_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        safe = "-_.:/"
+        cells = [
+            stamp,
+            "STATUS",
+            "lane=rsd",
+            "src=rsd",
+            "step=code-edit-planned",
+            f"run={quote(event.correlation_id, safe=safe)}",
+            "size=unreported"
+            if event.size_of_work is None
+            else f"size={event.size_of_work}",
+            "functions=unreported"
+            if event.functions_to_write is None
+            else f"functions={event.functions_to_write}",
+            f"limit={quote(str(event.limit_used), safe=safe)}",
+            f"fit={quote(str(event.fit), safe=safe)}",
+            f"parts={event.number_of_parts}",
+            f"req={request_id}",
+            "via=bus:delegation",
+            "RSD step planned",
+        ]
+        return ModelWorkLedgerAppendRequest(
+            request_id=request_id,
+            rows=" | ".join(cells),
+            requested_by_lane="rsd",
+            requesting_host="delegation-bus",
+            requested_at=event.observed_at,
+        )
+
     def _code_job_row(self, event: ModelCodeJobTraced) -> ModelWorkLedgerAppendRequest:
         name = "onex:work-ledger:code-job:" + event.correlation_id
         if event.segment > 1:
@@ -146,6 +202,11 @@ class HandlerWorkLedgerDelegationMirror:
             f"tokens_in={sum(a.tokens_in for a in event.attempts)}",
             f"tokens_out={sum(a.tokens_out for a in event.attempts)}",
             f"attempt_list={self._code_job_attempt_list(event)}",
+            *(
+                [f"call_list={self._code_job_calls(event)}"]
+                if any(a.correlation_id for a in event.attempts)
+                else []
+            ),
             f"checks={self._code_job_checks(event)}",
             *(
                 [f"other_checks={self._code_job_others(event)}"]
@@ -195,6 +256,20 @@ class HandlerWorkLedgerDelegationMirror:
                 )
             )
         return ";".join(entries)
+
+    @staticmethod
+    def _code_job_calls(event: ModelCodeJobTraced) -> str:
+        """The ledger name of every model call of the job, so its rows can be found.
+
+        1. One entry for each attempt, in the order of ``event.attempts``, joined with ``;``.
+        2. An entry is the attempt's number, a comma, and its correlation id.
+        3. The id is percent-encoded with ``quote`` and the safe characters "-_.:/".
+        4. An attempt whose correlation id is empty is written ``unreported``.
+        """
+        return ";".join(
+            f"{a.attempt},{quote(a.correlation_id, safe='-_.:/') or 'unreported'}"
+            for a in event.attempts
+        )
 
     @staticmethod
     def _code_job_checks(event: ModelCodeJobTraced) -> str:

@@ -976,6 +976,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         record: dict[str, object] = {
             "turn": turn,
             "run_id": reply.run_id,
+            "correlation_id": reply.correlation_id,
             "ok": reply.ok,
             "model": reply.model,
             "model_revision": reply.model_revision,

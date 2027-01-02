@@ -5,7 +5,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28875
 title: "Every coding job of the engine leaves one row on the ledger with its attempts and checks"
 summary: "A code job that ends publishes one traced event after the ended event, with every attempt in order (number, run, model, tokens, how it ended) and every check (name, result, time); a call that was started and ended in an error is one of them, an error before any call is none; an interrupted job that is resumed publishes one further traced event for its next segment, with only its own calls and checks, so segment, turn and attempt name one call and the row of the last segment states how the job stands; a failed publish never costs the job its result and the two older events are unchanged. The delegation mirror recognises the traced event and answers one STATUS row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, with no text of the job in it; the same event twice becomes the same row and two segments become two rows. Not covered: a process that dies between a call and its receipt, and the older ended event, which stays that of the first segment. AC3, the integrated read-back on the lab host, stays open."
-delivers: [AC1, AC2]
+delivers: [AC4, AC6, AC7]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -40,6 +40,22 @@ context:
         proposed_by: lane=q-rsd-tracepush3-1956
         accepted_by: lane=q-rsd-traceread5-2250
         accepted_at: "2027-01-01T04:57:00Z"
+    dod-omn28875-planned-row:
+      - label: AC4
+        criterion_hash: "sha256:6e9274a97760c44971f6af4d27c2624e9f29522a90bc5b161054ed1f40e4965d"
+        proposed_by: lane=q-rsd-evrowspush-2006
+    dod-omn28875-event-store-source:
+      - label: AC6
+        criterion_hash: "sha256:e92bb2c0ae916f5c4b5bedf47f1021ab92e91c139e66927e4c9613fc973e656e"
+        proposed_by: lane=q-rsd-evrowspush-2006
+    dod-omn28875-call-ids:
+      - label: AC7
+        criterion_hash: "sha256:c515d11a5454ee48b24d9b3dda52c5910fa08a105623c860b1ee39985f8122c7"
+        proposed_by: lane=q-rsd-evrowspush-2006
+    dod-omn28875-rows-on-the-ledger:
+      - label: AC4
+        criterion_hash: "sha256:6e9274a97760c44971f6af4d27c2624e9f29522a90bc5b161054ed1f40e4965d"
+        proposed_by: lane=q-rsd-evrowspush-2006
 requirements:
   - id: req-code-job-trace-row
     statement: One traced event per run of a code job, a resume being a run of its own, and one ledger row from each. Its checks are the last whole suite of that run and, apart from it, every other check that ran, with the turn it ran after; a formatter run is no check.
@@ -48,6 +64,15 @@ requirements:
         statement: "AC1: isolated: a job that ends sends one trace event with every attempt in order and every check, a failed send never costs the job its result, and the two older events stay byte for byte as they were -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -q -k code_job_trace turns red when an attempt is missing"
       - id: AC2
         statement: "AC2: isolated: one trace event becomes one row that names step, run, outcome, attempts, models, tokens, checks, lane and ticket, the same event twice becomes the same row, and no text of the job stands in it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror -q -k code_job_trace_row turns red when a check is missing in the row"
+  - id: req-code-job-steps
+    statement: A coding job stands on the work ledger from its plan to its end, with each model call under the id the ledger already holds.
+    acceptance:
+      - id: AC4
+        statement: "AC4: isolated: a code job that was planned becomes one row before its first model call, with its run, size, limit, fit and parts, the same event twice keeps one request id, and a job that ended is refused by this reader -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_code_job_planned_row.py -q` turns red when the row is not written"
+      - id: AC6
+        statement: "AC6: isolated: on a host whose own settings do not hold the record of the event publisher, the job reads it from the declared settings store, and a store given by the caller still goes first -- falsifier: `uv run pytest tests/handlers/test_code_job_event_store_source.py -q` turns red when the publisher asks only the host's own settings"
+      - id: AC7
+        statement: "AC7: isolated: each model call of a coding job carries the correlation id under which the ledger already holds that call, in the trace and in its ledger row, and a call without one reads unreported -- falsifier: `uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_call_ids.py -q` turns red when the id of one call is lost"
 evidence_requirements:
   - kind: tests
     description: Run the two falsifier suites of the ticket.
@@ -100,4 +125,40 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28875 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator tests/unit/nodes/node_work_ledger_bus_mirror -q --no-cov -n 0 -p no:randomly -k code_job_trace'
+        cwd: .
+  - id: dod-omn28875-planned-row
+    description: A planned code job becomes one row with its run, size, limit, fit and parts; a second delivery keeps the request id; an ended job is refused by this reader.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_code_job_planned_row.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-event-store-source
+    description: The publisher reads its record from the declared settings store, and a store given by the caller goes first.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/handlers/test_code_job_event_store_source.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-call-ids
+    description: Each model call keeps its correlation id in the trace and in the ledger row; a call without one reads unreported.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_call_ids.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28875-rows-on-the-ledger
+    description: The serve host writes the planned and the traced row of one job once each, also after a second delivery.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_code_job_rows_on_the_ledger.py -q --no-cov -n 0 -p no:randomly
         cwd: .

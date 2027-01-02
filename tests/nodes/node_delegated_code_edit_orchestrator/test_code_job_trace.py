@@ -147,6 +147,7 @@ def test_code_job_trace_a_repeated_call_is_listed_before_its_answer() -> None:
         "attempt": 1,
         "turn": 1,
         "run_id": "run-cut",
+        "correlation_id": "",
         "model": "lane-model",
         "tokens_in": 11,
         "tokens_out": 7,
