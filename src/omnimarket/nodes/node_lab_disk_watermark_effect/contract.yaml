@@ -101,7 +101,8 @@ inode_alarm:
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
 # OMN-28171: a volume past its page mark, a volume that passes it within the horizon at its growth over the span, and a dead
-# cleanup unit each append one FRICTION row naming the owner and the folder class that grew most, once until the fault clears.
+# cleanup unit each append one MSG row to the owner naming the folder class that grew most, once until the fault clears. A lane's
+# inbox reads MSG rows and not FRICTION rows. A sudden drop is an event: after it is over, the next one alarms.
 # The page used to reach only the host's own journal: on 2026-12-22 one host had paged for over 24 hours unseen. The horizon is
 # three days, the longest a weekend leaves a row unread; the span is one day, so the nightly builds do not read as a trend.
 disk_alarm:

@@ -60,7 +60,6 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     grower,
     load_disk_alarm,
     raise_disk_alarms,
-    remember,
     undeclared_volume_faults,
     volume_faults,
 )
@@ -77,6 +76,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes 
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
+    HistoryEntry,
     dump_history,
     load_history,
     volume_growth,
@@ -562,7 +562,7 @@ class HandlerLabDiskWatermark:
         persist: bool,
         route: _AlarmRoute,
     ) -> tuple[ModelDiskAlarm, ...]:
-        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        """One ledger message per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
@@ -607,11 +607,21 @@ class HandlerLabDiskWatermark:
                 row.name, self.mounts(), (volume.path for volume in row.volumes)
             ),
         ]
+        # A fall wavering around its declared size is one drop: it is over once less than half of that size is still
+        # lost inside the window, so the same reading at half the size says which drops are open.
+        drop = row.sudden_drop
+        half = drop and drop.model_copy(update={"free_gb": drop.free_gb / 2})
+        still_open = frozenset(
+            fault.key
+            for fault in drop_faults(
+                row.name, reading.volumes, volumes, (), {}, (), now, half
+            )
+        )
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
-            remember(volume_file, volumes, now, free, span)
+            self._remember(volume_file, volumes, now, free, span)
             if sizes:
-                remember(class_file, folders, now, sizes, span)
+                self._remember(class_file, folders, now, sizes, span)
         return raise_disk_alarms(
             row.name,
             faults,
@@ -621,6 +631,29 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+            still_open=still_open,
+        )
+
+    def _remember(
+        self,
+        path: Path,
+        entries: Sequence[HistoryEntry],
+        now: datetime,
+        values: Mapping[str, int],
+        min_span_minutes: int,
+    ) -> None:
+        """Keep the baseline and what is newer, thinned so that the span always fits the history's length."""
+        spacing = timedelta(minutes=min_span_minutes / (HISTORY_LIMIT / 2))
+        if entries and timedelta(0) <= now - entries[-1][0] < spacing:
+            return
+        baseline = baseline_of(entries, now, min_span_minutes)
+        kept = [
+            e
+            for e in entries
+            if e[0] <= now and (baseline is None or e[0] >= baseline[0])
+        ]
+        self._write_text(
+            path, dump_history([*kept, (now, dict(values))][-HISTORY_LIMIT:])
         )
 
     def _mark_alarms(
