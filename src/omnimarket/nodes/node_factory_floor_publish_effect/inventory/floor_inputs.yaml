@@ -279,16 +279,6 @@ inputs:
     producer: node_floor_delegation_effect itself (the routes stage writes the delegations per hour by route between cycles)
     replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-route-reads.v1, status: new}
     ticket: OMN-23381
-  - id: delegation_tracker_document
-    order: 23
-    class: output
-    where: .claude_scratch/factory-floor/delegation-tracker.json
-    read_by: [node_factory_floor_publish_effect]
-    steps: [delegation_tracker, floor_projections, publish]
-    producer: node_floor_delegation_effect, one step of the publish; the page reads its projection, never this file
-    replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-tracker.v1, status: new}
-    ticket: OMN-23391
-    notes: The publisher serves the tracker from the projection bundle and serves it unread when the projection is absent, older than its bound or not a tracker. The node still writes the file.
   - id: delegation_history_projection_read
     order: 20
     class: ssh
@@ -420,6 +410,16 @@ inputs:
     producer: node_factory_floor_publish_effect itself
     replacement: {node: node_factory_floor_publish_effect, topic: onex.snapshot.projection.floor-publish-status.v1, status: new}
     ticket: NEED-CHILD-TICKET:floor-record-projection
+  - id: delegation_tracker_document
+    order: 23
+    class: output
+    where: .claude_scratch/factory-floor/delegation-tracker.json
+    read_by: [node_factory_floor_publish_effect]
+    steps: [delegation_tracker, floor_projections, publish]
+    producer: node_floor_delegation_effect, one step of the publish; the page reads its projection, never this file
+    replacement: {node: node_floor_delegation_effect, topic: onex.snapshot.projection.delegation-tracker.v1, status: new}
+    ticket: OMN-23391
+    notes: The publisher serves the tracker from the projection bundle and serves it unread when the projection is absent, older than its bound or not a tracker. The node still writes the file.
   - id: floor_own_state
     order: 24
     class: own_state
