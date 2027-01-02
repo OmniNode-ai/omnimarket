@@ -19,8 +19,8 @@ class ModelServeUnitsRequest(BaseModel):
 
     ``host_name`` is a row of the lab_hosts overlay. ``serve_root`` is the registry root whose omnimarket venv runs the
     serve (``OMNIBASE_PATH`` in the unit's environment) and ``registry_root`` the registry root the lanes and the clone
-    sync work under; ``platform`` is ``launchd`` for a macOS host (property lists in the home's LaunchAgents, the serve
-    and its lane serves only) and ``systemd`` for a Linux one; on a host served from its registry root they are the same path. ``skill_overlay_roots`` replaces the
+    sync work under; ``platform`` is ``launchd`` for a macOS host (property lists in the home's LaunchAgents, one per
+    declared unit) and ``systemd`` for a Linux one; on a host served from its registry root they are the same path. ``skill_overlay_roots`` replaces the
     roots this node's overlay declares for the host; neither supplying any is a refusal, never a default.
     """
 

@@ -121,6 +121,11 @@ def _quoted_env_value(argv: str) -> str:
     return '"' + argv.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _unquoted_env_value(value: str) -> str:
+    """The inverse of ``_quoted_env_value``: a property list takes the value as written."""
+    return re.sub(r"\\(.)", r"\1", value[1:-1])
+
+
 def _lines_of(text: str) -> dict[str, str]:
     """The ``NAME=value`` lines of a rendered environment file, its comment lines left out."""
     return dict(
@@ -894,10 +899,8 @@ class HandlerServeUnits:
     def _launchd_units(
         self, declared: ModelServeUnitsOverlay
     ) -> list[tuple[str, ModelUnitDeclaration]]:
-        """The units a launchd host runs: the serve and its lane serves; the clone refresh is a systemd unit only."""
-        return [
-            (role, e) for role, e in self._declared_units(declared) if role == "serve"
-        ]
+        """The units a launchd host runs: the serve, the clone refresh and the lane serves."""
+        return self._declared_units(declared)
 
     def _label(self, entry: ModelUnitDeclaration) -> str:
         launchd = self._unit["launchd"]
@@ -915,15 +918,21 @@ class HandlerServeUnits:
         """One property list per launchd unit, its environment the lines of the rendered environment file."""
         launchd = self._unit["launchd"]
         plists: dict[str, str] = {}
-        for _role, entry in self._launchd_units(declared):
+        for role, entry in self._launchd_units(declared):
             environment = _lines_of(texts[Path(entry.env_file).name])
+            refresh = role == "clone_refresh"
+            command = launchd["clone_refresh_command" if refresh else "command"]
+            if refresh:
+                name = "CLONE_REFRESH_SYNC_COMMAND"
+                environment[name] = _unquoted_env_value(environment[name])
             log = f"{request.home}/{entry.log_directory}/serve.log"
             document = {
                 "Label": self._label(entry),
-                "ProgramArguments": ["/bin/bash", "-c", str(launchd["command"])],
+                "ProgramArguments": ["/bin/bash", "-c", str(command)],
                 "EnvironmentVariables": environment,
                 "RunAtLoad": True,
-                "KeepAlive": True,
+                # A clean SIGTERM stop of the clone refresh stays stopped, as its systemd unit's Restart=on-failure does.
+                "KeepAlive": {"SuccessfulExit": False} if refresh else True,
                 "ThrottleInterval": int(launchd["throttle_interval"]),
                 "StandardOutPath": log,
                 "StandardErrorPath": log,

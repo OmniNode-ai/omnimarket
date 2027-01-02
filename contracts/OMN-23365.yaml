@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23365
 title: The lab-work serve installer lives in omnimarket and writes ONEX_SKILL_OVERLAY_ROOTS into the serve environment
 summary: node_host_installer_serve_units installs the lab-work serve and clone-refresh serve systemd user units of a Linux pool host from the lab_hosts overlay (moved from the private host installer) and writes ONEX_SKILL_OVERLAY_ROOTS, read from the node's own overlay, into the serve environment, so a serve started from a registry root finds the host_capacity overlay.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -50,4 +51,13 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: 'ssh h051 ''grep -c "^ONEX_SKILL_OVERLAY_ROOTS=" "$HOME/.config/onex/lab-work-serve.env"'' | grep -qx 1'
+    cwd: .
+- id: dod-omn23365-launchd-clone-refresh
+  description: Runs the launchd tests of the serve installer node. On a launchd platform request the node renders, installs, restarts and removes a property list for the clone refresh consumer beside the serve. At the merge base only the serve was rendered, so these tests fail there. This shows the omnimarket side of AC1 for the clone refresh; it does not show the deletion of the private installer's copy.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_launchd.py -q --no-cov -p no:randomly
     cwd: .
