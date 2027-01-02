@@ -34,6 +34,7 @@ class ModelWorkRow(BaseModel):
     head: Annotated[str, Field(min_length=7)] | None
     verdict: str | None
     lane_ended: bool = False
+    blocker: str | None = None
 
     @field_validator("verdict")
     @classmethod
@@ -93,6 +94,7 @@ class ModelWorkDriveAnswer(BaseModel):
     obligation_id: str | None
     #: The head the record names as accepted for this change, or None.
     accepted_head: str | None = None
+    blocker: str | None = None
 
 
 class ModelWorkDriveComputeRequest(BaseModel):

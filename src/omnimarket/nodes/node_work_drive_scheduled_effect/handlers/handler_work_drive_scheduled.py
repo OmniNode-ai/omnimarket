@@ -257,6 +257,7 @@ def _work_row(row: ModelLedgerEvidenceRow, *, lane_ended: bool = False) -> Model
         head=head if _HEAD_CELL.fullmatch(head) else None,
         verdict=row.cells.get("verdict"),
         lane_ended=lane_ended,
+        blocker=row.cells.get("blocker"),
     )
 
 
@@ -300,13 +301,27 @@ def _live_job_lanes(
     return tuple(sorted(live))
 
 
+def _last_named(
+    rows: Sequence[ModelLedgerEvidenceRow], repositories: Sequence[str]
+) -> dict[str, list[Change]]:
+    """The change or changes each lane's newest row with a pr cell names."""
+    found: dict[str, list[Change]] = {}
+    for row in sorted(rows, key=lambda r: (r.stamp, r.key)):
+        if row.lane and (named := _changes_named(row.cells.get("pr"), repositories)):
+            found[row.lane] = named
+    return found
+
+
 def _rows_by_change(
     rows: Sequence[ModelLedgerEvidenceRow],
     repositories: Sequence[str],
     running: frozenset[str],
     answered: frozenset[str],
 ) -> tuple[dict[Change, list[ModelWorkRow]], set[Change]]:
-    """Each change the pr cells name, with its rows and the claims that name only its ticket."""
+    """Each change the pr cells name, with its rows and the claims with no pr cell that hold it.
+
+    Such a claim holds only the change its lane last named, or its ticket's sole change when the lane named none.
+    """
     terminal_stamp = _terminal_stamps(rows)
 
     def lane_ended(row: ModelLedgerEvidenceRow) -> bool:
@@ -340,9 +355,18 @@ def _rows_by_change(
                 tickets.setdefault(ticket, set()).add(change)
         if row.row_type == "CLAIM" and not row.cells.get("pr"):
             unnamed.append(row)
+    last_named = _last_named(rows, repositories)
     for row in unnamed:
-        for change in tickets.get(row.cells.get("ticket", ""), ()):
-            changes[change].append(_work_row(row, lane_ended=lane_ended(row)))
+        targets = last_named.get(row.lane or "", [])
+        if not targets:
+            # A lane that named no change holds its ticket's change only where the ticket has one.
+            ticket_changes = tickets.get(row.cells.get("ticket", ""), set())
+            if len(ticket_changes) == 1:
+                targets = list(ticket_changes)
+        for change in targets:
+            changes.setdefault(change, []).append(
+                _work_row(row, lane_ended=lane_ended(row))
+            )
             if unread(row):
                 unread_changes.add(change)
     return changes, unread_changes
@@ -461,6 +485,7 @@ def _listed(
         refusals=_refusals(rows),
         named_in_rows=bool(rows),
         accepted_head=answer.accepted_head,
+        blocker=answer.blocker,
     )
 
 
@@ -658,6 +683,7 @@ class HandlerWorkDriveScheduled:
             page = self._read_page()
         counts: Counter[str] = Counter()
         listed: list[ModelWorkDriveStep] = []
+        blocked: list[ModelWorkDriveStep] = []
         by_change, unread_changes = _rows_by_change(
             rows, overlay.repositories, running, answered
         )
@@ -697,13 +723,17 @@ class HandlerWorkDriveScheduled:
                 ).answer
             counts[answer.step.reason] += 1
             if answer.step.reason != "no_head":
-                listed.append(_listed(change, answer, state, reading, work_rows))
-        listed.sort(key=lambda s: (s.since or "", s.repository, s.number))
+                (blocked if answer.step.reason == "writer_blocked" else listed).append(
+                    _listed(change, answer, state, reading, work_rows)
+                )
+        for entries in (listed, blocked):
+            entries.sort(key=lambda s: (s.since or "", s.repository, s.number))
         steps = ModelWorkDriveSteps(
             made_at=now,
             window_start=since,
             counts=dict(sorted(counts.items())),
             changes=tuple(listed),
+            blocked=tuple(blocked),
             placing=overlay.placing,
             max_lines_per_pass=overlay.max_lines_per_pass,
             max_jobs_alive=overlay.max_jobs_alive,
@@ -715,6 +745,7 @@ class HandlerWorkDriveScheduled:
                 f"rows={len(rows)}",
                 f"changes={sum(counts.values())}",
                 f"listed={len(listed)}",
+                f"blocked={len(blocked)}",
                 f"state={page.error if isinstance(page, ModelPrStateProjectionRefusal) else 'watcher' if page is None else 'read'}",
                 f"holds={'unread' if holds_unread else 'read'}",
                 f"hosts_unread={','.join(sorted(h.host for h in hosts if h.unread)) or 'none'}",
@@ -848,6 +879,10 @@ def _run_by_hand(argv: Sequence[str]) -> int:
         _step_line(step)
         for step in sorted(steps.changes, key=lambda s: (s.repository, s.number))
         if step.due or not args.due_only
+    ]
+    out += [
+        f"blocked {_step_line(step)} blocker={step.blocker or 'unnamed'}"
+        for step in sorted(steps.blocked, key=lambda s: (s.repository, s.number))
     ]
     if args.place:
         out.append(asyncio.run(_place_by_hand(steps, args.bus_lane)))

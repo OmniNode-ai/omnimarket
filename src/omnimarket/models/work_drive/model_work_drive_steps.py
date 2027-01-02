@@ -36,6 +36,7 @@ class ModelWorkDriveStep(BaseModel):
     named_in_rows: bool = True
     #: The head the record names as accepted, or None; it may differ from the head.
     accepted_head: str | None = None
+    blocker: str | None = None
 
 
 class ModelWorkDriveSteps(BaseModel):
@@ -47,6 +48,7 @@ class ModelWorkDriveSteps(BaseModel):
     window_start: datetime
     counts: dict[str, int]
     changes: tuple[ModelWorkDriveStep, ...]
+    blocked: tuple[ModelWorkDriveStep, ...] = ()
     #: The placing switch of the settings record, as this pass read it.
     placing: bool = False
     #: The most queue lines one pass may store, as this pass read it.

@@ -1767,3 +1767,107 @@ def test_work_drive_places_once_the_record_s_last_try_backend_reaches_the_steps(
     )
     _, steps = run(handler)
     assert steps.last_try_backend_id == "example-pin-only-backend"
+
+
+def test_work_drive_next_step_blocked_writer_is_on_the_blocked_list() -> None:
+    ended = line(
+        "20:22:40",
+        "TERMINAL",
+        "build-one",
+        "ticket=OMN-1",
+        "outcome=blocked",
+        "blocker=a required check could not run",
+        "pr=alpha#7",
+        f"head={HEAD}",
+    )
+    _, steps = run(node(InMemoryLedger([ended]), page(change_row(7))))
+    assert steps.changes == ()
+    (blocked,) = steps.blocked
+    assert (blocked.number, blocked.reason, blocked.owner, blocked.due) == (
+        7,
+        "writer_blocked",
+        "writer",
+        False,
+    )
+    assert blocked.blocker == "a required check could not run"
+    assert steps.counts == {"writer_blocked": 1}
+
+
+def _two_changes(*lines: str) -> dict[int, str]:
+    workers = (ModelHostRuns(host="h1", live=("rlane-read-one-1",)),)
+    seen = page(change_row(7), change_row(8))
+    ledger = InMemoryLedger([end("alpha#7"), end("alpha#8"), *lines])
+    steps = run(node(ledger, seen, workers))[1]
+    return {s.number: s.reason for s in steps.changes}
+
+
+def test_work_drive_state_from_rows_claim_with_no_pr_holds_the_lanes_last_change() -> (
+    None
+):
+    first = line("20:23:00", "TERMINAL", "read-one", "ticket=OMN-9", "pr=alpha#7")
+    last = line("20:24:00", "TERMINAL", "read-one", "ticket=OMN-9", "pr=alpha#8")
+    assert _two_changes(first, last, claim("20:30:00", "read-one")) == {
+        7: "reader_due",
+        8: "claimed",
+    }
+
+
+def test_work_drive_state_from_rows_claim_of_a_lane_that_named_none_holds_no_change_of_several() -> (
+    None
+):
+    assert _two_changes(claim("20:30:00", "read-one")) == {
+        7: "reader_due",
+        8: "reader_due",
+    }
+
+
+HAND_READING = json.loads(
+    (Path(__file__).parent / "fixtures" / "hand_reading_30.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+def test_work_drive_next_step_recorded_hand_reading_of_30_changes() -> None:
+    """30 changes read by hand before a pass: each answer is recorded, and each difference from the hand has its cause."""
+    at = datetime.fromisoformat(HAND_READING["made_at"])
+    cases = HAND_READING["cases"]
+    seen = page(
+        *(
+            change_row(
+                case["number"],
+                head_sha=case["head"],
+                draft=case["draft"],
+                author="writer" if case["planned_author"] else "outsider",
+                observed_at=at,
+            )
+            for case in cases
+        )
+    )
+    handler = node(
+        InMemoryLedger(HAND_READING["rows"]),
+        seen,
+        tuple(
+            ModelHostRuns(host=host, live=tuple(HAND_READING["live_runs"]))
+            for host in HAND_READING["hosts"]
+        ),
+        overlay_declaration().model_copy(
+            update={
+                "window_seconds": HAND_READING["window_seconds"],
+                "ended_with_draft": frozenset({"done", "partial", "handed-off"}),
+            }
+        ),
+    )
+    _, steps = run(handler, at)
+    reasons = {s.number: s.reason for s in (*steps.changes, *steps.blocked)}
+
+    assert len(cases) == 30
+    assert {c["case"]: reasons.get(c["number"], "not_listed") for c in cases} == {
+        c["case"]: c["expected"] for c in cases
+    }
+    for case in cases:
+        agrees = case["expected"] == case["hand"] or (
+            case["hand"] == "nobody"
+            and case["expected"] in ("read", "closed", "author_not_ours")
+        )
+        assert agrees != bool(case["why_hand_differs"]), case["case"]

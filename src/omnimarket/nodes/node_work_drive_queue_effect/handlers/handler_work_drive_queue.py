@@ -97,7 +97,7 @@ _WRITER_TASK = {
     ),
 }
 _NO_RULE = {
-    "writer_blocked": "the writer ended blocked and no typed cell says the blocker was answered",
+    "writer_blocked": "the writer ended blocked; a writer is next and no reader",
     "reading_unclear": "a reading of this head has no verdict the rules know",
 }
 _RULES = "Keep the change a draft. Mark nothing ready, arm nothing, merge nothing."
@@ -379,7 +379,7 @@ class HandlerWorkDriveQueue:
         worked = [step for step in request.changes if step.named_in_rows]
         raised = [
             _raised(step, step.reason, _NO_RULE[step.reason])
-            for step in worked
+            for step in (*worked, *request.blocked)
             if step.reason in _NO_RULE
         ]
         due = sorted(

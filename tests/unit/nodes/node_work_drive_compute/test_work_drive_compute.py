@@ -539,14 +539,17 @@ def test_work_drive_next_step_one_writer_key_for_refusal_and_red() -> None:
     )
 
 
-def test_work_drive_next_step_blocked_writer_goes_to_the_orchestrator() -> None:
-    blocked = row("20:22:40", "r02", outcome="blocked")
+def test_work_drive_next_step_blocked_writer_goes_to_a_writer() -> None:
+    blocked = row("20:22:40", "r02", outcome="blocked").model_copy(
+        update={"blocker": "a required check could not run"}
+    )
     answer = ask((START, blocked))
     assert (answer.step.due, answer.step.reason, answer.owner) == (
         False,
         "writer_blocked",
-        "orchestrator",
+        "writer",
     )
+    assert answer.blocker == "a required check could not run"
 
 
 @pytest.mark.parametrize("verdict", ["REFUSED", "Refused"])
@@ -769,7 +772,7 @@ def test_work_drive_next_step_red_check_of_a_blocked_writer_gets_no_new_writer()
     assert (answer.step.due, answer.step.reason, answer.owner) == (
         False,
         "writer_blocked",
-        "orchestrator",
+        "writer",
     )
 
 
@@ -806,10 +809,22 @@ def test_work_drive_state_from_rows_newest_verdict_of_an_unseen_writer_decides(
     assert ask((first, second)).reader.reason == reason
 
 
-def test_work_drive_state_from_rows_blocked_is_a_finish_when_the_words_say_so() -> None:
+def test_work_drive_state_from_rows_blocked_writer_gets_no_reader_whatever_the_words() -> (
+    None
+):
     blocked = row("20:22:40", "r02", outcome="blocked")
     answer = ask((blocked,), words=frozenset({"done", "blocked"}))
-    assert answer.reader.reason == "reader_needed"
+    assert (answer.reader.needed, answer.reader.reason) == (False, "writer_blocked")
+
+
+def test_work_drive_state_from_rows_later_done_writer_at_a_new_head_gets_a_reader() -> (
+    None
+):
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    repaired = row("22:00:00", "r03", lane="build-two", head=NEXT_HEAD)
+    answer = ask((blocked, repaired), now(head=NEXT_HEAD))
+    assert (answer.step.due, answer.step.reason) == (True, "reader_due")
+    assert answer.blocker is None
 
 
 def test_work_drive_next_step_writer_key_is_only_for_a_due_writer_step() -> None:
@@ -885,3 +900,11 @@ def test_work_drive_next_step_repository_left_out_by_its_full_name() -> None:
     )
     answer = HandlerWorkDriveCompute().handle(request).answer
     assert (answer.step.reason, answer.step.due) == ("repository_left_out", False)
+
+
+def test_work_drive_next_step_blocked_writer_stays_blocked_after_a_silent_reading() -> (
+    None
+):
+    blocked = row("20:22:40", "r02", outcome="blocked")
+    silent = row("21:00:00", "r03", lane="read-one")
+    assert ask((blocked, silent)).step.reason == "writer_blocked"

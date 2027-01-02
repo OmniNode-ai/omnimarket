@@ -32,7 +32,7 @@ def step_owner(reason: str) -> str:
     ):
         return "writer"
     if reason == "writer_blocked":
-        return "orchestrator"
+        return "writer"
     if reason == "held":
         return "holder"
     if reason == "change_unread":
@@ -81,6 +81,7 @@ class HandlerWorkDriveCompute:
             repository=request.repository,
             number=request.number,
             generation=request.generation,
+            rows=request.rows,
         )
         answer_value = answer_value.model_copy(
             update={"accepted_head": accepted_head(request)}
@@ -177,7 +178,7 @@ def reader_needed(
                 since=since,
                 row_id=row_id,
             )
-    elif others:
+    elif others and writer_row.outcome != "blocked":
         return ModelReaderNeeded(
             needed=False,
             reason="reading_unclear",
@@ -187,7 +188,7 @@ def reader_needed(
             row_id=row_id,
         )
 
-    if writer_row.outcome == "blocked" and writer_row.outcome not in ended_with_draft:
+    if writer_row.outcome == "blocked":
         return ModelReaderNeeded(
             needed=False,
             reason="writer_blocked",
@@ -348,6 +349,7 @@ def answer(
     repository: str,
     number: int,
     generation: int,
+    rows: tuple[ModelWorkRow, ...] = (),
 ) -> ModelWorkDriveAnswer:
     """Join the two answers, name the owner and name the obligation of a read head: a writer's or a reader's."""
     owner = step_owner(step_due.reason)
@@ -357,9 +359,16 @@ def answer(
         facts = [repository, number, now.head, kind, generation]
         text = dumps(facts, separators=(",", ":"), ensure_ascii=False)
         obligation_id = sha256(text.encode("utf-8")).hexdigest()
+    blocker = None
+    if step_due.reason == "writer_blocked" and reader_needed.row_id is not None:
+        for row in rows:
+            if row.row_id == reader_needed.row_id:
+                blocker = row.blocker
+                break
     return ModelWorkDriveAnswer(
         reader=reader_needed,
         step=step_due,
         owner=owner,
         obligation_id=obligation_id,
+        blocker=blocker,
     )
