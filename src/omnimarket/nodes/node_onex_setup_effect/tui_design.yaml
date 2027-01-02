@@ -2772,6 +2772,19 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.12"
+    summary: Your own model server can answer cloud tasks, with clearer key, cost and failure information.
+    news:
+      - "Your own model server can answer cloud tasks"
+      - "Failed cloud tasks now say why they failed"
+      - "Change a saved key's models and keep the route"
+    changes:
+      - "A person's own model server can answer their cloud tasks. The command onex cloud connect asks first and then keeps this computer connected; a cloud task goes to the one model the person chose; the server's key and its address stay on the computer. onex cloud disconnect ends it. onex cloud status says whether the computer is connected. The onex terminal app can connect and disconnect this computer too."
+      - "[[cmd:/config]] and onex models list say for each provider whether its key is on this computer, in the cloud, or both. After a key passes its test, onex asks once whether the cloud should use it too. The default answer is \"Not now\", which sends nothing."
+      - "A cloud task that failed says why, in the onex command line, the terminal app and Claude Code. A cloud task never runs a second time without the person knowing it."
+      - "The Claude Code plugin's prompts can read the files of the open project, with the keys and passwords that onex recognises hidden."
+      - "The models of a saved key can be changed without moving the route. onex metering shows the price that a run on a saved key recorded, and names the provider. A sign-out in another window is said in the terminal app."
+      - "onex now installs omnimarket 0.4.370."
   - version: "0.0.11"
     summary: More kinds of keys in a prompt stay with Claude Code.
     news:

@@ -45,6 +45,10 @@ import yaml
 from packaging.requirements import Requirement
 from packaging.version import Version
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = REPO_ROOT / "packages" / "omninode-onex"
 PYPROJECT = PACKAGE_DIR / "pyproject.toml"
@@ -162,7 +166,9 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-27 (OMN-26620, operator): 0.0.10 is on PyPI (2026-12-26) pinning
     # omnimarket 0.4.363, whose check lets some keys in a Claude Code prompt go to a model,
     # so that fix ships as 0.0.11.
-    assert _project()["version"] == "0.0.11"
+    # OMN-19551 AC7: 0.0.11 is on PyPI pinning omnimarket 0.4.366, so what landed since
+    # ships as 0.0.12.
+    assert _project()["version"] == "0.0.12"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -806,6 +812,28 @@ def test_the_omnimarket_pin_carries_the_project_folder_code() -> None:
 # onex 0.0.7 pins 0.4.356, so a customer install of 0.0.7 lacks it. The release is a constant, as
 # for the fixes above, because a hosted checkout holds no release tags to derive it from.
 ONEX_008_LOCAL_ROUTING_RELEASE = Version("0.4.357")
+
+
+# Added for OMN-19551 AC7 (onex 0.0.12). The published onex 0.0.11 pins omnimarket 0.4.366;
+# 0.4.370 is the release that carries the notes of onex 0.0.12, which /update and the
+# website show.
+ONEX_012_CODE_RELEASE = Version("0.4.370")
+
+
+@pytest.mark.unit
+def test_onex_012_pins_its_release_and_carries_its_notes() -> None:
+    project = _project()
+    assert project["version"] == "0.0.12"
+    pins = [
+        Requirement(text)
+        for text in project["dependencies"]
+        if Requirement(text).name == "omnimarket"
+    ]
+    assert [str(pin.specifier) for pin in pins] == [f"=={ONEX_012_CODE_RELEASE}"]
+    newest = tui_design().changelog[0]
+    assert newest.version == "0.0.12"
+    assert newest.news
+    assert any(str(ONEX_012_CODE_RELEASE) in change for change in newest.changes)
 
 
 @pytest.mark.unit
