@@ -13,6 +13,7 @@ from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
+    DISK_FREE_TOOL_PREFIX,
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
@@ -108,6 +109,25 @@ def _load_refusal(
     return ""
 
 
+def _disk_floor_refusal(ad: ModelHostCapacityAdvertisement, floor: float | None) -> str:
+    """Each drive of ``ad`` under the host's floor; empty when the host has no floor or advertises no drive (unread)."""
+    if floor is None:
+        return ""
+    under: list[str] = []
+    for tool in sorted(ad.tools):
+        if not tool.startswith(DISK_FREE_TOOL_PREFIX):
+            continue
+        free, _, mount = tool[len(DISK_FREE_TOOL_PREFIX) :].partition(":")
+        if free.isdigit() and int(free) < floor * _GIB:
+            under.append(f"{mount} has {int(free) / _GIB:.1f} GiB free")
+    if not under:
+        return ""
+    return (
+        f"disk floor: {', '.join(under)}, under this host's {floor:g} GiB floor "
+        "(settings keys admit.disk_floor_hosts and admit.disk_floor_free_gb)"
+    )
+
+
 class HandlerLabPoolPlace:
     """COMPUTE handler: table admission followed by capacity admission and ranking.
 
@@ -127,12 +147,16 @@ class HandlerLabPoolPlace:
         bars_source: Callable[
             [Mapping[str, str] | None], ModelAdmitBars
         ] = load_admit_bars,
+        floors_source: Callable[
+            [Mapping[str, str] | None], ModelAdmitBars
+        ] = load_admit_bars,
     ) -> None:
         self._table_source = table_source
         self._judge = judge
         self._environ = environ
         self._down_hosts = down_hosts or self._down_node_hosts
         self._bars_source = bars_source
+        self._floors_source = floors_source
 
     def _down_node_hosts(self) -> tuple[str, ...]:
         from omnimarket.nodes.node_host_down_reading_effect.runtime_host_down import (
@@ -189,6 +213,19 @@ class HandlerLabPoolPlace:
                         f"({type(exc).__name__}: {exc})"
                     ),
                 )
+        try:
+            floors = self._floors_source(self._environ)
+        except (OSError, ValueError, NodeOverlayError) as exc:
+            # An unread floor is not "no floor": no host is judged, so none is given the unit.
+            return ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED,
+                refusal=EnumRefusalReason.ADMISSION_LIMITS_UNREAD,
+                verdicts=[],
+                detail=(
+                    "the disk floors of the shared admission limits could not be read "
+                    f"({type(exc).__name__}: {exc})"
+                ),
+            )
         replaced_from = ""
         only_host = request.only_host
         if only_host is not None and only_host in down:
@@ -276,6 +313,15 @@ class HandlerLabPoolPlace:
                     or _spares(ad, need | {request.kind})
                 ):
                     reason = disk_watermark_reason(ad.tools)
+                elif floor_reason := _disk_floor_refusal(
+                    ad,
+                    floors.disk_floor_hosts.get(
+                        ad.host_name, floors.disk_floor_free_gb
+                    ),
+                ):
+                    # No exemption: a read-only or pinned unit is refused too.
+                    requested_overflowed = only_host is not None
+                    reason = floor_reason
                 elif run_root_writable_from_tools(ad.tools) is False:
                     reason = (
                         "run root: this host's lab-run runs directory is read-only, "
@@ -367,6 +413,8 @@ class HandlerLabPoolPlace:
                     requested_overflowed = only_host is not None and bool(reason)
             if reason.startswith("disk watermark:"):
                 gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
+            elif reason.startswith("disk floor:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.DISK_FLOOR
             elif reason.startswith("run root:"):
                 gate_causes[ad.host_name] = EnumRefusalReason.RUN_ROOT
             elif reason.startswith("clone:"):
@@ -432,6 +480,7 @@ class HandlerLabPoolPlace:
                 c
                 for c in (
                     EnumRefusalReason.DISK_WATERMARK,
+                    EnumRefusalReason.DISK_FLOOR,
                     EnumRefusalReason.RUN_ROOT,
                     EnumRefusalReason.CLONE,
                     EnumRefusalReason.TEST_ENVIRONMENT_STALE,

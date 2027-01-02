@@ -12,6 +12,11 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: One pseudo-tool ``disk-free:<bytes>:<mount>`` per drive in an advertisement (OMN-28970): the bytes free to the serve
+#: user on the drive mounted there. It rides ``tools`` so a reader on an older omnimarket still parses the
+#: advertisement. A host that advertises none is unread, never empty.
+DISK_FREE_TOOL_PREFIX = "disk-free:"
+
 
 class ModelHostCapacityAdvertisement(BaseModel):
     """One pool host's capacity at ``advertised_at``."""

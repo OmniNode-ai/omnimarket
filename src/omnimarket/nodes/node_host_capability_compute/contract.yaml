@@ -74,6 +74,14 @@ settings:
       type: float
       unit: GiB of memory
       meaning: free memory a host keeps above one lane's memory cap
+    admit.disk_floor_free_gb:
+      type: float
+      unit: GiB of disk
+      meaning: optional; free space every drive of a host keeps before it takes a unit, for a host with no floor of its own
+    admit.disk_floor_hosts:
+      type: map of host name to float
+      unit: GiB of disk
+      meaning: optional; each named host's own floor, in place of admit.disk_floor_free_gb
 event_bus:
   subscribe_topics: []
   publish_topics: []

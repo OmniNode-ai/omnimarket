@@ -66,6 +66,8 @@ SEAM_LANE = os.environ.get("HOST_INTROSPECTION_SEAM_LANE") or None
 _WORKSPACE = os.environ.get("HOST_INTROSPECTION_SEAM_WORKSPACE")
 SEAM_WORKSPACE = Path(_WORKSPACE) if _WORKSPACE else None
 SEAM_WAIT_SECONDS = float(os.environ.get("HOST_INTROSPECTION_SEAM_WAIT", "20"))
+#: One drive reading for both producers (OMN-28970): free bytes change between two live reads of one machine.
+DRIVE_READING = "disk-free:1000:/"
 
 #: The old capacity advertisement's wire fields, spelled out: the announcement's capacity and the advertisement share
 #: one model, so comparing the two to each other cannot see a field added to or removed from both (OMN-24409 AC2).
@@ -101,11 +103,15 @@ async def _announce_on_bus(
         overlay=overlay,
         reader=FakeFactsReader(facts()),
         table=lambda: table_for(host),
-        capacity=HandlerHostCapacityAdvertiseEffect(reader, now=lambda: NOW),
+        capacity=HandlerHostCapacityAdvertiseEffect(
+            reader, now=lambda: NOW, drives=lambda: [DRIVE_READING]
+        ),
         now=lambda: NOW,
     )
     # The old producer, fed the same machine, clock and request the gather builds.
-    old = HandlerHostCapacityAdvertiseEffect(reader, now=lambda: NOW).handle(
+    old = HandlerHostCapacityAdvertiseEffect(
+        reader, now=lambda: NOW, drives=lambda: [DRIVE_READING]
+    ).handle(
         ModelHostCapacityProbeRequest(
             host_name=host,
             cadence_seconds=overlay.cadence_seconds,
@@ -155,6 +161,7 @@ async def test_s1_the_nested_capacity_is_the_advertisement_the_old_producer_make
     assert set(old.model_dump(mode="json")) == CAPACITY_ADVERTISEMENT_FIELDS
     nested = ModelHostCapacityAdvertisement.model_validate(payload["capacity"])
     assert nested == old
+    assert [t for t in old.tools if t.startswith("disk-free:")] == [DRIVE_READING]
     # the field the announcement's ``capacity`` is typed as is the advertisement model itself
     assert (
         ModelHostIntrospectionAnnouncement.model_fields["capacity"].annotation
