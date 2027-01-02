@@ -14,6 +14,10 @@ Where the lane may write: its own folders (the contract's ``own_paths``), the de
 host's row of the settings record ``lane_write_fence``, and a temp folder of its own made under that row's
 ``temp_root`` and removed at the end. None of these may lie on the system drive the row names: a path there is named
 and the command is not started.
+
+The row also names local service sockets the command must not reach, since a service behind one writes with its own
+rights and not the lane's. The child moves into the row's AppArmor profile, then tries each; while one is not refused,
+the command is not started.
 """
 
 from __future__ import annotations
@@ -149,6 +153,28 @@ def _restrict(writable: Sequence[str], min_abi: int) -> None:
         raise OSError(ctypes.get_errno(), "no_new_privs was refused")
     _syscall(_SYS_RESTRICT, ruleset, ctypes.c_uint(0))
     os.close(ruleset)
+
+
+def _close_sockets(profile: str | None, sockets: Sequence[str]) -> None:
+    """Move this process into ``profile``, then try each socket. Only the kernel's own "permission denied", or
+    nothing at that path, counts as closed; the profile's word is not taken."""
+    if profile:
+        try:
+            with open(
+                "/proc/self/attr/apparmor/current", "w", encoding="ascii"
+            ) as attribute:
+                attribute.write(f"changeprofile {profile}")
+        except OSError as exc:
+            raise OSError(f"the profile {profile} was not taken: {exc}") from exc
+    for path in sockets:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as attempt:
+            try:
+                attempt.connect(path)
+            except (PermissionError, FileNotFoundError):
+                continue
+            except OSError:
+                pass  # the path let the attempt through, whatever answered
+        raise PermissionError(f"the socket {path} is not closed to the command")
 
 
 def _word(code: int, value: int, jump_true: int = 0, jump_false: int = 0) -> bytes:
@@ -408,6 +434,7 @@ class HandlerWriteFence:
                 env.update(
                     dict.fromkeys(self._declared.temp_env_names, request.temp_dir)
                 )
+            _close_sockets(request.socket_profile, request.closed_sockets)
             _restrict(roots, self._declared.min_landlock_abi)
             listener = _listen()
             socket.send_fds(channel, [b"fenced"], [listener])
@@ -597,7 +624,11 @@ def run(
             f"LANE-GUARD-FENCE-REFUSED {type(exc).__name__}: {exc}; the command was not started\n"
         )
         return EXIT_REFUSED
-    said.update(fenced=True, writable=[*writable, temp_dir])
+    said.update(
+        fenced=True,
+        writable=[*writable, temp_dir],
+        closed_sockets=row.closed_sockets,
+    )
     sys.stderr.write(f"LANE-GUARD-FENCE {json.dumps(said, sort_keys=True)}\n")
     handler = build_container(declared, handler_class).get_service(handler_class)
     try:
@@ -606,6 +637,8 @@ def run(
                 command=tuple(command),
                 writable=(*writable, temp_dir),
                 temp_dir=temp_dir,
+                closed_sockets=tuple(row.closed_sockets),
+                socket_profile=row.socket_profile,
                 report_path=environ.get(declared.report_env) or None,
             )
         )
