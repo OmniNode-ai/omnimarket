@@ -25,10 +25,14 @@ context:
       - label: AC1
         criterion_hash: "219ae91ed18ac110cc703f816116f17b18507e488caba605ed63343e64da266d"
         proposed_by: lane=q-rsd-askproof-0330
+        accepted_by: lane=q-rsd-askproofread-0438
+        accepted_at: '2027-01-02T11:27:07Z'
     dod-omn28992-right-answer-stays-private:
       - label: AC2
         criterion_hash: "0eb2338616c84e819d19ca54a9dfcb0711a35f55472a68ccc8400f4c1a6a8d80"
         proposed_by: lane=q-rsd-askproof-0330
+        accepted_by: lane=q-rsd-askproofread-0438
+        accepted_at: '2027-01-02T11:27:07Z'
 evidence_requirements:
   - kind: tests
     description: Run the tests of the known-answer admission.
