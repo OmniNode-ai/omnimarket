@@ -2102,10 +2102,15 @@ def test_verbs_with_no_node_operation_name_the_landing_controller(
 ) -> None:
     bus = FakeBus()
     _install(monkeypatch, bus)
+    # No clone root and no head: the merged-tree gate reads nothing (OMN-28857).
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("ONEX_SCM_CLONE_ROOT", raising=False)
     result = CliRunner().invoke(
         scm_cli.scm_group, [verb_name, f"{REPO}#77", "--squash"]
     )
-    assert result.exit_code == scm_cli.EXIT_USAGE
+    gated = verb_name in ("merge", "pr-merge", "enqueue")
+    assert result.exit_code == (scm_cli.EXIT_FAILED if gated else scm_cli.EXIT_USAGE)
+    assert ("merged_tree_unread" in result.output) is gated
     assert "landing controller" in result.output
     assert "/omni:pr-handoff" in result.output
     assert bus.published == []

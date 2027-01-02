@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_hand_merge_gate_effect
+version: 1.0.0
+description: Asks the merged-tree gate of the landing decision before a hand merge; sends no merge.
+pack: operator_tooling
+node_role: effect
+display_name: Hand Merge Gate Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_hand_merge_gate_effect: omnimarket.nodes.node_hand_merge_gate_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+- pydantic>=2.0
+- click>=8.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- scm
+- merge-gate

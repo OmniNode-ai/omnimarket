@@ -10,8 +10,9 @@ summary: >-
   one, and returns the list with the next step of each. A record page that cannot be read fails the run as unread; a
   change that cannot be read is listed by name. A second effect node stores one line on the fill's work queue for each
   due step while the placing switch of the settings record is on; the switch is off unless the record turns it on. AC5
-  and AC6 stay open. No second worker has checked a criterion yet.
-delivers: [AC1, AC2, AC3, AC4]
+  and AC6 stay open. No second worker has checked a criterion yet. AC12 is the hand-merge gate: the onex scm merge verbs
+  answer the merged-tree gate and send no merge.
+delivers: [AC12]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +31,11 @@ requirements:
         statement: "AC3: a page of the record that cannot be read ends the pass as unread, and a change that cannot be read is named and stops no other change"
       - id: AC4
         statement: "AC4: a step that wants a reader or a successor is stored once through the existing queue door while the placing switch of the settings store is on, and none is stored while it is off"
+  - id: req-omn28857-hand-merge-gate
+    statement: A hand merge verb answers the merged-tree gate and sends no merge.
+    acceptance:
+      - id: AC12
+        statement: "AC12: `onex scm merge`, `pr-merge` and `enqueue` for a named pull request answer the merged-tree gate from the local clone, send no merge, and refuse when another change merged into the same files since the head branched, unless a passing merged-tree run names this head and this base head, so a change merged after that test run is refused"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
@@ -82,4 +88,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28857 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_drive_compute tests/nodes/node_work_drive_scheduled_effect tests/nodes/node_work_drive_queue_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28857-integration-hand-merge-gate
+    description: The three verbs, run through the command group against a real git clone, refuse the recorded pair and an older passing run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_hand_merge_gate.py -q --no-cov -n 0 -p no:randomly
         cwd: .

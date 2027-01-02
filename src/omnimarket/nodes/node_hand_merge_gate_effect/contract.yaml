@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Hand Merge Gate Effect (OMN-28857)
+name: node_hand_merge_gate_effect
+contract_name: node_hand_merge_gate_effect
+node_name: node_hand_merge_gate_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  The landing decision's merged-tree gate, asked before a hand merge. It reads the local clone, answers
+  yes or no with the gate's reason and sends no merge. A head or clone it cannot read is a no.
+
+handler:
+  module: omnimarket.nodes.node_hand_merge_gate_effect.handlers.handler_hand_merge_gate
+  class: HandlerHandMergeGate
+  input_model: omnimarket.nodes.node_hand_merge_gate_effect.models.model_hand_merge_gate.ModelHandMergeGateRequest
+  output_model: omnimarket.nodes.node_hand_merge_gate_effect.models.model_hand_merge_gate.ModelHandMergeGateResult
+
+# The handler is run by `onex scm merge|pr-merge|enqueue` on the caller's own clone, so the node has no
+# handler_routing and no topics.
+
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/handlers/scm/scm_cli.py
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: []
+  purity: effectful
+  idempotent: true
